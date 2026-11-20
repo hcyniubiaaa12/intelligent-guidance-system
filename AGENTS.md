@@ -104,6 +104,10 @@ scope：common / chat / kb / feedback / auth / admin / patient / rag / llm / asy
 
 ## Agent skills
 
+### Code review
+
+审查 agent（或任何执行代码审查的任务）开始前，**先读仓库根的 `REVIEW.md`**，按其中的 Bug 分级（P0 / P1 / P2）与输出约束（一次最多 5 个、P0 优先不受上限）执行审查。See `REVIEW.md`.
+
 ### Issue tracker
 
 issue 与 spec 以本地 Markdown 形式存放在 `.scratch/<feature-slug>/`。See `docs/agents/issue-tracker.md`.
