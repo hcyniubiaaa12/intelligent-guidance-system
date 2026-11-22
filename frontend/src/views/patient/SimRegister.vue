@@ -207,7 +207,7 @@ async function confirm() {
  * 注意 `chat.reset()` 会清掉 sessionId，所以**必须先取走**再 reset。
  */
 function closeConversation() {
-  const endedSessionId = chat.sessionId
+  const endedSessionId = booked.value.sessionId // 挂号页刷新后，以确认接口返回的会话为准
   chat.reset()
   chat.requestReplay(endedSessionId)
   router.push('/')

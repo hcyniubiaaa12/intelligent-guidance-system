@@ -286,6 +286,7 @@ class RecordServiceTest {
 
         RecordDTO.CardVO card = service.sessionDetail(ME, "s1").cards().get(0);
 
+        assertEquals("d-neuro", card.deptId(), "顶层 deptId 直取 rec_dept_id（挂号页定位推荐科室用）");
         assertEquals("神经内科", card.dept());
         assertEquals(3, card.top3().size());
         assertEquals(85, card.top3().get(0).pct());
@@ -352,6 +353,7 @@ class RecordServiceTest {
 
         RecordDTO.CardVO card = service.sessionDetail(ME, "s1").cards().get(0);
 
+        assertEquals("d-neuro", card.deptId(), "快照坏了也不影响科室 id：它取自独立的 rec_dept_id 列");
         assertEquals("神经内科", card.dept());
         assertTrue(card.top3().isEmpty());
         assertTrue(card.cites().isEmpty());
@@ -491,6 +493,9 @@ class RecordServiceTest {
         // 每张卡的挂号态跟着自己的记录走：挂的是②，①不带就诊信息
         assertFalse(vo.cards().get(0).booked());
         assertTrue(vo.cards().get(1).booked());
+        // deptId 同样每张卡取自己那条记录的 rec_dept_id（不是会话里最新的那张）
+        assertEquals("d-digest", vo.cards().get(0).deptId());
+        assertEquals("d-neuro", vo.cards().get(1).deptId());
     }
 
     @Test

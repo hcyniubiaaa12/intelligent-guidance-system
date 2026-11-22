@@ -45,7 +45,7 @@
           <main ref="threadEl" class="p-thread p-chat__thread" @scroll.passive="onThreadScroll">
             <!-- 空状态：一张还没填的导诊卡 -->
             <EmptyState
-              v-if="isEmpty"
+              v-if="isEmpty && !opening && !openFailure"
               :stage="partStage"
               :part-label="partLabel"
               :locations="parts.locations"
@@ -135,7 +135,7 @@
                   v-else-if="m.type === 'card'"
                   :entry="m"
                   :replay="isReplay"
-                  :can-register="i === lastCardIndex"
+                  :can-register="i === lastCardIndex && !opening && !openFailure"
                   @register="goRegister(m)"
                 />
 
@@ -162,7 +162,11 @@
              等待态（新会话还没声明部位，草案 06）：输入框只读 + 发送不可用。
              「人体图选部位」小按钮**等待态也不禁**——草案里它禁用是因为引导区有大按钮兜着，
              但结论卡出现后 EmptyState 已不在，禁掉它就是死路（声明就没了入口）。 -->
-          <footer v-if="!isReplay" class="p-composer" :class="{ 'is-waiting': partStage === 'awaiting' }">
+          <div v-if="openFailure" class="p-error" role="alert">
+            {{ openFailure.message }}
+            <button class="p-error__retry" @click="openSession(openFailure.id, openFailure.mode)">重新加载</button>
+          </div>
+          <footer v-else-if="!opening && !isReplay" class="p-composer" :class="{ 'is-waiting': partStage === 'awaiting' }">
             <button v-if="hasNewReply && !followingBottom" type="button" class="p-composer__newreply" @click="scrollToBottom(true)">↓ 有新回复</button>
             <div class="p-composer__box">
               <textarea
@@ -214,7 +218,7 @@
               </div>
             </div>
           </footer>
-          <div v-else class="p-chat__lock">
+          <div v-else-if="!opening && isReplay" class="p-chat__lock">
             <!-- 两种进入方式要说不同的话：挂号刚结束那次是"本次已收尾"，
                  回放历史会话仍是"历史记录"——别把翻旧账也说成刚才那次 -->
             <span class="p-chat__locktxt">{{ lockText }}</span>
@@ -492,37 +496,69 @@ function toReplayEntries(d) {
   return out
 }
 
-/**
- * 打开一条会话的只读回放。
- * @param justBooked 这条是"挂号刚结束"的那一次——只读条换成专用句（工单 04）
- */
-async function openSession(id, justBooked = false) {
+const opening = ref(false)
+const openFailure = ref(null)
+let openSeq = 0
+
+// 详情读取可能乱序返回。切换目标、开新或离页后，旧请求不能重新激活之前的会话。
+async function openSession(id, mode = 'select') {
   sideOpen.value = false
+  if (chat.streaming && id === chat.sessionId) return
+  const seq = ++openSeq
+  opening.value = true
+  openFailure.value = null
+  turnAbort?.abort()
   try {
     const d = await sessionDetail(id)
-    replay.value = {
-      session: d.session,
-      entries: toReplayEntries(d),
-      questions: d.questions || [],
-      justBooked
+    if (seq !== openSeq || user.isGuest) return
+    const live = d.session.status === 'ongoing' && mode !== 'booked'
+    if (!live && mode === 'restore') {
+      startNew() // 本标签页离开期间，会话可能在别处完成了挂号
+      return
     }
+    const entries = toReplayEntries(d)
+    if (id !== chat.sessionId) draft.value = ''
+    parts.value = emptyParts()
+    mapOpen.value = false
+    if (live) {
+      replay.value = null
+      chat.restoreSession(id, entries)
+      const started = d.messages.some(m => m.role === 'user')
+      partStage.value = started ? 'locked' : 'awaiting'
+      partsSubmitted.value = started
+    } else {
+      chat.reset()
+      replay.value = { session: d.session, entries, questions: d.questions || [], justBooked: mode === 'booked' }
+    }
+    opening.value = false
     hasNewReply.value = false
-    followingBottom.value = false
+    followingBottom.value = live
     clearCopied()
     activeQ.value = null
     qRefs.value = {}
     markRefs.value = {}
     marksOpen.value = false // 每进一次回放都从收起态开始——面板别自己摊在正文上
     await nextTick()
-    if (threadEl.value) threadEl.value.scrollTop = 0
-    watchMarks()
+    if (seq !== openSeq) return
+    if (live) scrollToBottom(true)
+    else {
+      if (threadEl.value) threadEl.value.scrollTop = 0
+      watchMarks()
+    }
   } catch (e) {
-    console.error('[chat] 回放失败', e)
+    if (seq !== openSeq || user.isGuest) return
+    if (mode === 'restore' && e.code === 6000) startNew()
+    else openFailure.value = { id, mode, message: e.message || '会话加载失败' }
+  } finally {
+    if (seq === openSeq) opening.value = false
   }
 }
 
 /** 开一段全新咨询：撤回放、清对话态（下一条消息即新会话），光标直接落进输入框 */
 function startNew() {
+  ++openSeq
+  opening.value = false
+  openFailure.value = null
   turnAbort?.abort()
   replay.value = null
   activeQ.value = null
@@ -547,17 +583,7 @@ function startNew() {
  */
 function onArchiveChange({ session, archived }) {
   if (!archived) return
-  if (replay.value?.session?.id === session.id) {
-    replay.value = null
-  } else if (chat.sessionId === session.id) {
-    // 正在聊的这条被归档 ⇒ 下一条消息就是新的一次就诊（sessionId 清掉，后端会开新会话）。
-    // 声明状态必须跟 startNew() 同一口径一起归零：若留着「locked + 已提交」，门禁不会拦、
-    // 声明又带不出去，新就诊就等于没有位置声明——正是工单 01 要修的那种静默丢失。
-    chat.reset()
-    parts.value = emptyParts()
-    partStage.value = 'awaiting'
-    partsSubmitted.value = false
-  }
+  if (activeSessionId.value === session.id) startNew()
 }
 
 function openBooked() {
@@ -933,7 +959,13 @@ onMounted(() => {
   //      两者不会同时有值（一个来自挂号、一个来自游客去登录），谁先取都行；先取回放，
   //      因为回放态下输入区整块不渲染，草稿留着也不会被它顶掉。
   const pending = chat.consumeReplay()
-  if (pending) openSession(pending.sessionId, true)
+  if (!user.isGuest) {
+    if (pending) openSession(pending.sessionId, 'booked')
+    else {
+      const active = chat.rememberedSession()
+      if (active) openSession(active, 'restore')
+    }
+  }
 
   // 草稿还原：`parts` 是 `{ locations, sentence }`，而 store 只存 locations——
   // `sentence` 只用于"选完部位那一次把句子拼进输入框"，已经拼进去了，不必还原；
@@ -948,6 +980,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  ++openSeq
   turnAbort?.abort()
   marksRO?.disconnect()
   clearTimeout(copiedTimer)
