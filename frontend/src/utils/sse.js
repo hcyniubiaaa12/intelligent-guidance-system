@@ -59,7 +59,7 @@ export async function streamChat({ sessionId, content, parts }, handlers = {}, s
   let settled = false
   // onError 是唯一出口：回调自身抛错也不能把异常抛出本函数（调用方是 fire-and-forget）
   const fail = (message) => {
-    if (settled) return
+    if (settled || signal?.aborted) return
     settled = true
     try {
       handlers.onError?.({ message })
@@ -126,7 +126,7 @@ export async function streamChat({ sessionId, content, parts }, handlers = {}, s
     eventName = ''
     dataLines = []
     const handler = name ? handlers[HANDLER[name]] : null
-    if (!handler || !raw) return
+    if (signal?.aborted || !handler || !raw) return
     if (name === 'done' || name === 'error') settled = true
     let payload
     try {

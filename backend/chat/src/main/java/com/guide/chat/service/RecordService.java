@@ -374,7 +374,7 @@ public class RecordService {
         } catch (Exception e) {
             log.warn("结论卡重建失败（记录 {}）：{}", record.getId(), e.getMessage());
         }
-        return new RecordDTO.CardVO(record.getId(), afterMessageIndex,
+        return new RecordDTO.CardVO(record.getId(), afterMessageIndex, record.getRecDeptId(),
                 rec == null ? null : rec.getName(), record.getConfidence(), top3, note, cites,
                 record.getLowConfidence() != null && record.getLowConfidence() == 1,
                 booked, actual == null ? null : actual.getName(),

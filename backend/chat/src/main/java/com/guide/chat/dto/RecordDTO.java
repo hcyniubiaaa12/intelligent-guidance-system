@@ -110,6 +110,12 @@ public class RecordDTO {
              * 卡一定落在**它自己那一轮的最后一条消息之后**，且不受时间戳打平影响。
              */
             int afterMessageIndex,
+            /**
+             * 推荐科室 id，**直接取 {@code guide_record.rec_dept_id}**，不由名称反查、不从 top3 里挑：
+             * 挂号页要用它定位推荐科室（前端跳转时带过去），科室被改名/停用也不影响回放。
+             * 老记录该列有值，未出结论的记录不会有这张卡，故一般不为 null。
+             */
+            String deptId,
             String dept,
             Double confidence,
             List<ChatDTO.Top3Item> top3,
