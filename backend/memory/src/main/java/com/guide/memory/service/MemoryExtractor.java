@@ -22,7 +22,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 长期记忆抽取的模型调用与容错解析（参照链路 B 的 {@code TermExtractor}）。
@@ -155,8 +157,127 @@ public class MemoryExtractor {
         }
     }
 
-    private List<ChatMsg> messages(String dialogue, List<ExistingMemory> existing) {
-        String user = PromptProperties.render(prompts.getMemoryExtract().getUserTemplate(),
+    /**
+     * 独立判重调用：把「刚抽到、已通过校验的条目」映射到「生效中的旧记忆」上。
+     *
+     * <p><b>两份清单分开编号</b>：{@code item} 指向待判条目（1..N），{@code target} 指向旧记忆（1..M）。
+     * 模型只回结论、不回写内容——value 的唯一来源是抽取那一步，这里多读一个字段就多一处不一致。
+     *
+     * <p><b>白名单解析</b>：只认 {@code item} / {@code action} / {@code target}；{@code value}、
+     * 未知字段、{@code decisions} 之外的数组一律忽略。单条结论不可用时**该条不返回**：
+     * 缺 item、item 越界/重复、action 非法、update 缺合法 target（非整数/越界）、target 跨组。
+     * 绝不静默补默认值，尤其**绝不默认成 new**（那等于把可能记错的内容写进患者记忆）。
+     *
+     * <p><b>整次失败抛异常</b>（与 {@link #merge} 同语义）：模型调用失败或 JSON 不可解析时，
+     * 调用方应丢弃本批偏好与背景，而不是按 new 落库。
+     *
+     * @param items    待判条目（按列表顺序编号，从 1 起；type 用于同组校验）
+     * @param existing 生效中的旧记忆（按列表顺序编号，从 1 起）
+     * @return 可用的判重结论（按模型输出顺序）；不可用条目直接不出现在结果里
+     * @throws IllegalStateException 模型调用失败或整体输出不可解析
+     */
+    public List<DedupDecision> dedup(List<DedupItem> items, List<ExistingMemory> existing) {
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        List<ExistingMemory> memories = existing == null ? List.of() : existing;
+        List<ChatMsg> messages = List.of(
+                ChatMsg.system(prompts.getMemoryDedup().getSystem()),
+                ChatMsg.user(PromptProperties.render(prompts.getMemoryDedup().getUserTemplate(),
+                        PromptProperties.PLACEHOLDER_DEDUP_ITEMS, numberedItemsText(items))
+                        .replace(PromptProperties.PLACEHOLDER_DEDUP_MEMORIES, rememberedText(memories))));
+        String output;
+        try {
+            output = chatModel.chat(messages);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("判重模型调用失败：" + e.getMessage(), e);
+        }
+        JsonNode root;
+        try {
+            root = MemoryJsonSupport.parseObject(output);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("判重输出不可解析：" + e.getMessage(), e);
+        }
+        JsonNode decisionsNode = root.get("decisions");
+        if (decisionsNode == null || !decisionsNode.isArray()) {
+            throw new IllegalStateException("判重输出不可解析：缺少 decisions 数组");
+        }
+
+        List<DedupDecision> decisions = new ArrayList<>();
+        Set<Integer> seenItems = new HashSet<>();
+        for (JsonNode node : decisionsNode) {
+            DedupDecision decision = parseDecision(node, items, memories);
+            // 同一批里 item 重复：只认第一条（模型对同一条给了两个结论时无法判断哪个作数）
+            if (decision == null || !seenItems.add(decision.item())) {
+                continue;
+            }
+            decisions.add(decision);
+        }
+        log.info("记忆判重完成：待判 {} 条 / 旧记忆 {} 条 → 可用结论 {} 条",
+                items.size(), memories.size(), decisions.size());
+        return decisions;
+    }
+
+    /**
+     * 单条结论的白名单解析：只读 {@code item} / {@code action} / {@code target}。
+     *
+     * <p>返回 {@code null} = 该条不可用（不补默认值、不降级成 new）。
+     */
+    private DedupDecision parseDecision(JsonNode node, List<DedupItem> items, List<ExistingMemory> memories) {
+        JsonNode itemNode = node == null ? null : node.get("item");
+        // 只认整数：2.5 / 越界 int 都可能被当成一个看似合法的序号
+        if (itemNode == null || !itemNode.isIntegralNumber() || !itemNode.canConvertToInt()) {
+            return null;
+        }
+        int item = itemNode.intValue();
+        if (item < 1 || item > items.size()) {
+            return null;
+        }
+        MemoryDedupAction action = MemoryDedupAction.fromCode(text(node, "action")).orElse(null);
+        if (action == null) {
+            return null;
+        }
+        if (action != MemoryDedupAction.UPDATE) {
+            // new / skip 不需要 target；即使模型多写了，也不把它带出解析层
+            return new DedupDecision(item, action, null);
+        }
+        JsonNode targetNode = node.get("target");
+        if (targetNode == null || !targetNode.isIntegralNumber() || !targetNode.canConvertToInt()) {
+            return null;
+        }
+        int target = targetNode.intValue();
+        if (target < 1 || target > memories.size()) {
+            return null;
+        }
+        if (!sameGroup(items.get(item - 1).type(), memories.get(target - 1).type())) {
+            return null;
+        }
+        return new DedupDecision(item, action, target);
+    }
+
+    /** 偏好只能指偏好、背景只能指背景（两类背景之间可以互指） */
+    private boolean sameGroup(MemoryType itemType, MemoryType existingType) {
+        if (itemType == null || existingType == null) {
+            return false;
+        }
+        return (itemType == MemoryType.PREFERENCE) == (existingType == MemoryType.PREFERENCE);
+    }
+
+    /** 「待判条目」段：1..N 编号，分 [偏好] / [背景]，无条目写「（无）」 */
+    private String numberedItemsText(List<DedupItem> items) {
+        if (items == null || items.isEmpty()) {
+            return "（无）";
+        }
+        StringBuilder text = new StringBuilder();
+        int index = 1;
+        for (DedupItem item : items) {
+            text.append(index++).append(". [").append(groupLabel(item.type())).append("] ")
+                    .append(item.key()).append('：').append(item.value()).append('\n');
+        }
+        return text.toString().strip();
+    }
+
+    private List<ChatMsg> messages(String dialogue, List<ExistingMemory> existing) {        String user = PromptProperties.render(prompts.getMemoryExtract().getUserTemplate(),
                 PromptProperties.PLACEHOLDER_REMEMBERED, rememberedText(existing));
         return List.of(
                 ChatMsg.system(prompts.getMemoryExtract().getSystem()),
@@ -328,6 +449,17 @@ public class MemoryExtractor {
      * 标注分组——两类不会互相合并（「怎么回答我」与「我是谁」是两回事）。
      */
     public record ExistingMemory(MemoryType type, String key, String value) {
+    }
+
+    /**
+     * 待判重的一条条目：类型参与**同组校验**（偏好只能指偏好、背景只能指背景），
+     * key / value 只用于拼进提示词让模型认出说的是哪件事；序号由列表顺序决定（从 1 起）。
+     */
+    public record DedupItem(MemoryType type, String key, String value) {
+    }
+
+    /** 一条可用的判重结论：哪条待判条目、什么动作、指向旧清单第几条（非 update 时为 null） */
+    public record DedupDecision(int item, MemoryDedupAction action, Integer target) {
     }
 
     /** 合并输入的一条偏好：key 与 value 一起送，模型不必凭空编 key */

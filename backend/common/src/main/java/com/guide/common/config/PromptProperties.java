@@ -62,6 +62,10 @@ public class PromptProperties {
     public static final String PLACEHOLDER_ENRICH_VALUE = "{value}";
     public static final String PLACEHOLDER_ENRICH_QUOTE = "{quote}";
     public static final String PLACEHOLDER_ENRICH_CONTEXT = "{context}";
+    /** 记忆判重：待判条目清单（1..N，带 [偏好] / [背景] 分组标注） */
+    public static final String PLACEHOLDER_DEDUP_ITEMS = "{items}";
+    /** 记忆判重：生效旧记忆清单（1..M，带 [偏好] / [背景] 分组标注） */
+    public static final String PLACEHOLDER_DEDUP_MEMORIES = "{memories}";
 
     private Diagnosis diagnosis = new Diagnosis();
 
@@ -80,6 +84,8 @@ public class PromptProperties {
     private MemoryMerge memoryMerge = new MemoryMerge();
 
     private MemoryEnrich memoryEnrich = new MemoryEnrich();
+
+    private MemoryDedup memoryDedup = new MemoryDedup();
 
     /** 导诊主提示词（rag 检索层拼装） */
     @Data
@@ -191,6 +197,20 @@ public class PromptProperties {
         private String userTemplate;
     }
 
+    /**
+     * 记忆判重（独立于抽取的一次调用）：输入「待判条目」与「生效旧记忆」两份分开编号的清单，
+     * 每条只回 {@code item} / {@code action} / {@code target} 三个结论字段。
+     *
+     * <p>与抽取拆开，是为了改判重口径时不改变抽取输出的 value；提示词不回写内容，
+     * 让 value 只有一个来源（抽取）。
+     */
+    @Data
+    public static class MemoryDedup {
+        private String system;
+        /** 必含 {items} {memories} */
+        private String userTemplate;
+    }
+
     @PostConstruct
     void validate() {
         require(diagnosis.getSystemTemplate(), "prompts.diagnosis.system-template",
@@ -223,6 +243,9 @@ public class PromptProperties {
         require(memoryEnrich.getUserTemplate(), "prompts.memory-enrich.user-template",
                 List.of(PLACEHOLDER_ENRICH_KEY, PLACEHOLDER_ENRICH_VALUE,
                         PLACEHOLDER_ENRICH_QUOTE, PLACEHOLDER_ENRICH_CONTEXT));
+        require(memoryDedup.getSystem(), "prompts.memory-dedup.system", List.of());
+        require(memoryDedup.getUserTemplate(), "prompts.memory-dedup.user-template",
+                List.of(PLACEHOLDER_DEDUP_ITEMS, PLACEHOLDER_DEDUP_MEMORIES));
         log.info("提示词配置已加载：{}", "prompts.yml");
     }
 

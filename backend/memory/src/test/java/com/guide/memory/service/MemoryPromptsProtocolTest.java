@@ -81,6 +81,41 @@ class MemoryPromptsProtocolTest {
         assertThat(system).contains("不要自己编新键");
     }
 
+    @Test
+    @DisplayName("memory-dedup：两份分开编号的清单各一个占位符，输出只认 item / action / target")
+    void dedupPromptCarriesSplitProtocol() throws Exception {
+        Map<String, Object> dedup = section("memory-dedup");
+        String system = string(dedup.get("system"));
+        String user = string(dedup.get("user-template"));
+
+        assertThat(user).contains(PromptProperties.PLACEHOLDER_DEDUP_ITEMS)
+                .contains(PromptProperties.PLACEHOLDER_DEDUP_MEMORIES);
+        assertThat(system).contains("\"item\"").contains("\"action\"").contains("\"target\"")
+                .contains("action=new").contains("action=update").contains("action=skip");
+    }
+
+    @Test
+    @DisplayName("memory-dedup：四条口径齐全（同一件事 / 信息量更大或改口 / 等价 skip / 拿不准 new）")
+    void dedupPromptCarriesFourRules() throws Exception {
+        Map<String, Object> dedup = section("memory-dedup");
+        String system = string(dedup.get("system"));
+
+        assertThat(system).contains("同一件事");
+        assertThat(system).contains("信息量更大").contains("改口").contains("相反");
+        assertThat(system).contains("旧值").contains("等价").contains("skip");
+        assertThat(system).contains("拿不准就 new");
+    }
+
+    @Test
+    @DisplayName("memory-dedup：target 同组限制，且明确禁止回写 value / 新增条目 / 复述对话")
+    void dedupPromptRestrictsTargetGroupAndForbidsContent() throws Exception {
+        Map<String, Object> dedup = section("memory-dedup");
+        String system = string(dedup.get("system"));
+
+        assertThat(system).contains("同一组").contains("跨组");
+        assertThat(system).contains("不要回写").contains("不要新增").contains("不要复述");
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> section(String name) throws Exception {
         Path file = repoRoot().resolve("backend/admin/src/main/resources/prompts.yml");
