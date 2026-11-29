@@ -33,6 +33,18 @@ BEGIN
                 AFTER `mute_until`;
     END IF;
 
+    -- 1b) user：上次记忆抽取失败时间（可空）——P1/P2 失败时写入，下一次抽取成功（含空结果）清空；
+    --     只服务患者端「上次对话的记忆没有更新成功」提示，不参与注入、召回或任何医疗判断。
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND COLUMN_NAME = 'memory_extract_failed_at'
+    ) THEN
+        ALTER TABLE `user`
+            ADD COLUMN `memory_extract_failed_at` DATETIME NULL
+                COMMENT '上次记忆抽取/判重失败时间（可空）；下一次抽取成功（含空结果）清空'
+                AFTER `memory_enabled`;
+    END IF;
+
     -- 2) user_health_profile：出生年 + 手术史（用药/过敏沿用旧列，值形态升级为对象数组）
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.COLUMNS

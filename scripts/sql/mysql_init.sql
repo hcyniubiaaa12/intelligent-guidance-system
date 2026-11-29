@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS `user` (
     `status`     VARCHAR(32)  NOT NULL DEFAULT 'normal' COMMENT '枚举：normal/banned，登录时校验（封禁即拒绝）',
     `mute_until` DATETIME     NULL COMMENT '禁言截止时间：NULL 或已过期 = 未禁言。与 status 分离——禁言只禁发言、仍可登录，到期自动解除',
     `memory_enabled` TINYINT  NOT NULL DEFAULT 1 COMMENT '自动记忆开关 1/0：关闭只停抽取与注入，档案照常生效、旧记忆仍可见',
+    `memory_extract_failed_at` DATETIME NULL COMMENT '上次记忆抽取/判重失败时间（可空）；下一次抽取成功（含空结果）清空，患者端据此提示',
     `deleted`    TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除 0/1',
     `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

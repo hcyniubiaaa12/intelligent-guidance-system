@@ -34,6 +34,13 @@ public final class MemoryDTO {
         private Limits limits;
         /** 背景条数达到上限：页面提示患者整理 */
         private boolean needsCleanup;
+        /**
+         * 上次记忆抽取 / 判重失败的时间；null = 没有待提示的失败。
+         *
+         * <p>随现有读回体一起下发，前端不额外请求：抽取成功（含空结果）后后端会清空它，
+         * 下次打开浮层读到的就是已清除的值。它只用于「上次对话的记忆没有更新成功」这条提示。
+         */
+        private LocalDateTime lastExtractFailedAt;
     }
 
     @Getter

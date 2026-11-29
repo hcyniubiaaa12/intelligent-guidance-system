@@ -65,6 +65,11 @@ import java.util.regex.Pattern;
  * <p><b>判重结论的落库口径</b>：{@code new} 插入、{@code update} 原地改（CAS）、{@code skip} 零写入；
  * 分派由纯函数 {@link MemoryDedupPlanner} 完成，任何复核失败都**跳过**（不降级为新增）。
  *
+ * <p><b>「上次记忆未更新」标记</b>（{@code user.memory_extract_failed_at}，工单 03）：
+ * P1 失败或 P2 整次失败 → 置位；P1 成功且 P2 未整次失败（含空结果 / 只有候选 / 旧记忆为空）→ 清除；
+ * 开关关闭、规则预筛未命中、配额用尽、没有对话等「未发生抽取」路径既不置也不清。
+ * 单条结论非法与 CAS 未命中不算失败，不置位。标记读写本身失败只 WARN，绝不上抛。
+ *
  * <p><b>背景的 {@code update} 多一步</b>：同步刷新 {@code retrieval_text} / {@code updated_at} 并重算向量，
  * 否则召回继续用旧文本的向量（改口等于没改）。{@code retrieval_text} 先写新值，
  * 检索扩展文本由落库后的 {@link MemoryEnricher} 异步覆盖（抽取提示词不生成它——同次生成会挤占抽取质量）。
@@ -160,6 +165,7 @@ public class MemoryExtractionService {
             // P1 失败不是「本轮没抽到」：整轮零写入（候选也不落），由这里兜住异常、不阻塞对话。
             log.warn("记忆抽取失败（本轮不写任何东西）：userId={} sessionId={}｜原因={}",
                     userId, sessionId, e.getMessage());
+            markFailedQuietly(userId);
             return;
         }
         if (result == null) {
@@ -173,6 +179,8 @@ public class MemoryExtractionService {
         List<BackgroundDraft> backgrounds = dedupeBackgrounds(remembered, result.backgrounds());
         if (preferences.isEmpty() && backgrounds.isEmpty()) {
             log.info("本轮未抽到可落库的记忆（或与已生效记忆全等）：sessionId={}", sessionId);
+            // P1 成功（含空结果）：上次失败已被一次成功抽取覆盖，清除提示标记
+            clearFailedQuietly(userId);
             return;
         }
 
@@ -189,11 +197,33 @@ public class MemoryExtractionService {
                 // 候选已在上方落表；配额已在调模型前消费，不退还。
                 log.warn("记忆判重失败（本批偏好与背景不写入，档案候选已照常落表）："
                                 + "userId={} sessionId={}｜原因={}", userId, sessionId, e.getMessage());
+                markFailedQuietly(userId);
                 return;
             }
         }
         savePreferences(userId, remembered, preferences, decisions);
         saveBackgrounds(userId, remembered, backgrounds, preferences.size(), decisions, dialogue);
+        // 走到这里 = P1 成功且 P2 未整次失败：清除「上次记忆未更新」标记。
+        // 单条结论非法 / CAS 未命中在落库层被跳过，不算失败，不在这里置位。
+        clearFailedQuietly(userId);
+    }
+
+    /** 置失败标记：标记读写是旁路，失败只 WARN，绝不上抛、不影响对话 */
+    private void markFailedQuietly(String userId) {
+        try {
+            memorySettingService.markExtractFailed(userId);
+        } catch (RuntimeException e) {
+            log.warn("记忆失败标记写入失败（不影响对话）：userId={}｜原因={}", userId, e.getMessage());
+        }
+    }
+
+    /** 清失败标记：同上，读写失败只 WARN */
+    private void clearFailedQuietly(String userId) {
+        try {
+            memorySettingService.clearExtractFailed(userId);
+        } catch (RuntimeException e) {
+            log.warn("记忆失败标记清除失败（不影响对话）：userId={}｜原因={}", userId, e.getMessage());
+        }
     }
 
     /** P2 的待判清单：**偏好在前、背景在后**，序号只认这一份（与提示词渲染共用同一顺序）。 */
