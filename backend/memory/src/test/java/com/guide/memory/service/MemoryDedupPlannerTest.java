@@ -6,6 +6,7 @@ import com.guide.memory.entity.Memory;
 import com.guide.memory.enums.MemoryDedupAction;
 import com.guide.memory.enums.MemoryStatus;
 import com.guide.memory.enums.MemoryType;
+import com.guide.memory.service.MemoryExtractor.DedupDecision;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -16,27 +17,60 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 判重分派的纯逻辑：给定「模型给的 action/target」与「送进提示词的旧记忆清单」，决定改哪一条、插哪几条。
+ * 判重分派的纯逻辑：给定「模型给的 item / action / target」与「送进提示词的旧记忆清单」，
+ * 决定改哪一条、插哪几条、跳哪几条。
  *
- * <p><b>为什么单独钉</b>：{@code target} 是**送进提示词的清单里的序号**（偏好与背景混排编号），
- * 它到具体记忆行之间隔着「序号 → 位置 → 类型是否一致 → 行是否还生效」四道换算。
+ * <p><b>为什么单独钉</b>：{@code item} 是**待判总清单**（偏好在前、背景在后）里的序号，
+ * {@code target} 是**同一份生效旧记忆清单**里的序号；它到具体记忆行之间隔着
+ * 「序号 → 位置 → 类型是否一致 → 行是否还生效 → 同批是否重复指向」几道换算。
  * 这一段算错的表现是**改错了别人的记忆**，而患者只会看到自己的一条偏好莫名其妙变了。
  *
- * <p>零 mock：不碰模型、不碰数据库，只吃草稿与行对象。
+ * <p><b>失败一律跳过</b>：序号越界、跨组、目标失效、同批重复、没有结论——
+ * 都不降级为新增（spec「失败与冲突一律不写」）。
+ *
+ * <p>零 mock：不碰模型、不碰数据库，只吃草稿、结论与行对象。
  */
 class MemoryDedupPlannerTest {
 
     @Test
-    @DisplayName("action=new：直接进新增，不碰任何旧行")
-    void newGoesToInsert() {
-        PreferenceDraft draft = pref("语速", "语速要慢", new BigDecimal("0.9"),
-                MemoryDedupAction.NEW, null);
+    @DisplayName("action=new：进新增，不碰任何旧行")
+    void newDecisionGoesToInsert() {
+        PreferenceDraft draft = pref("语速要慢");
+        List<DedupDecision> decisions = List.of(decision(1, MemoryDedupAction.NEW, null));
 
         MemoryDedupPlanner.Plan<PreferenceDraft> plan =
-                MemoryDedupPlanner.plan(List.of(draft), List.of(row("m1", preference("讲慢一点"))));
+                MemoryDedupPlanner.plan(List.of(draft), 0, decisions,
+                        List.of(row("m1", preference("讲慢一点"))));
 
         assertThat(plan.updates()).isEmpty();
         assertThat(plan.news()).containsExactly(draft);
+    }
+
+    @Test
+    @DisplayName("没有该条的结论（模型漏回 / 单条非法被解析层丢弃）：跳过，不补 new")
+    void missingDecisionIsSkipped() {
+        PreferenceDraft draft = pref("语速要慢");
+
+        MemoryDedupPlanner.Plan<PreferenceDraft> plan =
+                MemoryDedupPlanner.plan(List.of(draft), 0, List.of(),
+                        List.of(row("m1", preference("讲慢一点"))));
+
+        assertThat(plan.updates()).isEmpty();
+        assertThat(plan.news()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("action=skip：零写入（值没变就不该刷新观察时间，否则这条会无理由跳到列表最前）")
+    void skipDecisionWritesNothing() {
+        PreferenceDraft draft = pref("讲慢一点");
+        List<DedupDecision> decisions = List.of(decision(1, MemoryDedupAction.SKIP, null));
+
+        MemoryDedupPlanner.Plan<PreferenceDraft> plan =
+                MemoryDedupPlanner.plan(List.of(draft), 0, decisions,
+                        List.of(row("m1", preference("讲慢一点"))));
+
+        assertThat(plan.updates()).isEmpty();
+        assertThat(plan.news()).isEmpty();
     }
 
     @Test
@@ -44,11 +78,11 @@ class MemoryDedupPlannerTest {
     void updateResolvesTarget() {
         Memory first = row("m1", preference("讲慢一点"));
         Memory second = row("m2", preference("别用专业词"));
-        PreferenceDraft draft = pref("语速", "语速要慢", new BigDecimal("0.9"),
-                MemoryDedupAction.UPDATE, 2);
+        PreferenceDraft draft = pref("语速要慢");
+        List<DedupDecision> decisions = List.of(decision(1, MemoryDedupAction.UPDATE, 2));
 
         MemoryDedupPlanner.Plan<PreferenceDraft> plan =
-                MemoryDedupPlanner.plan(List.of(draft), List.of(first, second));
+                MemoryDedupPlanner.plan(List.of(draft), 0, decisions, List.of(first, second));
 
         assertThat(plan.news()).isEmpty();
         assertThat(plan.updates()).hasSize(1);
@@ -57,96 +91,104 @@ class MemoryDedupPlannerTest {
     }
 
     @Test
-    @DisplayName("target 指向背景行：类型不一致 ⇒ 降级为新增（偏好是「怎么回答我」，背景是「我是谁」）")
-    void targetOnBackgroundFallsBackToNew() {
-        Memory background = row("m1", background("2型糖尿病"));
-        PreferenceDraft draft = pref("语速", "语速要慢", new BigDecimal("0.9"),
-                MemoryDedupAction.UPDATE, 1);
+    @DisplayName("target 越界 / 为空：跳过，不降级为新增")
+    void unresolvableTargetIsSkipped() {
+        List<DedupDecision> decisions = List.of(
+                decision(1, MemoryDedupAction.UPDATE, 9),
+                decision(2, MemoryDedupAction.UPDATE, null));
 
-        MemoryDedupPlanner.Plan<PreferenceDraft> plan =
-                MemoryDedupPlanner.plan(List.of(draft), List.of(background));
-
-        assertThat(plan.updates()).isEmpty();
-        assertThat(plan.news()).containsExactly(draft);
-    }
-
-    @Test
-    @DisplayName("target 越界 / 为空 / 指向已失效的行：一律降级为新增，不抛异常")
-    void unresolvableTargetFallsBackToNew() {
-        Memory active = row("m1", preference("讲慢一点"));
-        Memory expired = row("m2", preference("讲慢一点"));
-        expired.setStatus(MemoryStatus.EXPIRED);
-        List<Memory> remembered = List.of(active, expired);
-
-        List<PreferenceDraft> drafts = List.of(
-                pref("语速", "甲", new BigDecimal("0.9"), MemoryDedupAction.UPDATE, 5),
-                pref("语速", "乙", new BigDecimal("0.9"), MemoryDedupAction.UPDATE, null),
-                pref("语速", "丙", new BigDecimal("0.9"), MemoryDedupAction.UPDATE, 2));
-
-        MemoryDedupPlanner.Plan<PreferenceDraft> plan = MemoryDedupPlanner.plan(drafts, remembered);
-
-        assertThat(plan.updates()).isEmpty();
-        assertThat(plan.news()).extracting(PreferenceDraft::value).containsExactly("甲", "乙", "丙");
-    }
-
-    @Test
-    @DisplayName("action=skip：零写入——值没变就不该刷新观察时间，否则这条会无理由跳到列表最前")
-    void skipWritesNothing() {
-        PreferenceDraft draft = pref("语速", "讲慢一点", new BigDecimal("0.9"),
-                MemoryDedupAction.SKIP, 1);
-
-        MemoryDedupPlanner.Plan<PreferenceDraft> plan =
-                MemoryDedupPlanner.plan(List.of(draft), List.of(row("m1", preference("讲慢一点"))));
+        MemoryDedupPlanner.Plan<PreferenceDraft> plan = MemoryDedupPlanner.plan(
+                List.of(pref("甲"), pref("乙")), 0, decisions,
+                List.of(row("m1", preference("讲慢一点"))));
 
         assertThat(plan.updates()).isEmpty();
         assertThat(plan.news()).isEmpty();
     }
 
     @Test
-    @DisplayName("同批两条指向同一行：只改第一条，第二条按新增落下（宁可多一条可见可删，也不静默丢）")
-    void secondUpdateOnSameRowBecomesNew() {
-        Memory only = row("m1", preference("讲慢一点"));
-        PreferenceDraft first = pref("语速", "甲", new BigDecimal("0.9"), MemoryDedupAction.UPDATE, 1);
-        PreferenceDraft second = pref("语速", "乙", new BigDecimal("0.9"), MemoryDedupAction.UPDATE, 1);
+    @DisplayName("target 指向背景行：跨组 ⇒ 跳过（偏好是「怎么回答我」，背景是「我是谁」）")
+    void crossGroupTargetIsSkipped() {
+        PreferenceDraft draft = pref("语速要慢");
+        List<DedupDecision> decisions = List.of(decision(1, MemoryDedupAction.UPDATE, 1));
 
         MemoryDedupPlanner.Plan<PreferenceDraft> plan =
-                MemoryDedupPlanner.plan(List.of(first, second), List.of(only));
+                MemoryDedupPlanner.plan(List.of(draft), 0, decisions,
+                        List.of(row("b1", background("2型糖尿病"))));
+
+        assertThat(plan.updates()).isEmpty();
+        assertThat(plan.news()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("target 行已失效：跳过，不覆盖、不复活")
+    void expiredTargetIsSkipped() {
+        Memory expired = row("m1", preference("讲慢一点"));
+        expired.setStatus(MemoryStatus.EXPIRED);
+        List<DedupDecision> decisions = List.of(decision(1, MemoryDedupAction.UPDATE, 1));
+
+        MemoryDedupPlanner.Plan<PreferenceDraft> plan =
+                MemoryDedupPlanner.plan(List.of(pref("语速要慢")), 0, decisions, List.of(expired));
+
+        assertThat(plan.updates()).isEmpty();
+        assertThat(plan.news()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("同批两条指向同一行：只改第一条，第二条跳过（不新增）")
+    void secondUpdateOnSameRowIsSkipped() {
+        Memory only = row("m1", preference("讲慢一点"));
+        PreferenceDraft first = pref("甲");
+        PreferenceDraft second = pref("乙");
+        List<DedupDecision> decisions = List.of(
+                decision(1, MemoryDedupAction.UPDATE, 1),
+                decision(2, MemoryDedupAction.UPDATE, 1));
+
+        MemoryDedupPlanner.Plan<PreferenceDraft> plan =
+                MemoryDedupPlanner.plan(List.of(first, second), 0, decisions, List.of(only));
 
         assertThat(plan.updates()).hasSize(1);
         assertThat(plan.updates().get(0).draft()).isSameAs(first);
+        assertThat(plan.news()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("背景组按总清单序号定位：itemOffset = 偏好条数，item 3 对应背景草稿第 1 条")
+    void backgroundUsesCombinedItemOffset() {
+        Memory old = row("b1", background("2型糖尿病"));
+        BackgroundDraft first = backgroundDraft("2型糖尿病，控制良好");
+        BackgroundDraft second = backgroundDraft("长期夜班");
+        List<DedupDecision> decisions = List.of(
+                decision(3, MemoryDedupAction.UPDATE, 1),
+                decision(4, MemoryDedupAction.NEW, null));
+
+        MemoryDedupPlanner.Plan<BackgroundDraft> plan =
+                MemoryDedupPlanner.plan(List.of(first, second), 2, decisions, List.of(old));
+
+        assertThat(plan.updates()).hasSize(1);
+        assertThat(plan.updates().get(0).row().getId()).isEqualTo("b1");
         assertThat(plan.news()).containsExactly(second);
     }
 
     @Test
-    @DisplayName("偏好批次的背景草稿（类型不对）不会被当成偏好改：由草稿自身的类别决定，不看目标行")
-    void backgroundDraftWithPreferenceTargetFallsBackToNew() {
-        Memory only = row("m1", preference("讲慢一点"));
-        BackgroundDraft draft = backgroundDraft("2型糖尿病，控制良好", MemoryDedupAction.UPDATE, 1);
-
-        MemoryDedupPlanner.Plan<BackgroundDraft> plan =
-                MemoryDedupPlanner.plan(List.of(draft), List.of(only));
-
-        assertThat(plan.updates()).isEmpty();
-        assertThat(plan.news()).containsExactly(draft);
-    }
-
-    @Test
-    @DisplayName("旧清单为空 / 为空草稿：安全返回空计划（取不到旧记忆时退化成全新增）")
+    @DisplayName("旧清单为空 / 为空草稿 / 无结论：安全返回空计划")
     void emptyInputs() {
-        assertThat(MemoryDedupPlanner.plan(null, null).news()).isEmpty();
-        assertThat(MemoryDedupPlanner.plan(List.of(), List.of()).updates()).isEmpty();
-        assertThat(MemoryDedupPlanner.plan(List.of(pref("语速", "慢点", new BigDecimal("0.9"),
-                MemoryDedupAction.UPDATE, 1)), List.of()).news()).hasSize(1);
+        assertThat(MemoryDedupPlanner.plan(null, 0, null, null).news()).isEmpty();
+        assertThat(MemoryDedupPlanner.plan(List.of(), 0, List.of(), List.of()).updates()).isEmpty();
+        assertThat(MemoryDedupPlanner.plan(
+                List.of(pref("慢点")), 0, List.of(), List.of()).news()).isEmpty();
     }
 
-    private PreferenceDraft pref(String key, String value, BigDecimal confidence,
-                                 MemoryDedupAction action, Integer target) {
-        return new PreferenceDraft(key, value, "我希望你讲慢一点", confidence, action, target);
+    private DedupDecision decision(int item, MemoryDedupAction action, Integer target) {
+        return new DedupDecision(item, action, target);
     }
 
-    private BackgroundDraft backgroundDraft(String value, MemoryDedupAction action, Integer target) {
+    private PreferenceDraft pref(String value) {
+        return new PreferenceDraft("语速", value, "我希望你讲慢一点", new BigDecimal("0.9"));
+    }
+
+    private BackgroundDraft backgroundDraft(String value) {
         return new BackgroundDraft("慢病", value, "health", "我有2型糖尿病，控制良好",
-                new BigDecimal("0.9"), null, action, target);
+                new BigDecimal("0.9"), null);
     }
 
     private Memory preference(String value) {
