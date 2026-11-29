@@ -11,6 +11,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.time.LocalDateTime;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -98,10 +100,72 @@ class MemorySettingServiceTest {
         verify(userMapper, never()).update(any(), any());
     }
 
+    // ---------------- 抽取失败标记（user.memory_extract_failed_at） ----------------
+
+    @Test
+    @DisplayName("置位：显式 set memory_extract_failed_at 为当前时间")
+    void markExtractFailedWritesTimestamp() {
+        LocalDateTime before = LocalDateTime.now();
+        service.markExtractFailed("u1");
+        LocalDateTime after = LocalDateTime.now();
+
+        ArgumentCaptor<LambdaUpdateWrapper<User>> captor = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(userMapper).update(isNull(), captor.capture());
+        LambdaUpdateWrapper<User> wrapper = captor.getValue();
+        assertThat(wrapper.getSqlSet()).contains("memory_extract_failed_at");
+        assertThat(wrapper.getSqlSegment()).contains("id");
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .anySatisfy(value -> {
+                    assertThat(value).isInstanceOf(LocalDateTime.class);
+                    LocalDateTime written = (LocalDateTime) value;
+                    assertThat(written).isBetween(before, after);
+                });
+    }
+
+    @Test
+    @DisplayName("清除：显式 set memory_extract_failed_at 为 NULL（updateById 跳 null，不能用它）")
+    void clearExtractFailedWritesNull() {
+        service.clearExtractFailed("u1");
+
+        ArgumentCaptor<LambdaUpdateWrapper<User>> captor = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(userMapper).update(isNull(), captor.capture());
+        LambdaUpdateWrapper<User> wrapper = captor.getValue();
+        assertThat(wrapper.getSqlSet()).contains("memory_extract_failed_at");
+        assertThat(wrapper.getSqlSegment()).contains("id");
+        // 参数映射里确实放入了 null：SQL 才会真的写成 NULL，而不是被跳过
+        assertThat(wrapper.getParamNameValuePairs().values()).containsNull();
+    }
+
+    @Test
+    @DisplayName("读回：返回用户表里的上次失败时间")
+    void getLastExtractFailedAtReadsBack() {
+        LocalDateTime failedAt = LocalDateTime.of(2026, 11, 28, 9, 30);
+        when(userMapper.selectById("u1")).thenReturn(userWithFailedAt("u1", failedAt));
+
+        assertThat(service.getLastExtractFailedAt("u1")).isEqualTo(failedAt);
+    }
+
+    @Test
+    @DisplayName("读回：用户不存在 / 空 userId 返回 null")
+    void getLastExtractFailedAtMissingUserReturnsNull() {
+        when(userMapper.selectById("ghost")).thenReturn(null);
+
+        assertThat(service.getLastExtractFailedAt("ghost")).isNull();
+        assertThat(service.getLastExtractFailedAt(null)).isNull();
+        assertThat(service.getLastExtractFailedAt("  ")).isNull();
+    }
+
     private User user(Integer memoryEnabled) {
         User user = new User();
         user.setId("u1");
         user.setMemoryEnabled(memoryEnabled);
+        return user;
+    }
+
+    private User userWithFailedAt(String id, LocalDateTime failedAt) {
+        User user = new User();
+        user.setId(id);
+        user.setMemoryExtractFailedAt(failedAt);
         return user;
     }
 }

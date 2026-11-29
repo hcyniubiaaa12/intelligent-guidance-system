@@ -44,4 +44,12 @@ public class User extends BaseEntity {
      * 健康档案照常注入、旧记忆照常可见。默认 1（库列为 NOT NULL DEFAULT 1）。
      */
     private Integer memoryEnabled;
+
+    /**
+     * 上次记忆抽取未更新的时间：抽取（P1）或判重（P2）失败时写入，下一次抽取成功（含空结果）时清空。
+     *
+     * <p>可空——NULL 表示「没有待提示的失败」。患者端在「它记住的」浮层里据此显示一条可关闭信息条；
+     * 它只用于提示，不参与任何注入、召回或医疗判断。
+     */
+    private LocalDateTime memoryExtractFailedAt;
 }
