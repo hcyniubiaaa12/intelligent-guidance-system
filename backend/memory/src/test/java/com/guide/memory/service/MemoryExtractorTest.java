@@ -7,6 +7,8 @@ import com.guide.llm.client.ChatMsg;
 import com.guide.memory.dto.MemoryExtractionResult;
 import com.guide.memory.enums.MemoryDedupAction;
 import com.guide.memory.enums.MemoryType;
+import com.guide.memory.service.MemoryExtractor.DedupDecision;
+import com.guide.memory.service.MemoryExtractor.DedupItem;
 import com.guide.memory.service.MemoryExtractor.ExistingMemory;
 import com.guide.memory.service.MemoryExtractor.MergedPreference;
 import com.guide.memory.service.MemoryExtractor.PreferenceItem;
@@ -46,6 +48,8 @@ class MemoryExtractorTest {
         prompts.getMemoryExtract().setUserTemplate("已记住：\n{remembered}\n对话记录：\n{dialogue}");
         prompts.getMemoryMerge().setSystem("偏好合并系统提示");
         prompts.getMemoryMerge().setUserTemplate("已记住：\n{existing}\n新抽到：\n{incoming}");
+        prompts.getMemoryDedup().setSystem("记忆判重系统提示");
+        prompts.getMemoryDedup().setUserTemplate("待判：\n{items}\n旧记忆：\n{memories}");
         sysConfigService = mock(SysConfigService.class);
         when(sysConfigService.getDouble(SysConfigService.KEY_MEMORY_EXTRACT_CONFIDENCE_MIN,
                 SysConfigService.DEFAULT_MEMORY_EXTRACT_CONFIDENCE_MIN)).thenReturn(0.6);
@@ -341,6 +345,167 @@ class MemoryExtractorTest {
                 List.of(new PreferenceItem("回答方式", "a")), List.of(new PreferenceItem("称呼", "b"))))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("合并输出不可解析");
+    }
+
+    @Test
+    @DisplayName("判重：合法 decisions 逐条解析，item/action/target 按协议读出，两份清单分开编号")
+    @SuppressWarnings("unchecked")
+    void dedupParsesDecisions() {
+        when(chatModel.chat(any())).thenReturn("""
+                {"decisions":[
+                  {"item":1,"action":"update","target":1},
+                  {"item":2,"action":"skip","target":null},
+                  {"item":3,"action":"new","target":null}]}
+                """);
+
+        List<DedupDecision> decisions = extractor.dedup(dedupItems(), existingMemories());
+
+        assertThat(decisions).extracting(DedupDecision::item).containsExactly(1, 2, 3);
+        assertThat(decisions).extracting(DedupDecision::action)
+                .containsExactly(MemoryDedupAction.UPDATE, MemoryDedupAction.SKIP, MemoryDedupAction.NEW);
+        assertThat(decisions).extracting(DedupDecision::target).containsExactly(1, null, null);
+
+        ArgumentCaptor<List<ChatMsg>> captor = ArgumentCaptor.forClass(List.class);
+        verify(chatModel).chat(captor.capture());
+        String user = captor.getValue().get(1).content();
+        assertThat(user).contains("1. [偏好] 语速：正常语速")
+                .contains("2. [背景] 慢病：2型糖尿病，控制良好")
+                .contains("3. [偏好] 称呼：叫我老王")
+                .contains("1. [偏好] 回答方式：讲慢一点")
+                .contains("2. [背景] 慢病：2型糖尿病")
+                .doesNotContain("{items}", "{memories}");
+    }
+
+    @Test
+    @DisplayName("判重白名单：value、未知字段与 decisions 之外的条目一律忽略")
+    void dedupIgnoresValueUnknownFieldsAndExtraEntries() {
+        when(chatModel.chat(any())).thenReturn("""
+                {"decisions":[{"item":1,"action":"new","target":null,
+                 "value":"模型擅自回写的值","note":"未知字段"}],
+                 "preferences":[{"key":"无中生有","value":"不该落地"}]}
+                """);
+
+        List<DedupDecision> decisions = extractor.dedup(dedupItems(), existingMemories());
+
+        assertThat(decisions).containsExactly(new DedupDecision(1, MemoryDedupAction.NEW, null));
+    }
+
+    @Test
+    @DisplayName("判重不可用：缺 item ⇒ 该条不返回")
+    void dedupMissingItemIsUnavailable() {
+        when(chatModel.chat(any())).thenReturn(
+                "{\"decisions\":[{\"action\":\"new\",\"target\":null}]}");
+
+        assertThat(extractor.dedup(dedupItems(), existingMemories())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("判重不可用：item 越界 ⇒ 该条不返回")
+    void dedupItemOutOfRangeIsUnavailable() {
+        when(chatModel.chat(any())).thenReturn(
+                "{\"decisions\":[{\"item\":9,\"action\":\"new\",\"target\":null}]}");
+
+        assertThat(extractor.dedup(dedupItems(), existingMemories())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("判重不可用：item 重复 ⇒ 只保留第一条，后一条不返回")
+    void dedupDuplicateItemKeepsFirst() {
+        when(chatModel.chat(any())).thenReturn("""
+                {"decisions":[
+                  {"item":1,"action":"update","target":1},
+                  {"item":1,"action":"new","target":null}]}
+                """);
+
+        List<DedupDecision> decisions = extractor.dedup(dedupItems(), existingMemories());
+
+        assertThat(decisions).containsExactly(new DedupDecision(1, MemoryDedupAction.UPDATE, 1));
+    }
+
+    @Test
+    @DisplayName("判重不可用：action 非法 / 缺失 ⇒ 该条不返回")
+    void dedupInvalidActionIsUnavailable() {
+        when(chatModel.chat(any())).thenReturn("""
+                {"decisions":[
+                  {"item":1,"action":"merge","target":null},
+                  {"item":2,"action":"","target":null}]}
+                """);
+
+        assertThat(extractor.dedup(dedupItems(), existingMemories())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("判重不可用：update 缺 target / target 非整数 ⇒ 该条不返回")
+    void dedupUpdateWithoutValidTargetIsUnavailable() {
+        when(chatModel.chat(any())).thenReturn("""
+                {"decisions":[
+                  {"item":1,"action":"update"},
+                  {"item":2,"action":"update","target":1.5},
+                  {"item":3,"action":"update","target":"第一条"}]}
+                """);
+
+        assertThat(extractor.dedup(dedupItems(), existingMemories())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("判重不可用：target 越界 ⇒ 该条不返回")
+    void dedupTargetOutOfRangeIsUnavailable() {
+        when(chatModel.chat(any())).thenReturn(
+                "{\"decisions\":[{\"item\":2,\"action\":\"update\",\"target\":9}]}");
+
+        assertThat(extractor.dedup(dedupItems(), existingMemories())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("判重不可用：target 跨组（偏好指背景 / 背景指偏好）⇒ 该条不返回")
+    void dedupCrossGroupTargetIsUnavailable() {
+        when(chatModel.chat(any())).thenReturn("""
+                {"decisions":[
+                  {"item":1,"action":"update","target":2},
+                  {"item":2,"action":"update","target":1}]}
+                """);
+
+        assertThat(extractor.dedup(dedupItems(), existingMemories())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("判重整次失败：模型异常 / 坏 JSON / 缺 decisions 数组都抛 IllegalStateException")
+    void dedupWholeFailureThrows() {
+        when(chatModel.chat(any()))
+                .thenThrow(new RuntimeException("upstream 502"))
+                .thenReturn("不是 JSON")
+                .thenReturn("{\"foo\":[]}");
+
+        assertThatThrownBy(() -> extractor.dedup(dedupItems(), existingMemories()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("判重模型调用失败");
+        assertThatThrownBy(() -> extractor.dedup(dedupItems(), existingMemories()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("判重输出不可解析");
+        assertThatThrownBy(() -> extractor.dedup(dedupItems(), existingMemories()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("decisions");
+    }
+
+    @Test
+    @DisplayName("判重：待判清单为空时不调模型、直接返回空结论")
+    void dedupWithNoItemsSkipsModel() {
+        assertThat(extractor.dedup(List.of(), existingMemories())).isEmpty();
+
+        verify(chatModel, org.mockito.Mockito.never()).chat(any());
+    }
+
+    private List<DedupItem> dedupItems() {
+        return List.of(
+                new DedupItem(MemoryType.PREFERENCE, "语速", "正常语速"),
+                new DedupItem(MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病，控制良好"),
+                new DedupItem(MemoryType.PREFERENCE, "称呼", "叫我老王"));
+    }
+
+    private List<ExistingMemory> existingMemories() {
+        return List.of(
+                new ExistingMemory(MemoryType.PREFERENCE, "回答方式", "讲慢一点"),
+                new ExistingMemory(MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病"));
     }
 
     private void resetChat() {
