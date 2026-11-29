@@ -12,12 +12,14 @@ import com.guide.memory.dto.MemoryExtractionResult;
 import com.guide.memory.dto.MemoryExtractionResult.BackgroundDraft;
 import com.guide.memory.dto.MemoryExtractionResult.PreferenceDraft;
 import com.guide.memory.dto.MemoryExtractionResult.ProfileCandidateDraft;
+import com.guide.memory.entity.Memory;
 import com.guide.memory.enums.MemoryDedupAction;
 import com.guide.memory.enums.MemoryType;
 import com.guide.memory.service.MemoryExtractor;
 import com.guide.memory.service.MemoryExtractor.DedupDecision;
 import com.guide.memory.service.MemoryExtractor.DedupItem;
 import com.guide.memory.service.MemoryExtractor.ExistingMemory;
+import com.guide.memory.support.MemoryDraftDeduper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -30,12 +32,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -317,33 +317,43 @@ class MemoryGoldSetEvalTest {
             line.append(id).append(" P1 失败：").append(p1Failure);
         }
 
-        List<Draft> drafts = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
+        // 与生产共用同一个字面预去重函数：评估重现的是「生产怎么去重、怎么编号」，不另写一份。
+        List<Memory> remembered = new ArrayList<>();
         for (ExistingMemory memory : existing) {
-            seen.add(typedKey(memory.type(), memory.key(), memory.value()));
+            Memory row = new Memory();
+            row.setType(memory.type());
+            row.setMkey(memory.key());
+            row.setMvalue(memory.value());
+            remembered.add(row);
         }
-        List<Draft> kept = new ArrayList<>();
+        MemoryDraftDeduper.Outcome<PreferenceDraft> keptPreferences =
+                MemoryDraftDeduper.dedupePreferences(remembered, actual.preferences());
+        MemoryDraftDeduper.Outcome<BackgroundDraft> keptBackgrounds =
+                MemoryDraftDeduper.dedupeBackgrounds(remembered, actual.backgrounds());
+
+        List<Draft> drafts = new ArrayList<>();
         Map<Draft, DedupDecision> decisions = new HashMap<>();
         for (PreferenceDraft preference : actual.preferences()) {
-            Draft draft = Draft.of(MemoryType.PREFERENCE, preference.key(), preference.value());
-            drafts.add(draft);
-            if (seen.add(typedKey(draft.type, draft.key, draft.value))) {
-                kept.add(draft);
-            } else {
-                // 与生效旧记忆字面全等：生产在 P2 之前就丢掉，可观察结果是零写入（等价 skip）
-                decisions.put(draft, new DedupDecision(0, MemoryDedupAction.SKIP, null));
-            }
+            drafts.add(Draft.of(MemoryType.PREFERENCE, preference.key(), preference.value()));
+        }
+        List<Draft> kept = new ArrayList<>();
+        for (PreferenceDraft preference : keptPreferences.kept()) {
+            kept.add(Draft.of(MemoryType.PREFERENCE, preference.key(), preference.value()));
+        }
+        for (PreferenceDraft preference : keptPreferences.dropped()) {
+            // 与生效旧记忆字面全等：生产在 P2 之前就丢掉，可观察结果是零写入（等价 skip）
+            decisions.put(Draft.of(MemoryType.PREFERENCE, preference.key(), preference.value()),
+                    new DedupDecision(0, MemoryDedupAction.SKIP, null));
         }
         for (BackgroundDraft background : actual.backgrounds()) {
-            MemoryType type = "other".equalsIgnoreCase(background.type())
-                    ? MemoryType.BACKGROUND_OTHER : MemoryType.BACKGROUND_HEALTH;
-            Draft draft = Draft.of(type, background.key(), background.value());
-            drafts.add(draft);
-            if (seen.add(typedKey(type, draft.key, draft.value))) {
-                kept.add(draft);
-            } else {
-                decisions.put(draft, new DedupDecision(0, MemoryDedupAction.SKIP, null));
-            }
+            drafts.add(Draft.of(backgroundType(background), background.key(), background.value()));
+        }
+        for (BackgroundDraft background : keptBackgrounds.kept()) {
+            kept.add(Draft.of(backgroundType(background), background.key(), background.value()));
+        }
+        for (BackgroundDraft background : keptBackgrounds.dropped()) {
+            decisions.put(Draft.of(backgroundType(background), background.key(), background.value()),
+                    new DedupDecision(0, MemoryDedupAction.SKIP, null));
         }
 
         if (!kept.isEmpty() && !existing.isEmpty()) {
@@ -710,8 +720,10 @@ class MemoryGoldSetEvalTest {
         }
     }
 
-    private String typedKey(MemoryType type, String key, String value) {
-        return type + "\u0000" + key + "\u0000" + value;
+    /** 草稿 type 归一：只有 other 落 background_other，其余按 background_health（与生产同口径） */
+    private MemoryType backgroundType(BackgroundDraft draft) {
+        return "other".equalsIgnoreCase(draft.type())
+                ? MemoryType.BACKGROUND_OTHER : MemoryType.BACKGROUND_HEALTH;
     }
 
     @SuppressWarnings("unchecked")
