@@ -106,10 +106,7 @@
                   <!-- 基本信息：设置行式（左说明、右控件），参考控制台的区块卡语言 -->
                   <section class="p-hp__block">
                     <div class="p-hp__blockhd">
-                      <div>
-                        <h3 class="p-hp__bt">基本信息</h3>
-                        <p class="p-hp__bnote">月、日可以不填；填了就按完整生日算年龄。</p>
-                      </div>
+                      <h3 class="p-hp__bt">基本信息</h3>
                     </div>
 
                     <div class="p-hp__rows">
@@ -581,7 +578,6 @@ const showLegacyAgeRange = computed(
   () => !String(form.value.birthYear ?? '').trim() && !!legacyAgeRangeLabel.value
 )
 
-/** 三格的值（喂给 `PatientBirthInput`）；校验规则在 utils/datePicker.js */
 const birthParts = computed(() => ({
   year: String(form.value.birthYear ?? ''),
   month: String(form.value.birthMonth ?? ''),
@@ -594,7 +590,6 @@ function onBirthParts(parts) {
   form.value.birthDay = parts?.day ?? ''
 }
 
-/** 有月日就是周岁（不写"约"）；只有年份时按年差、写"约" */
 const ageHint = computed(() => {
   const age = ageFromBirthParts(birthParts.value)
   if (age === null || age > 130) return ''

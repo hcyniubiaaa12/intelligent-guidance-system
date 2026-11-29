@@ -8,7 +8,6 @@
           inputmode="numeric"
           autocomplete="bday-year"
           maxlength="4"
-          placeholder="YYYY"
           aria-label="出生年"
           :value="parts.year"
           :aria-invalid="error ? 'true' : 'false'"
@@ -25,7 +24,6 @@
           inputmode="numeric"
           autocomplete="bday-month"
           maxlength="2"
-          placeholder="MM"
           aria-label="出生月"
           :value="parts.month"
           :aria-invalid="error ? 'true' : 'false'"
@@ -42,7 +40,6 @@
           inputmode="numeric"
           autocomplete="bday-day"
           maxlength="2"
-          placeholder="DD"
           aria-label="出生日"
           :value="parts.day"
           :aria-invalid="error ? 'true' : 'false'"
@@ -59,22 +56,12 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-
 import { parseBirthParts } from '../../utils/datePicker'
 
-/**
- * 出生日期三格输入（年 / 月 / 日，2026-11-29）。
- *
- * <p>**年必填、月/日可空**：只记得年份的人填一格也能存；填了月日就按周岁算年龄。
- * 校验规则全在 `utils/datePicker.js` 的 `parseBirthParts`（与后端同一口径），
- * 本组件只负责输入、数字过滤与错误提示，不自己发明规则。
- *
- * <p>为什么不用日历：患者更愿意照着身份证直接敲；三格各管一位，错了一格只改一格。
- */
+/* 校验规则在 utils/datePicker.js（与后端同一口径），这里只管输入过滤与错误提示。 */
 const props = defineProps({
-  /** `{ year, month, day }`，三个都是字符串（空串 = 未填） */
+  /** `{ year, month, day }`，字符串，空串 = 未填 */
   modelValue: { type: Object, default: () => ({ year: '', month: '', day: '' }) },
-  /** 行标签的 id（`aria-labelledby`），指向档案表单里的「出生日期」 */
   labelId: { type: String, default: '' },
   disabled: { type: Boolean, default: false }
 })
@@ -92,7 +79,6 @@ const validation = computed(() => parseBirthParts(parts.value))
 const error = computed(() => validation.value.error)
 const showError = computed(() => touched.value && !!error.value)
 
-/** 只留数字并按格上限截断；月/日允许一位（8 月打成 8 也认） */
 function onInput(field, event) {
   const max = field === 'year' ? 4 : 2
   const value = String(event.target.value ?? '').replace(/\D/g, '').slice(0, max)
