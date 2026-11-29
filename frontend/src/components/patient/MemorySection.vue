@@ -330,6 +330,8 @@ async function toggleEnabled() {
   const next = !memoryEnabled.value
   toggling.value = true
   actionError.value = ''
+  // 上一次保存成功的回执先收起：本次若失败，页面上只留红色错误，不与旧成功提示同时出现
+  switchNoticeVisible.value = false
   optimisticEnabled.value = next
   try {
     await setMemoryEnabled(next)
@@ -502,7 +504,7 @@ function formatTime(raw) {
   align-items: center;
   gap: 8px;
   margin: 0 0 12px;
-  padding: 6px 6px 6px 14px;
+  padding: 8px 8px 8px 16px;
   border-left: 4px solid var(--leaf);
   border-radius: var(--r-sm);
   background: var(--leaf-soft);
@@ -529,7 +531,7 @@ function formatTime(raw) {
   justify-content: center;
   width: 44px;
   height: 44px;
-  margin: -6px 0;
+  margin: -8px 0;
   border: 0;
   border-radius: var(--r-xs);
   background: transparent;

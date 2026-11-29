@@ -295,6 +295,47 @@ class MemoryExtractionServiceTest {
     }
 
     @Test
+    @DisplayName("P2 返回空 decisions（可解析结果）：本批零写入、不置失败标记（单条跳过口径，不是整次失败）")
+    void emptyDecisionsWriteNothingAndAreNotFailure() {
+        Memory old = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "正常语速", "正常语速就行", "0.9")),
+                List.of(background("慢病", "2型糖尿病", "health", "我有2型糖尿病", "0.9", null))));
+        // 空数组是合法可解析输出：模型没给任何结论 → 每条按「单条跳过」处理，不补 new、不算整次失败
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of());
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryMapper, never()).update(any(), any());
+        verify(memoryLogService, never()).append(any(), any(), any(), any(), any(), any());
+        verify(memorySettingService).clearExtractFailed(USER);
+        verify(memorySettingService, never()).markExtractFailed(USER);
+    }
+
+    @Test
+    @DisplayName("已过 valid_to 的旧背景不算生效：不进 P2 清单、不挡字面去重；同值新草稿按 new 插入")
+    void expiredByValidToOldBackgroundIsNotEffective() {
+        Memory expired = existing("b0", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");
+        // 到期不改 status：插入时 valid_to 在未来，之后自然过期，行仍是 active
+        expired.setValidTo(LocalDate.now().minusDays(1));
+        when(memoryMapper.selectList(any())).thenReturn(List.of(expired));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(), List.of(background("慢病", "2型糖尿病", "health", "我有2型糖尿病", "0.9", null))));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        // 已过 valid_to 的旧背景不进 remembered ⇒ 没有可比对象，不调 P2
+        verify(memoryExtractor, never()).dedup(anyList(), anyList());
+        // 同值新草稿不被字面去重误判成「已经记住」：按 new 插入
+        ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
+        verify(memoryMapper).insert(inserted.capture());
+        assertThat(inserted.getValue().getMvalue()).isEqualTo("2型糖尿病");
+        verify(memoryLogService).append("m1", USER, MemoryOp.ADD, null, "2型糖尿病", MemoryActor.EXTRACT);
+    }
+
+    @Test
     @DisplayName("单条结论非法（本批只回了 item1、item2 指向越界 target）：只跳过该条，合法条目照常落库")
     void invalidSingleDecisionSkipsOnlyThatItem() {
         Memory oldPref = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");

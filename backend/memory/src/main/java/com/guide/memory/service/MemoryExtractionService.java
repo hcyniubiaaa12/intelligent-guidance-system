@@ -22,6 +22,7 @@ import com.guide.memory.service.MemoryExtractor.DedupItem;
 import com.guide.memory.service.MemoryExtractor.ExistingMemory;
 import com.guide.memory.service.MemoryExtractor.MergedPreference;
 import com.guide.memory.service.MemoryExtractor.PreferenceItem;
+import com.guide.memory.support.MemoryDraftDeduper;
 import com.guide.memory.support.MemoryNegation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,9 +32,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -175,8 +174,10 @@ public class MemoryExtractionService {
         profileCandidateService.recordCandidates(userId, result.candidates());
         // 字面预去重放在 P1 之后、构造 P2 待判清单之前：同批重复与「已生效旧记忆全等」都只留第一条。
         // P2 的 item 序号、分组偏移与落库分派必须共用这两份去重后的列表，否则编号会错位。
-        List<PreferenceDraft> preferences = dedupePreferences(remembered, result.preferences());
-        List<BackgroundDraft> backgrounds = dedupeBackgrounds(remembered, result.backgrounds());
+        List<PreferenceDraft> preferences = MemoryDraftDeduper
+                .dedupePreferences(remembered, result.preferences()).kept();
+        List<BackgroundDraft> backgrounds = MemoryDraftDeduper
+                .dedupeBackgrounds(remembered, result.backgrounds()).kept();
         if (preferences.isEmpty() && backgrounds.isEmpty()) {
             log.info("本轮未抽到可落库的记忆（或与已生效记忆全等）：sessionId={}", sessionId);
             // P1 成功（含空结果）：上次失败已被一次成功抽取覆盖，清除提示标记
@@ -303,7 +304,8 @@ public class MemoryExtractionService {
     }
 
     /**
-     * 取给模型判重用的旧记忆清单：**只取生效中的**，在「患者更正收回」之后取。
+     * 取给模型判重用的旧记忆清单：**只取生效中的**（{@code status=ACTIVE} 且 {@code valid_to} 未过），
+     * 在「患者更正收回」之后取。
      *
      * <p>顺序很重要：更正那一步会把被否定的背景置 expired，先取旧清单就等于把患者刚放弃的说法
      * 又摆回模型面前。偏好与背景一起编号（模型不认 id，只认序号）。
@@ -337,7 +339,7 @@ public class MemoryExtractionService {
      * 偏好落库：按 P2 结论分派——{@code new} 插入、{@code update} 原地改旧行、{@code skip} 零写入。
      *
      * <p><b>只做分派，不再做「全等去重」</b>：字面重复已在 P1 之后、构造 P2 清单之前剔除
-     * （见 {@link #dedupePreferences}），这里收到的 {@code drafts} 就是 P2 判过的那一份。
+     * （见 {@link MemoryDraftDeduper#dedupePreferences}），这里收到的 {@code drafts} 就是 P2 判过的那一份。
      * 一条是「已经说过」还是「改口」由 P2 判断，两层防线分工明确；此处再删条目会让序号与结论错位。
      *
      * <p><b>update 失败（CAS 未命中）就跳过</b>：不覆盖、不复活、也不降级为新增。
@@ -376,32 +378,6 @@ public class MemoryExtractionService {
         } catch (RuntimeException e) {
             log.warn("偏好落库失败（丢弃本批）：userId={}｜原因={}", userId, e.getMessage());
         }
-    }
-
-    /**
-     * 偏好全等去重：与**已有的生效偏好**全等、以及同一批里重复的，都只留第一条。
-     *
-     * <p>它挡的是「同一句话被说两遍」（模型在同次输出里重复），与 P2 的语义判重是两件事：
-     * 前者是字面重复，后者是「说过 / 改口 / 已覆盖」的语义结论。两层都保留——
-     * 模型 P2 漏判时这里仍能挡住最明显的重复；旧记忆为空、根本不调 P2 时也靠它。
-     *
-     * <p>调用点固定在 P1 之后、构造 P2 待判清单之前：去重后的列表就是后续编号与落库的唯一依据。
-     */
-    private List<PreferenceDraft> dedupePreferences(List<Memory> remembered, List<PreferenceDraft> drafts) {
-        Set<String> seen = new HashSet<>();
-        for (Memory row : filterType(remembered, MemoryType.PREFERENCE)) {
-            seen.add(key(row.getMkey(), row.getMvalue()));
-        }
-        List<PreferenceDraft> fresh = new ArrayList<>();
-        if (drafts == null) {
-            return fresh;
-        }
-        for (PreferenceDraft draft : drafts) {
-            if (seen.add(key(draft.key(), draft.value()))) {
-                fresh.add(draft);
-            }
-        }
-        return fresh;
     }
 
     /**
@@ -582,30 +558,6 @@ public class MemoryExtractionService {
         }
     }
 
-    /**
-     * 背景全等去重：与**已有的生效背景**全等、以及同一批里重复的，都只留第一条。
-     *
-     * <p>键按 {@code type + key + value} 归一：同一条事实抽成 {@code health} 还是 {@code other}
-     * 是两种分类，不能当成同一条；只有三项都相同才算字面重复。
-     * 与 {@link #dedupePreferences} 一样固定在 P1 之后、构造 P2 待判清单之前。
-     */
-    private List<BackgroundDraft> dedupeBackgrounds(List<Memory> remembered, List<BackgroundDraft> drafts) {
-        Set<String> seen = new HashSet<>();
-        for (Memory row : backgroundRows(remembered)) {
-            seen.add(typedKey(row.getType().getCode(), row.getMkey(), row.getMvalue()));
-        }
-        List<BackgroundDraft> fresh = new ArrayList<>();
-        if (drafts == null) {
-            return fresh;
-        }
-        for (BackgroundDraft draft : drafts) {
-            if (seen.add(typedKey(backgroundType(draft).getCode(), draft.key(), draft.value()))) {
-                fresh.add(draft);
-            }
-        }
-        return fresh;
-    }
-
     /** 草稿的 type 归一：只有 {@code other} 落 background_other，其余按 background_health（与解析层同口径） */
     private MemoryType backgroundType(BackgroundDraft draft) {
         return "other".equalsIgnoreCase(draft.type())
@@ -757,13 +709,34 @@ public class MemoryExtractionService {
         memoryLogService.append(saved.getId(), userId, op, oldValue, newValue, MemoryActor.EXTRACT);
     }
 
+    /**
+     * 取生效中的记忆：{@code status=ACTIVE} 且 {@code valid_to} 为空或未过今天。
+     *
+     * <p>口径与召回（{@link MemoryRecallService}）/ 控制面（{@link MemoryQueryService}）一致：
+     * 到期不翻 status，但已过 {@code valid_to} 的行不应再被注入、也不该参与判重。SQL 是主过滤，
+     * Java 侧再兜一道，防止上层查询被改坏或换实现绕开条件。
+     */
     private List<Memory> activeMemories(String userId, MemoryType... types) {
+        LocalDate today = LocalDate.now();
         List<Memory> rows = memoryMapper.selectList(Wrappers.<Memory>lambdaQuery()
                 .eq(Memory::getUserId, userId)
                 .in(Memory::getType, List.of(types))
                 .eq(Memory::getStatus, MemoryStatus.ACTIVE)
+                .and(w -> w.isNull(Memory::getValidTo)
+                        .or()
+                        .ge(Memory::getValidTo, today))
                 .orderByDesc(Memory::getObservedAt));
-        return rows == null ? List.of() : rows;
+        if (rows == null) {
+            return List.of();
+        }
+        // 第二道闸：valid_to 已过的行不生效（到期不翻转 status，SQL 与这里同口径）
+        List<Memory> effective = new ArrayList<>();
+        for (Memory row : rows) {
+            if (row.getValidTo() == null || !row.getValidTo().isBefore(today)) {
+                effective.add(row);
+            }
+        }
+        return effective;
     }
 
     private String dialogueText(List<DialogueTurn> turns) {
@@ -847,16 +820,6 @@ public class MemoryExtractionService {
             return a;
         }
         return a.compareTo(b) >= 0 ? a : b;
-    }
-
-    /** 字面去重键：NUL 分隔，避免「ab + c」与「a + bc」拼成同一个键 */
-    private String key(String mkey, String mvalue) {
-        return mkey + '\u0000' + mvalue;
-    }
-
-    /** 背景的去重键还要带 type（health / other 是不同分类） */
-    private String typedKey(String type, String mkey, String mvalue) {
-        return type + '\u0000' + key(mkey, mvalue);
     }
 
     private int preferenceMax() {
