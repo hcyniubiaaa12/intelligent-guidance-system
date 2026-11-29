@@ -59,6 +59,16 @@ mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/memory_migration.s
 建表用 `CREATE TABLE IF NOT EXISTS`，配置用 `INSERT IGNORE`。只补结构，不删数据、不改旧列——
 旧档案由 `MemoryMigrationRunner` 在应用启动后幂等迁移成长期记忆。
 
+### 健康档案出生日期补月 / 日（2026-11-29）
+
+出生日期从「只存年份」改为「年必填、月/日可空」后，老库要补两列：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/profile_birthdate_migration.sql
+```
+
+脚本可重复执行（先查 `information_schema`），只补结构、不改数据：已有只填年份的档案保持原样。
+
 ## PostgreSQL + pgvector（后执行）
 
 ```bash

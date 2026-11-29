@@ -118,11 +118,30 @@ class HealthProfileServiceTest {
 
         assertThat(vo.getGender()).isEqualTo("female");
         assertThat(vo.getBirthYear()).isEqualTo(1980);
+        assertThat(vo.getBirthMonth()).isNull();
+        assertThat(vo.getBirthDay()).isNull();
         assertThat(vo.getAgeRange()).isEqualTo("45-59");
         // 老格式（字符串数组）读回：转成时间字段为空的条目，老用户不会因为改版丢数据
         assertThat(vo.getSurgeryEntries())
                 .containsExactly(new SurgeryEntry("阑尾切除术", null));
         assertThat(vo.getSurgeryOther()).isEqualTo("去年做过胆囊手术");
+    }
+
+    @Test
+    @DisplayName("读回出生月/日：供表单三格回填")
+    void readsBirthMonthAndDay() {
+        UserHealthProfile row = new UserHealthProfile();
+        row.setUserId("u1");
+        row.setBirthYear(1980);
+        row.setBirthMonth(8);
+        row.setBirthDay(15);
+        when(profileMapper.selectOne(any())).thenReturn(row);
+
+        HealthProfileDTO.ProfileVO vo = service.getProfile("u1");
+
+        assertThat(vo.getBirthYear()).isEqualTo(1980);
+        assertThat(vo.getBirthMonth()).isEqualTo(8);
+        assertThat(vo.getBirthDay()).isEqualTo(15);
     }
 
     @Test
@@ -333,6 +352,78 @@ class HealthProfileServiceTest {
     }
 
     @Test
+    @DisplayName("出生日期三格：完整年月日写入；月日可空；只有年时月日写 null")
+    void savesBirthParts() {
+        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
+        HealthProfileDTO.ProfileSaveReq full = req();
+        full.setBirthYear(1980);
+        full.setBirthMonth(8);
+        full.setBirthDay(15);
+        service.saveProfile("u1", full);
+        ArgumentCaptor<UserHealthProfile> captor = ArgumentCaptor.forClass(UserHealthProfile.class);
+        verify(profileMapper).insert(captor.capture());
+        assertThat(captor.getValue().getBirthYear()).isEqualTo(1980);
+        assertThat(captor.getValue().getBirthMonth()).isEqualTo(8);
+        assertThat(captor.getValue().getBirthDay()).isEqualTo(15);
+
+        when(profileMapper.countIncludingDeleted("u2")).thenReturn(0);
+        HealthProfileDTO.ProfileSaveReq yearOnly = req();
+        yearOnly.setBirthYear(1975);
+        service.saveProfile("u2", yearOnly);
+        ArgumentCaptor<UserHealthProfile> second = ArgumentCaptor.forClass(UserHealthProfile.class);
+        verify(profileMapper, org.mockito.Mockito.times(2)).insert(second.capture());
+        assertThat(second.getAllValues().get(1).getBirthYear()).isEqualTo(1975);
+        assertThat(second.getAllValues().get(1).getBirthMonth()).isNull();
+        assertThat(second.getAllValues().get(1).getBirthDay()).isNull();
+    }
+
+    @Test
+    @DisplayName("出生日期三格：闰年 2-29 合法，1900-2-29 / 13 月 / 4-31 / 日缺月 / 未来日期拒绝")
+    void rejectsInvalidBirthParts() {
+        HealthProfileDTO.ProfileSaveReq leap = req();
+        leap.setBirthYear(2000);
+        leap.setBirthMonth(2);
+        leap.setBirthDay(29);
+        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
+        service.saveProfile("u1", leap);
+
+        HealthProfileDTO.ProfileSaveReq notLeap = req();
+        notLeap.setBirthYear(1900);
+        notLeap.setBirthMonth(2);
+        notLeap.setBirthDay(29);
+        assertThrows(BizException.class, () -> service.saveProfile("u1", notLeap));
+
+        HealthProfileDTO.ProfileSaveReq badMonth = req();
+        badMonth.setBirthYear(1980);
+        badMonth.setBirthMonth(13);
+        assertThrows(BizException.class, () -> service.saveProfile("u1", badMonth));
+
+        HealthProfileDTO.ProfileSaveReq badDay = req();
+        badDay.setBirthYear(1980);
+        badDay.setBirthMonth(4);
+        badDay.setBirthDay(31);
+        assertThrows(BizException.class, () -> service.saveProfile("u1", badDay));
+
+        HealthProfileDTO.ProfileSaveReq dayWithoutMonth = req();
+        dayWithoutMonth.setBirthYear(1980);
+        dayWithoutMonth.setBirthDay(15);
+        BizException e = assertThrows(BizException.class,
+                () -> service.saveProfile("u1", dayWithoutMonth));
+        assertTrue(e.getMessage().contains("出生月"));
+
+        HealthProfileDTO.ProfileSaveReq future = req();
+        java.time.LocalDate tomorrow = java.time.LocalDate.now().plusDays(1);
+        future.setBirthYear(tomorrow.getYear());
+        future.setBirthMonth(tomorrow.getMonthValue());
+        future.setBirthDay(tomorrow.getDayOfMonth());
+        assertThrows(BizException.class, () -> service.saveProfile("u1", future));
+
+        HealthProfileDTO.ProfileSaveReq monthWithoutYear = req();
+        monthWithoutYear.setBirthMonth(8);
+        assertThrows(BizException.class, () -> service.saveProfile("u1", monthWithoutYear));
+    }
+
+    @Test
     @DisplayName("首次保存：清洗标签（去空白/去重），插入一行，空文本归一为 null")
     void createsRowWithNormalizedValues() {
         when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
@@ -377,7 +468,8 @@ class HealthProfileServiceTest {
         ArgumentCaptor<Wrapper<UserHealthProfile>> captor = ArgumentCaptor.forClass(Wrapper.class);
         verify(profileMapper).update(isNull(), captor.capture());
         String sqlSet = ((LambdaUpdateWrapper<UserHealthProfile>) captor.getValue()).getSqlSet();
-        assertThat(sqlSet).contains("gender", "birth_year", "medication_tags", "allergy_tags", "surgery_tags");
+        assertThat(sqlSet).contains("gender", "birth_year", "birth_month", "birth_day",
+                "medication_tags", "allergy_tags", "surgery_tags");
         assertThat(sqlSet).doesNotContain("age_range", "history_tags", "history_other");
         verify(profileMapper, never()).insert(any(UserHealthProfile.class));
     }

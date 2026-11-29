@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS `user_health_profile` (
     `user_id`          VARCHAR(32)  NOT NULL COMMENT '用户 id（一人一份）',
     `gender`           VARCHAR(32)  NULL COMMENT '枚举：male/female（选填；NULL=未填）',
     `birth_year`       SMALLINT     NULL COMMENT '出生年（1900–当前年；选填；NULL=未填）',
+    `birth_month`      TINYINT      NULL COMMENT '出生月 1–12（选填；填了日必须有月；NULL=未填）',
+    `birth_day`        TINYINT      NULL COMMENT '出生日（按当月天数含闰年；选填；不得晚于今天）',
     `age_range`        VARCHAR(32)  NULL COMMENT '旧年龄段区间：0-3/4-6/7-14/15-44/45-59/60+（只读出生存量，不再写）',
     `history_tags`     JSON         NULL COMMENT '旧既往病史标签数组（只作迁移与回滚依据，不再写/展示/注入）',
     `history_other`    VARCHAR(512) NULL COMMENT '旧既往病史自由文本（保留不回写）',

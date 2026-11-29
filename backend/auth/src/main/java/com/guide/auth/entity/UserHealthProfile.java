@@ -15,7 +15,8 @@ import lombok.Setter;
  * <p><b>为什么是独立表而不是给 {@code user} 加列</b>：档案一人一份、可空、字段还会长，
  * 挂上去会把用户表变成档案表（见 spec《数据模型》）。
  *
- * <p>缩表后只展示「性别 / 出生年 / 过敏 / 近期用药 / 近期手术」。
+ * <p>缩表后只展示「性别 / 出生日期 / 过敏 / 近期用药 / 近期手术」。
+ * 出生日期**年必填、月日可空**（2026-11-29 起）：只填年时按年算年龄，填了月日按周岁。
  * {@code ageRange} / {@code history_*} **保留列但不再写、不再展示、不再注入**
  * （{@code ageRange} 仅作出生年缺失时的只读兜底，{@code history_*} 只作迁移与回滚依据）。
  *
@@ -36,6 +37,12 @@ public class UserHealthProfile extends BaseEntity {
 
     /** 出生年（1900–当前年；选填，null = 未填） */
     private Integer birthYear;
+
+    /** 出生月（1–12；选填，null = 未填；有日时必须有月） */
+    private Integer birthMonth;
+
+    /** 出生日（按当月天数；选填，null = 未填；不得晚于今天） */
+    private Integer birthDay;
 
     /** 旧年龄段区间编码：0-3 / 4-6 / 7-14 / 15-44 / 45-59 / 60+（保留只读兜底，不再写） */
     private String ageRange;

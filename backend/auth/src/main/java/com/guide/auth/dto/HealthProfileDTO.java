@@ -32,6 +32,10 @@ public final class HealthProfileDTO {
         private String gender;
         /** 出生年（1900–当前年）/ null（未填） */
         private Integer birthYear;
+        /** 出生月（1–12）/ null（未填） */
+        private Integer birthMonth;
+        /** 出生日（按当月天数）/ null（未填） */
+        private Integer birthDay;
         /** 仅只读兜底：出生年缺失时展示旧年龄段（0-3 / … / 60+） */
         private String ageRange;
         /** 用药条目：{ value, startedOn, endedOn }，时间 YYYY-MM、空 = 未填 / 仍在用 */
@@ -56,6 +60,10 @@ public final class HealthProfileDTO {
     public static class ProfileSaveReq {
         private String gender;
         private Integer birthYear;
+        /** 出生月（可空；填了日就必须填月） */
+        private Integer birthMonth;
+        /** 出生日（可空；不得晚于今天） */
+        private Integer birthDay;
         /** 用药条目：value 非空、时间 YYYY-MM 且不得是未来月份、endedOn 不得早于 startedOn */
         private List<MedicationEntry> medicationEntries;
         private String medicationOther;
