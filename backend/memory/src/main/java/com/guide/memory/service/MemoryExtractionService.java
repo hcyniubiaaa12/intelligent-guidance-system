@@ -31,7 +31,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -54,6 +56,9 @@ import java.util.regex.Pattern;
  *       失败（模型 / 坏 JSON）→ 整轮零写入。</li>
  *   <li>P2 只在「P1 有偏好或背景」且「生效旧记忆非空」时调用，只回处理结论；
  *       整次失败 → 本批偏好/背景零写入，**档案候选已在 P2 之前落表**，配额不退还。</li>
+ *   <li>P1 之后、构造 P2 清单之前做一次 {@code (key, value)} 字面预去重（与本批重复、与生效旧记忆全等
+ *       都只留第一条，背景按 {@code type + key + value} 归一）；它挡的是模型把同一条说两遍，
+ *       与 P2 的语义判重是两层防线。**后续编号与落库只认去重后的两份列表**，序号不会错位。</li>
  *   <li>没有 P2（空结果 / 只有候选 / 旧记忆为空）→ 偏好与背景直接按 {@code new} 落库。</li>
  * </ul>
  *
@@ -162,10 +167,12 @@ public class MemoryExtractionService {
         }
         // 档案候选不受判重影响：先落候选，P2 失败也照常出现在「待确认」。
         profileCandidateService.recordCandidates(userId, result.candidates());
-        List<PreferenceDraft> preferences = result.preferences();
-        List<BackgroundDraft> backgrounds = result.backgrounds();
+        // 字面预去重放在 P1 之后、构造 P2 待判清单之前：同批重复与「已生效旧记忆全等」都只留第一条。
+        // P2 的 item 序号、分组偏移与落库分派必须共用这两份去重后的列表，否则编号会错位。
+        List<PreferenceDraft> preferences = dedupePreferences(remembered, result.preferences());
+        List<BackgroundDraft> backgrounds = dedupeBackgrounds(remembered, result.backgrounds());
         if (preferences.isEmpty() && backgrounds.isEmpty()) {
-            log.info("本轮未抽到可落库的记忆：sessionId={}", sessionId);
+            log.info("本轮未抽到可落库的记忆（或与已生效记忆全等）：sessionId={}", sessionId);
             return;
         }
 
@@ -299,8 +306,9 @@ public class MemoryExtractionService {
     /**
      * 偏好落库：按 P2 结论分派——{@code new} 插入、{@code update} 原地改旧行、{@code skip} 零写入。
      *
-     * <p><b>只做分派，不做「全等去重」</b>：一条是「已经说过」还是「改口」由 P2 判断；
-     * 这里再插一层按字面去重，会让 P2 的 {@code item} 序号与实际落库的条目对不上。
+     * <p><b>只做分派，不再做「全等去重」</b>：字面重复已在 P1 之后、构造 P2 清单之前剔除
+     * （见 {@link #dedupePreferences}），这里收到的 {@code drafts} 就是 P2 判过的那一份。
+     * 一条是「已经说过」还是「改口」由 P2 判断，两层防线分工明确；此处再删条目会让序号与结论错位。
      *
      * <p><b>update 失败（CAS 未命中）就跳过</b>：不覆盖、不复活、也不降级为新增。
      * 满额合并（{@code memory-merge}）只接收 {@code new} 放行的草稿，仍是兜底。
@@ -338,6 +346,32 @@ public class MemoryExtractionService {
         } catch (RuntimeException e) {
             log.warn("偏好落库失败（丢弃本批）：userId={}｜原因={}", userId, e.getMessage());
         }
+    }
+
+    /**
+     * 偏好全等去重：与**已有的生效偏好**全等、以及同一批里重复的，都只留第一条。
+     *
+     * <p>它挡的是「同一句话被说两遍」（模型在同次输出里重复），与 P2 的语义判重是两件事：
+     * 前者是字面重复，后者是「说过 / 改口 / 已覆盖」的语义结论。两层都保留——
+     * 模型 P2 漏判时这里仍能挡住最明显的重复；旧记忆为空、根本不调 P2 时也靠它。
+     *
+     * <p>调用点固定在 P1 之后、构造 P2 待判清单之前：去重后的列表就是后续编号与落库的唯一依据。
+     */
+    private List<PreferenceDraft> dedupePreferences(List<Memory> remembered, List<PreferenceDraft> drafts) {
+        Set<String> seen = new HashSet<>();
+        for (Memory row : filterType(remembered, MemoryType.PREFERENCE)) {
+            seen.add(key(row.getMkey(), row.getMvalue()));
+        }
+        List<PreferenceDraft> fresh = new ArrayList<>();
+        if (drafts == null) {
+            return fresh;
+        }
+        for (PreferenceDraft draft : drafts) {
+            if (seen.add(key(draft.key(), draft.value()))) {
+                fresh.add(draft);
+            }
+        }
+        return fresh;
     }
 
     /**
@@ -516,6 +550,30 @@ public class MemoryExtractionService {
         } catch (RuntimeException e) {
             log.warn("稳定背景落库失败（丢弃本批）：userId={}｜原因={}", userId, e.getMessage());
         }
+    }
+
+    /**
+     * 背景全等去重：与**已有的生效背景**全等、以及同一批里重复的，都只留第一条。
+     *
+     * <p>键按 {@code type + key + value} 归一：同一条事实抽成 {@code health} 还是 {@code other}
+     * 是两种分类，不能当成同一条；只有三项都相同才算字面重复。
+     * 与 {@link #dedupePreferences} 一样固定在 P1 之后、构造 P2 待判清单之前。
+     */
+    private List<BackgroundDraft> dedupeBackgrounds(List<Memory> remembered, List<BackgroundDraft> drafts) {
+        Set<String> seen = new HashSet<>();
+        for (Memory row : backgroundRows(remembered)) {
+            seen.add(typedKey(row.getType().getCode(), row.getMkey(), row.getMvalue()));
+        }
+        List<BackgroundDraft> fresh = new ArrayList<>();
+        if (drafts == null) {
+            return fresh;
+        }
+        for (BackgroundDraft draft : drafts) {
+            if (seen.add(typedKey(backgroundType(draft).getCode(), draft.key(), draft.value()))) {
+                fresh.add(draft);
+            }
+        }
+        return fresh;
     }
 
     /** 草稿的 type 归一：只有 {@code other} 落 background_other，其余按 background_health（与解析层同口径） */
@@ -759,6 +817,16 @@ public class MemoryExtractionService {
             return a;
         }
         return a.compareTo(b) >= 0 ? a : b;
+    }
+
+    /** 字面去重键：NUL 分隔，避免「ab + c」与「a + bc」拼成同一个键 */
+    private String key(String mkey, String mvalue) {
+        return mkey + '\u0000' + mvalue;
+    }
+
+    /** 背景的去重键还要带 type（health / other 是不同分类） */
+    private String typedKey(String type, String mkey, String mvalue) {
+        return type + '\u0000' + key(mkey, mvalue);
     }
 
     private int preferenceMax() {

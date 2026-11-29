@@ -171,6 +171,79 @@ class MemoryExtractionServiceTest {
         verify(memoryLogService).append("m2", USER, MemoryOp.ADD, null, "2型糖尿病", MemoryActor.EXTRACT);
     }
 
+    // ---------------- 字面预去重（P1 之后、P2 之前） ----------------
+
+    @Test
+    @DisplayName("旧记忆为空且同批两条偏好完全相同：字面去重只留一条，只插入一行")
+    void literalDedupeSameBatchWithNoOldMemoriesInsertsOnce() {
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9"),
+                        pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")), List.of()));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        // 旧记忆为空本来就不调 P2；同批重复仍只落一条
+        verify(memoryExtractor, never()).dedup(anyList(), anyList());
+        ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
+        verify(memoryMapper, times(1)).insert(inserted.capture());
+        assertThat(inserted.getValue().getMvalue()).isEqualTo("讲慢一点");
+        verify(memoryLogService, times(1)).append("m1", USER, MemoryOp.ADD, null,
+                "讲慢一点", MemoryActor.EXTRACT);
+    }
+
+    @Test
+    @DisplayName("新抽到的偏好与生效旧偏好全等：字面去重后为空，零写入且不调 P2")
+    void literalDedupeDropsPreferenceEqualToActiveOldOneWithoutP2() {
+        Memory old = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")), List.of()));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        // 全等重复在字面层就消掉了，不必交给 P2 判 skip
+        verify(memoryExtractor, never()).dedup(anyList(), anyList());
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryMapper, never()).update(any(), any());
+        verify(memoryLogService, never()).append(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("同批重复去重后：P2 只收到去重后的条目，item 序号按去重清单正确落库")
+    void dedupeShrinksP2ItemsAndKeepsItemIndexAligned() {
+        Memory oldPref = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        Memory oldBackground = existing("b0", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(oldPref, oldBackground));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                // 同批两条完全相同的偏好 → 去重后只剩 1 条
+                List.of(pref("称呼", "叫我老王", "叫我老王就行", "0.9"),
+                        pref("称呼", "叫我老王", "叫我老王就行", "0.9")),
+                List.of(background("慢病", "2型糖尿病，控制良好", "health",
+                        "2型糖尿病，控制良好", "0.9", null))));
+        // 去重后总清单应只有 2 条：item1=偏好 new、item2=背景 update target2（旧背景）
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.NEW, null),
+                decision(2, MemoryDedupAction.UPDATE, 2)));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DedupItem>> items = ArgumentCaptor.forClass(List.class);
+        verify(memoryExtractor).dedup(items.capture(), anyList());
+        // P2 收到的是去重后的条数（2 条，不是原始 3 条）
+        assertThat(items.getValue()).containsExactly(
+                new DedupItem(MemoryType.PREFERENCE, "称呼", "叫我老王"),
+                new DedupItem(MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病，控制良好"));
+
+        // item1=new → 只插入一条；item2 的偏移按去重后的偏好条数(1)算，正确命中旧背景并原地更新
+        ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
+        verify(memoryMapper, times(1)).insert(inserted.capture());
+        assertThat(inserted.getValue().getMvalue()).isEqualTo("叫我老王");
+        verify(memoryMapper, times(1)).update(any(), any());
+        verify(memoryLogService).append("b0", USER, MemoryOp.UPDATE,
+                "2型糖尿病", "2型糖尿病，控制良好", MemoryActor.EXTRACT);
+    }
+
     // ---------------- P2 输入与分派 ----------------
 
     @Test
