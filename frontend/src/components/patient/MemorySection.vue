@@ -504,7 +504,7 @@ function formatTime(raw) {
   align-items: center;
   gap: 8px;
   margin: 0 0 12px;
-  padding: 6px 6px 6px 14px;
+  padding: 8px 8px 8px 16px;
   border-left: 4px solid var(--leaf);
   border-radius: var(--r-sm);
   background: var(--leaf-soft);
@@ -531,7 +531,7 @@ function formatTime(raw) {
   justify-content: center;
   width: 44px;
   height: 44px;
-  margin: -6px 0;
+  margin: -8px 0;
   border: 0;
   border-radius: var(--r-xs);
   background: transparent;
