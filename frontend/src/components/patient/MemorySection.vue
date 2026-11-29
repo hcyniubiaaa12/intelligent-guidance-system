@@ -330,6 +330,8 @@ async function toggleEnabled() {
   const next = !memoryEnabled.value
   toggling.value = true
   actionError.value = ''
+  // 上一次保存成功的回执先收起：本次若失败，页面上只留红色错误，不与旧成功提示同时出现
+  switchNoticeVisible.value = false
   optimisticEnabled.value = next
   try {
     await setMemoryEnabled(next)
