@@ -17,6 +17,32 @@
       </div>
 
       <template v-else>
+        <!-- 上次对话没有更新记忆：信息条放在滚动区顶部、自动记忆之前，打开浮层即可看到。
+             「可关闭」只影响本次打开——浮层关闭时本组件随 v-if 卸载，本地 ref 自然复位。
+             视觉沿用患者端既有信息条语言（浅青底 + 深青字 + 信息图标 + 关闭），供后续提示复用。 -->
+        <div v-if="showFailureNotice" class="p-mem__notice" role="status">
+          <span class="p-mem__notice-ic" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                 stroke-width="1.5" stroke-linecap="round">
+              <circle cx="10" cy="10" r="7.2" />
+              <path d="M10 9.1v4.2" />
+              <circle cx="10" cy="6.4" r=".9" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <p class="p-mem__notice-text">上次对话的记忆没有更新成功</p>
+          <button
+            type="button"
+            class="p-mem__notice-x"
+            aria-label="关闭提示"
+            @click="dismissFailureNotice"
+          >
+            <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M1 1 9 9M9 1 1 9" />
+            </svg>
+          </button>
+        </div>
+
         <!-- 自动记忆：做成设置行（参考控制台的"标签在左、开关在右"），
              不占用页头——页头右端留给浮层的「关闭」。 -->
         <section class="p-hp__block">
@@ -203,6 +229,18 @@ const editingValue = ref('')
 const editInput = ref(null)
 const confirmDeleteId = ref('')
 const confirmClear = ref(false)
+
+/**
+ * 抽取失败信息条的本次打开内关闭态：浮层关闭时本组件卸载，ref 自然复位；
+ * 再次打开浮层会重新读回体，若后端已清空标记便不再出现。
+ */
+const failureNoticeDismissed = ref(false)
+const showFailureNotice = computed(() => props.state === 'ready'
+  && !!props.data?.lastExtractFailedAt
+  && !failureNoticeDismissed.value)
+function dismissFailureNotice() {
+  failureNoticeDismissed.value = true
+}
 
 /**
  * 开关的乐观值：点击后立刻翻过去，别等一次网络往返。
@@ -424,6 +462,52 @@ function formatTime(raw) {
 .p-mem__switch[aria-checked="true"] .p-mem__switch-knob { transform: translateX(18px); }
 
 /* ---------- 提示条 ---------- */
+/* 记忆更新失败等轻量信息条（组件私有件，供后续提示复用）：
+   浅青底 + 深青字 + 信息图标 + 关闭，与患者端主色语言一致；
+   不占杏色（杏色专属读数与推荐），也不照搬管理端冷靛蓝/元素库。 */
+.p-mem__notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 6px 6px 6px 14px;
+  border-left: 4px solid var(--leaf);
+  border-radius: var(--r-sm);
+  background: var(--leaf-soft);
+  color: var(--leaf-deep);
+}
+.p-mem__notice-ic {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.p-mem__notice-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.7;
+}
+/* 关闭按钮：触控目标 ≥ 44px；负外边距吃掉热区多出来的高度，信息条不因此变厚 */
+.p-mem__notice-x {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -6px 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--leaf-deep);
+  cursor: pointer;
+  transition: background .18s ease;
+}
+.p-mem__notice-x:hover { background: var(--leaf-line); }
+.p-mem__notice-x:focus-visible { outline: 2px solid var(--leaf); outline-offset: -2px; }
+
 /* 暂停提示在「自动记忆」卡内、开关行下方 */
 .p-mem__paused {
   margin: 12px 0 0;
