@@ -27,10 +27,18 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 长期记忆抽取的模型调用与容错解析（参照链路 B 的 {@code TermExtractor}）。
+ * 长期记忆抽取（P1）的模型调用与容错解析，以及判重（P2）的独立调用（参照链路 B 的 {@code TermExtractor}）。
  *
- * <p><b>失败一律降级为空结果 + WARN，绝不上抛</b>：抽取是旁路，模型抖动不能影响患者对话，
- * 也不重试（重试只会把一次抖动变成一串调用）。
+ * <p><b>两次调用各做一件事</b>（工单 02）：P1 只从对话里抽偏好 / 稳定背景 / 档案候选，
+ * 不看旧记忆、不输出 {@code action} / {@code target}；P2 只把待判条目映射到生效旧记忆上，
+ * 只回结论、不回写内容。
+ *
+ * <p><b>失败语义分两类</b>：
+ * <ul>
+ *   <li>P1 失败（模型调用失败 / 坏 JSON / 不可解析）→ 抛 {@link IllegalStateException}，
+ *       编排层捕获后**整轮零写入**；合法空 JSON 仍是空结果。不要把故障伪装成「本轮没抽到」。</li>
+ *   <li>P2 失败同样抛异常（见 {@link #dedup}）；单条结论非法只在解析层丢弃该条。</li>
+ * </ul>
  *
  * <p><b>解析与校验分开</b>：这里只负责「把模型吐出来的东西读成结构化草稿」，
  * 「哪些草稿有资格落库」全部交给 {@link MemoryExtractValidator}（纯函数、可零 mock 测）。
@@ -46,66 +54,48 @@ public class MemoryExtractor {
     private final SysConfigService sysConfigService;
 
     /**
-     * 从一段对话里抽取偏好、稳定背景与档案候选（不带旧清单的重载，语义等价于旧清单为空）。
+     * P1：从一段对话里抽取偏好、稳定背景与档案候选（**不含判重字段**）。
      *
-     * <p>金标集评估（{@code MemoryGoldSetEvalTest}）与不关心判重的既有单测走这里。
+     * <p>提示词只收到 {@code {dialogue}}，旧记忆不再进入 P1——判重是独立的 P2 调用。
      *
      * @param dialogue 已拼好的对话文本（患者 / 助手逐行）
-     * @return 校验后的结果；模型异常、坏 JSON、空输出都返回 {@link MemoryExtractionResult#empty()}
+     * @return 校验后的结果；合法空 JSON 返回 {@link MemoryExtractionResult#empty()}
+     * @throws IllegalStateException 模型调用失败或输出不可解析（编排层据此整轮零写入）
      */
     public MemoryExtractionResult extract(String dialogue) {
-        return extract(dialogue, List.of());
-    }
-
-    /**
-     * 从一段对话里抽取偏好、稳定背景与档案候选，并让模型对每条给出判重动作。
-     *
-     * <p><b>旧清单进提示词、不进代码判重</b>：模型看到的是按序号编号的已记住记忆，
-     * 它回 {@code action}（new / update / skip）与 {@code target}（序号）。
-     * 序号越界、action 不认识时**一律降级为 new**——见 {@link #dedupAction}。
-     *
-     * @param dialogue 已拼好的对话文本（患者 / 助手逐行）
-     * @param existing 已记住的记忆（**只含生效中的**，按类型分别传入）；空 = 没有可判重的候选
-     * @return 校验后的结果；模型异常、坏 JSON、空输出都返回 {@link MemoryExtractionResult#empty()}
-     */
-    public MemoryExtractionResult extract(String dialogue, List<ExistingMemory> existing) {
         if (dialogue == null || dialogue.isBlank()) {
             return MemoryExtractionResult.empty();
         }
-        List<ExistingMemory> remembered = existing == null ? List.of() : existing;
         String output;
         try {
-            output = chatModel.chat(messages(dialogue, remembered));
+            output = chatModel.chat(messages(dialogue));
         } catch (RuntimeException e) {
-            log.warn("记忆抽取模型调用失败（本轮不记任何东西）：{}", e.getMessage());
-            return MemoryExtractionResult.empty();
+            throw new IllegalStateException("记忆抽取模型调用失败：" + e.getMessage(), e);
         }
 
+        JsonNode root;
         try {
-            JsonNode root = MemoryJsonSupport.parseObject(output);
-            List<PreferenceDraft> preferences = parsePreferences(root, remembered.size());
-            List<BackgroundDraft> backgrounds = parseBackgrounds(root, remembered.size());
-            List<ProfileCandidateDraft> candidates = parseCandidates(root);
-            double minConfidence = sysConfigService.getDouble(
-                    SysConfigService.KEY_MEMORY_EXTRACT_CONFIDENCE_MIN,
-                    SysConfigService.DEFAULT_MEMORY_EXTRACT_CONFIDENCE_MIN);
-            List<PreferenceDraft> validPreferences =
-                    MemoryExtractValidator.validPreferences(preferences, minConfidence, dialogue);
-            List<BackgroundDraft> validBackgrounds =
-                    MemoryExtractValidator.validBackgrounds(backgrounds, minConfidence);
-            List<ProfileCandidateDraft> validCandidates =
-                    CandidateValidator.validCandidates(candidates, minConfidence);
-            log.info("记忆抽取完成：模型给出偏好 {} 条 / 背景 {} 条 / 档案候选 {} 条，"
-                            + "校验后保留 {} 条 / {} 条 / {} 条（旧记忆 {} 条参与判重）",
-                    preferences.size(), backgrounds.size(), candidates.size(),
-                    validPreferences.size(), validBackgrounds.size(), validCandidates.size(),
-                    remembered.size());
-            return new MemoryExtractionResult(validPreferences, validBackgrounds, validCandidates);
+            root = MemoryJsonSupport.parseObject(output);
         } catch (RuntimeException e) {
-            log.warn("记忆抽取输出不可解析（本轮不记任何东西）：{}｜原始输出：{}",
-                    e.getMessage(), abbreviate(output, 300));
-            return MemoryExtractionResult.empty();
+            throw new IllegalStateException("记忆抽取输出不可解析：" + e.getMessage(), e);
         }
+        List<PreferenceDraft> preferences = parsePreferences(root);
+        List<BackgroundDraft> backgrounds = parseBackgrounds(root);
+        List<ProfileCandidateDraft> candidates = parseCandidates(root);
+        double minConfidence = sysConfigService.getDouble(
+                SysConfigService.KEY_MEMORY_EXTRACT_CONFIDENCE_MIN,
+                SysConfigService.DEFAULT_MEMORY_EXTRACT_CONFIDENCE_MIN);
+        List<PreferenceDraft> validPreferences =
+                MemoryExtractValidator.validPreferences(preferences, minConfidence, dialogue);
+        List<BackgroundDraft> validBackgrounds =
+                MemoryExtractValidator.validBackgrounds(backgrounds, minConfidence);
+        List<ProfileCandidateDraft> validCandidates =
+                CandidateValidator.validCandidates(candidates, minConfidence);
+        log.info("记忆抽取完成：模型给出偏好 {} 条 / 背景 {} 条 / 档案候选 {} 条，"
+                        + "校验后保留 {} 条 / {} 条 / {} 条",
+                preferences.size(), backgrounds.size(), candidates.size(),
+                validPreferences.size(), validBackgrounds.size(), validCandidates.size());
+        return new MemoryExtractionResult(validPreferences, validBackgrounds, validCandidates);
     }
 
     /**
@@ -208,7 +198,13 @@ public class MemoryExtractor {
         for (JsonNode node : decisionsNode) {
             DedupDecision decision = parseDecision(node, items, memories);
             // 同一批里 item 重复：只认第一条（模型对同一条给了两个结论时无法判断哪个作数）
-            if (decision == null || !seenItems.add(decision.item())) {
+            if (decision == null) {
+                log.warn("单条判重结论不可用（缺 item / action 非法 / update 缺合法 target / 越界或跨组），已跳过：{}",
+                        abbreviate(node == null ? "" : node.toString(), 200));
+                continue;
+            }
+            if (!seenItems.add(decision.item())) {
+                log.warn("单条判重结论的 item 重复，已跳过后一条：item={}", decision.item());
                 continue;
             }
             decisions.add(decision);
@@ -277,61 +273,31 @@ public class MemoryExtractor {
         return text.toString().strip();
     }
 
-    private List<ChatMsg> messages(String dialogue, List<ExistingMemory> existing) {        String user = PromptProperties.render(prompts.getMemoryExtract().getUserTemplate(),
-                PromptProperties.PLACEHOLDER_REMEMBERED, rememberedText(existing));
+    /** P1 的提示词只渲染 {@code {dialogue}}：旧记忆不再进入抽取。 */
+    private List<ChatMsg> messages(String dialogue) {
         return List.of(
                 ChatMsg.system(prompts.getMemoryExtract().getSystem()),
-                ChatMsg.user(PromptProperties.render(user, PromptProperties.PLACEHOLDER_DIALOGUE, dialogue)));
+                ChatMsg.user(PromptProperties.render(prompts.getMemoryExtract().getUserTemplate(),
+                        PromptProperties.PLACEHOLDER_DIALOGUE, dialogue)));
     }
 
-    private List<PreferenceDraft> parsePreferences(JsonNode root, int existingCount) {
+    private List<PreferenceDraft> parsePreferences(JsonNode root) {
         List<PreferenceDraft> drafts = new ArrayList<>();
         for (JsonNode node : root.path("preferences")) {
-            Dedup dedup = dedup(node, existingCount);
             drafts.add(new PreferenceDraft(text(node, "key"), text(node, "value"),
-                    text(node, "quote"), decimal(node, "confidence"), dedup.action(), dedup.target()));
+                    text(node, "quote"), decimal(node, "confidence")));
         }
         return drafts;
     }
 
-    private List<BackgroundDraft> parseBackgrounds(JsonNode root, int existingCount) {
+    private List<BackgroundDraft> parseBackgrounds(JsonNode root) {
         List<BackgroundDraft> drafts = new ArrayList<>();
         for (JsonNode node : root.path("background")) {
-            Dedup dedup = dedup(node, existingCount);
             drafts.add(new BackgroundDraft(text(node, "key"), text(node, "value"),
                     text(node, "type"), text(node, "quote"), decimal(node, "confidence"),
-                    date(node, "validTo"), dedup.action(), dedup.target()));
+                    date(node, "validTo")));
         }
         return drafts;
-    }
-
-    /**
-     * 判重字段的**降级规则**（解析层唯一的判定点）。
-     *
-     * <p>一律按 {@code new}：{@code action} 缺失或不在三值之内、{@code target} 缺失 / 非整数 /
-     * 越界（小于 1 或大于旧清单条数）。非 {@code update} 时 target 一律清空——
-     * 留着它只会让下游以为「这条指得到某条旧记忆」，而模型并没有这么说。
-     *
-     * <p>为什么宁可降级成 new 而不是丢：多记一条患者看得见、能自己删；
-     * 丢一条他永远不知道自己被漏记了（spec「失败一律按不重复落库」）。
-     */
-    private Dedup dedup(JsonNode node, int existingCount) {
-        MemoryDedupAction action = MemoryDedupAction.fromCode(text(node, "action"))
-                .orElse(MemoryDedupAction.NEW);
-        if (action != MemoryDedupAction.UPDATE) {
-            return new Dedup(action, null);
-        }
-        JsonNode value = node.get("target");
-        // 只认整数：2.5 会被 canConvertToInt 放行并截成 2，那等于替模型指了一条它没指的旧记忆；
-        // 超出 int 范围的值同理（intValue() 会溢出成一个看似合法的序号）
-        if (value == null || !value.isIntegralNumber() || !value.canConvertToInt()) {
-            return new Dedup(MemoryDedupAction.NEW, null);
-        }
-        int target = value.intValue();
-        if (target < 1 || target > existingCount) {
-            return new Dedup(MemoryDedupAction.NEW, null);
-        }
-        return new Dedup(MemoryDedupAction.UPDATE, target);
     }
 
     /**
@@ -442,10 +408,10 @@ public class MemoryExtractor {
     }
 
     /**
-     * 一条「已记住的记忆」，喂给抽取提示词供模型判重。
+     * 一条「已记住的记忆」，喂给**判重（P2）**提示词供模型给 {@code target}。
      *
      * <p>**只传生效中的行**：过期/被删的旧说法不该参与判重，否则系统会拿患者已经放弃的说法去比。
-     * 偏好与背景混在一个清单里按序号编号（模型不认 id，只认序号），靠 {@code [偏好]} / {@code [背景]}
+     * 偏好与背景放在同一个清单里按序号编号（模型不认 id，只认序号），靠 {@code [偏好]} / {@code [背景]}
      * 标注分组——两类不会互相合并（「怎么回答我」与「我是谁」是两回事）。
      */
     public record ExistingMemory(MemoryType type, String key, String value) {
@@ -464,9 +430,5 @@ public class MemoryExtractor {
 
     /** 合并输入的一条偏好：key 与 value 一起送，模型不必凭空编 key */
     public record PreferenceItem(String key, String value) {
-    }
-
-    /** 解析出的判重结果（action + 旧清单序号；非 update 时 target 为 null） */
-    private record Dedup(MemoryDedupAction action, Integer target) {
     }
 }

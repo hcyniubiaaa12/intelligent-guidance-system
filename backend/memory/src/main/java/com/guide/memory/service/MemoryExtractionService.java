@@ -12,10 +12,13 @@ import com.guide.memory.dto.MemoryExtractionResult.BackgroundDraft;
 import com.guide.memory.dto.MemoryExtractionResult.PreferenceDraft;
 import com.guide.memory.entity.Memory;
 import com.guide.memory.enums.MemoryActor;
+import com.guide.memory.enums.MemoryDedupAction;
 import com.guide.memory.enums.MemoryOp;
 import com.guide.memory.enums.MemoryStatus;
 import com.guide.memory.enums.MemoryType;
 import com.guide.memory.mapper.MemoryMapper;
+import com.guide.memory.service.MemoryExtractor.DedupDecision;
+import com.guide.memory.service.MemoryExtractor.DedupItem;
 import com.guide.memory.service.MemoryExtractor.ExistingMemory;
 import com.guide.memory.service.MemoryExtractor.MergedPreference;
 import com.guide.memory.service.MemoryExtractor.PreferenceItem;
@@ -28,13 +31,12 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 记忆抽取编排：开关 → 取最近对话 → 规则预筛 → 申领配额 → 调模型 → 校验 → 落库 + 审计。
+ * 记忆抽取编排（两次模型调用）：开关 → 取最近对话 → 患者更正 → 规则预筛 → 申领配额
+ * → 取生效旧记忆快照 → P1 抽取 → 按条件 P2 判重 → 落库/跳过 + 审计。
  *
  * <p><b>全链路旁路</b>：任何一步失败都只记 WARN，不重试、不上抛——抽取慢或挂掉不能影响患者当前这轮回答。
  * 唯一的「副作用」是配额可能已被消费（配额在调模型前申领，这是有意的：失败也计入次数，避免通过抖动白嫖）。
@@ -46,18 +48,24 @@ import java.util.regex.Pattern;
  *       或有价值信息出现在最后一句之外的会话。配额仍是同一个计数，最多 3 次。</li>
  * </ul>
  *
- * <p><b>满额口径</b>：偏好满配置上限（memory.preference.max，默认 5）调一次合并去重（合并失败丢弃本批新偏好、保留旧偏好）；
- * 背景满 10 条保留旧背景、丢弃新背景并把 needsCleanup 留给人手整理（页面已有提示）。
+ * <p><b>P1 / P2 的职责（工单 02）</b>：
+ * <ul>
+ *   <li>P1 只抽「偏好 / 稳定背景 / 档案候选」，不看旧记忆、不带 {@code action} / {@code target}；
+ *       失败（模型 / 坏 JSON）→ 整轮零写入。</li>
+ *   <li>P2 只在「P1 有偏好或背景」且「生效旧记忆非空」时调用，只回处理结论；
+ *       整次失败 → 本批偏好/背景零写入，**档案候选已在 P2 之前落表**，配额不退还。</li>
+ *   <li>没有 P2（空结果 / 只有候选 / 旧记忆为空）→ 偏好与背景直接按 {@code new} 落库。</li>
+ * </ul>
  *
- * <p><b>判重前置（工单 02 / 03）</b>：偏好与稳定背景落库前都按模型给的 {@code action} 分派——
- * {@code new} 插入、{@code update} 原地改旧行、{@code skip} 零写入；分派由纯函数
- * {@link MemoryDedupPlanner} 完成，它以**送进提示词的那份清单**为准解析 {@code target} 序号。
- * 满额合并降为兜底。
+ * <p><b>判重结论的落库口径</b>：{@code new} 插入、{@code update} 原地改（CAS）、{@code skip} 零写入；
+ * 分派由纯函数 {@link MemoryDedupPlanner} 完成，任何复核失败都**跳过**（不降级为新增）。
  *
  * <p><b>背景的 {@code update} 多一步</b>：同步刷新 {@code retrieval_text} / {@code updated_at} 并重算向量，
  * 否则召回继续用旧文本的向量（改口等于没改）。{@code retrieval_text} 先写新值，
  * 检索扩展文本由落库后的 {@link MemoryEnricher} 异步覆盖（抽取提示词不生成它——同次生成会挤占抽取质量）。
  * 偏好永远全量注入、不向量化，没有这一步。
+ *
+ * <p><b>满额合并</b>（{@code memory-merge}）保留为兜底，只接收「P2 放行、确实要新增」的草稿。
  */
 @Slf4j
 @Service
@@ -119,7 +127,8 @@ public class MemoryExtractionService {
         // 患者更正先处理：这是收回既有记忆，不是"自动记忆"的产出，不调模型、不占抽取配额；
         // 开关关闭时也要执行——否则患者说了"我没有糖尿病"，重新开启记忆后旧结论又活了。
         retractCorrectedBackgrounds(userId, turns);
-        // 开关关闭：不调模型（关的是自动记忆，档案与旧记忆都不受影响）
+        // 开关在每次抽取开始时只读一次（P1/P2 中途不再读）：中途切换不打断当前批次，下一批用新值。
+        // 关闭时不调任何模型（关的是自动记忆，档案与旧记忆都不受影响）。
         if (!memorySettingService.isEnabled(userId)) {
             log.debug("自动记忆已关闭，跳过抽取：userId={} sessionId={}", userId, sessionId);
             return;
@@ -130,26 +139,75 @@ public class MemoryExtractionService {
         }
         int sessionMax = sysConfigService.getInt(SysConfigService.KEY_MEMORY_EXTRACT_SESSION_MAX,
                 SysConfigService.DEFAULT_MEMORY_EXTRACT_SESSION_MAX);
-        // 只在真要调模型时计数；原子条件更新，并发下不会超出上限
+        // 只在真要调模型时计数；原子条件更新，并发下不会超出上限。拆成两次调用不改变配额口径。
         if (!sessionActivityPort.tryIncrementExtractCount(sessionId, sessionMax)) {
             log.info("会话抽取次数已用尽（上限 {} 次），跳过：sessionId={}", sessionMax, sessionId);
             return;
         }
 
-        List<Memory> remembered = rememberedRows(userId);
-        // 上下文既给抽取模型，也给落库后的异步扩写（扩写只用来理解患者怎么表达，不据此新增事实）
         String dialogue = dialogueText(turns);
-        MemoryExtractionResult result = memoryExtractor.extract(dialogue, existingMemories(remembered));
-        if (result == null || result.isEmpty()) {
+        // 旧记忆快照在「患者更正收回」之后取一次：P2 提示词与 target 解析共用这一份，顺序不再重排。
+        List<Memory> remembered = rememberedRows(userId);
+        MemoryExtractionResult result;
+        try {
+            result = memoryExtractor.extract(dialogue);
+        } catch (RuntimeException e) {
+            // P1 失败不是「本轮没抽到」：整轮零写入（候选也不落），由这里兜住异常、不阻塞对话。
+            log.warn("记忆抽取失败（本轮不写任何东西）：userId={} sessionId={}｜原因={}",
+                    userId, sessionId, e.getMessage());
+            return;
+        }
+        if (result == null) {
+            return;
+        }
+        // 档案候选不受判重影响：先落候选，P2 失败也照常出现在「待确认」。
+        profileCandidateService.recordCandidates(userId, result.candidates());
+        List<PreferenceDraft> preferences = result.preferences();
+        List<BackgroundDraft> backgrounds = result.backgrounds();
+        if (preferences.isEmpty() && backgrounds.isEmpty()) {
             log.info("本轮未抽到可落库的记忆：sessionId={}", sessionId);
             return;
         }
-        // 判重候选就是**送进提示词的那一份清单**：模型回的 target 是它的序号，
-        // 另查一次等于换了一套编号，会把患者的一条偏好改成另一条。
-        savePreferences(userId, remembered, result.preferences());
-        saveBackgrounds(userId, remembered, result.backgrounds(), dialogue);
-        // 档案事实（过敏/用药/手术）只进候选表：未确认前不注入、不预警，患者接受后才写档案
-        profileCandidateService.recordCandidates(userId, result.candidates());
+
+        List<DedupDecision> decisions;
+        if (remembered.isEmpty()) {
+            // 没有可比对象：不调 P2，全部按 new 落库。
+            decisions = allNewDecisions(preferences.size() + backgrounds.size());
+        } else {
+            try {
+                decisions = memoryExtractor.dedup(pendingItems(preferences, backgrounds),
+                        existingMemories(remembered));
+            } catch (RuntimeException e) {
+                // P2 整次失败（调用失败 / 坏 JSON / 不可解析）：本批偏好与背景一条都不写。
+                // 候选已在上方落表；配额已在调模型前消费，不退还。
+                log.warn("记忆判重失败（本批偏好与背景不写入，档案候选已照常落表）："
+                                + "userId={} sessionId={}｜原因={}", userId, sessionId, e.getMessage());
+                return;
+            }
+        }
+        savePreferences(userId, remembered, preferences, decisions);
+        saveBackgrounds(userId, remembered, backgrounds, preferences.size(), decisions, dialogue);
+    }
+
+    /** P2 的待判清单：**偏好在前、背景在后**，序号只认这一份（与提示词渲染共用同一顺序）。 */
+    private List<DedupItem> pendingItems(List<PreferenceDraft> preferences, List<BackgroundDraft> backgrounds) {
+        List<DedupItem> items = new ArrayList<>();
+        for (PreferenceDraft preference : preferences) {
+            items.add(new DedupItem(MemoryType.PREFERENCE, preference.key(), preference.value()));
+        }
+        for (BackgroundDraft background : backgrounds) {
+            items.add(new DedupItem(backgroundType(background), background.key(), background.value()));
+        }
+        return items;
+    }
+
+    /** 旧记忆为空时的合成结论：等价于 P2 对每条都判 new（不调模型的降级是明确的，不是故障）。 */
+    private List<DedupDecision> allNewDecisions(int itemCount) {
+        List<DedupDecision> decisions = new ArrayList<>();
+        for (int i = 1; i <= itemCount; i++) {
+            decisions.add(new DedupDecision(i, MemoryDedupAction.NEW, null));
+        }
+        return decisions;
     }
 
     /** 预筛只看最后一条患者消息（助手消息、追问不算患者的自我陈述） */
@@ -239,48 +297,30 @@ public class MemoryExtractionService {
     // ---------------- 偏好 ----------------
 
     /**
-     * 偏好落库：**先判重、再决定插还是改**（工单 02）。
+     * 偏好落库：按 P2 结论分派——{@code new} 插入、{@code update} 原地改旧行、{@code skip} 零写入。
      *
-     * <p>三步：
-     * <ol>
-     *   <li>{@code (key, value)} 全等去重——挡的是模型把同一条说两遍（与旧行全等、与本批重复）；</li>
-     *   <li>按 {@code action} 分派：{@code update} 原地改旧行（id 不变），{@code skip} 零写入，
-     *       其余插入；</li>
-     *   <li>满额仍保留合并兜底（历史口径，主路径已改为判重）。</li>
-     * </ol>
+     * <p><b>只做分派，不做「全等去重」</b>：一条是「已经说过」还是「改口」由 P2 判断；
+     * 这里再插一层按字面去重，会让 P2 的 {@code item} 序号与实际落库的条目对不上。
      *
-     * <p><b>判重出任何异常都降级为「全部新增」</b>：多一条患者看得见、能自己删；
-     * 整批丢掉他永远不知道自己被漏记了。
+     * <p><b>update 失败（CAS 未命中）就跳过</b>：不覆盖、不复活、也不降级为新增。
+     * 满额合并（{@code memory-merge}）只接收 {@code new} 放行的草稿，仍是兜底。
      *
-     * @param remembered **送进提示词的那份清单**（同一个顺序）——target 的序号就是它的下标
+     * @param remembered **送进 P2 提示词的那份清单**（同一个顺序）——target 的序号就是它的下标
+     * @param decisions  P2 结论（item 按「偏好在前、背景在后」的总清单编号）
      */
-    private void savePreferences(String userId, List<Memory> remembered, List<PreferenceDraft> drafts) {
+    private void savePreferences(String userId, List<Memory> remembered, List<PreferenceDraft> drafts,
+                                 List<DedupDecision> decisions) {
         if (drafts == null || drafts.isEmpty()) {
             return;
         }
         try {
-            List<PreferenceDraft> fresh = dedupePreferences(remembered, drafts);
-            if (fresh.isEmpty()) {
-                return;
+            MemoryDedupPlanner.Plan<PreferenceDraft> plan =
+                    MemoryDedupPlanner.plan(drafts, 0, decisions, remembered);
+            for (MemoryDedupPlanner.Update<PreferenceDraft> update : plan.updates()) {
+                // 返回 false = CAS 未命中或写库失败：跳过该条（不新增、不写审计）
+                applyPreferenceUpdate(userId, update);
             }
-            List<MemoryDedupPlanner.Update<PreferenceDraft>> updates;
-            List<PreferenceDraft> toInsert;
-            try {
-                MemoryDedupPlanner.Plan<PreferenceDraft> plan = MemoryDedupPlanner.plan(fresh, remembered);
-                updates = plan.updates();
-                toInsert = new ArrayList<>(plan.news());
-            } catch (RuntimeException e) {
-                log.warn("偏好判重分派失败，本批按「全部新增」落库：userId={}｜原因={}",
-                        userId, e.getMessage());
-                updates = List.of();
-                toInsert = new ArrayList<>(fresh);
-            }
-            for (MemoryDedupPlanner.Update<PreferenceDraft> update : updates) {
-                if (!applyPreferenceUpdate(userId, update)) {
-                    // 这一条改不动就改成新增：整批丢掉患者永远不知道自己被漏记了
-                    toInsert.add(update.draft());
-                }
-            }
+            List<PreferenceDraft> toInsert = new ArrayList<>(plan.news());
             if (toInsert.isEmpty()) {
                 return;
             }
@@ -301,35 +341,15 @@ public class MemoryExtractionService {
     }
 
     /**
-     * 全等去重：与**已有的生效偏好**全等、以及同一批里重复的，都只留第一条。
-     *
-     * <p>它挡的是「同一句话被说两遍」，与语义判重（模型给的 action）是两件事，两者都保留：
-     * 模型漏判时这里仍能挡住最明显的重复。
-     */
-    private List<PreferenceDraft> dedupePreferences(List<Memory> remembered, List<PreferenceDraft> drafts) {
-        Set<String> existingKeys = new HashSet<>();
-        for (Memory row : filterType(remembered, MemoryType.PREFERENCE)) {
-            existingKeys.add(key(row.getMkey(), row.getMvalue()));
-        }
-        List<PreferenceDraft> fresh = new ArrayList<>();
-        for (PreferenceDraft draft : drafts) {
-            if (existingKeys.add(key(draft.key(), draft.value()))) {
-                fresh.add(draft);
-            }
-        }
-        return fresh;
-    }
-
-    /**
      * 原地改一条偏好：id 不变，只改值 / 原话 / 置信度 / 观察时间。
      *
      * <p><b>用 {@code LambdaUpdateWrapper} 显式列字段，不用 {@code updateById}</b>：后者会把整份实体
      * 写回去，手上这份是判重时取的旧快照，会把别的列（例如同批前一条刚改过的值）覆盖掉。
      *
      * <p><b>偏好不碰 retrieval_text</b>：偏好永远全量注入、不向量化，刷它是给一个不会被用到的派生列做无用功
-     * （背景那边必须刷，见工单 03）。
+     * （背景那边必须刷）。
      *
-     * @return 是否改成功（false ⇒ 调用方把这条改成新增，不丢）
+     * @return 是否改成功；false ⇒ 调用方跳过该条（不降级为新增）
      */
     private boolean applyPreferenceUpdate(String userId, MemoryDedupPlanner.Update<PreferenceDraft> update) {
         Memory row = update.row();
@@ -338,7 +358,7 @@ public class MemoryExtractionService {
         LocalDateTime now = LocalDateTime.now();
         int affected;
         try {
-            affected = memoryMapper.update(null, Wrappers.<Memory>lambdaUpdate()
+            var wrapper = Wrappers.<Memory>lambdaUpdate()
                     .set(Memory::getMkey, draft.key())
                     .set(Memory::getMvalue, draft.value())
                     .set(Memory::getSourceQuote, draft.quote())
@@ -347,26 +367,38 @@ public class MemoryExtractionService {
                     .set(Memory::getUpdatedAt, now)
                     .eq(Memory::getId, row.getId())
                     .eq(Memory::getUserId, userId)
-                    .eq(Memory::getStatus, MemoryStatus.ACTIVE));
+                    .eq(Memory::getStatus, MemoryStatus.ACTIVE);
+            // CAS：快照旧值必须仍是落笔时的值（至少 mvalue）；快照更新时间为空时用 isNull，不能生成 = null
+            if (oldValue == null) {
+                wrapper.isNull(Memory::getMvalue);
+            } else {
+                wrapper.eq(Memory::getMvalue, oldValue);
+            }
+            if (row.getUpdatedAt() == null) {
+                wrapper.isNull(Memory::getUpdatedAt);
+            } else {
+                wrapper.eq(Memory::getUpdatedAt, row.getUpdatedAt());
+            }
+            affected = memoryMapper.update(null, wrapper);
         } catch (RuntimeException e) {
-            log.warn("偏好原地更新失败，本条改为新增：userId={} memoryId={}｜原因={}",
+            log.warn("偏好原地更新失败，跳过本条（不新增、不写审计）：userId={} memoryId={}｜原因={}",
                     userId, row.getId(), e.getMessage());
             return false;
         }
-        // 判重之后目标行可能被并发置为 expired / 删除：UPDATE 命中 0 行不是成功，
-        // 降级为新增，否则患者这次说的话就静默丢了（spec「失败一律按不重复落库」）。
+        // CAS 命中 0 行 = 目标已被删除 / 收回 / 手动改值 / 并发改值：
+        // 本条跳过，不覆盖、不复活、不新增、不写审计（spec「失败与冲突一律不写」）。
         if (affected <= 0) {
-            log.warn("偏好原地更新未命中目标行（可能已被并发置为失效），本条改为新增：userId={} memoryId={}",
+            log.warn("偏好原地更新 CAS 未命中（目标可能已失效或被改值），跳过本条：userId={} memoryId={}",
                     userId, row.getId());
             return false;
         }
-        // 快照跟着改：这一批若还要走满额合并，送进合并提示词的必须是**改口后的值**，
-        // 否则患者刚说的新说法会被合并回改口前的旧说法。
+        // 快照跟着改：同批后续步骤与合并输入读到的都该是新值
         row.setMkey(draft.key());
         row.setMvalue(draft.value());
         row.setSourceQuote(draft.quote());
         row.setConfidence(draft.confidence());
         row.setObservedAt(now);
+        row.setUpdatedAt(now);
         auditUpdate(row.getId(), userId, oldValue, draft.value());
         log.info("偏好已按新说法原地更新：userId={} memoryId={} {} → {}",
                 userId, row.getId(), oldValue, draft.value());
@@ -430,7 +462,7 @@ public class MemoryExtractionService {
     // ---------------- 稳定背景 ----------------
 
     /**
-     * 稳定背景落库：与偏好同一套判重（工单 03）——{@code new} 插入、{@code update} 原地改旧行、
+     * 稳定背景落库：与偏好同一套 P2 结论分派——{@code new} 插入、{@code update} 原地改旧行、
      * {@code skip} 零写入。分派器与偏好共用一个，不为背景另写一套。
      *
      * <p><b>与偏好唯一的差别在 update 的副作用</b>：背景要维护向量一致性——改值时同步刷新
@@ -441,36 +473,22 @@ public class MemoryExtractionService {
      * 否则患者满 10 条时，一次「补充细节」（旧说法 → 更完整的说法）会被满额逻辑误杀——
      * 而那恰恰是判重最该生效的场景。
      *
-     * @param remembered **送进提示词的那份清单**（同一个顺序）——target 的序号就是它的下标
+     * @param remembered **送进 P2 提示词的那份清单**（同一个顺序）——target 的序号就是它的下标
+     * @param itemOffset 本组第一条草稿在待判总清单里的起始下标（= 偏好条数）
      */
     private void saveBackgrounds(String userId, List<Memory> remembered, List<BackgroundDraft> drafts,
-                                 String dialogue) {
+                                 int itemOffset, List<DedupDecision> decisions, String dialogue) {
         if (drafts == null || drafts.isEmpty()) {
             return;
         }
         try {
-            List<BackgroundDraft> fresh = dedupeBackgrounds(remembered, drafts);
-            if (fresh.isEmpty()) {
-                return;
+            MemoryDedupPlanner.Plan<BackgroundDraft> plan =
+                    MemoryDedupPlanner.plan(drafts, itemOffset, decisions, remembered);
+            for (MemoryDedupPlanner.Update<BackgroundDraft> update : plan.updates()) {
+                // 返回 false = CAS 未命中或写库失败：跳过该条（不新增、不动向量、不写审计）
+                applyBackgroundUpdate(userId, update, dialogue);
             }
-            List<MemoryDedupPlanner.Update<BackgroundDraft>> updates;
-            List<BackgroundDraft> toInsert;
-            try {
-                MemoryDedupPlanner.Plan<BackgroundDraft> plan = MemoryDedupPlanner.plan(fresh, remembered);
-                updates = plan.updates();
-                toInsert = new ArrayList<>(plan.news());
-            } catch (RuntimeException e) {
-                log.warn("背景判重分派失败，本批按「全部新增」落库：userId={}｜原因={}",
-                        userId, e.getMessage());
-                updates = List.of();
-                toInsert = new ArrayList<>(fresh);
-            }
-            for (MemoryDedupPlanner.Update<BackgroundDraft> update : updates) {
-                if (!applyBackgroundUpdate(userId, update, dialogue)) {
-                    // 这一条改不动就改成新增：整批丢掉患者永远不知道自己被漏记了
-                    toInsert.add(update.draft());
-                }
-            }
+            List<BackgroundDraft> toInsert = new ArrayList<>(plan.news());
             if (toInsert.isEmpty()) {
                 // 本批全是 update / skip：条数没变，不必走满额判断（满额时也要放行改口）
                 return;
@@ -498,26 +516,6 @@ public class MemoryExtractionService {
         } catch (RuntimeException e) {
             log.warn("稳定背景落库失败（丢弃本批）：userId={}｜原因={}", userId, e.getMessage());
         }
-    }
-
-    /**
-     * 背景全等去重：与**已有的生效背景**全等、以及同一批里重复的，都只留第一条。
-     *
-     * <p>它挡的是「同一句话被说两遍」，与语义判重（模型给的 action）是两件事，两者都保留：
-     * 模型漏判时这里仍能挡住最明显的重复。
-     */
-    private List<BackgroundDraft> dedupeBackgrounds(List<Memory> remembered, List<BackgroundDraft> drafts) {
-        Set<String> existingKeys = new HashSet<>();
-        for (Memory row : backgroundRows(remembered)) {
-            existingKeys.add(typedKey(row.getType().getCode(), row.getMkey(), row.getMvalue()));
-        }
-        List<BackgroundDraft> fresh = new ArrayList<>();
-        for (BackgroundDraft draft : drafts) {
-            if (existingKeys.add(typedKey(backgroundType(draft).getCode(), draft.key(), draft.value()))) {
-                fresh.add(draft);
-            }
-        }
-        return fresh;
     }
 
     /** 草稿的 type 归一：只有 {@code other} 落 background_other，其余按 background_health（与解析层同口径） */
@@ -554,7 +552,7 @@ public class MemoryExtractionService {
      * <p>字段集不含 {@code valid_to} / {@code status} / {@code type}：改口改的是「这件事是什么」，
      * 不是它的有效期与分类——到期背景走插入路径、患者更正走 retract 路径，各自有归属。
      *
-     * @return 是否改成功（false ⇒ 调用方把这条改成新增，不丢）
+     * @return 是否改成功；false ⇒ 调用方跳过该条（不降级为新增、不动向量、不写审计）
      */
     private boolean applyBackgroundUpdate(String userId, MemoryDedupPlanner.Update<BackgroundDraft> update,
                                           String dialogue) {
@@ -564,7 +562,7 @@ public class MemoryExtractionService {
         LocalDateTime now = LocalDateTime.now();
         int affected;
         try {
-            affected = memoryMapper.update(null, Wrappers.<Memory>lambdaUpdate()
+            var wrapper = Wrappers.<Memory>lambdaUpdate()
                     .set(Memory::getMkey, draft.key())
                     .set(Memory::getMvalue, draft.value())
                     .set(Memory::getSourceQuote, draft.quote())
@@ -575,23 +573,37 @@ public class MemoryExtractionService {
                     .set(Memory::getRetrievalText, draft.value())
                     .eq(Memory::getId, row.getId())
                     .eq(Memory::getUserId, userId)
-                    .eq(Memory::getStatus, MemoryStatus.ACTIVE));
+                    .eq(Memory::getStatus, MemoryStatus.ACTIVE);
+            // CAS：快照旧值必须仍是落笔时的值（至少 mvalue）；快照更新时间为空时用 isNull，不能生成 = null
+            if (oldValue == null) {
+                wrapper.isNull(Memory::getMvalue);
+            } else {
+                wrapper.eq(Memory::getMvalue, oldValue);
+            }
+            if (row.getUpdatedAt() == null) {
+                wrapper.isNull(Memory::getUpdatedAt);
+            } else {
+                wrapper.eq(Memory::getUpdatedAt, row.getUpdatedAt());
+            }
+            affected = memoryMapper.update(null, wrapper);
         } catch (RuntimeException e) {
-            log.warn("稳定背景原地更新失败，本条改为新增：userId={} memoryId={}｜原因={}",
-                    userId, row.getId(), e.getMessage());
+            log.warn("稳定背景原地更新失败，跳过本条（不新增、不动向量、不写审计）："
+                    + "userId={} memoryId={}｜原因={}", userId, row.getId(), e.getMessage());
             return false;
         }
-        // 命中 0 行 = 目标已被并发置为 expired / 删除：不能当成功，降级为新增（spec「失败一律按不重复落库」）
+        // CAS 命中 0 行 = 目标已被删除 / 收回 / 手动改值 / 并发改值：本条跳过，不覆盖、不复活、不新增
         if (affected <= 0) {
-            log.warn("稳定背景原地更新未命中目标行（可能已被并发置为失效），本条改为新增：userId={} memoryId={}",
+            log.warn("稳定背景原地更新 CAS 未命中（目标可能已失效或被改值），跳过本条：userId={} memoryId={}",
                     userId, row.getId());
             return false;
         }
         // 快照跟着改：同批后续步骤与应用内缓存读到的都该是新值
         row.setMkey(draft.key());
+        row.setMvalue(draft.value());
         row.setSourceQuote(draft.quote());
         row.setConfidence(draft.confidence());
         row.setObservedAt(now);
+        row.setUpdatedAt(now);
         auditUpdate(row.getId(), userId, oldValue, draft.value());
         // 向量重算是旁路：MySQL 已写成新值，这里失败只 WARN，回填任务会按 updated_at 补
         try {
@@ -747,14 +759,6 @@ public class MemoryExtractionService {
             return a;
         }
         return a.compareTo(b) >= 0 ? a : b;
-    }
-
-    private String key(String mkey, String mvalue) {
-        return mkey + '\u0000' + mvalue;
-    }
-
-    private String typedKey(String type, String mkey, String mvalue) {
-        return type + '\u0000' + key(mkey, mvalue);
     }
 
     private int preferenceMax() {

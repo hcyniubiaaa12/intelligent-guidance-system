@@ -1,73 +1,100 @@
 package com.guide.memory.service;
 
 import com.guide.memory.dto.MemoryExtractionResult.BackgroundDraft;
-import com.guide.memory.dto.MemoryExtractionResult.DedupDraft;
 import com.guide.memory.dto.MemoryExtractionResult.PreferenceDraft;
 import com.guide.memory.entity.Memory;
 import com.guide.memory.enums.MemoryDedupAction;
 import com.guide.memory.enums.MemoryStatus;
 import com.guide.memory.enums.MemoryType;
+import com.guide.memory.service.MemoryExtractor.DedupDecision;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
- * 判重分派的**纯函数**：把「模型给的 action / target」翻译成「改哪一行、插哪几条」。
+ * 判重分派的**纯函数**：把「P2 回的 item / action / target」翻译成「改哪一行、插哪几条、跳过哪几条」。
  *
- * <p><b>target 是序号，不是 id</b>：模型看到的是按序号编号的已记住清单（偏好与背景混排，
- * 见 {@code MemoryExtractor#rememberedText}），它回的 {@code target=3} 指的是**当初送进提示词的第 3 条**。
- * 所以调用方必须把**同一份清单**（同一个顺序、同一个对象）传进来——换一份查询就等于换了一套编号，
- * 患者的一条偏好会被悄悄改成另一条。这就是本类只收 {@code remembered} 一个清单、
- * 不再按类型各查一次的原因。
+ * <p><b>两个序号，不是 id</b>：
+ * <ul>
+ *   <li>{@code item} 指**待判总清单**（偏好在前、背景在后，从 1 起）——本批草稿是其中的一组，
+ *       所以需要调用方传 {@code itemOffset}（偏好组 = 0，背景组 = 偏好条数）；</li>
+ *   <li>{@code target} 指**同一份生效旧记忆清单**（偏好与背景混排，从 1 起）。</li>
+ * </ul>
  *
- * <p>四道换算，任何一道不成立都**降级为新增**（不抛异常、不丢草稿）：
+ * <p><b>四道复核，任何一道不成立都跳过（不新增、不补默认值）</b>：
  * <ol>
- *   <li>序号在清单范围内；</li>
+ *   <li>{@code target} 在旧清单范围内；</li>
  *   <li>指到的那一行还生效（{@link MemoryStatus#ACTIVE}）；</li>
  *   <li>指到的那一行与本条草稿**同类**——偏好说的是「怎么回答我」，背景说的是「我是谁」，
- *       两者永远不是同一件事，跨类 update 一定是模型看错了行；</li>
- *   <li>同一行在本批里只被改一次：第二条指向同一行的草稿按新增落下。</li>
+ *       跨组 update 一定是模型看错了行；</li>
+ *   <li>同一行在本批里只被改一次：第二条指向同一行的结论跳过。</li>
  * </ol>
  *
- * <p><b>为什么降级而不是丢弃</b>：多一条患者看得见、能自己删；丢一条他永远不知道自己被漏记了
- * （spec「失败一律按不重复落库」）。
+ * <p><b>为什么失败跳过而不是降级为新增</b>：判重是「这条旧记忆该怎么处理」的结论；
+ * 结论不可用时写一条新记忆等于把可能重复/冲突的内容塞给患者，而他又无从发现
+ * （spec「失败与冲突一律不写」）。
  */
+@Slf4j
 public final class MemoryDedupPlanner {
 
     private MemoryDedupPlanner() {
     }
 
     /**
-     * 分派一批草稿。
+     * 分派一组草稿（偏好组或背景组）。
      *
-     * @param drafts     本轮抽到、已通过校验的草稿（{@code action} 已由解析层降级过）
-     * @param remembered **送进提示词的那份清单**（同一个顺序）；为空 ⇒ 全部按新增
+     * @param drafts    本轮抽到、已通过校验的草稿（同一组）
+     * @param itemOffset 本组第一条草稿在**待判总清单**里的起始下标（偏好组 0、背景组 = 偏好条数）
+     * @param decisions P2 结论（item 按总清单编号；同一 item 只认第一条）
+     * @param remembered **送进 P2 提示词的那份生效旧记忆清单**（同一个顺序）；为空 ⇒ 没有可判重的行
      */
-    public static <T extends DedupDraft> Plan<T> plan(List<T> drafts, List<Memory> remembered) {
+    public static <T> Plan<T> plan(List<T> drafts, int itemOffset, List<DedupDecision> decisions,
+                                   List<Memory> remembered) {
         if (drafts == null || drafts.isEmpty()) {
             return new Plan<>(List.of(), List.of());
         }
         List<Memory> rows = remembered == null ? List.of() : remembered;
 
+        Map<Integer, DedupDecision> byItem = new HashMap<>();
+        if (decisions != null) {
+            for (DedupDecision decision : decisions) {
+                if (decision != null) {
+                    byItem.putIfAbsent(decision.item(), decision);
+                }
+            }
+        }
+
         List<Update<T>> updates = new ArrayList<>();
         List<T> news = new ArrayList<>();
         Set<String> updatedIds = new HashSet<>();
 
-        for (T draft : drafts) {
-            // skip = 旧值已经更好或等价：零写入。它两边都不进——尤其不能当新增落库，
-            // 那等于把患者已经记对的那句话说第二遍，还把观察时间刷新到最前面。
-            if (draft.action() == MemoryDedupAction.SKIP) {
+        for (int i = 0; i < drafts.size(); i++) {
+            T draft = drafts.get(i);
+            DedupDecision decision = byItem.get(itemOffset + i + 1);
+            // 没有该条的结论 = 模型漏回或单条结论非法：跳过，不默认 new
+            if (decision == null) {
                 continue;
             }
-            Memory target = draft.action() == MemoryDedupAction.UPDATE
-                    ? resolve(draft.target(), rows) : null;
+            if (decision.action() == MemoryDedupAction.SKIP) {
+                // 旧值已经更好或等价：零写入、零审计（不能当新增，也不能刷新观察时间）
+                continue;
+            }
+            if (decision.action() == MemoryDedupAction.NEW) {
+                news.add(draft);
+                continue;
+            }
+            Memory target = resolve(decision.target(), rows);
             if (target == null
                     || target.getStatus() != MemoryStatus.ACTIVE
                     || !sameKind(target.getType(), draft)
                     || !updatedIds.add(target.getId())) {
-                news.add(draft);
+                log.warn("判重结论不可用，已跳过本条（target={}）：不覆盖、不复活、不新增｜draft={}",
+                        decision.target(), draftValue(draft));
                 continue;
             }
             updates.add(new Update<>(target, draft));
@@ -84,8 +111,8 @@ public final class MemoryDedupPlanner {
         return row == null || row.getId() == null ? null : row;
     }
 
-    /** 偏好只改偏好行、背景只改背景行：跨类合并会把「怎么回答我」和「我是谁」搅在一起 */
-    private static boolean sameKind(MemoryType type, DedupDraft draft) {
+    /** 偏好只改偏好行、背景只改背景行：跨组合并会把「怎么回答我」和「我是谁」搅在一起 */
+    private static boolean sameKind(MemoryType type, Object draft) {
         if (draft instanceof PreferenceDraft) {
             return type == MemoryType.PREFERENCE;
         }
@@ -95,11 +122,20 @@ public final class MemoryDedupPlanner {
         return false;
     }
 
+    private static String draftValue(Object draft) {
+        if (draft instanceof PreferenceDraft preference) {
+            return preference.value();
+        }
+        if (draft instanceof BackgroundDraft background) {
+            return background.value();
+        }
+        return "";
+    }
+
     /**
      * 一次分派的结果：{@code updates} 要原地改的行（按草稿顺序），{@code news} 要插入的草稿。
      *
-     * <p>两个列表互斥且合起来恰好覆盖入参中**非 skip** 的部分——{@code skip} 两边都不进
-     * （零写入，也不审计：值没变却刷新观察时间会让这条无理由跳到「我记住的」最前面）。
+     * <p>两个列表互斥；两者都没有覆盖到的草稿就是本批的 skip（零写入、零审计）。
      */
     public record Plan<T>(List<Update<T>> updates, List<T> news) {
     }
