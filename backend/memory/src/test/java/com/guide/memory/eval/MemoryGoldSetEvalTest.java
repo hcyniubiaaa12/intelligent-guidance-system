@@ -12,10 +12,14 @@ import com.guide.memory.dto.MemoryExtractionResult;
 import com.guide.memory.dto.MemoryExtractionResult.BackgroundDraft;
 import com.guide.memory.dto.MemoryExtractionResult.PreferenceDraft;
 import com.guide.memory.dto.MemoryExtractionResult.ProfileCandidateDraft;
+import com.guide.memory.entity.Memory;
 import com.guide.memory.enums.MemoryDedupAction;
 import com.guide.memory.enums.MemoryType;
 import com.guide.memory.service.MemoryExtractor;
+import com.guide.memory.service.MemoryExtractor.DedupDecision;
+import com.guide.memory.service.MemoryExtractor.DedupItem;
 import com.guide.memory.service.MemoryExtractor.ExistingMemory;
+import com.guide.memory.support.MemoryDraftDeduper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -27,6 +31,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -40,18 +45,24 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 长期记忆抽取的 gold set 评估（默认不跑，避免常规测试产生模型费用）。
+ * 长期记忆的 gold set 评估（默认不跑，避免常规测试产生模型费用）。
  *
  * <p><b>怎么开</b>：设置 {@code MEMORY_EVAL=true} 与 DeepSeek Key（环境变量
  * {@code DEEPSEEK_API_KEY}，或 {@code MEMORY_EVAL_CONFIG} 指向本地 application-local.yml）。
  * 复现命令见 {@code docs/memory-gold-set.md}。
  *
- * <p><b>它测什么</b>：逐条调用生产同一条链路 {@link MemoryExtractor#extract(String, List)}
- * （模型 + 两道纯函数校验），再按 gold set 的期望算精确率 / 召回率 / 空样本准确率 /
- * 候选月份准确率 / 背景类型准确率。样本可带 {@code existing}（已记住的记忆清单）——
- * 有它就同时校验模型回的 {@code action} / {@code target}，这部分**单独汇总、不并入 P/R/F1**，
- * 以免判重样本改变「82 条抽取基线」的口径。它不是单元测试——指标低不代表构建失败，
- * 输出是给提示词迭代与阈值校准用的诊断信息。
+ * <p><b>它测什么</b>（2026-11-29 起跑**生产同款两步链路**）：
+ * <ul>
+ *   <li>抽取样本（无 {@code existing}）：{@link MemoryExtractor#extract(String)}（P1），
+ *       算精确率 / 召回率 / 空样本准确率 / 候选月份准确率 / 背景类型准确率。口径仍是**原始 82 条**；</li>
+ *   <li>判重样本（带 {@code existing}，D01–D10）：先 P1 抽条目，按生产的字面预去重与
+ *       「偏好在前、背景在后」顺序构造待判清单，再调 {@link MemoryExtractor#dedup(List, List)}（P2），
+ *       把结论按 {@code item} 挂回实际草稿，最后比对 {@code action} / {@code target}。
+ *       这部分**单独汇总，不并入 P/R/F1**。</li>
+ * </ul>
+ *
+ * <p><b>样本量限制</b>：判重只有 10 条（7 update / 2 new / 1 skip），单条对错就是 10–14pp；
+ * 结论必须连同样本量一起看，不能用一次运行判定优劣。
  *
  * <p><b>为什么不用 Spring 上下文</b>：评估只需要「真实模型 + prompts.yml + 配置默认值」，
  * 起整个 Spring 会把数据库/Redis/ES 都拖进来。这里手工装配，和纯单测同一思路。
@@ -62,7 +73,7 @@ class MemoryGoldSetEvalTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Test
-    @DisplayName("gold set：逐条抽取并输出精确率/召回率（诊断用，不因指标低而失败）")
+    @DisplayName("gold set：两步链路逐条抽取/判重并输出两类指标（诊断用，不因指标低而失败）")
     void evaluate() throws Exception {
         Path root = repoRoot();
         Path goldSet = pathFromEnv("MEMORY_EVAL_GOLD_SET",
@@ -88,9 +99,9 @@ class MemoryGoldSetEvalTest {
         int monthHit = 0;
         int typeExpected = 0;
         int typeHit = 0;
-        DedupMetrics dedup = new DedupMetrics();
         int extractionCases = 0;
         List<String> failures = new ArrayList<>();
+        DedupMetrics dedup = new DedupMetrics();
 
         long start = System.currentTimeMillis();
         for (JsonNode node : cases) {
@@ -100,31 +111,40 @@ class MemoryGoldSetEvalTest {
             JsonNode expect = node.path("expect");
             List<ExistingMemory> existing = existingMemories(node.path("existing"));
 
-            MemoryExtractionResult actual = extractor.extract(dialogue, existing);
-            CaseResult result = score(expect, actual);
-
-            // 带 existing 的样本（category=dedup）只算判重指标：抽取的 P/R/F1 保持
-            // 「原始 82 条」口径不变，否则新增样本会悄悄改写基线数字。
-            if (!existing.isEmpty()) {
-                scoreDedup(id, expect, actual, dedup);
-            } else {
-                extractionCases++;
-                Metrics metrics = byCategory.computeIfAbsent(category, Metrics::new);
-                merge(total, result);
-                merge(metrics, result);
-
-                if (isEmptyCase(expect)) {
-                    emptyCases++;
-                    if (result.tp == 0 && result.fp == 0 && result.fn == 0) {
-                        emptyPass++;
-                    }
-                }
-                monthExpected += result.monthExpected;
-                monthHit += result.monthHit;
-                typeExpected += result.typeExpected;
-                typeHit += result.typeHit;
+            // P1 失败按「本轮没抽到」处理并记一条差异：评估不能因为一次模型抖动中断整轮。
+            MemoryExtractionResult actual;
+            String p1Failure = null;
+            try {
+                actual = extractor.extract(dialogue);
+            } catch (RuntimeException e) {
+                actual = MemoryExtractionResult.empty();
+                p1Failure = e.getMessage();
             }
-            if (result.fp > 0 || result.fn > 0) {
+
+            if (!existing.isEmpty()) {
+                scoreDedup(extractor, id, expect, actual, existing, dedup, p1Failure);
+                continue;
+            }
+
+            CaseResult result = score(expect, actual);
+            extractionCases++;
+            Metrics metrics = byCategory.computeIfAbsent(category, Metrics::new);
+            merge(total, result);
+            merge(metrics, result);
+
+            if (isEmptyCase(expect)) {
+                emptyCases++;
+                if (result.tp == 0 && result.fp == 0 && result.fn == 0) {
+                    emptyPass++;
+                }
+            }
+            monthExpected += result.monthExpected;
+            monthHit += result.monthHit;
+            typeExpected += result.typeExpected;
+            typeHit += result.typeHit;
+            if (p1Failure != null) {
+                failures.add(id + "[" + category + "] P1 失败：" + p1Failure);
+            } else if (result.fp > 0 || result.fn > 0) {
                 failures.add(failureLine(id, category, result));
             }
         }
@@ -135,7 +155,7 @@ class MemoryGoldSetEvalTest {
         assertThat(cases).isNotEmpty();
     }
 
-    // ---------------- 打分 ----------------
+    // ---------------- 抽取打分 ----------------
 
     private CaseResult score(JsonNode expect, MemoryExtractionResult actual) {
         CaseResult result = new CaseResult();
@@ -279,130 +299,148 @@ class MemoryGoldSetEvalTest {
         metrics.fn += result.fn;
     }
 
-    // ---------------- 判重（只对带 existing 的样本） ----------------
+    // ---------------- 判重打分（两步链路） ----------------
 
     /**
-     * 把样本里的 {@code existing} 读成生产侧同形的清单（序号 = 数组下标 + 1）。
+     * 一条判重样本：P1 抽条目 → 生产的字面预去重 → P2 判重 → 按 {@code item} 挂回草稿 → 比对期望。
      *
-     * <p>{@code type} 支持判重协议里的三类：{@code preference}、{@code background_health}
-     * （简写 {@code health} / {@code background}）与 {@code background_other}（简写 {@code other}）。
-     * 缺省或无法识别时按 {@code background_health} 处理——旧样本只写过 {@code background}，
-     * 不能因为新增类型让它们换语义。
+     * <p>与生产对齐的两个细节：① 字面全等的条目在 P2 之前就被丢掉（生产如此），它的可观察结果是
+     * **零写入**，这里记一条合成的 {@code skip} 结论，而不是算成「未抽出」；
+     * ② 待判清单顺序固定「偏好在前、背景在后」，item 从 1 起。
      */
-    private List<ExistingMemory> existingMemories(JsonNode nodes) {
-        List<ExistingMemory> existing = new ArrayList<>();
-        for (JsonNode node : nodes) {
-            String value = text(node, "value");
-            if (value.isBlank()) {
+    private void scoreDedup(MemoryExtractor extractor, String id, JsonNode expect,
+                            MemoryExtractionResult actual, List<ExistingMemory> existing,
+                            DedupMetrics metrics, String p1Failure) {
+        metrics.cases++;
+        StringBuilder line = new StringBuilder();
+        if (p1Failure != null) {
+            line.append(id).append(" P1 失败：").append(p1Failure);
+        }
+
+        // 与生产共用同一个字面预去重函数：评估重现的是「生产怎么去重、怎么编号」，不另写一份。
+        List<Memory> remembered = new ArrayList<>();
+        for (ExistingMemory memory : existing) {
+            Memory row = new Memory();
+            row.setType(memory.type());
+            row.setMkey(memory.key());
+            row.setMvalue(memory.value());
+            remembered.add(row);
+        }
+        MemoryDraftDeduper.Outcome<PreferenceDraft> keptPreferences =
+                MemoryDraftDeduper.dedupePreferences(remembered, actual.preferences());
+        MemoryDraftDeduper.Outcome<BackgroundDraft> keptBackgrounds =
+                MemoryDraftDeduper.dedupeBackgrounds(remembered, actual.backgrounds());
+
+        List<Draft> drafts = new ArrayList<>();
+        Map<Draft, DedupDecision> decisions = new HashMap<>();
+        for (PreferenceDraft preference : actual.preferences()) {
+            drafts.add(Draft.of(MemoryType.PREFERENCE, preference.key(), preference.value()));
+        }
+        List<Draft> kept = new ArrayList<>();
+        for (PreferenceDraft preference : keptPreferences.kept()) {
+            kept.add(Draft.of(MemoryType.PREFERENCE, preference.key(), preference.value()));
+        }
+        for (PreferenceDraft preference : keptPreferences.dropped()) {
+            // 与生效旧记忆字面全等：生产在 P2 之前就丢掉，可观察结果是零写入（等价 skip）
+            decisions.put(Draft.of(MemoryType.PREFERENCE, preference.key(), preference.value()),
+                    new DedupDecision(0, MemoryDedupAction.SKIP, null));
+        }
+        for (BackgroundDraft background : actual.backgrounds()) {
+            drafts.add(Draft.of(backgroundType(background), background.key(), background.value()));
+        }
+        for (BackgroundDraft background : keptBackgrounds.kept()) {
+            kept.add(Draft.of(backgroundType(background), background.key(), background.value()));
+        }
+        for (BackgroundDraft background : keptBackgrounds.dropped()) {
+            decisions.put(Draft.of(backgroundType(background), background.key(), background.value()),
+                    new DedupDecision(0, MemoryDedupAction.SKIP, null));
+        }
+
+        if (!kept.isEmpty() && !existing.isEmpty()) {
+            List<DedupItem> items = kept.stream()
+                    .map(d -> new DedupItem(d.type, d.key, d.value)).toList();
+            try {
+                for (DedupDecision decision : extractor.dedup(items, existing)) {
+                    Draft draft = kept.get(decision.item() - 1);
+                    decisions.putIfAbsent(draft, decision);
+                }
+            } catch (RuntimeException e) {
+                line.append(" P2 失败：").append(e.getMessage());
+            }
+        }
+
+        scoreDedupGroup(id, "偏好", expectList(expect, "preferences"),
+                draftsOf(drafts, true), decisions, line, metrics);
+        scoreDedupGroup(id, "背景", expectList(expect, "background"),
+                draftsOf(drafts, false), decisions, line, metrics);
+        if (line.length() > 0) {
+            metrics.misses.add(line.toString().trim());
+        }
+    }
+
+    private List<Draft> draftsOf(List<Draft> drafts, boolean preference) {
+        return drafts.stream()
+                .filter(d -> (d.type == MemoryType.PREFERENCE) == preference)
+                .toList();
+    }
+
+    private void scoreDedupGroup(String id, String group, List<Expect> expected, List<Draft> actual,
+                                 Map<Draft, DedupDecision> decisions, StringBuilder line,
+                                 DedupMetrics metrics) {
+        boolean[] used = new boolean[actual.size()];
+        for (Expect e : expected) {
+            int hit = -1;
+            for (int i = 0; i < actual.size() && hit < 0; i++) {
+                if (!used[i] && dedupValueMatches(e, actual.get(i).value)) {
+                    hit = i;
+                }
+            }
+            String want = e.action == null ? "" : e.action.toLowerCase(Locale.ROOT);
+            metrics.actionExpected++;
+            if (hit < 0) {
+                line.append(' ').append(group).append('「').append(e.value).append("」未抽出");
                 continue;
             }
-            existing.add(new ExistingMemory(existingType(text(node, "type")),
-                    text(node, "key"), value));
+            used[hit] = true;
+            Draft draft = actual.get(hit);
+            DedupDecision got = decisions.get(draft);
+            String gotAction = got == null ? "无结论" : got.action().getCode();
+            if (want.equals(gotAction)) {
+                metrics.actionHit++;
+            } else {
+                line.append(' ').append(group).append('「').append(e.value)
+                        .append("」期望 action=").append(want).append("，实际 ").append(gotAction);
+            }
+            if (MemoryDedupAction.UPDATE.getCode().equals(want)) {
+                metrics.targetExpected++;
+                boolean targetOk = got != null
+                        && Objects.equals(e.target == null ? null : Integer.valueOf(e.target), got.target());
+                if (targetOk) {
+                    metrics.targetHit++;
+                } else {
+                    line.append(' ').append(group).append('「').append(e.value)
+                            .append("」期望 target=").append(e.target)
+                            .append("，实际 ").append(got == null ? "无结论" : got.target());
+                }
+            }
         }
-        return existing;
     }
 
-    private MemoryType existingType(String raw) {
-        String type = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
-        return switch (type) {
-            case "preference" -> MemoryType.PREFERENCE;
-            case "background_other", "other" -> MemoryType.BACKGROUND_OTHER;
-            default -> MemoryType.BACKGROUND_HEALTH;
-        };
-    }
-
-    /**
-     * 判重打分：值先按 {@link #dedupValueMatches} 对上实际草稿（含 aliases、按包含匹配），再比对 {@code action}；
-     * {@code target} 只在期望为 {@code update} 时计分——非 update 时协议要求 target 为空，
-     * 比它只会把「正确地留空」算成错。
-     *
-     * <p>抽不出那条值时 action 记一次未命中（原因写「未抽出」）：判重的前提是先认出这条事实，
-     * 连值都没有时不该被算成「action 判断正确」。
-     */
-    private void scoreDedup(String id, JsonNode expect, MemoryExtractionResult actual, DedupMetrics metrics) {
-        metrics.cases++;
-        StringBuilder line = new StringBuilder(id);
-        scoreDedupGroup(id, "偏好", expectList(expect, "preferences"),
-                actual.preferences().stream()
-                        .map(p -> new DedupActual(p.value(), p.action(), p.target())).toList(),
-                line, metrics);
-        scoreDedupGroup(id, "背景", expectList(expect, "background"),
-                actual.backgrounds().stream()
-                        .map(b -> new DedupActual(b.value(), b.action(), b.target())).toList(),
-                line, metrics);
-        metrics.lines.add(line.toString().strip());
-    }
-
-    /**
-     * 判重样本的值匹配比抽取指标**宽一档**：实际值**包含**期望值或任一 alias 即算命中。
-     *
-     * <p>判重问的是「这条事实被认成了清单里的哪一条」，不是「value 最终写成几个字」——
-     * 写成「和老伴一起住，不再独居」与「和老伴一起住」是同一个判断。
-     * 值粒度由抽取指标（P/R/F1）单独把关，这里放宽不会掩盖它；实际值仍逐条打印在报告里。
-     */
+    /** 判重样本的值匹配比抽取宽一档：实际值**包含**期望值或任一 aliases 即算命中 */
     private boolean dedupValueMatches(Expect expected, String actualValue) {
         String actual = normalize(actualValue);
         if (actual.isEmpty()) {
             return false;
         }
-        String core = normalize(expected.value);
-        if (!core.isEmpty() && actual.contains(core)) {
+        if (actual.contains(normalize(expected.value))) {
             return true;
         }
         for (String alias : expected.aliases) {
-            String normalized = normalize(alias);
-            if (!normalized.isEmpty() && actual.contains(normalized)) {
+            if (actual.contains(normalize(alias))) {
                 return true;
             }
         }
         return false;
-    }
-
-    private void scoreDedupGroup(String id, String group, List<Expect> expected,
-                                 List<DedupActual> actual, StringBuilder line, DedupMetrics metrics) {
-        boolean[] used = new boolean[actual.size()];
-        for (Expect e : expected) {
-            String want = e.action == null ? "" : e.action.toLowerCase(Locale.ROOT);
-            if (want.isBlank()) {
-                continue;
-            }
-            int hit = -1;
-            for (int i = 0; i < actual.size() && hit < 0; i++) {
-                if (!used[i] && dedupValueMatches(e, actual.get(i).value())) {
-                    hit = i;
-                }
-            }
-            if (hit >= 0) {
-                used[hit] = true;
-            }
-            DedupActual got = hit < 0 ? null : actual.get(hit);
-            String gotAction = got == null ? "未抽出" : got.action().getCode();
-            boolean actionOk = got != null && want.equals(gotAction);
-            metrics.actionExpected++;
-            if (actionOk) {
-                metrics.actionHit++;
-            } else {
-                metrics.misses.add(String.format("%s「%s」期望 action=%s，实际 %s",
-                        id, e.value, want, gotAction));
-            }
-
-            String targetNote = "";
-            if (MemoryDedupAction.UPDATE.getCode().equals(want)) {
-                metrics.targetExpected++;
-                Integer gotTarget = got == null ? null : got.target();
-                boolean targetOk = gotTarget != null && e.target != null && gotTarget.equals(e.target);
-                if (targetOk) {
-                    metrics.targetHit++;
-                } else {
-                    metrics.misses.add(String.format("%s「%s」期望 target=%s，实际 %s",
-                            id, e.value, e.target, gotTarget == null ? "null" : gotTarget));
-                }
-                targetNote = " target=" + (gotTarget == null ? "null" : gotTarget);
-            }
-            line.append('｜').append(group).append("「").append(e.value).append("」")
-                    .append(want).append("→").append(gotAction).append(targetNote)
-                    .append(actionOk ? " ✓" : " ✗");
-        }
     }
 
     // ---------------- 报告 ----------------
@@ -415,33 +453,30 @@ class MemoryGoldSetEvalTest {
         out.append("\n===== 长期记忆 gold set 评估 =====\n");
         out.append("抽取样本：").append(cases).append(" 条｜判重样本：").append(dedupCases)
                 .append(" 条｜耗时 ").append(costMs).append(" ms\n");
-        out.append(String.format(Locale.ROOT, "总体：TP=%d FP=%d FN=%d｜P=%.3f R=%.3f F1=%.3f%n",
+        out.append(String.format(Locale.ROOT, "抽取总体：TP=%d FP=%d FN=%d｜P=%.3f R=%.3f F1=%.3f%n",
                 total.tp, total.fp, total.fn, total.precision(), total.recall(), total.f1()));
         out.append("空样本准确率：").append(emptyPass).append('/').append(emptyCases)
                 .append(emptyCases == 0 ? "（无空样本）" : "").append('\n');
         out.append("候选月份准确率：").append(monthHit).append('/').append(monthExpected).append('\n');
         out.append("背景类型准确率：").append(typeHit).append('/').append(typeExpected).append('\n');
+        out.append("\n判重（两步链路，单列汇总、不入 P/R/F1；样本 ")
+                .append(dedupCases).append(" 条，单条对错即 10–14pp）：\n");
+        out.append("  action 命中：").append(dedup.actionHit).append('/').append(dedup.actionExpected)
+                .append('\n');
+        out.append("  target 命中：").append(dedup.targetHit).append('/').append(dedup.targetExpected)
+                .append("（只计期望 update 的条目）\n");
         out.append("\n分类别：\n");
         for (Metrics m : byCategory.values()) {
             out.append(String.format(Locale.ROOT,
                     "  %-12s TP=%3d FP=%3d FN=%3d｜P=%.3f R=%.3f F1=%.3f%n",
                     m.name, m.tp, m.fp, m.fn, m.precision(), m.recall(), m.f1()));
         }
-        if (dedupCases > 0) {
-            out.append("\n判重（带 existing 的样本，不并入上方 P/R/F1）：\n");
-            out.append("  action 命中：").append(dedup.actionHit).append('/')
-                    .append(dedup.actionExpected).append('\n');
-            out.append("  target 命中：").append(dedup.targetHit).append('/')
-                    .append(dedup.targetExpected).append("（仅 update 计入）\n");
-            if (!dedup.misses.isEmpty()) {
-                out.append("  判重差异：\n");
-                dedup.misses.forEach(m -> out.append("    ").append(m).append('\n'));
-            }
-            out.append("  逐条：\n");
-            dedup.lines.forEach(l -> out.append("    ").append(l).append('\n'));
+        if (!dedup.misses.isEmpty()) {
+            out.append("\n判重差异：\n");
+            dedup.misses.forEach(line -> out.append("  ").append(line).append('\n'));
         }
         if (!failures.isEmpty()) {
-            out.append("\n逐条差异（抽取样本与判重样本的 value 差异，最多 30 条；判重样本的计分见上一段）：\n");
+            out.append("\n逐条差异（value 差异，最多 30 条）：\n");
             failures.stream().limit(30).forEach(line -> out.append("  ").append(line).append('\n'));
         }
         // 控制台可能不是 UTF-8；评估结果同时写 target 下的文件，便于 Windows 下读取。
@@ -488,15 +523,24 @@ class MemoryGoldSetEvalTest {
         assertThat(system).as("prompts.memory-extract.system").isNotBlank();
         assertThat(userTemplate).as("prompts.memory-extract.user-template").isNotBlank();
         // 手工装配绕过了 PromptProperties 的 @PostConstruct 占位符校验，
-        // 这条断言把「模板必须能被 extract() 渲染」钉在这里：缺 {remembered} 时旧清单根本进不去，
-        // 判重样本会全量失败却看不出原因。
-        assertThat(userTemplate).as("prompts.memory-extract.user-template 必含 {remembered}")
-                .contains(PromptProperties.PLACEHOLDER_REMEMBERED)
-                .contains(PromptProperties.PLACEHOLDER_DIALOGUE);
+        // 这条断言把「模板必须能被 extract() 渲染」钉在这里：P1 只认 {dialogue}。
+        assertThat(userTemplate).as("prompts.memory-extract.user-template 必含 {dialogue}")
+                .contains(PromptProperties.PLACEHOLDER_DIALOGUE)
+                .doesNotContain("{remembered}");
+
+        Map<String, Object> dedup = map(prompts.get("memory-dedup"));
+        String dedupSystem = string(dedup.get("system"));
+        String dedupUserTemplate = string(dedup.get("user-template"));
+        assertThat(dedupSystem).as("prompts.memory-dedup.system").isNotBlank();
+        assertThat(dedupUserTemplate).as("prompts.memory-dedup.user-template 必含两个清单占位符")
+                .contains(PromptProperties.PLACEHOLDER_DEDUP_ITEMS)
+                .contains(PromptProperties.PLACEHOLDER_DEDUP_MEMORIES);
 
         PromptProperties properties = new PromptProperties();
         properties.getMemoryExtract().setSystem(system);
         properties.getMemoryExtract().setUserTemplate(userTemplate);
+        properties.getMemoryDedup().setSystem(dedupSystem);
+        properties.getMemoryDedup().setUserTemplate(dedupUserTemplate);
         return properties;
     }
 
@@ -607,6 +651,32 @@ class MemoryGoldSetEvalTest {
         return value == null || value.isBlank() ? fallback : value.trim();
     }
 
+    /**
+     * 读样本里的 {@code existing}：type 简写 health/background → 背景，other → 生活背景，
+     * 缺省按 background_health；序号 = 数组下标 + 1。
+     */
+    private List<ExistingMemory> existingMemories(JsonNode nodes) {
+        List<ExistingMemory> existing = new ArrayList<>();
+        for (JsonNode node : nodes) {
+            String value = text(node, "value");
+            if (value.isBlank()) {
+                continue;
+            }
+            existing.add(new ExistingMemory(existingType(text(node, "type")),
+                    text(node, "key"), value));
+        }
+        return existing;
+    }
+
+    private MemoryType existingType(String raw) {
+        String type = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+        return switch (type) {
+            case "preference" -> MemoryType.PREFERENCE;
+            case "other", "background_other" -> MemoryType.BACKGROUND_OTHER;
+            default -> MemoryType.BACKGROUND_HEALTH;
+        };
+    }
+
     private List<Expect> expectList(JsonNode parent, String field) {
         List<Expect> result = new ArrayList<>();
         for (JsonNode node : parent.path(field)) {
@@ -616,8 +686,8 @@ class MemoryGoldSetEvalTest {
             expect.occurredOn = text(node, "occurredOn");
             expect.type = text(node, "type");
             expect.action = text(node, "action");
-            JsonNode target = node.get("target");
-            expect.target = target != null && target.isIntegralNumber() ? target.asInt() : null;
+            String target = text(node, "target");
+            expect.target = target.isBlank() ? null : parseIntOrNull(target);
             for (JsonNode alias : node.path("aliases")) {
                 if (alias.isTextual() && !alias.asText().isBlank()) {
                     expect.aliases.add(alias.asText());
@@ -641,6 +711,21 @@ class MemoryGoldSetEvalTest {
         return value == null || value.isNull() ? "" : value.asText("").trim();
     }
 
+    /** 期望 target 只认整数；写坏了按「没有 target」处理，评估不中断 */
+    private Integer parseIntOrNull(String raw) {
+        try {
+            return Integer.valueOf(raw.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** 草稿 type 归一：只有 other 落 background_other，其余按 background_health（与生产同口径） */
+    private MemoryType backgroundType(BackgroundDraft draft) {
+        return "other".equalsIgnoreCase(draft.type())
+                ? MemoryType.BACKGROUND_OTHER : MemoryType.BACKGROUND_HEALTH;
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> map(Object value) {
         return value instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
@@ -657,9 +742,7 @@ class MemoryGoldSetEvalTest {
         private String field;
         private String occurredOn;
         private String type;
-        /** 判重样本专用：期望的 action（new / update / skip），空 = 这条不参与判重计分 */
         private String action;
-        /** 判重样本专用：期望的旧清单序号（仅 update 有意义） */
         private Integer target;
         private final List<String> aliases = new ArrayList<>();
     }
@@ -667,19 +750,12 @@ class MemoryGoldSetEvalTest {
     private record Actual(String value, String field, String occurredOn) {
     }
 
-    /** 判重比对用的一条实际草稿（偏好与背景共用） */
-    private record DedupActual(String value, MemoryDedupAction action, Integer target) {
-    }
+    /** 判重打分的条目：P1 草稿归一后的形态（偏好 / 两类背景） */
+    private record Draft(MemoryType type, String key, String value) {
 
-    /** 判重指标（与抽取的 {@link Metrics} 刻意分开：口径不同，混在一起就不可比） */
-    private static final class DedupMetrics {
-        private int cases;
-        private int actionExpected;
-        private int actionHit;
-        private int targetExpected;
-        private int targetHit;
-        private final List<String> misses = new ArrayList<>();
-        private final List<String> lines = new ArrayList<>();
+        private static Draft of(MemoryType type, String key, String value) {
+            return new Draft(type, key == null ? "" : key.trim(), value == null ? "" : value.trim());
+        }
     }
 
     private static final class CaseResult {
@@ -717,5 +793,14 @@ class MemoryGoldSetEvalTest {
             double r = recall();
             return p + r == 0 ? 0d : 2 * p * r / (p + r);
         }
+    }
+
+    private static final class DedupMetrics {
+        private int cases;
+        private int actionExpected;
+        private int actionHit;
+        private int targetExpected;
+        private int targetHit;
+        private final List<String> misses = new ArrayList<>();
     }
 }

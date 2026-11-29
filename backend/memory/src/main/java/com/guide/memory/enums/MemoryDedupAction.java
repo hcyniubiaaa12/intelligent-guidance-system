@@ -3,7 +3,7 @@ package com.guide.memory.enums;
 import java.util.Optional;
 
 /**
- * 记忆判重的三种结果（{@code memory-extract} 输出协议里的 {@code action}）。
+ * 记忆判重的三种结果（{@code memory-dedup} 输出协议里的 {@code action}）。
  *
  * <p><b>不参与 MyBatis 装载</b>：它只活在「模型输出 → 解析 → 落库编排」这一小段里，
  * 不进任何表（表结构不变：{@code user_memory_log.op} 已有 update 操作码）。
@@ -28,7 +28,7 @@ public enum MemoryDedupAction {
 
     /**
      * 按协议编码值解析；缺失、空白与任何不认识的值都返回 {@code empty}——
-     * 调用方据此降级为 {@link #NEW}（模型没说话时「宁可重复」）。
+     * 调用方按「不可用结论」丢弃该条，**不默认 {@link #NEW}**（失败与冲突一律不写）。
      */
     public static Optional<MemoryDedupAction> fromCode(String code) {
         if (code == null || code.isBlank()) {

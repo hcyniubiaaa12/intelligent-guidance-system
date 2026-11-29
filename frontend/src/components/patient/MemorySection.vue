@@ -17,6 +17,32 @@
       </div>
 
       <template v-else>
+        <!-- 上次对话没有更新记忆：信息条放在滚动区顶部、自动记忆之前，打开浮层即可看到。
+             「可关闭」只影响本次打开——浮层关闭时本组件随 v-if 卸载，本地 ref 自然复位。
+             视觉沿用患者端既有信息条语言（浅青底 + 深青字 + 信息图标 + 关闭），供后续提示复用。 -->
+        <div v-if="showFailureNotice" class="p-mem__notice" role="status">
+          <span class="p-mem__notice-ic" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                 stroke-width="1.5" stroke-linecap="round">
+              <circle cx="10" cy="10" r="7.2" />
+              <path d="M10 9.1v4.2" />
+              <circle cx="10" cy="6.4" r=".9" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <p class="p-mem__notice-text">上次对话的记忆没有更新成功</p>
+          <button
+            type="button"
+            class="p-mem__notice-x"
+            aria-label="关闭提示"
+            @click="dismissFailureNotice"
+          >
+            <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M1 1 9 9M9 1 1 9" />
+            </svg>
+          </button>
+        </div>
+
         <!-- 自动记忆：做成设置行（参考控制台的"标签在左、开关在右"），
              不占用页头——页头右端留给浮层的「关闭」。 -->
         <section class="p-hp__block">
@@ -39,6 +65,30 @@
                 <span class="p-mem__switch-knob"></span>
               </span>
               <span class="p-mem__switch-label">{{ memoryEnabled ? '开' : '关' }}</span>
+            </button>
+          </div>
+          <!-- 开关保存成功的轻量回执：只在本次打开里出现，关闭按钮不撤销开关本身。
+               与滚动区顶部的失败信息条共存、互不覆盖；不触发 GET /memory。 -->
+          <div v-if="switchNoticeVisible" class="p-mem__notice p-mem__notice--below" role="status">
+            <span class="p-mem__notice-ic" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                   stroke-width="1.5" stroke-linecap="round">
+                <circle cx="10" cy="10" r="7.2" />
+                <path d="M10 9.1v4.2" />
+                <circle cx="10" cy="6.4" r=".9" fill="currentColor" stroke="none" />
+              </svg>
+            </span>
+            <p class="p-mem__notice-text">记忆开关已更新，将在下次对话生效。</p>
+            <button
+              type="button"
+              class="p-mem__notice-x"
+              aria-label="关闭开关提示"
+              @click="switchNoticeVisible = false"
+            >
+              <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor"
+                   stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <path d="M1 1 9 9M9 1 1 9" />
+              </svg>
             </button>
           </div>
           <p v-if="!memoryEnabled" class="p-mem__paused">
@@ -205,11 +255,29 @@ const confirmDeleteId = ref('')
 const confirmClear = ref(false)
 
 /**
+ * 抽取失败信息条的本次打开内关闭态：浮层关闭时本组件卸载，ref 自然复位；
+ * 再次打开浮层会重新读回体，若后端已清空标记便不再出现。
+ */
+const failureNoticeDismissed = ref(false)
+const showFailureNotice = computed(() => props.state === 'ready'
+  && !!props.data?.lastExtractFailedAt
+  && !failureNoticeDismissed.value)
+function dismissFailureNotice() {
+  failureNoticeDismissed.value = true
+}
+
+/**
  * 开关的乐观值：点击后立刻翻过去，别等一次网络往返。
  * 接口失败时回滚——开关是二值，回滚不会让人误解成第三个状态。
  * 写成功后就地保留这个值，直到下一次点击（它与服务端值相同，留着无害）。
  */
 const optimisticEnabled = ref(null)
+
+/**
+ * 开关保存成功的提示：每次保存成功都重新出现，关闭只收起提示、不撤销开关。
+ * 组件随浮层卸载，因此不需要跨打开持久化。
+ */
+const switchNoticeVisible = ref(false)
 
 const memoryEnabled = computed(() => {
   if (optimisticEnabled.value !== null) return optimisticEnabled.value
@@ -262,10 +330,14 @@ async function toggleEnabled() {
   const next = !memoryEnabled.value
   toggling.value = true
   actionError.value = ''
+  // 上一次保存成功的回执先收起：本次若失败，页面上只留红色错误，不与旧成功提示同时出现
+  switchNoticeVisible.value = false
   optimisticEnabled.value = next
   try {
     await setMemoryEnabled(next)
-    emit('refresh')
+    // 开关值已由 optimisticEnabled 就地生效；这里不 emit('refresh')——
+    // 重拉 GET /memory 对提示与列表都没有新增信息，工单要求不重拉记忆数据。
+    switchNoticeVisible.value = true
   } catch (e) {
     optimisticEnabled.value = !next
     actionError.value = messageOf(e, '自动记忆开关没保存成功，请重试')
@@ -424,6 +496,55 @@ function formatTime(raw) {
 .p-mem__switch[aria-checked="true"] .p-mem__switch-knob { transform: translateX(18px); }
 
 /* ---------- 提示条 ---------- */
+/* 记忆更新失败等轻量信息条（组件私有件，供后续提示复用）：
+   浅青底 + 深青字 + 信息图标 + 关闭，与患者端主色语言一致；
+   不占杏色（杏色专属读数与推荐），也不照搬管理端冷靛蓝/元素库。 */
+.p-mem__notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 8px 8px 8px 16px;
+  border-left: 4px solid var(--leaf);
+  border-radius: var(--r-sm);
+  background: var(--leaf-soft);
+  color: var(--leaf-deep);
+}
+.p-mem__notice-ic {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.p-mem__notice-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.7;
+}
+/* 关闭按钮：触控目标 ≥ 44px；负外边距吃掉热区多出来的高度，信息条不因此变厚 */
+.p-mem__notice-x {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -8px 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--leaf-deep);
+  cursor: pointer;
+  transition: background .18s ease;
+}
+.p-mem__notice-x:hover { background: var(--leaf-line); }
+.p-mem__notice-x:focus-visible { outline: 2px solid var(--leaf); outline-offset: -2px; }
+
+/* 开关回执：贴在开关行下方，顶距 12px；其余视觉与失败信息条共用同一组 */
+.p-mem__notice--below { margin: 12px 0 0; }
+
 /* 暂停提示在「自动记忆」卡内、开关行下方 */
 .p-mem__paused {
   margin: 12px 0 0;

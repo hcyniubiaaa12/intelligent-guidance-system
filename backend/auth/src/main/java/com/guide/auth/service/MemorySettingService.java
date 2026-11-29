@@ -8,6 +8,8 @@ import com.guide.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
+
 /**
  * 自动记忆开关（{@code user.memory_enabled}，属主在 auth）。
  *
@@ -48,5 +50,47 @@ public class MemorySettingService {
         userMapper.update(null, Wrappers.<User>lambdaUpdate()
                 .set(User::getMemoryEnabled, enabled ? 1 : 0)
                 .eq(User::getId, userId));
+    }
+
+    // ---------------- 抽取失败标记（user.memory_extract_failed_at） ----------------
+    // memory 模块只经这三个方法读写：用户表是 auth 的领域，不让记忆模块直连 UserMapper。
+
+    /**
+     * 置「上次记忆未更新」标记为当前时间。
+     *
+     * <p>与 {@link #setEnabled} 一样走显式 {@code set}：这里写的是时间值而不是开关的 0/1。
+     * 不做用户存在性校验——这是抽取旁路的内部标记，用户不存在时更新 0 行即可，不抛业务异常。
+     */
+    public void markExtractFailed(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return;
+        }
+        userMapper.update(null, Wrappers.<User>lambdaUpdate()
+                .set(User::getMemoryExtractFailedAt, LocalDateTime.now())
+                .eq(User::getId, userId));
+    }
+
+    /**
+     * 清除「上次记忆未更新」标记。
+     *
+     * <p><b>必须显式 {@code set(..., null)}</b>：{@code updateById} 会跳过 null 字段，
+     * 用它清不掉标记；显式 set 才把 {@code memory_extract_failed_at} 真正写成 NULL。
+     */
+    public void clearExtractFailed(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return;
+        }
+        userMapper.update(null, Wrappers.<User>lambdaUpdate()
+                .set(User::getMemoryExtractFailedAt, null)
+                .eq(User::getId, userId));
+    }
+
+    /** 读回上次失败时间；用户不存在 / 空 userId → null（没有可提示的失败） */
+    public LocalDateTime getLastExtractFailedAt(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return null;
+        }
+        User user = userMapper.selectById(userId);
+        return user == null ? null : user.getMemoryExtractFailedAt();
     }
 }

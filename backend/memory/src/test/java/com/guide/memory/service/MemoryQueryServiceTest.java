@@ -172,6 +172,29 @@ class MemoryQueryServiceTest {
     }
 
     @Test
+    @DisplayName("失败标记随读回体下发：lastExtractFailedAt 原样来自 setting service")
+    void lastExtractFailedAtIsCarried() {
+        LocalDateTime failedAt = LocalDateTime.of(2026, 11, 28, 9, 30);
+        when(memorySettingService.getLastExtractFailedAt(USER)).thenReturn(failedAt);
+        when(memoryMapper.selectList(any())).thenReturn(List.of());
+
+        MemoryDTO.MemoryVO vo = service.getMemory(USER);
+
+        assertThat(vo.getLastExtractFailedAt()).isEqualTo(failedAt);
+    }
+
+    @Test
+    @DisplayName("没有失败标记：lastExtractFailedAt 为 null")
+    void lastExtractFailedAtIsNullWhenNoFailure() {
+        when(memorySettingService.getLastExtractFailedAt(USER)).thenReturn(null);
+        when(memoryMapper.selectList(any())).thenReturn(List.of());
+
+        MemoryDTO.MemoryVO vo = service.getMemory(USER);
+
+        assertThat(vo.getLastExtractFailedAt()).isNull();
+    }
+
+    @Test
     @DisplayName("单条记忆的字段：键、值、患者原话出处、观察时间、状态都下发")
     void itemCarriesSourceAndTime() {
         Memory row = memory("m1", USER, MemoryType.PREFERENCE, "回答方式", "讲慢一点", day(2));
