@@ -82,6 +82,8 @@ public class MemoryQueryService {
         vo.setCandidates(profileCandidateService.list(userId));
         vo.setLimits(limits);
         vo.setNeedsCleanup(backgrounds.size() >= backgroundMax);
+        // 失败标记随读回体一并下发：前端不额外请求、不重拉记忆，打开浮层就能看到提示
+        vo.setLastExtractFailedAt(memorySettingService.getLastExtractFailedAt(userId));
         return vo;
     }
 

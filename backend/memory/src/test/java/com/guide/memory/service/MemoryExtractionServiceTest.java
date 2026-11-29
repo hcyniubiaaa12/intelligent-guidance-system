@@ -901,6 +901,165 @@ class MemoryExtractionServiceTest {
         verify(memoryMapper).insert(any(Memory.class));
     }
 
+    // ---------------- 失败标记（user.memory_extract_failed_at，经 MemorySettingService） ----------------
+
+    @Test
+    @DisplayName("P1 失败：置「上次记忆未更新」标记，不明确成功所以不清除")
+    void p1FailureMarksExtractFailed() {
+        when(memoryExtractor.extract(anyString()))
+                .thenThrow(new IllegalStateException("记忆抽取输出不可解析：坏 JSON"));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService).markExtractFailed(USER);
+        verify(memorySettingService, never()).clearExtractFailed(USER);
+    }
+
+    @Test
+    @DisplayName("P2 整次失败：置失败标记（本批零写入，但候选已落表）")
+    void p2FailureMarksExtractFailed() {
+        when(memoryMapper.selectList(any())).thenReturn(
+                List.of(existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8")));
+        // 新说法与旧偏好不同，字面预去重不会把它吃掉，确保真的进入 P2
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "正常语速", "正常语速就行", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList()))
+                .thenThrow(new IllegalStateException("判重输出不可解析：坏 JSON"));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService).markExtractFailed(USER);
+        verify(memorySettingService, never()).clearExtractFailed(USER);
+    }
+
+    @Test
+    @DisplayName("抽取成功且空结果：清除失败标记")
+    void emptyResultClearsFailedMark() {
+        when(memoryExtractor.extract(anyString())).thenReturn(MemoryExtractionResult.empty());
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService).clearExtractFailed(USER);
+        verify(memorySettingService, never()).markExtractFailed(USER);
+    }
+
+    @Test
+    @DisplayName("抽取成功且只有档案候选：清除失败标记")
+    void onlyCandidatesClearsFailedMark() {
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(), List.of(),
+                List.of(new ProfileCandidateDraft("allergy", "青霉素", null, "我青霉素过敏",
+                        new BigDecimal("0.95")))));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService).clearExtractFailed(USER);
+        verify(memorySettingService, never()).markExtractFailed(USER);
+    }
+
+    @Test
+    @DisplayName("抽取成功且旧记忆为空（全部按 new 落库）：清除失败标记")
+    void successfulInsertionClearsFailedMark() {
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")), List.of()));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService).clearExtractFailed(USER);
+        verify(memorySettingService, never()).markExtractFailed(USER);
+    }
+
+    @Test
+    @DisplayName("单条结论非法：P2 本身成功，不算失败（清除、不置位）")
+    void invalidSingleDecisionClearsWithoutMarking() {
+        Memory oldPref = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(oldPref));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 9)));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService).clearExtractFailed(USER);
+        verify(memorySettingService, never()).markExtractFailed(USER);
+    }
+
+    @Test
+    @DisplayName("CAS 未命中：P2 本身成功，不算失败（清除、不置位）")
+    void casMissClearsWithoutMarking() {
+        Memory old = existing("old1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 1)));
+        when(memoryMapper.update(any(), any())).thenReturn(0);
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService).clearExtractFailed(USER);
+        verify(memorySettingService, never()).markExtractFailed(USER);
+    }
+
+    @Test
+    @DisplayName("开关关闭：未发生抽取，既不置位也不清除")
+    void switchOffDoesNotTouchFailedMark() {
+        when(memorySettingService.isEnabled(USER)).thenReturn(false);
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService, never()).markExtractFailed(any());
+        verify(memorySettingService, never()).clearExtractFailed(any());
+    }
+
+    @Test
+    @DisplayName("规则预筛未命中：未发生抽取，既不置位也不清除")
+    void prefilterMissDoesNotTouchFailedMark() {
+        when(sessionActivityPort.recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT))
+                .thenReturn(List.of(new DialogueTurn("user", "你好", LocalDateTime.now())));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService, never()).markExtractFailed(any());
+        verify(memorySettingService, never()).clearExtractFailed(any());
+    }
+
+    @Test
+    @DisplayName("配额用尽：未发生抽取，既不置位也不清除")
+    void quotaExhaustedDoesNotTouchFailedMark() {
+        when(sessionActivityPort.tryIncrementExtractCount(SESSION, 3)).thenReturn(false);
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService, never()).markExtractFailed(any());
+        verify(memorySettingService, never()).clearExtractFailed(any());
+    }
+
+    @Test
+    @DisplayName("没有对话：未发生抽取，既不置位也不清除")
+    void noDialogueDoesNotTouchFailedMark() {
+        when(sessionActivityPort.recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT))
+                .thenReturn(List.of());
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memorySettingService, never()).markExtractFailed(any());
+        verify(memorySettingService, never()).clearExtractFailed(any());
+    }
+
+    @Test
+    @DisplayName("失败标记读写本身出错：只 WARN，不上抛、不影响对话")
+    void failedMarkReadWriteErrorNeverPropagates() {
+        when(memoryExtractor.extract(anyString()))
+                .thenThrow(new IllegalStateException("记忆抽取输出不可解析：坏 JSON"));
+        doThrow(new RuntimeException("标记写入失败"))
+                .when(memorySettingService).markExtractFailed(USER);
+
+        assertThatCode(() -> service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION)))
+                .doesNotThrowAnyException();
+    }
+
     // ---------------- helpers ----------------
 
     private DedupDecision decision(int item, MemoryDedupAction action, Integer target) {
