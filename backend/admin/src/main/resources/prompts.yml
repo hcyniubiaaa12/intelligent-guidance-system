@@ -209,7 +209,8 @@ prompts:
          {"preferences":[{"key":"回答方式","value":"讲慢一点","quote":"我希望你讲慢一点","confidence":0.9}],
           "background":[{"key":"慢病","value":"2型糖尿病","type":"health","quote":"我有2型糖尿病","confidence":0.95,"validTo":null}],
           "profile_candidates":[{"field":"allergy","value":"青霉素","occurredOn":null,"quote":"我青霉素过敏","confidence":0.95}]}
-      2. key 不超过 8 个字；value 不超过 60 个字。
+      2. key 不超过 8 个字；value 不超过 60 个字，取**最短能独立说清这件事的表述**——
+         不要为了显得完整而加括号补语、病程年限、诱因或用药（那些属于当次对话的细节，不是长期事实本身）。
       3. quote 必须是对话里患者的**原话片段**，逐字照抄，不得改写；找不到原话就不要输出这一条。
       4. confidence 是 0—1 的小数，如实反映把握程度。
       5. background 的 type 只能是 health（健康相关）或 other（生活背景）；validTo 是可选的结束日期（YYYY-MM-DD），不确定就写 null。
