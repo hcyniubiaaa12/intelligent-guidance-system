@@ -100,8 +100,8 @@
 
 **抽取管线**（memory 模块，全链路旁路）：
 
-- **触发两路**：① chat 在每轮 `finally` 发布 `TurnCompletedEvent(userId, sessionId)`，memory 的监听器投递到独立 `memoryExecutor` 异步处理——事件发布与抽取失败都只 WARN，绝不影响本轮 SSE 与落库；② 会话**空闲 30 分钟**兜底扫描（`SessionActivityPort.findIdleSessions`），补规则预筛漏掉的长对话。两路**共用** `chat_session.memory_extract_count` 配额：`UPDATE … WHERE count < max` 原子递增，每会话最多 `memory.extract.session.max`（默认 3）次。
-- **规则预筛**：只看最后一条患者消息，命中「我 / 喜欢 / 希望 / 有 / 做过 / 吃 / 过敏 / 不能 / 记得 / 讲 / 说」才值得调模型；空闲兜底跳过预筛。
+- **触发两路**：① chat 在每轮 `finally` 发布 `TurnCompletedEvent(userId, sessionId)`，memory 的监听器投递到独立 `memoryExecutor` 异步处理——事件发布与抽取失败都只 WARN，绝不影响本轮 SSE 与落库；② **做梦**（空闲兜底抽取）：会话静默 30 分钟且该会话配额未用尽时，`SessionActivityPort.findIdleSessions` 扫出来补跑一次（每 5 分钟扫一次、单批 ≤50 个；不要求会话 `closed`），补规则预筛漏掉的长对话。两路**共用** `chat_session.memory_extract_count` 配额：`UPDATE … WHERE count < max` 原子递增，每会话最多 `memory.extract.session.max`（默认 3）次。
+- **规则预筛**：只看最后一条患者消息，命中「我 / 喜欢 / 希望 / 有 / 做过 / 吃 / 过敏 / 不能 / 记得 / 讲 / 说」才值得调模型；**做梦跳过预筛**（它存在的意义正是补预筛没覆盖到的会话）。
 - **P1 抽取**：`ChatModel.chat`，提示词 `memory-extract.*`，**只看最近对话**（不再送旧记忆），一次输出 `preferences` / `background` / `profile_candidates` 三组 JSON，**不带** `action` / `target`。value 取最短能独立说清这件事的表述——不为了显得完整而加括号补语、病程年限、诱因或用药（这条口径在 2026-11-29 拆分时从判重段搬回 P1；漏掉它会让金标集 F1 从 0.90 掉到 0.78，见 `docs/memory-gold-set.md`）。
 - **P2 判重**：`memory-dedup.*`，**只在「P1 有偏好或背景」且「生效旧记忆非空」时调用**。输入两份分开编号的清单——待判条目 1..N（偏好在前、背景在后）、生效旧记忆 1..M（按 [偏好] / [背景] 标注）——每条只回 `item` / `action` / `target`：
   - `action`：`new`（没说过的）/ `update`（就是清单里的那一条）/ `skip`（旧值更好或等价，零写入）；
