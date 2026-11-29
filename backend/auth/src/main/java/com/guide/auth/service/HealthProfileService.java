@@ -25,6 +25,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.Year;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
@@ -81,6 +82,9 @@ public class HealthProfileService {
         HealthProfileDTO.ProfileVO vo = new HealthProfileDTO.ProfileVO();
         vo.setGender(profile.genderCode());
         vo.setBirthYear(profile.birthYear());
+        // 月/日只给表单回填用，不进提示词组装（档案文本仍按出生年表述，避免把精确生日写进 prompt）
+        vo.setBirthMonth(row == null ? null : row.getBirthMonth());
+        vo.setBirthDay(row == null ? null : row.getBirthDay());
         // 只读兜底：出生年缺失时，前端据此展示旧年龄段（不再允许编辑）
         vo.setAgeRange(profile.ageRangeCode());
         vo.setMedicationEntries(profile.medicationEntries());
@@ -106,7 +110,7 @@ public class HealthProfileService {
         int textMax = textMax();
 
         Gender gender = parseGender(req.getGender());
-        Integer birthYear = parseBirthYear(req.getBirthYear());
+        BirthParts birth = parseBirthParts(req.getBirthYear(), req.getBirthMonth(), req.getBirthDay());
         List<MedicationEntry> medicationEntries = normalizeMedicationEntries(req.getMedicationEntries(), tagMax);
         List<String> allergyTags = normalizeTags(req.getAllergyTags(), HealthTagType.ALLERGY.getLabel(), tagMax);
         List<SurgeryEntry> surgeryEntries = normalizeSurgeryEntries(req.getSurgeryEntries(), tagMax);
@@ -120,7 +124,9 @@ public class HealthProfileService {
             UserHealthProfile row = new UserHealthProfile();
             row.setUserId(userId);
             row.setGender(gender);
-            row.setBirthYear(birthYear);
+            row.setBirthYear(birth.birthYear());
+            row.setBirthMonth(birth.birthMonth());
+            row.setBirthDay(birth.birthDay());
             row.setMedicationTags(toJson(medicationEntries));
             row.setMedicationOther(medicationOther);
             row.setAllergyTags(toJson(allergyTags));
@@ -134,7 +140,9 @@ public class HealthProfileService {
         profileMapper.revive(userId); // 幂等：没被删过时影响 0 行
         profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
                 .set(UserHealthProfile::getGender, gender)
-                .set(UserHealthProfile::getBirthYear, birthYear)
+                .set(UserHealthProfile::getBirthYear, birth.birthYear())
+                .set(UserHealthProfile::getBirthMonth, birth.birthMonth())
+                .set(UserHealthProfile::getBirthDay, birth.birthDay())
                 .set(UserHealthProfile::getMedicationTags, toJson(medicationEntries))
                 .set(UserHealthProfile::getMedicationOther, medicationOther)
                 .set(UserHealthProfile::getAllergyTags, toJson(allergyTags))
@@ -694,6 +702,55 @@ public class HealthProfileService {
                     "出生年需在 " + MIN_BIRTH_YEAR + " 到 " + current + " 之间");
         }
         return birthYear;
+    }
+
+    /**
+     * 出生日期三段校验（2026-11-29）：**年必填、月/日可空**，逐格校验、错误文案指出是哪一格。
+     *
+     * <p>规则：
+     * <ol>
+     *   <li>三项全空 = 未填（三列都写 null）；</li>
+     *   <li>填了月或日却没填年 → 拒绝（年份是年龄的锚点）；</li>
+     *   <li>年 1900–今年；月 1–12；日按当月天数（含闰年）；填了日必须填月；</li>
+     *   <li>日期不得晚于今天；只有年月时，今年不能晚于本月。</li>
+     * </ol>
+     */
+    private BirthParts parseBirthParts(Integer birthYear, Integer birthMonth, Integer birthDay) {
+        if (birthYear == null && birthMonth == null && birthDay == null) {
+            return new BirthParts(null, null, null);
+        }
+        if (birthYear == null) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "请先填写出生年");
+        }
+        Integer year = parseBirthYear(birthYear);
+        if (birthDay != null && birthMonth == null) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "填写出生日之前请先填写出生月");
+        }
+        if (birthMonth == null) {
+            return new BirthParts(year, null, null);
+        }
+        if (birthMonth < 1 || birthMonth > 12) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "出生月需在 1 到 12 之间");
+        }
+        int maxDay = YearMonth.of(year, birthMonth).lengthOfMonth();
+        if (birthDay != null && (birthDay < 1 || birthDay > maxDay)) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(),
+                    "出生日需在 1 到 " + maxDay + " 之间（" + year + " 年 " + birthMonth + " 月）");
+        }
+        LocalDate now = LocalDate.now();
+        if (birthDay == null) {
+            // 只到月：今年不能晚于本月（日期精度不够时用月份做上界）
+            if (year == now.getYear() && birthMonth > now.getMonthValue()) {
+                throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "出生日期不能晚于今天");
+            }
+        } else if (LocalDate.of(year, birthMonth, birthDay).isAfter(now)) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "出生日期不能晚于今天");
+        }
+        return new BirthParts(year, birthMonth, birthDay);
+    }
+
+    /** 出生日期三段（月/日可为空；全空时三项都是 null） */
+    private record BirthParts(Integer birthYear, Integer birthMonth, Integer birthDay) {
     }
 
     /** 标签清洗：去空白、去空串、去重（保序）；去重后仍超上限即拒绝 */
