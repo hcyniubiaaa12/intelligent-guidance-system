@@ -67,6 +67,30 @@
               <span class="p-mem__switch-label">{{ memoryEnabled ? '开' : '关' }}</span>
             </button>
           </div>
+          <!-- 开关保存成功的轻量回执：只在本次打开里出现，关闭按钮不撤销开关本身。
+               与滚动区顶部的失败信息条共存、互不覆盖；不触发 GET /memory。 -->
+          <div v-if="switchNoticeVisible" class="p-mem__notice p-mem__notice--below" role="status">
+            <span class="p-mem__notice-ic" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                   stroke-width="1.5" stroke-linecap="round">
+                <circle cx="10" cy="10" r="7.2" />
+                <path d="M10 9.1v4.2" />
+                <circle cx="10" cy="6.4" r=".9" fill="currentColor" stroke="none" />
+              </svg>
+            </span>
+            <p class="p-mem__notice-text">记忆开关已更新，将在下次对话生效。</p>
+            <button
+              type="button"
+              class="p-mem__notice-x"
+              aria-label="关闭开关提示"
+              @click="switchNoticeVisible = false"
+            >
+              <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor"
+                   stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <path d="M1 1 9 9M9 1 1 9" />
+              </svg>
+            </button>
+          </div>
           <p v-if="!memoryEnabled" class="p-mem__paused">
             自动记忆已暂停——旧记忆还留着，只是暂时不参与回答；您的健康档案不受影响。
           </p>
@@ -249,6 +273,12 @@ function dismissFailureNotice() {
  */
 const optimisticEnabled = ref(null)
 
+/**
+ * 开关保存成功的提示：每次保存成功都重新出现，关闭只收起提示、不撤销开关。
+ * 组件随浮层卸载，因此不需要跨打开持久化。
+ */
+const switchNoticeVisible = ref(false)
+
 const memoryEnabled = computed(() => {
   if (optimisticEnabled.value !== null) return optimisticEnabled.value
   return props.data?.memoryEnabled !== false
@@ -303,7 +333,9 @@ async function toggleEnabled() {
   optimisticEnabled.value = next
   try {
     await setMemoryEnabled(next)
-    emit('refresh')
+    // 开关值已由 optimisticEnabled 就地生效；这里不 emit('refresh')——
+    // 重拉 GET /memory 对提示与列表都没有新增信息，工单要求不重拉记忆数据。
+    switchNoticeVisible.value = true
   } catch (e) {
     optimisticEnabled.value = !next
     actionError.value = messageOf(e, '自动记忆开关没保存成功，请重试')
@@ -507,6 +539,9 @@ function formatTime(raw) {
 }
 .p-mem__notice-x:hover { background: var(--leaf-line); }
 .p-mem__notice-x:focus-visible { outline: 2px solid var(--leaf); outline-offset: -2px; }
+
+/* 开关回执：贴在开关行下方，顶距 12px；其余视觉与失败信息条共用同一组 */
+.p-mem__notice--below { margin: 12px 0 0; }
 
 /* 暂停提示在「自动记忆」卡内、开关行下方 */
 .p-mem__paused {
