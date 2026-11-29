@@ -295,6 +295,26 @@ class MemoryExtractionServiceTest {
     }
 
     @Test
+    @DisplayName("P2 返回空 decisions（可解析结果）：本批零写入、不置失败标记（单条跳过口径，不是整次失败）")
+    void emptyDecisionsWriteNothingAndAreNotFailure() {
+        Memory old = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "正常语速", "正常语速就行", "0.9")),
+                List.of(background("慢病", "2型糖尿病", "health", "我有2型糖尿病", "0.9", null))));
+        // 空数组是合法可解析输出：模型没给任何结论 → 每条按「单条跳过」处理，不补 new、不算整次失败
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of());
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryMapper, never()).update(any(), any());
+        verify(memoryLogService, never()).append(any(), any(), any(), any(), any(), any());
+        verify(memorySettingService).clearExtractFailed(USER);
+        verify(memorySettingService, never()).markExtractFailed(USER);
+    }
+
+    @Test
     @DisplayName("已过 valid_to 的旧背景不算生效：不进 P2 清单、不挡字面去重；同值新草稿按 new 插入")
     void expiredByValidToOldBackgroundIsNotEffective() {
         Memory expired = existing("b0", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");

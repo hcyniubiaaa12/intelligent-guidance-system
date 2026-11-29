@@ -75,9 +75,11 @@ public final class MemoryDedupPlanner {
 
         for (int i = 0; i < drafts.size(); i++) {
             T draft = drafts.get(i);
-            DedupDecision decision = byItem.get(itemOffset + i + 1);
+            int item = itemOffset + i + 1;
+            DedupDecision decision = byItem.get(item);
             // 没有该条的结论 = 模型漏回或单条结论非法：跳过，不默认 new
             if (decision == null) {
+                log.warn("item={} draft={}：P2 未给出该条结论，已跳过", item, draftText(draft));
                 continue;
             }
             if (decision.action() == MemoryDedupAction.SKIP) {
@@ -130,6 +132,17 @@ public final class MemoryDedupPlanner {
             return background.value();
         }
         return "";
+    }
+
+    /** WARN 用的草稿定位：带 key 与 value，排查时不必回头对 P1 输出 */
+    private static String draftText(Object draft) {
+        if (draft instanceof PreferenceDraft preference) {
+            return preference.key() + "=" + preference.value();
+        }
+        if (draft instanceof BackgroundDraft background) {
+            return background.key() + "=" + background.value();
+        }
+        return String.valueOf(draft);
     }
 
     /**

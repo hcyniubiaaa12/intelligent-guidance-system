@@ -297,6 +297,14 @@ class MemoryExtractorTest {
     }
 
     @Test
+    @DisplayName("判重：空 decisions 数组是可解析结果 ⇒ 返回空列表，不抛异常（不是整次失败）")
+    void dedupEmptyDecisionsReturnsEmptyNotFailure() {
+        when(chatModel.chat(any())).thenReturn("{\"decisions\":[]}");
+
+        assertThat(extractor.dedup(dedupItems(), existingMemories())).isEmpty();
+    }
+
+    @Test
     @DisplayName("判重白名单：value、未知字段与 decisions 之外的条目一律忽略")
     void dedupIgnoresValueUnknownFieldsAndExtraEntries() {
         when(chatModel.chat(any())).thenReturn("""
