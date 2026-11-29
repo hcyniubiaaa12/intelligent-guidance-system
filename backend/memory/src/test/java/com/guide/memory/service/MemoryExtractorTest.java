@@ -28,10 +28,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 抽取器的模型调用与容错解析：合法 JSON、围栏、坏 JSON、空输出、模型异常、合并失败。
+ * 抽取器的模型调用与容错解析：合法 JSON、围栏、坏 JSON、空输出、模型异常、合并失败、独立判重解析。
  *
  * <p>校验规则本身由 {@code MemoryExtractValidatorTest} 覆盖；这里只钉「模型给定输出 → 读成什么」，
  * 不重复测过滤逻辑。
+ *
+ * <p><b>P1 失败语义</b>：模型调用失败 / 坏 JSON / 不可解析一律抛 {@link IllegalStateException}，
+ * 由编排层捕获后整轮零写入；合法空 JSON 仍是空结果。
  */
 class MemoryExtractorTest {
 
@@ -45,7 +48,7 @@ class MemoryExtractorTest {
         chatModel = mock(ChatModel.class);
         prompts = new PromptProperties();
         prompts.getMemoryExtract().setSystem("记忆抽取系统提示");
-        prompts.getMemoryExtract().setUserTemplate("已记住：\n{remembered}\n对话记录：\n{dialogue}");
+        prompts.getMemoryExtract().setUserTemplate("对话记录：\n{dialogue}");
         prompts.getMemoryMerge().setSystem("偏好合并系统提示");
         prompts.getMemoryMerge().setUserTemplate("已记住：\n{existing}\n新抽到：\n{incoming}");
         prompts.getMemoryDedup().setSystem("记忆判重系统提示");
@@ -57,7 +60,7 @@ class MemoryExtractorTest {
     }
 
     @Test
-    @DisplayName("合法 JSON：偏好与背景两类都解析出来，对话原文进 user 消息")
+    @DisplayName("合法 JSON：偏好与背景两类都解析出来，user 消息只放对话原文")
     @SuppressWarnings("unchecked")
     void parsesPreferencesAndBackground() {
         when(chatModel.chat(any())).thenReturn("""
@@ -77,6 +80,8 @@ class MemoryExtractorTest {
         verify(chatModel).chat(captor.capture());
         assertThat(captor.getValue().get(0).content()).isEqualTo("记忆抽取系统提示");
         assertThat(captor.getValue().get(1).content()).contains("患者：我有2型糖尿病，我希望你讲慢一点");
+        // P1 不再有「已记住的记忆」段
+        assertThat(captor.getValue().get(1).content()).doesNotContain("已记住", "（无）");
     }
 
     @Test
@@ -96,9 +101,10 @@ class MemoryExtractorTest {
     }
 
     @Test
-    @DisplayName("坏 JSON：返回空结果、不抛（本轮不记任何东西）")
-    void badJsonReturnsEmpty() {
-        when(chatModel.chat(any())).thenReturn("{\"preferences\":[{\"key\":\"回答方式\"");
+    @DisplayName("合法空 JSON：仍是空结果、不抛（「本轮什么都没抽到」不是故障）")
+    void legalEmptyJsonReturnsEmpty() {
+        when(chatModel.chat(any())).thenReturn(
+                "{\"preferences\":[],\"background\":[],\"profile_candidates\":[]}");
 
         MemoryExtractionResult result = extractor.extract("患者：说慢点");
 
@@ -106,20 +112,36 @@ class MemoryExtractorTest {
     }
 
     @Test
-    @DisplayName("空输出 / 非 JSON：返回空结果、不抛")
-    void emptyOutputReturnsEmpty() {
-        when(chatModel.chat(any())).thenReturn("", "抱歉，我无法完成该请求。");
+    @DisplayName("坏 JSON：抛 IllegalStateException，不伪装成空结果（编排层据此整轮零写入）")
+    void badJsonThrows() {
+        when(chatModel.chat(any())).thenReturn("{\"preferences\":[{\"key\":\"回答方式\"");
 
-        assertThat(extractor.extract("患者：说慢点").isEmpty()).isTrue();
-        assertThat(extractor.extract("患者：说慢点").isEmpty()).isTrue();
+        assertThatThrownBy(() -> extractor.extract("患者：说慢点"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("不可解析");
     }
 
     @Test
-    @DisplayName("模型异常：返回空结果、不抛（抽取是旁路，不能影响对话）")
-    void modelFailureReturnsEmpty() {
+    @DisplayName("空输出 / 非 JSON：抛 IllegalStateException")
+    void emptyOutputThrows() {
+        when(chatModel.chat(any())).thenReturn("", "抱歉，我无法完成该请求。");
+
+        assertThatThrownBy(() -> extractor.extract("患者：说慢点"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("不可解析");
+        assertThatThrownBy(() -> extractor.extract("患者：说慢点"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("不可解析");
+    }
+
+    @Test
+    @DisplayName("模型异常：抛 IllegalStateException（抽取是旁路，由编排层捕获，不影响对话）")
+    void modelFailureThrows() {
         when(chatModel.chat(any())).thenThrow(new RuntimeException("upstream 502"));
 
-        assertThat(extractor.extract("患者：说慢点").isEmpty()).isTrue();
+        assertThatThrownBy(() -> extractor.extract("患者：说慢点"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("模型调用失败");
     }
 
     @Test
@@ -194,108 +216,6 @@ class MemoryExtractorTest {
 
         assertThat(result.backgrounds()).isEmpty();
         assertThat(result.candidates()).extracting(c -> c.value()).containsExactly("青霉素");
-    }
-
-    @Test
-    @DisplayName("判重协议：action=update 带 target、action=skip 读出来；target 只对 update 有意义，其余动作清空")
-    void parsesDedupActions() {
-        when(chatModel.chat(any())).thenReturn("""
-                {"preferences":[
-                  {"key":"回答方式","value":"讲慢一点","quote":"我希望你讲慢一点","confidence":0.9,
-                   "action":"update","target":1}],
-                 "background":[
-                  {"key":"慢病","value":"2型糖尿病，控制良好","type":"health","quote":"我有2型糖尿病，控制良好",
-                   "confidence":0.9,"validTo":null,"action":"skip","target":2}]}
-                """);
-
-        MemoryExtractionResult result = extractor.extract("患者：我有2型糖尿病，控制良好，我希望你讲慢一点",
-                List.of(new ExistingMemory(MemoryType.PREFERENCE, "回答方式", "讲慢一点"),
-                        new ExistingMemory(MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病")));
-
-        assertThat(result.preferences()).hasSize(1);
-        assertThat(result.preferences().get(0).action()).isEqualTo(MemoryDedupAction.UPDATE);
-        assertThat(result.preferences().get(0).target()).isEqualTo(1);
-        assertThat(result.backgrounds()).hasSize(1);
-        assertThat(result.backgrounds().get(0).action()).isEqualTo(MemoryDedupAction.SKIP);
-        // skip 什么都不写，序号留着只会让下游以为它指得到某条旧记忆
-        assertThat(result.backgrounds().get(0).target()).isNull();
-    }
-
-    @Test
-    @DisplayName("判重协议降级：action 非法 / 缺失、target 缺失 / 越界 / 非数字，一律按 new 且 target 清空")
-    void dedupProtocolFallsBackToNew() {
-        when(chatModel.chat(any())).thenReturn("""
-                {"preferences":[
-                  {"key":"a","value":"甲","quote":"我希望甲","confidence":0.9,"action":"merge","target":1},
-                  {"key":"b","value":"乙","quote":"我希望乙","confidence":0.9,"action":"update"},
-                  {"key":"c","value":"丙","quote":"我希望丙","confidence":0.9,"action":"update","target":9},
-                  {"key":"d","value":"丁","quote":"我希望丁","confidence":0.9,"action":"update","target":0},
-                  {"key":"e","value":"戊","quote":"我希望戊","confidence":0.9,"action":"update","target":"第一条"},
-                  {"key":"g","value":"庚","quote":"我希望庚","confidence":0.9,"action":"update","target":1.5},
-                  {"key":"f","value":"己","quote":"我希望己","confidence":0.9}],
-                 "background":[]}
-                """);
-
-        MemoryExtractionResult result = extractor.extract(
-                "患者：我希望甲。我希望乙。我希望丙。我希望丁。我希望戊。我希望庚。我希望己",
-                List.of(new ExistingMemory(MemoryType.PREFERENCE, "回答方式", "讲慢一点")));
-
-        assertThat(result.preferences()).hasSize(7);
-        assertThat(result.preferences()).allSatisfy(p -> {
-            assertThat(p.action()).isEqualTo(MemoryDedupAction.NEW);
-            assertThat(p.target()).isNull();
-        });
-    }
-
-    @Test
-    @DisplayName("判重协议：旧清单为空时 update 必然越界 ⇒ 也是 new")
-    void updateWithoutExistingFallsBackToNew() {
-        when(chatModel.chat(any())).thenReturn("""
-                {"preferences":[{"key":"回答方式","value":"讲慢一点","quote":"我希望你讲慢一点",
-                 "confidence":0.9,"action":"update","target":1}],"background":[]}
-                """);
-
-        MemoryExtractionResult result = extractor.extract("患者：我希望你讲慢一点");
-
-        assertThat(result.preferences()).hasSize(1);
-        assertThat(result.preferences().get(0).action()).isEqualTo(MemoryDedupAction.NEW);
-        assertThat(result.preferences().get(0).target()).isNull();
-    }
-
-    @Test
-    @DisplayName("已记住的记忆：按序号编号、分组标注 [偏好] / [背景]，无条目写「（无）」")
-    @SuppressWarnings("unchecked")
-    void existingMemoriesEnterUserMessage() {
-        when(chatModel.chat(any())).thenReturn("{\"preferences\":[],\"background\":[]}");
-
-        extractor.extract("患者：说慢点",
-                List.of(new ExistingMemory(MemoryType.PREFERENCE, "回答方式", "讲慢一点"),
-                        new ExistingMemory(MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病")));
-
-        ArgumentCaptor<List<ChatMsg>> captor = ArgumentCaptor.forClass(List.class);
-        verify(chatModel).chat(captor.capture());
-        String user = captor.getValue().get(1).content();
-        assertThat(user).contains("1. [偏好] 回答方式：讲慢一点");
-        assertThat(user).contains("2. [背景] 慢病：2型糖尿病");
-        assertThat(user).contains("患者：说慢点");
-
-        resetChat();
-        when(chatModel.chat(any())).thenReturn("{\"preferences\":[],\"background\":[]}");
-        extractor.extract("患者：说慢点");
-
-        ArgumentCaptor<List<ChatMsg>> emptyCaptor = ArgumentCaptor.forClass(List.class);
-        verify(chatModel).chat(emptyCaptor.capture());
-        assertThat(emptyCaptor.getValue().get(1).content()).contains("（无）");
-    }
-
-    @Test
-    @DisplayName("只收对话文本的重载：等价于旧清单为空（金标集与既有单测据此沿用）")
-    void singleArgOverloadEqualsEmptyExisting() {
-        when(chatModel.chat(any())).thenReturn("{\"preferences\":[],\"background\":[]}");
-
-        extractor.extract("患者：说慢点");
-
-        assertThat(extractor.extract("患者：说慢点", List.of())).isNotNull();
     }
 
     @Test
@@ -506,9 +426,5 @@ class MemoryExtractorTest {
         return List.of(
                 new ExistingMemory(MemoryType.PREFERENCE, "回答方式", "讲慢一点"),
                 new ExistingMemory(MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病"));
-    }
-
-    private void resetChat() {
-        org.mockito.Mockito.reset(chatModel);
     }
 }

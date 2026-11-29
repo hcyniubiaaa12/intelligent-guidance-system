@@ -18,6 +18,9 @@ import com.guide.memory.enums.MemoryOp;
 import com.guide.memory.enums.MemoryStatus;
 import com.guide.memory.enums.MemoryType;
 import com.guide.memory.mapper.MemoryMapper;
+import com.guide.memory.service.MemoryExtractor.DedupDecision;
+import com.guide.memory.service.MemoryExtractor.DedupItem;
+import com.guide.memory.service.MemoryExtractor.ExistingMemory;
 import com.guide.memory.service.MemoryExtractor.MergedPreference;
 import com.guide.memory.service.MemoryExtractor.PreferenceItem;
 import org.junit.jupiter.api.BeforeAll;
@@ -25,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -37,10 +41,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -49,10 +55,11 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 抽取编排（service 层）：开关、规则预筛、配额、落库与审计、满额分支、失败降级。
+ * 两步抽取编排（service 层）：开关、规则预筛、配额、P1 → P2 → 落库、CAS、失败与跳过语义。
  *
- * <p>模型调用与解析被 mock 掉——那是 {@code MemoryExtractorTest} 的职责；这里只钉
- * 「什么时候该调模型、调完写什么、写不进去时怎么收场」。
+ * <p><b>主缝</b>：本类是工单 02 的最高缝——模型侧（{@link MemoryExtractor}）在外层 mock，
+ * 这里只钉「什么时候调 P1 / P2、收到什么清单、写哪些行、跳过哪些条」。
+ * 解析、校验、纯函数分派各有自己的测试类，不在这里重复。
  */
 class MemoryExtractionServiceTest {
 
@@ -108,35 +115,240 @@ class MemoryExtractionServiceTest {
             invocation.getArgument(0, Memory.class).setId("m" + idSeq.incrementAndGet());
             return 1;
         });
-        // 默认视为命中并改了一行；「并发置失效 ⇒ 0 行」由专门用例覆盖
+        // 默认视为 CAS 命中并改了一行；「命中 0 行」由专门用例覆盖
         when(memoryMapper.update(any(), any())).thenReturn(1);
         when(memoryMapper.selectList(any())).thenReturn(List.of());
+        when(memoryExtractor.extract(anyString())).thenReturn(MemoryExtractionResult.empty());
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of());
+    }
+
+    // ---------------- P1 / P2 跳过条件 ----------------
+
+    @Test
+    @DisplayName("P1 空结果：不调 P2、零写入")
+    void extractEmptyResultSkipsP2() {
+        when(memoryExtractor.extract(anyString())).thenReturn(MemoryExtractionResult.empty());
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryExtractor, never()).dedup(anyList(), anyList());
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryMapper, never()).update(any(), any());
+        verify(profileCandidateService).recordCandidates(USER, List.of());
     }
 
     @Test
-    @DisplayName("偏好改口 action=update：原地改旧行（id 不变），审计记 update（old→new），不插新行")
+    @DisplayName("只有档案候选：不调 P2，候选照常落表，不写记忆")
+    void onlyCandidatesSkipsP2() {
+        ProfileCandidateDraft candidate = new ProfileCandidateDraft(
+                "allergy", "青霉素", null, "我青霉素过敏", new BigDecimal("0.95"));
+        when(memoryExtractor.extract(anyString())).thenReturn(
+                new MemoryExtractionResult(List.of(), List.of(), List.of(candidate)));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryExtractor, never()).dedup(anyList(), anyList());
+        verify(profileCandidateService).recordCandidates(USER, List.of(candidate));
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("有偏好/背景但生效旧记忆为空：不调 P2，全部按 new 落库")
+    void emptyOldMemoriesInsertAllAsNew() {
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")),
+                List.of(background("慢病", "2型糖尿病", "health", "我有2型糖尿病", "0.9", null))));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryExtractor, never()).dedup(anyList(), anyList());
+        ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
+        verify(memoryMapper, times(2)).insert(inserted.capture());
+        assertThat(inserted.getAllValues()).extracting(Memory::getType)
+                .containsExactly(MemoryType.PREFERENCE, MemoryType.BACKGROUND_HEALTH);
+        verify(memoryLogService).append("m1", USER, MemoryOp.ADD, null, "讲慢一点", MemoryActor.EXTRACT);
+        verify(memoryLogService).append("m2", USER, MemoryOp.ADD, null, "2型糖尿病", MemoryActor.EXTRACT);
+    }
+
+    // ---------------- P2 输入与分派 ----------------
+
+    @Test
+    @DisplayName("P2 收到的清单：偏好在前、背景在后；旧清单与生产快照同一顺序；new/update/skip 分派正确")
+    void p2ReceivesOrderedItemsAndDispatches() {
+        Memory oldPref = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        Memory oldBackground = existing("b0", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(oldPref, oldBackground));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "正常语速", "正常语速就行", "0.9")),
+                List.of(background("慢病", "2型糖尿病，控制良好", "health", "2型糖尿病，控制良好", "0.9", null),
+                        background("睡眠", "长期夜班", "other", "我一直上夜班", "0.9", null))));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.NEW, null),
+                decision(2, MemoryDedupAction.UPDATE, 2),
+                decision(3, MemoryDedupAction.SKIP, null)));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DedupItem>> items = ArgumentCaptor.forClass(List.class);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ExistingMemory>> remembered = ArgumentCaptor.forClass(List.class);
+        verify(memoryExtractor).dedup(items.capture(), remembered.capture());
+
+        // 待判清单顺序固定：偏好在前、背景在后
+        assertThat(items.getValue()).containsExactly(
+                new DedupItem(MemoryType.PREFERENCE, "语速", "正常语速"),
+                new DedupItem(MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病，控制良好"),
+                new DedupItem(MemoryType.BACKGROUND_OTHER, "睡眠", "长期夜班"));
+        // 旧清单就是患者更正之后取的那一份，顺序不变（target 序号按它算）
+        assertThat(remembered.getValue()).containsExactly(
+                new ExistingMemory(MemoryType.PREFERENCE, "回答方式", "讲慢一点"),
+                new ExistingMemory(MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病"));
+
+        // item1=new → 插入；item2=update target2 → 原地改旧背景；item3=skip → 零写入
+        ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
+        verify(memoryMapper, times(1)).insert(inserted.capture());
+        assertThat(inserted.getValue().getMvalue()).isEqualTo("正常语速");
+        verify(memoryLogService).append(inserted.getValue().getId(), USER, MemoryOp.ADD, null,
+                "正常语速", MemoryActor.EXTRACT);
+
+        verify(memoryLogService).append("b0", USER, MemoryOp.UPDATE,
+                "2型糖尿病", "2型糖尿病，控制良好", MemoryActor.EXTRACT);
+        verify(vectorIndexer).refreshBackgroundValue(eq(oldBackground), eq("2型糖尿病，控制良好"),
+                any(LocalDateTime.class));
+        // item3=skip：只在一条 insert 里，没有「长期夜班」的新行
+        assertThat(inserted.getAllValues()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("单条结论非法（本批只回了 item1、item2 指向越界 target）：只跳过该条，合法条目照常落库")
+    void invalidSingleDecisionSkipsOnlyThatItem() {
+        Memory oldPref = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(oldPref));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9"),
+                        pref("称呼", "叫我老王", "叫我老王就行", "0.9")), List.of()));
+        // item1 的 target 越界（单条非法）；item2 是合法 new
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 9),
+                decision(2, MemoryDedupAction.NEW, null)));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryMapper, never()).update(any(), any());
+        verify(memoryLogService, never()).append(any(), any(), eq(MemoryOp.UPDATE), any(), any(), any());
+        ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
+        verify(memoryMapper, times(1)).insert(inserted.capture());
+        assertThat(inserted.getValue().getMvalue()).isEqualTo("叫我老王");
+    }
+
+    @Test
+    @DisplayName("同批两条指向同一旧行：第一条原地更新、第二条跳过（不新增）")
+    void duplicateTargetInBatchOnlyFirstUpdates() {
+        Memory oldPref = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(oldPref));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "甲说法", "我希望你讲慢一点", "0.9"),
+                        pref("语速", "乙说法", "我希望你讲快一点", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 1),
+                decision(2, MemoryDedupAction.UPDATE, 1)));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryMapper, times(1)).update(any(), any());
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryLogService, times(1)).append(eq("p0"), eq(USER), eq(MemoryOp.UPDATE),
+                any(), any(), eq(MemoryActor.EXTRACT));
+    }
+
+    @Test
+    @DisplayName("目标行在快照里已失效：跳过，不覆盖、不复活、不新增")
+    void expiredTargetSkips() {
+        Memory expired = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        expired.setStatus(MemoryStatus.EXPIRED);
+        when(memoryMapper.selectList(any())).thenReturn(List.of(expired));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 1)));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryMapper, never()).update(any(), any());
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryLogService, never()).append(any(), any(), any(), any(), any(), any());
+    }
+
+    // ---------------- P2 整次失败 ----------------
+
+    @Test
+    @DisplayName("P2 整次失败：本批偏好与背景零写入、档案候选照常落表、配额已消耗")
+    void p2FailureWritesNothingButKeepsCandidatesAndQuota() {
+        ProfileCandidateDraft candidate = new ProfileCandidateDraft(
+                "allergy", "青霉素", null, "我青霉素过敏", new BigDecimal("0.95"));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")),
+                List.of(background("慢病", "2型糖尿病", "health", "我有2型糖尿病", "0.9", null)),
+                List.of(candidate)));
+        when(memoryMapper.selectList(any())).thenReturn(
+                List.of(existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8")));
+        when(memoryExtractor.dedup(anyList(), anyList()))
+                .thenThrow(new IllegalStateException("判重输出不可解析：坏 JSON"));
+
+        assertThatCode(() -> service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION)))
+                .doesNotThrowAnyException();
+
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryMapper, never()).update(any(), any());
+        verify(memoryLogService, never()).append(any(), any(), any(), any(), any(), any());
+        verify(profileCandidateService).recordCandidates(USER, List.of(candidate));
+        verify(sessionActivityPort).tryIncrementExtractCount(SESSION, 3);
+    }
+
+    @Test
+    @DisplayName("P1 失败（模型/坏 JSON）：整轮零写入、不调 P2、候选也不落")
+    void p1FailureWritesNothing() {
+        when(memoryExtractor.extract(anyString()))
+                .thenThrow(new IllegalStateException("记忆抽取输出不可解析：坏 JSON"));
+
+        assertThatCode(() -> service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION)))
+                .doesNotThrowAnyException();
+
+        verify(memoryExtractor, never()).dedup(anyList(), anyList());
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryMapper, never()).update(any(), any());
+        verifyNoInteractions(profileCandidateService);
+        verify(sessionActivityPort).tryIncrementExtractCount(SESSION, 3);
+    }
+
+    // ---------------- 落库细节 ----------------
+
+    @Test
+    @DisplayName("偏好改口：原地改旧行（id 不变），审计 update（old→new），CAS 带旧值与快照更新时间")
     void updatePreferenceInPlace() {
         Memory old = existing("old1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
         old.setSourceQuote("我希望你讲慢一点");
         when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9",
-                        MemoryDedupAction.UPDATE, 1)), List.of()));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 1)));
 
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
 
-        // 不插新行：改口是「这一条变了」，不是「多了一条」
         verify(memoryMapper, never()).insert(any(Memory.class));
         @SuppressWarnings("unchecked")
         ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Memory>> captor =
                 ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
         verify(memoryMapper).update(isNull(), captor.capture());
-        // 用显式列更新（不是 updateById 整实体回写），且只命中目标行（id + 归属 + 生效中）
         assertThat(captor.getValue().getSqlSet()).contains("mvalue", "source_quote", "confidence", "observed_at");
-        // 先取 sqlSegment 才会把 eq 的参数值落进 paramNameValuePairs
-        assertThat(captor.getValue().getSqlSegment()).contains("id", "user_id", "status");
+        // CAS：目标 id + 归属 + 生效状态 + 快照旧值 + 快照 updated_at 全部匹配
+        assertThat(captor.getValue().getSqlSegment()).contains("id", "user_id", "status", "mvalue", "updated_at");
         assertThat(captor.getValue().getParamNameValuePairs().values())
-                .contains("语速要慢", "你讲话不要太慢了", "old1", USER);
+                .contains("语速要慢", "你讲话不要太慢了", "old1", USER, "讲慢一点")
+                .doesNotContainNull();
 
         verify(memoryLogService).append("old1", USER, MemoryOp.UPDATE,
                 "讲慢一点", "语速要慢", MemoryActor.EXTRACT);
@@ -147,14 +359,54 @@ class MemoryExtractionServiceTest {
     }
 
     @Test
-    @DisplayName("背景改口 action=update：原地改旧行（id 不变）、同一语句刷 retrieval_text，再重算向量，不插新行")
+    @DisplayName("快照 updated_at 为空：CAS 用 isNull，不生成 = null")
+    void casUsesIsNullWhenSnapshotUpdatedAtIsMissing() {
+        Memory old = existing("old1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        old.setUpdatedAt(null);
+        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 1)));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Memory>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(memoryMapper).update(isNull(), captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("updated_at", "IS NULL");
+        assertThat(captor.getValue().getParamNameValuePairs().values()).doesNotContainNull();
+    }
+
+    @Test
+    @DisplayName("CAS 未命中（值被手动改 / 并发改 / 已逻辑删除）：跳过，不新增、不写审计")
+    void casMissSkipsPreferenceUpdate() {
+        Memory old = existing("old1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 1)));
+        when(memoryMapper.update(any(), any())).thenReturn(0);
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryLogService, never()).append(any(), any(), eq(MemoryOp.UPDATE), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("背景改口：原地改旧行，同一语句刷 retrieval_text、重算向量、再异步补扩写")
     void updateBackgroundInPlaceRefreshesVector() {
         Memory old = existing("b1", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");
         old.setSourceQuote("我有2型糖尿病");
         when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
                 List.of(), List.of(background("慢病", "2型糖尿病，控制良好", "health",
-                        "2型糖尿病，控制良好", "0.9", null, MemoryDedupAction.UPDATE, 1))));
+                        "2型糖尿病，控制良好", "0.9", null))));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 1)));
 
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
 
@@ -163,26 +415,41 @@ class MemoryExtractionServiceTest {
         ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Memory>> captor =
                 ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
         verify(memoryMapper).update(isNull(), captor.capture());
-        // 内容列 + retrieval_text + updated_at 同一条语句落库：向量文本不能与值分家
         assertThat(captor.getValue().getSqlSet()).contains("mkey", "mvalue", "source_quote",
                 "confidence", "observed_at", "updated_at", "retrieval_text");
-        // 只命中目标行（id + 归属 + 生效中）
-        assertThat(captor.getValue().getSqlSegment()).contains("id", "user_id", "status");
-        assertThat(captor.getValue().getParamNameValuePairs().values())
-                .contains("2型糖尿病，控制良好", "b1", USER);
+        assertThat(captor.getValue().getSqlSegment()).contains("id", "user_id", "status", "mvalue", "updated_at");
 
         verify(memoryLogService).append("b1", USER, MemoryOp.UPDATE,
                 "2型糖尿病", "2型糖尿病，控制良好", MemoryActor.EXTRACT);
-        // 向量走共用口径（与患者手动编辑同一处），不是各写一遍；
-        // 没有扩写时 retrieval_text 回退新值（绝不让它停留在旧说法的文本上）
         verify(vectorIndexer).refreshBackgroundValue(eq(old), eq("2型糖尿病，控制良好"), any(LocalDateTime.class));
+        verify(memoryEnricher).scheduleAfterExtract(eq(USER), eq("b1"), eq("慢病"),
+                eq("2型糖尿病，控制良好"), eq("2型糖尿病，控制良好"), anyString());
         verify(vectorIndexer, never()).index(any(Memory.class));
+    }
+
+    @Test
+    @DisplayName("CAS 未命中（背景）：跳过，不动向量、不写审计、不新增")
+    void casMissSkipsBackgroundUpdate() {
+        Memory old = existing("b1", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(), List.of(background("慢病", "2型糖尿病，控制良好", "health",
+                        "2型糖尿病，控制良好", "0.9", null))));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 1)));
+        when(memoryMapper.update(any(), any())).thenReturn(0);
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(vectorIndexer, never()).refreshBackgroundValue(any(), any(), any());
+        verify(memoryLogService, never()).append(any(), any(), eq(MemoryOp.UPDATE), any(), any(), any());
     }
 
     @Test
     @DisplayName("背景落库后异步补扩写：先写 mvalue，再按对话上下文调度 MemoryEnricher")
     void schedulesEnrichmentAfterBackgroundInsert() {
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
                 List.of(), List.of(background("慢病", "2型糖尿病", "health", "我有2型糖尿病", "0.95", null))));
 
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
@@ -190,118 +457,38 @@ class MemoryExtractionServiceTest {
         ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
         verify(memoryMapper).insert(inserted.capture());
         assertThat(inserted.getValue().getMvalue()).isEqualTo("2型糖尿病");
-        // 先写回退值；扩写由 enricher 异步覆盖（抽取同一次调用不再多写 retrievalText）
         assertThat(inserted.getValue().getRetrievalText()).isEqualTo("2型糖尿病");
+        verify(vectorIndexer).index(inserted.getValue());
         verify(memoryEnricher).scheduleAfterExtract(eq(USER), anyString(), eq("慢病"), eq("2型糖尿病"),
                 eq("我有2型糖尿病"), anyString());
     }
 
     @Test
-    @DisplayName("背景改口后异步补扩写：先回退新值并重算向量，再调度 MemoryEnricher（带上下文）")
-    void schedulesEnrichmentAfterBackgroundUpdate() {
-        Memory old = existing("b1", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");
-        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(), List.of(background("慢病", "糖尿病", "health", "我有糖尿病", "0.9", null,
-                        MemoryDedupAction.UPDATE, 1))));
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Memory>> captor =
-                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
-        verify(memoryMapper).update(isNull(), captor.capture());
-        // 先回退成新值，扩写成功再覆盖
-        assertThat(captor.getValue().getParamNameValuePairs().values()).contains("糖尿病");
-        verify(vectorIndexer).refreshBackgroundValue(eq(old), eq("糖尿病"), any(LocalDateTime.class));
-        verify(memoryEnricher).scheduleAfterExtract(eq(USER), eq("b1"), eq("慢病"), eq("糖尿病"),
-                eq("我有糖尿病"), anyString());
-    }
-
-    @Test
-    @DisplayName("偏好更新命中 0 行（目标已被并发置为失效）：不写 update 审计，本条降级为新增")
-    void preferenceUpdateHitsNoRowFallsBackToNew() {
+    @DisplayName("偏好 action=skip：零写入、零审计（值没变却刷新观察时间会让它跳到列表最前）")
+    void skipPreferenceWritesNothing() {
         Memory old = existing("old1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
         when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9",
-                        MemoryDedupAction.UPDATE, 1)), List.of()));
-        // 判重之后目标行被并发置为 expired：UPDATE 命中 0 行，不能当成功
-        when(memoryMapper.update(any(), any())).thenReturn(0);
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.SKIP, null)));
 
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
 
-        verify(memoryLogService, never()).append(any(), any(), eq(MemoryOp.UPDATE), any(), any(), any());
-        ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
-        verify(memoryMapper).insert(inserted.capture());
-        assertThat(inserted.getValue().getMvalue()).isEqualTo("语速要慢");
-        verify(memoryLogService).append("m1", USER, MemoryOp.ADD, null, "语速要慢", MemoryActor.EXTRACT);
-    }
-
-    @Test
-    @DisplayName("背景更新命中 0 行：不写 update 审计、不动向量，本条降级为新增")
-    void backgroundUpdateHitsNoRowFallsBackToNew() {
-        Memory old = existing("b1", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");
-        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(), List.of(background("慢病", "2型糖尿病，控制良好", "health",
-                        "2型糖尿病，控制良好", "0.9", null, MemoryDedupAction.UPDATE, 1))));
-        when(memoryMapper.update(any(), any())).thenReturn(0);
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        verify(memoryLogService, never()).append(any(), any(), eq(MemoryOp.UPDATE), any(), any(), any());
-        verify(vectorIndexer, never()).refreshBackgroundValue(any(), any(), any());
-        ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
-        verify(memoryMapper).insert(inserted.capture());
-        assertThat(inserted.getValue().getMvalue()).isEqualTo("2型糖尿病，控制良好");
-        verify(vectorIndexer).index(inserted.getValue());
-    }
-
-    @Test
-    @DisplayName("偏好更新成功但审计写失败：只记日志，不再插入一条（同一事实不能两行）")
-    void preferenceAuditFailureDoesNotDuplicate() {
-        Memory old = existing("old1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
-        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9",
-                        MemoryDedupAction.UPDATE, 1)), List.of()));
-        doThrow(new RuntimeException("audit down"))
-                .when(memoryLogService).append(any(), any(), any(), any(), any(), any());
-
-        assertThatCode(() -> service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION)))
-                .doesNotThrowAnyException();
-
-        // 是否降级为新增只由 UPDATE 的决定：审计失败不触发第二次写入
         verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryMapper, never()).update(any(), any());
+        verify(memoryLogService, never()).append(any(), any(), any(), any(), any(), any());
     }
 
     @Test
-    @DisplayName("背景更新成功但审计写失败：仍不插新行，向量照常重算")
-    void backgroundAuditFailureDoesNotDuplicate() {
-        Memory old = existing("b1", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");
-        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(), List.of(background("慢病", "2型糖尿病，控制良好", "health",
-                        "2型糖尿病，控制良好", "0.9", null, MemoryDedupAction.UPDATE, 1))));
-        doThrow(new RuntimeException("audit down"))
-                .when(memoryLogService).append(any(), any(), any(), any(), any(), any());
-
-        assertThatCode(() -> service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION)))
-                .doesNotThrowAnyException();
-
-        verify(memoryMapper, never()).insert(any(Memory.class));
-        verify(vectorIndexer).refreshBackgroundValue(eq(old), eq("2型糖尿病，控制良好"), any(LocalDateTime.class));
-    }
-
-    @Test
-    @DisplayName("背景 action=skip：零写入、零审计、不动向量（值没变却刷新观察时间会让它跳到列表最前）")
+    @DisplayName("背景 action=skip：零写入、零审计、不动向量")
     void skipBackgroundWritesNothing() {
         Memory old = existing("b1", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");
         when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(), List.of(background("慢病", "2型糖尿病", "health", "我有2型糖尿病", "0.9",
-                        null, MemoryDedupAction.SKIP, 1))));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(), List.of(background("慢病", "2型糖尿病", "health", "我有2型糖尿病", "0.9", null))));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.SKIP, null)));
 
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
 
@@ -312,70 +499,14 @@ class MemoryExtractionServiceTest {
     }
 
     @Test
-    @DisplayName("背景满额时仍能改口：update 不增条数，不被满额逻辑误杀")
-    void backgroundFullStillAllowsUpdate() {
-        List<Memory> existing = new ArrayList<>();
-        for (int i = 0; i < 10; i++) {
-            existing.add(existing("old" + i, MemoryType.BACKGROUND_HEALTH, "背景" + i, "值" + i, "0.8"));
-        }
-        when(memoryMapper.selectList(any())).thenReturn(existing);
-        // remembered 顺序 = 10 条背景，target=3 指的是 old2
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(), List.of(background("慢病", "糖尿病，控制良好", "health",
-                        "我糖尿病控制得不错", "0.9", null, MemoryDedupAction.UPDATE, 3))));
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        verify(memoryMapper, never()).insert(any(Memory.class));
-        verify(memoryLogService).append("old2", USER, MemoryOp.UPDATE,
-                "值2", "糖尿病，控制良好", MemoryActor.EXTRACT);
-        verify(vectorIndexer).refreshBackgroundValue(eq(existing.get(2)), eq("糖尿病，控制良好"), any(LocalDateTime.class));
-    }
-
-    @Test
-    @DisplayName("背景原地更新失败：本条改为新增落库，不丢草稿")
-    void backgroundUpdateFailureFallsBackToNew() {
-        Memory old = existing("b1", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.8");
-        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(), List.of(background("慢病", "2型糖尿病，控制良好", "health",
-                        "2型糖尿病，控制良好", "0.9", null, MemoryDedupAction.UPDATE, 1))));
-        // 原地更新这一步炸了（DB 抖动）：这一批不能跟着丢，退回新增
-        when(memoryMapper.update(any(), any())).thenThrow(new RuntimeException("db down"));
-
-        assertThatCode(() -> service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION)))
-                .doesNotThrowAnyException();
-
-        ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
-        verify(memoryMapper).insert(inserted.capture());
-        assertThat(inserted.getValue().getMvalue()).isEqualTo("2型糖尿病，控制良好");
-        verify(vectorIndexer).index(inserted.getValue());
-    }
-
-    @Test
-    @DisplayName("偏好 action=skip：零写入、零审计（值没变却刷新观察时间会让它跳到列表最前）")
-    void skipPreferenceWritesNothing() {
-        Memory old = existing("old1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
-        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9",
-                        MemoryDedupAction.SKIP, 1)), List.of()));
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        verify(memoryMapper, never()).insert(any(Memory.class));
-        verify(memoryMapper, never()).update(any(), any());
-        verify(memoryLogService, never()).append(any(), any(), any(), any(), any(), any());
-    }
-
-    @Test
     @DisplayName("偏好 action=new：照既有路径插入并记 add 审计")
     void newPreferenceInserts() {
         Memory old = existing("old1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
         when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(pref("称呼", "叫我老王", "叫我老王就行", "0.9", MemoryDedupAction.NEW, null)),
-                List.of()));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("称呼", "叫我老王", "叫我老王就行", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.NEW, null)));
 
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
 
@@ -386,121 +517,9 @@ class MemoryExtractionServiceTest {
     }
 
     @Test
-    @DisplayName("target 指向另一类的行：降级为新增，不改那条背景（偏好与背景永远不是同一件事）")
-    void updateTargetOfOtherTypeFallsBackToNew() {
-        Memory background = existing("b1", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.9");
-        when(memoryMapper.selectList(any())).thenReturn(List.of(background));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9",
-                        MemoryDedupAction.UPDATE, 1)), List.of()));
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        verify(memoryMapper).insert(any(Memory.class));
-        verify(memoryMapper, never()).update(any(), any());
-        verify(memoryLogService).append("m1", USER, MemoryOp.ADD, null, "语速要慢", MemoryActor.EXTRACT);
-    }
-
-    @Test
-    @DisplayName("target 的序号按「送进提示词的那份清单」算：偏好排在第 2 位时 target=2 改的是它")
-    void targetFollowsPromptOrderNotPerTypeQuery() {
-        Memory first = existing("b1", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病", "0.9");
-        Memory second = existing("p1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
-        when(memoryMapper.selectList(any())).thenReturn(List.of(first, second));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9",
-                        MemoryDedupAction.UPDATE, 2)), List.of()));
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        verify(memoryLogService).append("p1", USER, MemoryOp.UPDATE,
-                "讲慢一点", "语速要慢", MemoryActor.EXTRACT);
-        verify(memoryMapper, never()).insert(any(Memory.class));
-    }
-
-    @Test
-    @DisplayName("判重分派过程中的异常：本批按「全部新增」落库，一条不丢")
-    void dedupFailureFallsBackToNew() {
-        Memory old = existing("old1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
-        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9", MemoryDedupAction.UPDATE, 1)),
-                List.of()));
-        // 原地更新这一步炸了（DB 抖动）：这一批不能跟着丢，退回「全部当新增」
-        when(memoryMapper.update(any(), any())).thenThrow(new RuntimeException("db down"));
-
-        assertThatCode(() -> service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION)))
-                .doesNotThrowAnyException();
-
-        ArgumentCaptor<Memory> inserted = ArgumentCaptor.forClass(Memory.class);
-        verify(memoryMapper).insert(inserted.capture());
-        assertThat(inserted.getValue().getMvalue()).isEqualTo("语速要慢");
-    }
-
-    @Test
-    @DisplayName("开关关闭：不申领配额、不调模型（仍读对话以处理患者更正，那不是自动记忆）")
-    void switchOffSkipsExtraction() {
-        when(memorySettingService.isEnabled(USER)).thenReturn(false);
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        verify(sessionActivityPort).recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT);
-        verify(sessionActivityPort, never()).tryIncrementExtractCount(any(), anyInt());
-        verify(memoryExtractor, never()).extract(any(), any());
-    }
-
-    @Test
-    @DisplayName("患者更正「说错了我没有2型糖尿病」：旧背景标记失效、删向量、写审计")
-    void retractsCorrectedBackground() {
-        Memory row = new Memory();
-        row.setId("m9");
-        row.setUserId(USER);
-        row.setType(MemoryType.BACKGROUND_HEALTH);
-        row.setMkey("慢病");
-        row.setMvalue("2型糖尿病");
-        row.setStatus(MemoryStatus.ACTIVE);
-        when(memoryMapper.selectList(any())).thenReturn(List.of(row));
-        when(sessionActivityPort.recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT))
-                .thenReturn(List.of(new DialogueTurn("user", "说错了我没有2型糖尿病", LocalDateTime.now())));
-        when(memoryExtractor.extract(any(), any()))
-                .thenReturn(new MemoryExtractionResult(List.of(), List.of(), List.of()));
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        assertThat(row.getStatus()).isEqualTo(MemoryStatus.EXPIRED);
-        assertThat(row.getValidTo()).isEqualTo(LocalDate.now());
-        verify(memoryMapper).updateById(row);
-        verify(vectorIndexer).delete("m9");
-        verify(memoryLogService).append("m9", USER, MemoryOp.DELETE,
-                "2型糖尿病", null, MemoryActor.EXTRACT);
-    }
-
-    @Test
-    @DisplayName("规则预筛未命中：不申领配额、不调模型（「你好」不值得一次模型调用）")
-    void prefilterMissSkipsModel() {
-        when(sessionActivityPort.recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT))
-                .thenReturn(List.of(new DialogueTurn("user", "你好", LocalDateTime.now())));
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        verify(sessionActivityPort, never()).tryIncrementExtractCount(any(), anyInt());
-        verify(memoryExtractor, never()).extract(any(), any());
-    }
-
-    @Test
-    @DisplayName("每会话最多 3 次：原子递增返回 false 时直接返回，不再调模型")
-    void sessionQuotaExhaustedSkipsModel() {
-        when(sessionActivityPort.tryIncrementExtractCount(SESSION, 3)).thenReturn(false);
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        verify(memoryExtractor, never()).extract(any(), any());
-    }
-
-    @Test
-    @DisplayName("合法抽取落库：偏好/背景各按其类型写入，带原话、置信度、观察时间与 retrievalText，并写审计")
+    @DisplayName("合法抽取落库：类型、原话、置信度、观察时间、retrievalText 与审计齐全")
     void persistsValidResultWithAudit() {
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
                 List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")),
                 List.of(background("慢病", "2型糖尿病", "health", "我有2型糖尿病", "0.95", null))));
 
@@ -524,7 +543,6 @@ class MemoryExtractionServiceTest {
 
         verify(memoryLogService).append("m1", USER, MemoryOp.ADD, null, "讲慢一点", MemoryActor.EXTRACT);
         verify(memoryLogService).append("m2", USER, MemoryOp.ADD, null, "2型糖尿病", MemoryActor.EXTRACT);
-        // 只给稳定背景建向量：偏好永远全量注入，不需要按需召回
         verify(vectorIndexer).index(background);
         verify(vectorIndexer, never()).index(preference);
     }
@@ -532,7 +550,7 @@ class MemoryExtractionServiceTest {
     @Test
     @DisplayName("背景 type=other 落 background_other；validTo 已过则状态直接置 expired")
     void backgroundTypeAndExpiry() {
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
                 List.of(),
                 List.of(background("生活", "长期夜班", "other", "我一直上夜班", "0.9", null),
                         background("用药", "二甲双胍", "health", "我长期吃二甲双胍", "0.9",
@@ -548,29 +566,17 @@ class MemoryExtractionServiceTest {
     }
 
     @Test
-    @DisplayName("已在库里的同 (key,value) 不重复写：抽取模型重复输出也不产生重复记忆")
-    void skipsExistingDuplicates() {
-        when(memoryMapper.selectList(any())).thenReturn(List.of(existing("old", MemoryType.PREFERENCE,
-                "回答方式", "讲慢一点", "0.9")));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")), List.of()));
-
-        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
-
-        verify(memoryMapper, never()).insert(any(Memory.class));
-        verify(memoryLogService, never()).append(any(), any(), any(), any(), any(), any());
-    }
-
-    @Test
-    @DisplayName("偏好满额：调一次合并提示词，合并结果替换旧偏好，逐条写 merge 审计")
+    @DisplayName("偏好满额：合并只用于真正要新增的草稿，合并结果替换旧偏好")
     void preferenceFullTriggersMerge() {
         List<Memory> existing = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             existing.add(existing("old" + i, MemoryType.PREFERENCE, "偏好" + i, "值" + i, "0.8"));
         }
         when(memoryMapper.selectList(any())).thenReturn(existing);
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
                 List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.NEW, null)));
         when(memoryExtractor.merge(any(), any())).thenReturn(List.of(
                 new MergedPreference("偏好0", "值0"),
                 new MergedPreference("偏好1", "值1"),
@@ -585,32 +591,29 @@ class MemoryExtractionServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PreferenceItem>> incoming = ArgumentCaptor.forClass(List.class);
         verify(memoryExtractor).merge(existingItem.capture(), incoming.capture());
-        // 新偏好确实进了合并输入，且带着 key——模型不再需要凭空编 key
         assertThat(incoming.getValue()).extracting(PreferenceItem::value).containsExactly("讲慢一点");
         assertThat(incoming.getValue()).extracting(PreferenceItem::key).containsExactly("回答方式");
-        assertThat(existingItem.getValue()).extracting(PreferenceItem::key)
-                .containsExactly("偏好0", "偏好1", "偏好2", "偏好3", "偏好4");
         assertThat(existingItem.getValue()).extracting(PreferenceItem::value)
                 .containsExactly("值0", "值1", "值2", "值3", "值4");
 
-        // 5 条合并结果写入 + 5 条旧偏好逻辑删除
         verify(memoryMapper, times(5)).insert(any(Memory.class));
         verify(memoryMapper, times(5)).deleteById(any(String.class));
-        // 旧行逐条留痕、新行也留痕
         verify(memoryLogService, times(10)).append(any(), eq(USER), eq(MemoryOp.MERGE),
                 any(), any(), eq(MemoryActor.EXTRACT));
     }
 
     @Test
-    @DisplayName("合并失败：丢弃本批新偏好、保留旧偏好——不插不删，患者记忆不被模型抖动清空")
+    @DisplayName("合并失败：丢弃本批新偏好、保留旧偏好")
     void mergeFailureKeepsOldPreferences() {
         List<Memory> existing = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             existing.add(existing("old" + i, MemoryType.PREFERENCE, "偏好" + i, "值" + i, "0.8"));
         }
         when(memoryMapper.selectList(any())).thenReturn(existing);
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
                 List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.NEW, null)));
         when(memoryExtractor.merge(any(), any())).thenThrow(new IllegalStateException("合并输出不可解析"));
 
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
@@ -621,11 +624,70 @@ class MemoryExtractionServiceTest {
     }
 
     @Test
-    @DisplayName("档案候选只走候选表：不写 user_memory、不建向量（未确认的二手信息绝不进注入路径）")
+    @DisplayName("稳定背景满额：保留旧背景、丢弃本批新增")
+    void backgroundFullDiscardsIncoming() {
+        List<Memory> existing = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            existing.add(existing("old" + i, MemoryType.BACKGROUND_HEALTH, "背景" + i, "值" + i, "0.8"));
+        }
+        when(memoryMapper.selectList(any())).thenReturn(existing);
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(), List.of(background("慢病", "糖尿病", "health", "我有糖尿病", "0.9", null))));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.NEW, null)));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryMapper, never()).deleteById(any(String.class));
+    }
+
+    @Test
+    @DisplayName("背景满额时仍能改口：update 不增条数，不被满额逻辑误杀")
+    void backgroundFullStillAllowsUpdate() {
+        List<Memory> existing = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            existing.add(existing("old" + i, MemoryType.BACKGROUND_HEALTH, "背景" + i, "值" + i, "0.8"));
+        }
+        when(memoryMapper.selectList(any())).thenReturn(existing);
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(), List.of(background("慢病", "糖尿病，控制良好", "health",
+                        "我糖尿病控制得不错", "0.9", null))));
+        // remembered 顺序 = 10 条背景，target=3 指的是 old2
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 3)));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryMapper, never()).insert(any(Memory.class));
+        verify(memoryLogService).append("old2", USER, MemoryOp.UPDATE,
+                "值2", "糖尿病，控制良好", MemoryActor.EXTRACT);
+    }
+
+    @Test
+    @DisplayName("偏好更新成功但审计写失败：只记日志，不再插入一条（同一事实不能两行）")
+    void preferenceAuditFailureDoesNotDuplicate() {
+        Memory old = existing("old1", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("语速", "语速要慢", "你讲话不要太慢了", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.UPDATE, 1)));
+        doThrow(new RuntimeException("audit down"))
+                .when(memoryLogService).append(any(), any(), any(), any(), any(), any());
+
+        assertThatCode(() -> service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION)))
+                .doesNotThrowAnyException();
+
+        verify(memoryMapper, never()).insert(any(Memory.class));
+    }
+
+    @Test
+    @DisplayName("档案候选只走候选表：不写 user_memory、不建向量、不影响 P2")
     void profileCandidatesNeverBecomeMemories() {
         ProfileCandidateDraft candidate = new ProfileCandidateDraft(
                 "allergy", "青霉素", null, "我青霉素过敏", new BigDecimal("0.95"));
-        when(memoryExtractor.extract(any(), any())).thenReturn(
+        when(memoryExtractor.extract(anyString())).thenReturn(
                 new MemoryExtractionResult(List.of(), List.of(), List.of(candidate)));
 
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
@@ -636,78 +698,149 @@ class MemoryExtractionServiceTest {
         verify(memoryLogService, never()).append(any(), any(), any(), any(), any(), any());
     }
 
+    // ---------------- 开关 / 配额 / 更正 / 预筛 ----------------
+
     @Test
-    @DisplayName("稳定背景满额：保留旧背景、丢弃新背景（页面 needsCleanup 提示患者整理）")
-    void backgroundFullDiscardsIncoming() {
-        List<Memory> existing = new ArrayList<>();
-        for (int i = 0; i < 10; i++) {
-            existing.add(existing("old" + i, MemoryType.BACKGROUND_HEALTH, "背景" + i, "值" + i, "0.8"));
-        }
-        when(memoryMapper.selectList(any())).thenReturn(existing);
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(), List.of(background("慢病", "糖尿病", "health", "我有糖尿病", "0.9", null))));
+    @DisplayName("开关只在开始时读一次：中途切到关闭也照常跑完 P1/P2")
+    void switchReadOnceMidBatchChangeDoesNotInterrupt() {
+        when(memorySettingService.isEnabled(USER)).thenReturn(true, false);
+        Memory old = existing("p0", MemoryType.PREFERENCE, "回答方式", "讲慢一点", "0.8");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(old));
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
+                List.of(pref("称呼", "叫我老王", "叫我老王就行", "0.9")), List.of()));
+        when(memoryExtractor.dedup(anyList(), anyList())).thenReturn(List.of(
+                decision(1, MemoryDedupAction.NEW, null)));
 
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
 
-        verify(memoryMapper, never()).insert(any(Memory.class));
-        verify(memoryMapper, never()).deleteById(any(String.class));
+        verify(memorySettingService, times(1)).isEnabled(USER);
+        verify(memoryExtractor).extract(anyString());
+        verify(memoryExtractor).dedup(anyList(), anyList());
+        verify(memoryMapper).insert(any(Memory.class));
     }
 
     @Test
-    @DisplayName("模型/落库异常只记日志：不上抛、不重试（抽取是旁路）")
-    void failuresOnlyWarn() {
-        when(memoryExtractor.extract(any(), any())).thenThrow(new RuntimeException("upstream 502"));
-        assertThatCode(() -> service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION)))
-                .doesNotThrowAnyException();
+    @DisplayName("开关关闭：不申领配额、不调 P1/P2（仍读对话以处理患者更正）")
+    void switchOffSkipsExtraction() {
+        when(memorySettingService.isEnabled(USER)).thenReturn(false);
 
-        resetExtractor();
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
-                List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")), List.of()));
-        when(memoryMapper.insert(any(Memory.class))).thenThrow(new RuntimeException("db down"));
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
 
-        assertThatCode(() -> service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION)))
-                .doesNotThrowAnyException();
-        // 不重试：第二次调用不会再调一次模型
-        verify(memoryExtractor, times(1)).extract(any(), any());
+        verify(sessionActivityPort).recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT);
+        verify(sessionActivityPort, never()).tryIncrementExtractCount(any(), anyInt());
+        verify(memoryExtractor, never()).extract(anyString());
+        verify(memoryExtractor, never()).dedup(anyList(), anyList());
     }
 
     @Test
-    @DisplayName("空闲兜底跳过规则预筛：最后一句是「你好」也照常抽取（补上轮次入口漏掉的会话）")
+    @DisplayName("患者更正收回在 P1 之前执行，开关关闭也执行（不调模型、不占配额）")
+    void retractsCorrectedBackgroundEvenWhenSwitchOff() {
+        Memory row = new Memory();
+        row.setId("m9");
+        row.setUserId(USER);
+        row.setType(MemoryType.BACKGROUND_HEALTH);
+        row.setMkey("慢病");
+        row.setMvalue("2型糖尿病");
+        row.setStatus(MemoryStatus.ACTIVE);
+        when(memoryMapper.selectList(any())).thenReturn(List.of(row));
+        when(sessionActivityPort.recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT))
+                .thenReturn(List.of(new DialogueTurn("user", "说错了我没有2型糖尿病", LocalDateTime.now())));
+        when(memorySettingService.isEnabled(USER)).thenReturn(false);
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        assertThat(row.getStatus()).isEqualTo(MemoryStatus.EXPIRED);
+        assertThat(row.getValidTo()).isEqualTo(LocalDate.now());
+        verify(memoryMapper).updateById(row);
+        verify(vectorIndexer).delete("m9");
+        verify(memoryLogService).append("m9", USER, MemoryOp.DELETE,
+                "2型糖尿病", null, MemoryActor.EXTRACT);
+        verify(sessionActivityPort, never()).tryIncrementExtractCount(any(), anyInt());
+        verify(memoryExtractor, never()).extract(anyString());
+    }
+
+    @Test
+    @DisplayName("患者更正收回先于 P1：先置失效，再抽取（避免把刚放弃的说法摆给模型）")
+    void retractionRunsBeforeExtraction() {
+        Memory row = new Memory();
+        row.setId("m9");
+        row.setUserId(USER);
+        row.setType(MemoryType.BACKGROUND_HEALTH);
+        row.setMkey("慢病");
+        row.setMvalue("2型糖尿病");
+        row.setStatus(MemoryStatus.ACTIVE);
+        when(memoryMapper.selectList(any())).thenReturn(List.of(row));
+        when(sessionActivityPort.recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT))
+                .thenReturn(List.of(new DialogueTurn("user", "说错了我没有2型糖尿病", LocalDateTime.now())));
+        when(memoryExtractor.extract(anyString())).thenReturn(MemoryExtractionResult.empty());
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        InOrder order = inOrder(memoryMapper, memoryExtractor);
+        order.verify(memoryMapper).updateById(row);
+        order.verify(memoryExtractor).extract(anyString());
+    }
+
+    @Test
+    @DisplayName("配额每次逻辑抽取只递增一次，失败也不退还")
+    void quotaIncrementOnceEvenOnFailure() {
+        when(memoryExtractor.extract(anyString()))
+                .thenThrow(new IllegalStateException("记忆抽取模型调用失败：upstream 502"));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(sessionActivityPort, times(1)).tryIncrementExtractCount(SESSION, 3);
+    }
+
+    @Test
+    @DisplayName("规则预筛未命中：不申领配额、不调模型")
+    void prefilterMissSkipsModel() {
+        when(sessionActivityPort.recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT))
+                .thenReturn(List.of(new DialogueTurn("user", "你好", LocalDateTime.now())));
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(sessionActivityPort, never()).tryIncrementExtractCount(any(), anyInt());
+        verify(memoryExtractor, never()).extract(anyString());
+    }
+
+    @Test
+    @DisplayName("每会话最多 3 次：原子递增返回 false 时直接返回，不再调模型")
+    void sessionQuotaExhaustedSkipsModel() {
+        when(sessionActivityPort.tryIncrementExtractCount(SESSION, 3)).thenReturn(false);
+
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+
+        verify(memoryExtractor, never()).extract(anyString());
+    }
+
+    @Test
+    @DisplayName("空闲兜底跳过规则预筛：最后一句是「你好」也照常抽取")
     void idleExtractionSkipsPrefilter() {
         when(sessionActivityPort.recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT))
                 .thenReturn(List.of(new DialogueTurn("user", "你好", LocalDateTime.now())));
-        when(memoryExtractor.extract(any(), any())).thenReturn(new MemoryExtractionResult(
+        when(memoryExtractor.extract(anyString())).thenReturn(new MemoryExtractionResult(
                 List.of(pref("回答方式", "讲慢一点", "我希望你讲慢一点", "0.9")), List.of()));
 
         service.extractIdleSession(new IdleSession(SESSION, USER));
 
-        verify(memoryExtractor).extract(any(), any());
+        verify(memoryExtractor).extract(anyString());
         verify(memoryMapper).insert(any(Memory.class));
     }
 
-    private void resetExtractor() {
-        org.mockito.Mockito.reset(memoryExtractor);
+    // ---------------- helpers ----------------
+
+    private DedupDecision decision(int item, MemoryDedupAction action, Integer target) {
+        return new DedupDecision(item, action, target);
     }
 
     private PreferenceDraft pref(String key, String value, String quote, String confidence) {
         return new PreferenceDraft(key, value, quote, new BigDecimal(confidence));
     }
 
-    private PreferenceDraft pref(String key, String value, String quote, String confidence,
-                                 MemoryDedupAction action, Integer target) {
-        return new PreferenceDraft(key, value, quote, new BigDecimal(confidence), action, target);
-    }
-
     private BackgroundDraft background(String key, String value, String type, String quote,
                                        String confidence, LocalDate validTo) {
         return new BackgroundDraft(key, value, type, quote, new BigDecimal(confidence), validTo);
-    }
-
-    private BackgroundDraft background(String key, String value, String type, String quote,
-                                       String confidence, LocalDate validTo,
-                                       MemoryDedupAction action, Integer target) {
-        return new BackgroundDraft(key, value, type, quote, new BigDecimal(confidence), validTo,
-                action, target);
     }
 
     private Memory existing(String id, MemoryType type, String key, String value, String confidence) {
@@ -719,6 +852,8 @@ class MemoryExtractionServiceTest {
         memory.setMvalue(value);
         memory.setConfidence(new BigDecimal(confidence));
         memory.setObservedAt(LocalDateTime.now());
+        // 快照 updated_at 是 CAS 的一环；真实行一定有值，空值分支另有专门用例
+        memory.setUpdatedAt(LocalDateTime.now());
         memory.setStatus(MemoryStatus.ACTIVE);
         return memory;
     }
