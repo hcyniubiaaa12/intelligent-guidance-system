@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import {
   YEAR_PAGE_SIZE,
+  ageFromBirthParts,
   buildMonthGrid,
   daysInMonth,
   formatDate,
@@ -13,6 +14,7 @@ import {
   fromBirthYear,
   isLeapYear,
   monthInRange,
+  parseBirthParts,
   parseDate,
   parseMonth,
   shiftMonth,
@@ -127,6 +129,40 @@ check('年月范围：两端含、空 min/max 不设限、非法值永远在范�
 
 check('今天所在月份', () => {
   assert.equal(todayMonth(NOW), '2026-11')
+})
+
+check('出生日期三格：全空=未填、年必填、月日可空', () => {
+  assert.deepEqual(parseBirthParts({ year: '', month: '', day: '' }, NOW),
+    { ok: true, year: null, month: null, day: null, error: '' })
+  assert.equal(parseBirthParts({ year: '', month: '8', day: '' }, NOW).ok, false)
+  assert.equal(parseBirthParts({ year: '1980', month: '', day: '' }, NOW).ok, true)
+  const onlyYear = parseBirthParts({ year: '1980', month: '', day: '' }, NOW)
+  assert.equal(onlyYear.year, 1980)
+  assert.equal(onlyYear.month, null)
+  assert.equal(onlyYear.day, null)
+  const full = parseBirthParts({ year: '1980', month: '8', day: '15' }, NOW)
+  assert.deepEqual([full.ok, full.year, full.month, full.day], [true, 1980, 8, 15])
+})
+
+check('出生日期三格：闰年、非法月日、日缺月、未来日期', () => {
+  assert.equal(parseBirthParts({ year: '2000', month: '2', day: '29' }, NOW).ok, true)
+  assert.equal(parseBirthParts({ year: '1900', month: '2', day: '29' }, NOW).ok, false)
+  assert.equal(parseBirthParts({ year: '1980', month: '13', day: '1' }, NOW).ok, false)
+  assert.equal(parseBirthParts({ year: '1980', month: '0', day: '1' }, NOW).ok, false)
+  assert.equal(parseBirthParts({ year: '1980', month: '2', day: '30' }, NOW).ok, false)
+  assert.equal(parseBirthParts({ year: '1980', month: '', day: '15' }, NOW).ok, false)
+  assert.equal(parseBirthParts({ year: '2027', month: '1', day: '1' }, NOW).ok, false)
+  assert.equal(parseBirthParts({ year: '2026', month: '12', day: '' }, NOW).ok, false)
+  assert.equal(parseBirthParts({ year: '2026', month: '11', day: '15' }, NOW).ok, false)
+  assert.equal(parseBirthParts({ year: '2026', month: '11', day: '14' }, NOW).ok, true)
+})
+
+check('年龄：有月日算周岁（生日没过减一），只有年按年差', () => {
+  assert.equal(ageFromBirthParts({ year: '1980', month: '8', day: '15' }, NOW), 46)
+  assert.equal(ageFromBirthParts({ year: '1980', month: '11', day: '20' }, NOW), 45)
+  assert.equal(ageFromBirthParts({ year: '1980', month: '11', day: '14' }, NOW), 46)
+  assert.equal(ageFromBirthParts({ year: '1980', month: '', day: '' }, NOW), 46)
+  assert.equal(ageFromBirthParts({ year: '', month: '', day: '' }, NOW), null)
 })
 
 console.log(`\n✓ 日期/年月选择器纯规则 ${count} 组断言全部通过`)

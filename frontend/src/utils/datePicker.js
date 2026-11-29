@@ -174,3 +174,85 @@ export const YEAR_PAGE_SIZE = 12
 export function yearPageStart(year) {
   return Math.floor(year / YEAR_PAGE_SIZE) * YEAR_PAGE_SIZE
 }
+
+/* ---------------- 出生日期三格（年 / 月 / 日，2026-11-29） ---------------- */
+
+/**
+ * 出生日期三段校验：**年必填、月/日可空**，逐格宽松校验（与后端 `parseBirthParts` 同一口径）。
+ *
+ * <p>为什么不用日历：患者更愿意按身份证直接敲「1980 8 15」，三格各管一位、错了只改一格；
+ * 月日可空的人在只记得年份时也能填。返回 `error` 指明是哪一格，页面就地提示。
+ *
+ * @param {{year:any, month:any, day:any}} parts 三个输入框的原始值（字符串）
+ * @param {Date} now 可注入的今天（测试用）
+ * @returns {{ok:boolean, year:number|null, month:number|null, day:number|null, error:string}}
+ */
+export function parseBirthParts(parts, now = new Date()) {
+  const empty = { ok: false, year: null, month: null, day: null, error: '' }
+  const rawYear = String(parts?.year ?? '').trim()
+  const rawMonth = String(parts?.month ?? '').trim()
+  const rawDay = String(parts?.day ?? '').trim()
+  if (!rawYear && !rawMonth && !rawDay) {
+    return { ok: true, year: null, month: null, day: null, error: '' }
+  }
+  if (!/^\d{1,4}$/.test(rawYear)) {
+    return { ...empty, error: '请输入出生年' }
+  }
+  const year = Number(rawYear)
+  const currentYear = now.getFullYear()
+  if (year < 1900 || year > currentYear) {
+    return { ...empty, error: `出生年需在 1900 到 ${currentYear} 之间` }
+  }
+  if (rawDay && !rawMonth) {
+    return { ...empty, error: '填写出生日之前请先填写出生月' }
+  }
+  if (!rawMonth) {
+    return { ok: true, year, month: null, day: null, error: '' }
+  }
+  if (!/^\d{1,2}$/.test(rawMonth)) {
+    return { ...empty, error: '请输入出生月' }
+  }
+  const month = Number(rawMonth)
+  if (month < 1 || month > 12) {
+    return { ...empty, error: '出生月需在 1 到 12 之间' }
+  }
+  if (!rawDay) {
+    if (year === currentYear && month > now.getMonth() + 1) {
+      return { ...empty, error: '出生日期不能晚于今天' }
+    }
+    return { ok: true, year, month, day: null, error: '' }
+  }
+  if (!/^\d{1,2}$/.test(rawDay)) {
+    return { ...empty, error: '请输入出生日' }
+  }
+  const day = Number(rawDay)
+  const maxDay = daysInMonth(year, month)
+  if (day < 1 || day > maxDay) {
+    return { ...empty, error: `出生日需在 1 到 ${maxDay} 之间` }
+  }
+  if (formatDate(year, month, day) > todayDate(now)) {
+    return { ...empty, error: '出生日期不能晚于今天' }
+  }
+  return { ok: true, year, month, day, error: '' }
+}
+
+/**
+ * 出生日期 → 年龄：有月日算**周岁**（生日没过减一），只有年按年差（前端展示为「约 N 岁」）。
+ * 未填或年份非法返回 null。
+ */
+export function ageFromBirthParts(parts, now = new Date()) {
+  const year = Number(parts?.year)
+  if (!Number.isInteger(year) || year < 1900 || year > now.getFullYear()) return null
+  const month = Number(parts?.month)
+  const day = Number(parts?.day)
+  if (Number.isInteger(month) && month >= 1 && month <= 12
+      && Number.isInteger(day) && day >= 1 && day <= daysInMonth(year, month)) {
+    let age = now.getFullYear() - year
+    const beforeBirthday = now.getMonth() + 1 < month
+      || (now.getMonth() + 1 === month && now.getDate() < day)
+    if (beforeBirthday) age -= 1
+    return age >= 0 ? age : null
+  }
+  const age = now.getFullYear() - year
+  return age >= 0 ? age : null
+}

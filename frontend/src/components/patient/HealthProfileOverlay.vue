@@ -108,7 +108,7 @@
                     <div class="p-hp__blockhd">
                       <div>
                         <h3 class="p-hp__bt">基本信息</h3>
-                        <p class="p-hp__bnote">出生日期只保存年份，用来算年龄。</p>
+                        <p class="p-hp__bnote">月、日可以不填；填了就按完整生日算年龄。</p>
                       </div>
                     </div>
 
@@ -138,14 +138,11 @@
                           <span id="p-hp-l-birth" class="p-hp__rowt">出生日期</span>
                           <p class="p-hp__rownote">{{ ageHint || '选填' }}</p>
                         </div>
-                        <PatientDatePicker
+                        <PatientBirthInput
                           class="p-hp__birth"
-                          id="p-hp-birth"
                           label-id="p-hp-l-birth"
-                          v-model="form.birthDate"
-                          :year-only="!form.birthDateExact"
-                          placeholder="选填"
-                          @update:model-value="onBirthDate"
+                          :model-value="birthParts"
+                          @update:model-value="onBirthParts"
                         />
                       </div>
                     </div>
@@ -427,9 +424,10 @@ import { getHealthProfile, saveHealthProfile, listHealthTags } from '../../api/p
 import { getMemory } from '../../api/memory'
 import CandidateSection from './CandidateSection.vue'
 import MemorySection from './MemorySection.vue'
+import PatientBirthInput from './PatientBirthInput.vue'
 import PatientDatePicker from './PatientDatePicker.vue'
 import TagInput from './TagInput.vue'
-import { fromBirthYear, parseDate, todayMonth } from '../../utils/datePicker'
+import { ageFromBirthParts, parseBirthParts, todayMonth } from '../../utils/datePicker'
 
 /**
  * 健康档案（患者端浮层）。
@@ -463,7 +461,6 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:open'])
 
-const currentYear = new Date().getFullYear()
 /** 现在的月份（`YYYY-MM`）：用药/手术都不允许选未来 */
 const currentMonth = todayMonth()
 
@@ -546,10 +543,10 @@ const saveCloseBtn = ref(null)
 function emptyProfile() {
   return {
     gender: '',
-    // 服务端只存 birth_year；birthDate 是日历的完整值，birthDateExact = 本次选了完整日期
+    // 出生日期三格：年必填、月/日可空（服务端存 birth_year / birth_month / birth_day）
     birthYear: '',
-    birthDate: '',
-    birthDateExact: false,
+    birthMonth: '',
+    birthDay: '',
     allergyTags: [],
     medicationEntries: [],
     surgeryEntries: []
@@ -584,12 +581,25 @@ const showLegacyAgeRange = computed(
   () => !String(form.value.birthYear ?? '').trim() && !!legacyAgeRangeLabel.value
 )
 
-/** 只保存年份，所以年龄是"约"——不假装知道月日 */
+/** 三格的值（喂给 `PatientBirthInput`）；校验规则在 utils/datePicker.js */
+const birthParts = computed(() => ({
+  year: String(form.value.birthYear ?? ''),
+  month: String(form.value.birthMonth ?? ''),
+  day: String(form.value.birthDay ?? '')
+}))
+
+function onBirthParts(parts) {
+  form.value.birthYear = parts?.year ?? ''
+  form.value.birthMonth = parts?.month ?? ''
+  form.value.birthDay = parts?.day ?? ''
+}
+
+/** 有月日就是周岁（不写"约"）；只有年份时按年差、写"约" */
 const ageHint = computed(() => {
-  const year = Number(form.value.birthYear)
-  if (!Number.isInteger(year) || year < 1900) return ''
-  const age = currentYear - year
-  return age >= 0 && age <= 130 ? `约 ${age} 岁` : ''
+  const age = ageFromBirthParts(birthParts.value)
+  if (age === null || age > 130) return ''
+  const exact = !!birthParts.value.month && !!birthParts.value.day
+  return exact ? `${age} 岁` : `约 ${age} 岁`
 })
 
 // 打开就拉：每次打开都是最新的读回体（可能刚在另一处改过），不做缓存。
@@ -639,9 +649,9 @@ function readIntoForm(data) {
   const mergeUnique = (list) => [...new Set(list.map((v) => String(v || '').trim()).filter(Boolean))]
   return {
     gender: data.gender || '',
-    birthYear: data.birthYear ?? '',
-    birthDate: fromBirthYear(data.birthYear),
-    birthDateExact: false,
+    birthYear: data.birthYear == null ? '' : String(data.birthYear),
+    birthMonth: data.birthMonth == null ? '' : String(data.birthMonth),
+    birthDay: data.birthDay == null ? '' : String(data.birthDay),
     allergyTags: mergeUnique([...(data.allergyTags || []), ...splitOther(data.allergyOther)]),
     medicationEntries: [
       ...(data.medicationEntries || []).map((e) => ({
@@ -711,6 +721,8 @@ function snapshot(f) {
   return JSON.stringify({
     gender: f.gender || '',
     birthYear: String(f.birthYear ?? '').trim(),
+    birthMonth: String(f.birthMonth ?? '').trim(),
+    birthDay: String(f.birthDay ?? '').trim(),
     allergyTags: [...(f.allergyTags || [])].sort(),
     meds,
     surgery
@@ -833,31 +845,23 @@ function addEntry(field, factory) {
   form.value[field].push(factory(''))
 }
 
-/** 日历选值 → 只把年份写进表单；清除时两处一起清空 */
-function onBirthDate(value) {
-  const parsed = parseDate(value)
-  if (!parsed) {
-    form.value.birthYear = ''
-    form.value.birthDate = ''
-    form.value.birthDateExact = false
-    return
-  }
-  form.value.birthYear = String(parsed.year)
-  form.value.birthDateExact = true
-}
-
 /* ---------------- 保存 ---------------- */
 
-/** 出生年：空 = 未填；填了就必须是 1900–当前年（后端还会二次校验） */
-function birthYearOf(formValue) {
-  const raw = String(formValue.birthYear ?? '').trim()
-  if (!raw) return null
-  const year = Number(raw)
-  if (!Number.isInteger(year) || year < 1900 || year > currentYear) {
-    formError.value = `出生年需在 1900 到 ${currentYear} 之间`
+/**
+ * 出生日期三格：全空 = 未填；其余按 `parseBirthParts` 校验（与后端同一口径）。
+ * 返回 `{ year, month, day }`（可为 null）或 `undefined`（已写 formError）。
+ */
+function birthPartsOf(formValue) {
+  const parsed = parseBirthParts({
+    year: formValue.birthYear,
+    month: formValue.birthMonth,
+    day: formValue.birthDay
+  })
+  if (!parsed.ok) {
+    formError.value = parsed.error
     return undefined
   }
-  return year
+  return { year: parsed.year, month: parsed.month, day: parsed.day }
 }
 
 /**
@@ -935,8 +939,8 @@ function buildSurgeryEntries() {
 async function save({ andClose = false } = {}) {
   if (saving.value) return false
   formError.value = ''
-  const birthYear = birthYearOf(form.value)
-  if (birthYear === undefined) return false
+  const birth = birthPartsOf(form.value)
+  if (birth === undefined) return false
   const medicationEntries = buildMedicationEntries()
   if (medicationEntries === null) return false
   const surgeryEntries = buildSurgeryEntries()
@@ -948,7 +952,9 @@ async function save({ andClose = false } = {}) {
     // 组装口径（标签 ∪ 补充）完全相同，不会丢内容。
     await saveHealthProfile({
       gender: form.value.gender || null,
-      birthYear,
+      birthYear: birth.year,
+      birthMonth: birth.month,
+      birthDay: birth.day,
       allergyTags: form.value.allergyTags,
       allergyOther: '',
       medicationEntries,
@@ -1297,7 +1303,7 @@ async function saveThenClose() {
   font-size: 12px;
   color: var(--ink-3);
 }
-.p-hp__birth { flex: 0 0 200px; }
+.p-hp__birth { flex: 0 0 auto; }
 .p-hp__legacy {
   margin: 10px 0 0;
   font-family: var(--sans);
