@@ -304,7 +304,8 @@ public class MemoryExtractionService {
     }
 
     /**
-     * 取给模型判重用的旧记忆清单：**只取生效中的**，在「患者更正收回」之后取。
+     * 取给模型判重用的旧记忆清单：**只取生效中的**（{@code status=ACTIVE} 且 {@code valid_to} 未过），
+     * 在「患者更正收回」之后取。
      *
      * <p>顺序很重要：更正那一步会把被否定的背景置 expired，先取旧清单就等于把患者刚放弃的说法
      * 又摆回模型面前。偏好与背景一起编号（模型不认 id，只认序号）。
@@ -708,13 +709,34 @@ public class MemoryExtractionService {
         memoryLogService.append(saved.getId(), userId, op, oldValue, newValue, MemoryActor.EXTRACT);
     }
 
+    /**
+     * 取生效中的记忆：{@code status=ACTIVE} 且 {@code valid_to} 为空或未过今天。
+     *
+     * <p>口径与召回（{@link MemoryRecallService}）/ 控制面（{@link MemoryQueryService}）一致：
+     * 到期不翻 status，但已过 {@code valid_to} 的行不应再被注入、也不该参与判重。SQL 是主过滤，
+     * Java 侧再兜一道，防止上层查询被改坏或换实现绕开条件。
+     */
     private List<Memory> activeMemories(String userId, MemoryType... types) {
+        LocalDate today = LocalDate.now();
         List<Memory> rows = memoryMapper.selectList(Wrappers.<Memory>lambdaQuery()
                 .eq(Memory::getUserId, userId)
                 .in(Memory::getType, List.of(types))
                 .eq(Memory::getStatus, MemoryStatus.ACTIVE)
+                .and(w -> w.isNull(Memory::getValidTo)
+                        .or()
+                        .ge(Memory::getValidTo, today))
                 .orderByDesc(Memory::getObservedAt));
-        return rows == null ? List.of() : rows;
+        if (rows == null) {
+            return List.of();
+        }
+        // 第二道闸：valid_to 已过的行不生效（到期不翻转 status，SQL 与这里同口径）
+        List<Memory> effective = new ArrayList<>();
+        for (Memory row : rows) {
+            if (row.getValidTo() == null || !row.getValidTo().isBefore(today)) {
+                effective.add(row);
+            }
+        }
+        return effective;
     }
 
     private String dialogueText(List<DialogueTurn> turns) {
