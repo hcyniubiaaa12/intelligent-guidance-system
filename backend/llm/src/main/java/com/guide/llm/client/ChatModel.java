@@ -19,4 +19,19 @@ public interface ChatModel {
      * @param onDelta 增量回调（在调用线程上同步触发）
      */
     String chatStream(List<ChatMsg> messages, Consumer<String> onDelta);
+
+    /**
+     * 一次性工具轮：携带工具定义与工具选择，返回正文、工具调用、结束原因与用量。
+     * 用于 agent 循环的决策 / 收尾调用。
+     *
+     * @param toolChoice 可为 null（不发送 tool_choice）；常见取值 "auto" / "none" / "required"
+     */
+    ChatTurnResult chatTurn(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice);
+
+    /**
+     * 流式工具轮：正文增量照常回调；{@code delta.tool_calls} 分片按 index 聚合，
+     * 流结束后连同结束原因与用量一起返回。
+     */
+    ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice,
+                                  Consumer<String> onDelta);
 }
