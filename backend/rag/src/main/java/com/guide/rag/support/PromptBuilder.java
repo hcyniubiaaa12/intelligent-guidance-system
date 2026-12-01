@@ -36,17 +36,46 @@ public class PromptBuilder {
         this.prompts = prompts;
     }
 
+    /**
+     * 旧链路 Prompt：知识片段来自本轮检索，工具规则传空串（模板里那一行随占位符一起消失）。
+     */
     public List<ChatMsg> build(RagRequest request, RagContext context) {
+        return build(request, context, "");
+    }
+
+    /**
+     * 带工具规则的 Prompt（agent 降级/对比时也走同一模板）。
+     *
+     * @param toolRules agent 工具规则；旧链路传空串
+     */
+    public List<ChatMsg> build(RagRequest request, RagContext context, String toolRules) {
         List<ChatMsg> messages = new ArrayList<>();
-        messages.add(ChatMsg.system(systemPrompt(request, context)));
+        messages.add(ChatMsg.system(systemPrompt(request, context, toolRules)));
+        addHistoryAndUser(messages, request);
+        return messages;
+    }
+
+    /**
+     * agent 模式的 Prompt：知识片段不在 system 里（由 {@code rag_search} 工具返回），
+     * 其余档案 / 偏好 / 部位 / 候选科室 / 轮次约束与旧链路完全同源。
+     *
+     * <p>只渲染偏好、不渲染背景召回：稳定背景由工具结果带回，避免不检索的轮次额外付 embedding。
+     */
+    public List<ChatMsg> buildAgent(RagRequest request, String toolRules) {
+        List<ChatMsg> messages = new ArrayList<>();
+        messages.add(ChatMsg.system(agentSystemPrompt(request, toolRules)));
+        addHistoryAndUser(messages, request);
+        return messages;
+    }
+
+    private void addHistoryAndUser(List<ChatMsg> messages, RagRequest request) {
         for (RagTurn turn : request.history()) {
             messages.add(new ChatMsg(turn.role(), turn.content()));
         }
         messages.add(ChatMsg.user(request.query()));
-        return messages;
     }
 
-    private String systemPrompt(RagRequest request, RagContext context) {
+    private String systemPrompt(RagRequest request, RagContext context, String toolRules) {
         String prompt = PromptProperties.render(prompts.getDiagnosis().getSystemTemplate(),
                 PromptProperties.PLACEHOLDER_KNOWLEDGE, knowledgeBlock(context));
         prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_PROFILE, profileBlock(request));
@@ -56,7 +85,36 @@ public class PromptBuilder {
         prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_DEPTS, deptBlock(request));
         prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_MARKER, AnswerParser.MARKER);
         prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_EXTRA, extraBlock(request));
+        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_TOOL_RULES, toolRulesBlock(toolRules));
         return prompt.stripTrailing();
+    }
+
+    /**
+     * agent system：知识片段留一句"由工具返回"的占位，工具规则填进 {@code {tool_rules}}。
+     * 其余占位符与旧链路同一套渲染方法，文案不会两处漂移。
+     */
+    private String agentSystemPrompt(RagRequest request, String toolRules) {
+        String prompt = PromptProperties.render(prompts.getDiagnosis().getSystemTemplate(),
+                PromptProperties.PLACEHOLDER_KNOWLEDGE,
+                "（本轮知识片段由 rag_search 工具返回；未调用工具前不要凭记忆作答）");
+        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_PROFILE, profileBlock(request));
+        // 背景记忆只随 rag_search 召回；此处只渲染偏好（memoryBlock 在无 hits 时只出偏好段）
+        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_MEMORY,
+                memoryBlock(request, List.of()));
+        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_PARTS, partsBlock(request));
+        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_DEPTS, deptBlock(request));
+        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_MARKER, AnswerParser.MARKER);
+        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_EXTRA, extraBlock(request));
+        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_TOOL_RULES, toolRulesBlock(toolRules));
+        return prompt.stripTrailing();
+    }
+
+    /**
+     * 工具规则是**可选整块**（与 {@code profileBlock}/{@code memoryBlock} 同构）：为空时整段消失，
+     * 模板里不留空行；非空时补上「空行 + 内容」，拼在 {@code {depts}} 之后。
+     */
+    private String toolRulesBlock(String toolRules) {
+        return toolRules == null || toolRules.isBlank() ? "" : "\n\n" + toolRules.strip();
     }
 
     /** 知识片段：注号 + 精排相关度 + 标题 + 正文（注号即推荐卡溯源引用的注号） */

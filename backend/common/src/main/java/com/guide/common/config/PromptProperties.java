@@ -34,6 +34,8 @@ public class PromptProperties {
     public static final String PLACEHOLDER_MEMORY = "{memory}";
     /** 患者在人体图上标明的部位（部位声明，可选；为空时整段不出现） */
     public static final String PLACEHOLDER_PARTS = "{parts}";
+    /** agent 工具规则（旧链路传空串；agent 链路传 prompts.agent.tool-rules） */
+    public static final String PLACEHOLDER_TOOL_RULES = "{tool_rules}";
     public static final String PLACEHOLDER_DIALOGUE = "{dialogue}";
     /** 禁言话术里的剩余分钟数 */
     public static final String PLACEHOLDER_MINUTES = "{minutes}";
@@ -67,6 +69,9 @@ public class PromptProperties {
 
     private Diagnosis diagnosis = new Diagnosis();
 
+    /** agent 工具循环的提示词片段（与主模板同源；旧链路不渲染它） */
+    private Agent agent = new Agent();
+
     private Rewrite rewrite = new Rewrite();
 
     private Chat chat = new Chat();
@@ -88,8 +93,17 @@ public class PromptProperties {
     /** 导诊主提示词（rag 检索层拼装） */
     @Data
     public static class Diagnosis {
-        /** 必含 {knowledge} {profile} {memory} {parts} {depts} {marker} {extra} */
+        /** 必含 {knowledge} {profile} {memory} {parts} {depts} {marker} {extra} {tool_rules} */
         private String systemTemplate;
+    }
+
+    /**
+     * agent 工具规则：只有 agent 链路把它填进 {@code {tool_rules}}，旧链路传空串——
+     * 主模板只有一份，两条路不会各维护一套措辞。
+     */
+    @Data
+    public static class Agent {
+        private String toolRules;
     }
 
     /** 多轮查询改写提示词 */
@@ -214,7 +228,8 @@ public class PromptProperties {
     void validate() {
         require(diagnosis.getSystemTemplate(), "prompts.diagnosis.system-template",
                 List.of(PLACEHOLDER_KNOWLEDGE, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
-                        PLACEHOLDER_DEPTS, PLACEHOLDER_MARKER, PLACEHOLDER_EXTRA));
+                        PLACEHOLDER_DEPTS, PLACEHOLDER_MARKER, PLACEHOLDER_EXTRA, PLACEHOLDER_TOOL_RULES));
+        require(agent.getToolRules(), "prompts.agent.tool-rules", List.of());
         require(rewrite.getSystem(), "prompts.rewrite.system", List.of());
         require(rewrite.getUserTemplate(), "prompts.rewrite.user-template", List.of(PLACEHOLDER_DIALOGUE));
         require(chat.getTemplateQuestion(), "prompts.chat.template-question", List.of());
