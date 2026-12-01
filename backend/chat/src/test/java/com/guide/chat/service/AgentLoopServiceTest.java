@@ -501,7 +501,8 @@ class AgentLoopServiceTest {
         prompts.getAgent().setToolRules("TOOL_RULES");
 
         PromptBuilder promptBuilder = new PromptBuilder(prompts);
-        AgentContextBuilder contextBuilder = new AgentContextBuilder(promptBuilder, prompts, messageMapper);
+        AgentContextBuilder contextBuilder = new AgentContextBuilder(
+                promptBuilder, prompts, messageMapper, traceMapper);
         GuideTurnSupport turnSupport = new GuideTurnSupport(sessionMapper, messageMapper, JSON);
         AnswerParser answerParser = new AnswerParser(JSON);
         ToolTraceService traceService = new ToolTraceService(traceMapper);
