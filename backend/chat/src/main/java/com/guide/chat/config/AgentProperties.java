@@ -1,0 +1,42 @@
+package com.guide.chat.config;
+
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.stereotype.Component;
+
+/**
+ * Agent 工具循环的运行参数（配置文件，**不进 sys_config、不占管理端白名单**）。
+ *
+ * <p>为什么走 application.yml 而不是 {@code sys_config}：这些是"整个链路怎么跑"的形态开关
+ * （开关、预算、超时），改一次要重启；它们不是管理端可调的问答口径，也没有管理端页面。
+ * 回滚/基线评测用启动参数 {@code --agent.enabled=false} 或改 local 配置后重启。
+ *
+ * <p>默认值与 spec/design 一致：最多 5 次工具、3 次检索、6 次模型往返，
+ * 当前轮证据 7000 token，软 20s、硬 30s。
+ */
+@Data
+@Component
+@ConfigurationProperties(prefix = "agent")
+public class AgentProperties {
+
+    /** 总开关：false 时完全走旧链路（LegacyGuidePipeline），行为与今天一致 */
+    private boolean enabled = true;
+
+    /** 单轮最多工具调用次数（含未知工具/参数非法等错误调用） */
+    private int maxToolCalls = 5;
+
+    /** 单轮最多 rag_search 次数 */
+    private int maxRetrievals = 3;
+
+    /** 单轮最多模型往返次数（含决策调用与最终回答调用） */
+    private int maxLlmRounds = 6;
+
+    /** 当前轮新检索证据的 token 预算（只约束本轮，历史不计入） */
+    private int evidenceTokenBudget = 7000;
+
+    /** 软超时：到达后注入"请收尾"，下一次调用不再带工具 */
+    private long timeSoftMs = 20_000L;
+
+    /** 硬超时：到达后强制结束，本轮无最终回答则 error + done */
+    private long timeHardMs = 30_000L;
+}

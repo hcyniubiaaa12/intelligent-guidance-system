@@ -166,6 +166,24 @@ CREATE TABLE IF NOT EXISTS `guide_record` (
     KEY `idx_gr_bucket` (`bucket_id`)
 ) ENGINE=InnoDB COMMENT='导诊记录表；历史不回改，rec_top3/evidence 供看板排序精度聚合与审核回放';
 
+CREATE TABLE IF NOT EXISTS `chat_tool_trace` (
+    `id`           VARCHAR(32)  NOT NULL,
+    `session_id`   VARCHAR(32)  NOT NULL COMMENT '会话 id',
+    `message_id`   VARCHAR(32)  NOT NULL COMMENT '触发该轮的用户消息 id（chat_message.id）',
+    `seq`          INT          NOT NULL COMMENT '同轮内工具执行顺序，从 1 开始',
+    `tool_call_id` VARCHAR(64)  NULL COMMENT '模型返回的 tool_call id',
+    `tool_name`    VARCHAR(64)  NOT NULL COMMENT 'rag_search / recent_visits',
+    `arguments`    JSON         NULL COMMENT '工具入参',
+    `result`       JSON         NULL COMMENT '工具完整结果（不受当前轮 7k 证据截断影响）',
+    `status`       VARCHAR(32)  NOT NULL COMMENT '枚举：ok / error / budget',
+    `error_msg`    VARCHAR(512) NULL,
+    `latency_ms`   INT          NULL,
+    `created_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_ctt_session` (`session_id`),
+    KEY `idx_ctt_message` (`message_id`)
+) ENGINE=InnoDB COMMENT='agent 工具调用轨迹：上下文组装与评测溯源的持久化来源；只追加，无逻辑删除';
+
 -- ------------------------------------------------------------
 -- 3. 知识库（kb，链路 B）
 -- ------------------------------------------------------------

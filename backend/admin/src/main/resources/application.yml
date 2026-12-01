@@ -73,6 +73,17 @@ guide:
   ingest:
     scan-interval-ms: ${GUIDE_INGEST_SCAN_MS:5000}
 
+# agent 工具循环（链路 A）：配置文件参数，不进 sys_config、不占管理端白名单，改后需重启。
+# 回滚/基线评测：启动参数 --agent.enabled=false 或改 application-local.yml 后重启。
+agent:
+  enabled: ${AGENT_ENABLED:true}
+  max-tool-calls: ${AGENT_MAX_TOOL_CALLS:5}
+  max-retrievals: ${AGENT_MAX_RETRIEVALS:3}
+  max-llm-rounds: ${AGENT_MAX_LLM_ROUNDS:6}
+  evidence-token-budget: ${AGENT_EVIDENCE_TOKEN_BUDGET:7000}
+  time-soft-ms: ${AGENT_TIME_SOFT_MS:20000}
+  time-hard-ms: ${AGENT_TIME_HARD_MS:30000}
+
 mybatis-plus:
   # 枚举包：@EnumValue 标注的编码字段自动装载（见《数据库设计.md》§0）
   type-enums-package: com.guide.auth.enums,com.guide.chat.enums,com.guide.kb.enums,com.guide.feedback.enums,com.guide.async.enums,com.guide.memory.enums
