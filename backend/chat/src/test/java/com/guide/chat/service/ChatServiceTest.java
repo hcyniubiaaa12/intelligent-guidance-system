@@ -613,8 +613,21 @@ class ChatServiceTest {
 
         chatService.stream("u1", req("胸口闷三天，活动后加重"));
 
-        verify(agentLoopService).run(eq("u1"), any(), eq("胸口闷三天，活动后加重"), any(), any(), any());
+        verify(agentLoopService).run(eq("u1"), any(), eq("胸口闷三天，活动后加重"), any(), any(),
+                eq(false), any());
         verify(ragService, never()).streamAnswer(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("医疗/症状类术语命中：mustRetrieve=true 传给 agent 循环（安全下限的输入）")
+    void agentReceivesMustRetrieveWhenMedicalTermMatches() {
+        agentProperties.setEnabled(true);
+        when(medicalTermService.matches("胸口闷三天，活动后加重")).thenReturn(true);
+
+        chatService.stream("u1", req("胸口闷三天，活动后加重"));
+
+        verify(agentLoopService).run(eq("u1"), any(), eq("胸口闷三天，活动后加重"), any(), any(),
+                eq(true), any());
     }
 
     /** 模型原始输出灌进本轮：streamAnswer 把它推给 onDelta 并原样返回 */

@@ -95,8 +95,9 @@ public final class SseEvents {
     }
 
     /**
-     * 本轮元信息（agent）。{@code fallback} 在本工单恒为 false（降级矩阵归工单 06）；
-     * token 缺失时为 null（服务端未返回 usage），不编造。
+     * 本轮元信息（agent）。{@code fallback=true} 表示本轮已降级旧链路（矩阵见
+     * {@link com.guide.chat.service.AgentLoopService}）；token 缺失时为 null（服务端未返回 usage），
+     * 不编造。每轮恰好发一次。
      */
     public record MetaEvent(String sessionId, int llmCalls, int toolCalls, int retrievals,
                             Integer promptTokens, Integer completionTokens, long latencyMs,

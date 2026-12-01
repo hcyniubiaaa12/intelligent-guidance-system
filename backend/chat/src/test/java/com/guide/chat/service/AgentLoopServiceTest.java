@@ -24,6 +24,7 @@ import com.guide.chat.tool.AgentToolContext;
 import com.guide.chat.tool.RagSearchResult;
 import com.guide.chat.tool.ToolExecution;
 import com.guide.chat.tool.ToolRegistry;
+import com.guide.common.api.ErrorCode;
 import com.guide.common.config.PromptProperties;
 import com.guide.common.exception.BizException;
 import com.guide.llm.client.ChatModel;
@@ -95,6 +96,12 @@ class AgentLoopServiceTest {
             + AnswerParser.MARKER + "\n{\"verdict\":\"INFO\"}";
 
     private static final String RAW_PLAIN = "这是一段没有按协议输出的正文。";
+
+    /** 只含结论 JSON、没有任何自然语言：用户看不到 delta，可用于验证"降级只在用户未看到内容时" */
+    private static final String RAW_RECOMMEND_JSON_ONLY = AnswerParser.MARKER + "\n"
+            + "{\"verdict\":\"RECOMMEND\",\"dept\":\"心血管内科\",\"confidence\":0.82,"
+            + "\"top3\":[{\"dept\":\"心血管内科\",\"confidence\":0.82}],"
+            + "\"note\":\"活动后胸闷\",\"cites\":[1]}";
 
     private ChatSessionMapper sessionMapper;
     private ChatMessageMapper messageMapper;
@@ -280,10 +287,227 @@ class AgentLoopServiceTest {
 
         assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "error", "done");
         assertThat(emitter.eventNames()).doesNotContain("result");
+        assertThat(countEvents(emitter, "meta")).isEqualTo(1);
+        assertThat(countEvents(emitter, "done")).isEqualTo(1);
         assertFalse(emitter.payloadOf("meta").path("parseOk").asBoolean());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
         assertEquals(1, model.calls.size(), "解析失败不重试");
+    }
+
+    // —— 安全下限：mustRetrieve 与"降级只在用户未看到内容时" ——
+
+    @Test
+    @DisplayName("必须检索却未检索且用户未看到内容：降级旧链路强制检索，meta 只一次且 fallback=true")
+    void mustRetrieveViolationFallsBackToLegacyWhenNothingWasShown() {
+        FakeChatModel model = new FakeChatModel();
+        // 只有结论 JSON、没有自然语言 ⇒ 用户尚未看到任何 delta，允许降级
+        model.responses.add(result(RAW_RECOMMEND_JSON_ONLY, List.of()));
+        stubLegacyAnswer(RAW_RECOMMEND);
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷三天", List.of(),
+                USER_MESSAGE_ID, true, emitter);
+
+        assertThat(countEvents(emitter, "meta")).isEqualTo(1);
+        assertThat(countEvents(emitter, "done")).isEqualTo(1);
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "result", "done");
+        JsonNode meta = emitter.payloadOf("meta");
+        assertTrue(meta.path("fallback").asBoolean(), "降级必须写进 meta");
+        assertTrue(meta.path("parseOk").asBoolean(), "降级前 agent 自身解析成功");
+        // 强制检索：旧链路真正跑了 retrieve + streamAnswer
+        verify(ragService).retrieve(any());
+        verify(ragService).streamAnswer(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("必须检索却未检索但用户已看到正文：不降级（不出现半句+重新生成），error + done")
+    void mustRetrieveViolationAfterVisibleOutputStopsWithError() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷三天", List.of(),
+                USER_MESSAGE_ID, true, emitter);
+
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "error", "done");
+        assertThat(emitter.eventNames()).doesNotContain("result");
+        assertThat(countEvents(emitter, "done")).isEqualTo(1);
+        assertFalse(emitter.payloadOf("meta").path("fallback").asBoolean());
+        verify(ragService, never()).retrieve(any());
+        verify(ragService, never()).streamAnswer(any(), any(), any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("必须检索但最终判定为追问：不按违规处理（规则/模型都可终止为追问）")
+    void mustRetrieveAllowsAskVerdict() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(RAW_ASK, List.of()));
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+
+        loop(model, List.of(stubRagTool())).run("u1", session, "胸口闷", List.of(),
+                USER_MESSAGE_ID, true, emitter);
+
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "question", "done");
+        assertFalse(emitter.payloadOf("meta").path("fallback").asBoolean());
+        assertEquals(1, session.getAskRound());
+        verify(ragService, never()).retrieve(any());
+    }
+
+    // —— 空输出（§9.1） ——
+
+    @Test
+    @DisplayName("空内容且无工具调用：追加『请调用工具或直接回答』重试一次，第二次正常回答")
+    void emptyOutputRetriesOnceThenAnswers() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result("", List.of()));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(2, model.calls.size(), "空输出必须重试一次");
+        assertThat(model.calls.get(1).allContents()).contains("请调用工具或直接回答");
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "result", "done");
+        assertFalse(emitter.payloadOf("meta").path("fallback").asBoolean());
+    }
+
+    @Test
+    @DisplayName("重试后仍空内容：用户未看到任何内容时降级旧链路，meta 只一次且 fallback=true")
+    void emptyOutputTwiceFallsBackToLegacy() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result("", List.of()));
+        model.responses.add(result(null, List.of()));
+        stubLegacyAnswer(RAW_RECOMMEND);
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(2, model.calls.size(), "只重试一次，不再继续空转");
+        assertThat(countEvents(emitter, "meta")).isEqualTo(1);
+        assertThat(countEvents(emitter, "done")).isEqualTo(1);
+        // 事件顺序：meta 在旧链路终态事件之前，done 只由旧链路发一次
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "result", "done");
+        assertThat(emitter.payloadOf("meta").path("fallback").asBoolean()).isTrue();
+        verify(ragService).retrieve(any());
+        verify(ragService).streamAnswer(any(), any(), any());
+    }
+
+    // —— 重复调用（§9.1） ——
+
+    @Test
+    @DisplayName("重复相同工具 + 相同参数：不重复执行，返回上次结果并提示『已调用过』")
+    void duplicateToolCallReusesPreviousResult() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(null, List.of(new ToolCall("c2", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertEquals(1, tool.executeCount, "相同工具与参数不得重复执行");
+        ArgumentCaptor<ChatToolTrace> captor = ArgumentCaptor.forClass(ChatToolTrace.class);
+        verify(traceMapper, times(2)).insert(captor.capture());
+        List<ChatToolTrace> traces = captor.getAllValues();
+        assertEquals(ToolTraceStatus.OK, traces.get(0).getStatus());
+        assertEquals(ToolTraceStatus.OK, traces.get(1).getStatus());
+        assertEquals(2, traces.get(1).getSeq());
+        assertThat(traces.get(1).getResult()).contains("已调用过");
+
+        // 第三次模型调用才看到 c2 的 tool 消息（第二次调用返回 c2，循环处理后才进入下一次调用）
+        ChatMsg duplicateTool = model.calls.get(2).messages().stream()
+                .filter(message -> "tool".equals(message.role()) && "c2".equals(message.toolCallId()))
+                .findFirst().orElseThrow();
+        assertThat(duplicateTool.content()).contains("已调用过").contains("注1");
+        assertThat(emitter.eventNames()).contains("result", "done");
+        assertEquals(2, emitter.payloadOf("meta").path("toolCalls").asInt());
+    }
+
+    @Test
+    @DisplayName("连续三次相同调用：强制收尾，下一次模型调用不带工具，仍能出答案")
+    void threeConsecutiveIdenticalCallsForceWrapUp() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(null, List.of(new ToolCall("c2", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(null, List.of(new ToolCall("c3", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertEquals(1, tool.executeCount);
+        assertEquals(4, model.calls.size());
+        assertThat(model.calls.get(3).tools()).isEmpty();
+        assertThat(model.calls.get(3).allContents()).contains("预算已用尽");
+        assertThat(emitter.eventNames()).contains("result", "done");
+    }
+
+    // —— 模型调用失败（§9 矩阵） ——
+
+    @Test
+    @DisplayName("模型调用失败且未输出、未执行工具：重试 1 次后成功（失败往返计入预算）")
+    void llmFailureRetriesOnceThenAnswers() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(new BizException(ErrorCode.LLM_CALL_FAILED, "上游超时"));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(2, model.calls.size());
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "result", "done");
+        assertFalse(emitter.payloadOf("meta").path("fallback").asBoolean());
+        assertEquals(2, emitter.payloadOf("meta").path("llmCalls").asInt());
+    }
+
+    @Test
+    @DisplayName("模型调用失败但本轮已执行工具：不重试、不重复生成，error + done")
+    void llmFailureAfterToolExecutionDoesNotRetry() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(new BizException(ErrorCode.LLM_CALL_FAILED, "上游断流"));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertEquals(2, model.calls.size(), "已执行工具后不得重试（避免工具副作用与重复生成）");
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "error", "done");
+        assertThat(emitter.eventNames()).doesNotContain("result");
+        assertThat(countEvents(emitter, "done")).isEqualTo(1);
+        assertFalse(emitter.payloadOf("meta").path("fallback").asBoolean());
+    }
+
+    @Test
+    @DisplayName("模型调用重试仍失败：用户未看到内容且未执行工具时降级旧链路")
+    void llmFailureTwiceFallsBackToLegacy() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(new BizException(ErrorCode.LLM_CALL_FAILED, "上游超时"));
+        model.responses.add(new BizException(ErrorCode.LLM_CALL_FAILED, "上游仍超时"));
+        stubLegacyAnswer(RAW_RECOMMEND);
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(2, model.calls.size(), "最多重试一次");
+        assertThat(countEvents(emitter, "meta")).isEqualTo(1);
+        assertThat(countEvents(emitter, "done")).isEqualTo(1);
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "result", "done");
+        assertThat(emitter.payloadOf("meta").path("fallback").asBoolean()).isTrue();
+        verify(ragService).retrieve(any());
+        verify(ragService).streamAnswer(any(), any(), any());
     }
 
     // —— 预算 ——
@@ -351,6 +575,28 @@ class AgentLoopServiceTest {
     }
 
     @Test
+    @DisplayName("往返预算耗尽仍无有效回答：收尾轮去工具后仍空 → 用户未看到内容则降级旧链路")
+    void budgetExhaustionWithoutAnswerFallsBack() {
+        props.setMaxLlmRounds(2);
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result("", List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文"))));
+        stubLegacyAnswer(RAW_RECOMMEND);
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertEquals(2, model.calls.size());
+        assertThat(model.calls.get(1).tools()).isEmpty();
+        assertThat(model.calls.get(1).allContents()).contains("预算已用尽");
+        assertThat(emitter.payloadOf("meta").path("fallback").asBoolean()).isTrue();
+        assertThat(countEvents(emitter, "done")).isEqualTo(1);
+        verify(ragService).retrieve(any());
+    }
+
+    @Test
     @DisplayName("软超时：到达后注入收尾提示，下一次调用不带工具并出答案")
     void softTimeoutWrapsUp() {
         FakeChatModel model = new FakeChatModel();
@@ -375,7 +621,7 @@ class AgentLoopServiceTest {
     }
 
     @Test
-    @DisplayName("硬超时：直接终止（抛业务异常），不进入模型调用、不落工具轨迹")
+    @DisplayName("硬超时：不再抛异常；用户未看到内容也不降级（硬超时后禁止重跑），meta + error + done")
     void hardTimeoutStops() {
         // 第一次取时钟是 run 开始的 start，第二次取时钟（进入循环）已到硬超时
         AtomicInteger tick = new AtomicInteger();
@@ -384,12 +630,16 @@ class AgentLoopServiceTest {
         model.responses.add(result(RAW_RECOMMEND, List.of()));
         RecordingEmitter emitter = new RecordingEmitter();
 
-        assertThrows(BizException.class, () -> loop(model, List.of(stubRagTool()))
-                .run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter));
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(),
+                USER_MESSAGE_ID, emitter);
 
         assertThat(model.calls).isEmpty();
         verify(traceMapper, never()).insert(any(ChatToolTrace.class));
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "error", "done");
+        assertThat(countEvents(emitter, "done")).isEqualTo(1);
+        assertFalse(emitter.payloadOf("meta").path("fallback").asBoolean());
+        verify(ragService, never()).retrieve(any());
     }
 
     @Test
@@ -534,6 +784,20 @@ class AgentLoopServiceTest {
         return captor.getAllValues().stream().filter(m -> m.getRole() == role).toList();
     }
 
+    private long countEvents(RecordingEmitter emitter, String name) {
+        return emitter.eventNames().stream().filter(name::equals).count();
+    }
+
+    /** 降级旧链路时：检索与流式生成都可编排，返回给定原始输出 */
+    @SuppressWarnings("unchecked")
+    private void stubLegacyAnswer(String raw) {
+        when(ragService.retrieve(any())).thenReturn(new RagContext("q", "q", List.of(), 0, 0));
+        when(ragService.streamAnswer(any(), any(), any())).thenAnswer(invocation -> {
+            invocation.getArgument(2, Consumer.class).accept(raw);
+            return raw;
+        });
+    }
+
     private static ChatTurnResult result(String content, List<ToolCall> calls) {
         return new ChatTurnResult(content, calls, calls.isEmpty() ? "stop" : "tool_calls", null);
     }
@@ -555,6 +819,7 @@ class AgentLoopServiceTest {
     private static final class StubRagTool implements AgentTool {
         private final Deque<ToolExecution> results = new ArrayDeque<>();
         private String lastArguments;
+        private int executeCount;
 
         @Override
         public String name() {
@@ -572,6 +837,7 @@ class AgentLoopServiceTest {
         @Override
         public ToolExecution execute(AgentToolContext context, String argumentsJson) {
             lastArguments = argumentsJson;
+            executeCount++;
             if (results.isEmpty()) {
                 return ToolExecution.error("测试桩未预置结果");
             }
@@ -579,9 +845,9 @@ class AgentLoopServiceTest {
         }
     }
 
-    /** 可编排的模型桩：按顺序返回响应，并记录每次调用的消息/工具/选择 */
+    /** 可编排的模型桩：按顺序返回响应（或抛出预置异常），并记录每次调用的消息/工具/选择 */
     private static final class FakeChatModel implements ChatModel {
-        private final Deque<ChatTurnResult> responses = new ArrayDeque<>();
+        private final Deque<Object> responses = new ArrayDeque<>();
         private final List<Call> calls = new ArrayList<>();
         private Runnable beforeRespond = () -> {
         };
@@ -609,7 +875,11 @@ class AgentLoopServiceTest {
             if (responses.isEmpty()) {
                 throw new IllegalStateException("测试桩响应已用尽");
             }
-            ChatTurnResult result = responses.removeFirst();
+            Object outcome = responses.removeFirst();
+            if (outcome instanceof RuntimeException failure) {
+                throw failure;
+            }
+            ChatTurnResult result = (ChatTurnResult) outcome;
             if (result.content() != null && !result.content().isEmpty()) {
                 onDelta.accept(result.content());
             }

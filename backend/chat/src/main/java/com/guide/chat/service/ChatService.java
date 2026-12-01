@@ -254,8 +254,14 @@ public class ChatService {
         // ③④⑤⑥ 检索 → 流式生成 → 解析 → verdict 分流。
         // agent.enabled=false 时完全走旧链路（与今天逐字节一致）；true 时由 agent 循环决定
         // 何时调用 rag_search，最终回答仍复用旧链路的 verdict 分流。
+        //
+        // mustRetrieve：术语白名单命中即标记为医疗/症状类。它是**安全下限的输入**——循环结束后
+        // 若最终判定不是 ASK 且一次检索都没调用，agent 会记违规并降级旧链路强制检索。
+        // 规则门槛（②）已经直接终止为追问的轮次不会走到这里，追问行为保持不变。
         if (agentProperties.isEnabled()) {
-            agentLoopService.run(userId, session, content, parts, userMessage.getId(), emitter);
+            boolean mustRetrieve = medicalTermService.matches(content);
+            agentLoopService.run(userId, session, content, parts, userMessage.getId(),
+                    mustRetrieve, emitter);
         } else {
             legacyGuidePipeline.run(userId, session, content, parts, emitter);
         }
