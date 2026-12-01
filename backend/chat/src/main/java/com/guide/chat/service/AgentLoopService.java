@@ -107,7 +107,8 @@ public class AgentLoopService {
         LegacyGuidePipeline.Prepared prepared = legacyPipeline.prepare(userId, session, content, parts);
         legacyPipeline.logPrepared(prepared);
 
-        List<ChatMsg> messages = new ArrayList<>(contextBuilder.baseMessages(prepared.request()));
+        List<ChatMsg> messages = new ArrayList<>(
+                contextBuilder.baseMessages(sessionId, prepared.request(), userMessageId));
         AgentToolContext toolContext = new AgentToolContext(userId, sessionId, prepared.request());
         EvidenceBudget evidence = new EvidenceBudget(properties.getEvidenceTokenBudget());
         List<GuideService.AgentTraceNode> traces = new ArrayList<>();

@@ -63,9 +63,19 @@ public class PromptBuilder {
      */
     public List<ChatMsg> buildAgent(RagRequest request, String toolRules) {
         List<ChatMsg> messages = new ArrayList<>();
-        messages.add(ChatMsg.system(agentSystemPrompt(request, toolRules)));
+        messages.add(agentSystem(request, toolRules));
         addHistoryAndUser(messages, request);
         return messages;
+    }
+
+    /**
+     * agent 模式的 system 消息（单独暴露给上下文组装器）。
+     *
+     * <p>agent 链路的历史由 {@code SessionReplay} 全量重建（含历史工具轨迹），
+     * 不再走 {@link #buildAgent} 里的文本历史窗口；调用方先取 system，再自行拼接回放与当前用户消息。
+     */
+    public ChatMsg agentSystem(RagRequest request, String toolRules) {
+        return ChatMsg.system(agentSystemPrompt(request, toolRules));
     }
 
     private void addHistoryAndUser(List<ChatMsg> messages, RagRequest request) {

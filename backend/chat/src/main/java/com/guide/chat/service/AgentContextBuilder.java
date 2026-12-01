@@ -1,23 +1,32 @@
 package com.guide.chat.service;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.guide.chat.entity.ChatMessage;
+import com.guide.chat.entity.ChatToolTrace;
 import com.guide.chat.mapper.ChatMessageMapper;
-import com.guide.chat.support.ChatHistory;
+import com.guide.chat.mapper.ChatToolTraceMapper;
+import com.guide.chat.support.SessionReplay;
 import com.guide.common.config.PromptProperties;
 import com.guide.llm.client.ChatMsg;
 import com.guide.rag.dto.RagRequest;
-import com.guide.rag.dto.RagTurn;
 import com.guide.rag.support.PromptBuilder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * agent 的上下文组装：基础消息列表（system + 文本历史 + 当前用户消息）。
+ * agent 的上下文组装：每次模型调用前重建完整消息列表。
  *
- * <p>本工单只做单轮：历史走现有文本窗口（{@link ChatHistory#HISTORY_LIMIT}），
- * **不**回放历史工具调用；全量回放归工单 04。本工单内的工具调用与结果由循环在运行中
- * 追加到消息列表，保证同一轮内模型能看到上一次工具结果。
+ * <p><b>本轮起为全量回放</b>（工单 04）：不再使用旧链路的 8 条文本窗口，而是读本会话**全部**
+ * {@code chat_message}（user / ai / question / info）与 {@code chat_tool_trace}，
+ * 按「用户消息 → 该轮工具轨迹（assistant.tool_calls + tool 结果，按 seq）→ 该轮回复」重建
+ * （{@link SessionReplay}）。历史工具结果逐字回放，不截断、不摘要、不做窗口裁剪；
+ * 只有当前轮新检索的证据受 {@code EvidenceBudget} 的 7k 预算与注号约束。
+ *
+ * <p>当前用户消息与当前轮工具消息由循环负责追加，本类按 {@code currentUserMessageId} 排除，
+ * 保证不重复。首轮（会话只有当前消息）回放为空，模型只看到 system + 当前原文。
  */
 @Component
 @RequiredArgsConstructor
@@ -26,14 +35,33 @@ public class AgentContextBuilder {
     private final PromptBuilder promptBuilder;
     private final PromptProperties prompts;
     private final ChatMessageMapper messageMapper;
+    private final ChatToolTraceMapper traceMapper;
 
-    /** 基础消息：agent 版 system（含工具规则）+ 历史 + 当前用户消息 */
-    public List<ChatMsg> baseMessages(RagRequest request) {
-        return promptBuilder.buildAgent(request, prompts.getAgent().getToolRules());
+    /**
+     * 基础消息：agent 版 system（含工具规则）+ 本会话全量回放 + 当前用户消息。
+     *
+     * @param sessionId            当前会话 id
+     * @param request              本轮装配参数（system 渲染用）
+     * @param currentUserMessageId 本轮已落库的用户消息 id（从回放中排除，避免与循环追加重复）
+     */
+    public List<ChatMsg> baseMessages(String sessionId, RagRequest request, String currentUserMessageId) {
+        List<ChatMsg> messages = new ArrayList<>();
+        messages.add(promptBuilder.agentSystem(request, prompts.getAgent().getToolRules()));
+        messages.addAll(replay(sessionId, currentUserMessageId));
+        messages.add(ChatMsg.user(request.query()));
+        return messages;
     }
 
-    /** 本会话文本历史（不含刚落的当前用户消息） */
-    public List<RagTurn> history(String sessionId) {
-        return ChatHistory.load(messageMapper, sessionId);
+    /** 本会话全量历史（不含当前用户消息与当前轮工具轨迹） */
+    public List<ChatMsg> replay(String sessionId, String currentUserMessageId) {
+        List<ChatMessage> messages = messageMapper.selectList(Wrappers.<ChatMessage>lambdaQuery()
+                .eq(ChatMessage::getSessionId, sessionId)
+                .orderByAsc(ChatMessage::getCreatedAt)
+                .orderByAsc(ChatMessage::getId));
+        List<ChatToolTrace> traces = traceMapper.selectList(Wrappers.<ChatToolTrace>lambdaQuery()
+                .eq(ChatToolTrace::getSessionId, sessionId)
+                .orderByAsc(ChatToolTrace::getCreatedAt)
+                .orderByAsc(ChatToolTrace::getId));
+        return SessionReplay.rebuild(messages, traces, currentUserMessageId);
     }
 }
