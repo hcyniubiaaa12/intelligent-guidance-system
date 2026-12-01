@@ -50,7 +50,7 @@ backend/
 - 依赖方向：admin → 各业务模块 → rag → llm；所有模块 → common；禁止反向与循环。`chat → memory → auth/llm`（记忆读取与控制面），`memory` 不依赖 chat/rag/kb（会话与消息经 common 的 `SessionActivityPort` 由 chat 实现）
 - rag 不依赖业务模块，不感知业务状态（会话、用户）；稳定背景召回经 common 的 `MemoryRecallPort`，由 chat 按「用户 + 会话」构造闭包传入，rag 只把已算好的 query 向量交给它
 - **运行时参数一律经 `auth` 的 `SysConfigService` 读**（`sys_config` 表的属主是 auth）：chat 读检索/追问参数、kb 读切分参数、memory 读记忆参数，都是这一条边。它不是业务模块互相依赖——auth 只依赖 common，不成环；参数是全局配置，不是某个模块的领域能力。8 个 `memory.*` 键**不进管理端白名单**（没有管理端记忆配置页），改库即生效
-- chat 不得直连向量库、ES 与 LLM，只经 rag → llm
+- chat 不直连向量库 / ES；模型调用只经 llm 适配层（`ChatModel`）；检索只经 rag（agent 循环的 `rag_search` 工具包装 `RagService.retrieve`，不得绕过它自建召回）
 - kb 是唯一写向量库与 ES chunk 索引入口（上传流水线 + 回流同步）；**双写不是同一事务**——MySQL 在事务内，pgvector 走独立连接、ES 走 HTTP，都吃不到事务，故写入失败必须走写时补偿回删已写入的向量；聚类锚点向量除外，归 feedback 模块直写 pgvector（见数据库设计 cluster_bucket_vec）；**`user_memory_vec` 是第三处写入例外**，归 memory 模块直写（记忆的事实源在 MySQL `user_memory`，向量只服务稳定背景的按需召回；不建 HNSW，写失败靠回填任务收敛）
 - 健康档案（`user_health_profile`）**已退出检索层**：只注入生成提示词与证据快照，是硬警报的唯一来源；**别把档案重新塞回召回**。**档案候选未确认永远不进 prompt、不产生预警**——候选接受后才写档案
 - 文档解析：`pdf`/`docx`/`png` 只经 `llm` 适配层调 DocumentMind（**唯一路径，不降级**）；`html` 走 Tika、`txt`/`md` 原生读；**Tika 不得接 pdf/docx**——降级路径会顺着依赖爬回来

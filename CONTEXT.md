@@ -210,8 +210,12 @@ _Avoid_: 审批（与审批流混淆）
 _Avoid_: 说成"全部样本"
 
 **证据快照（evidence snapshot / guide_record.evidence）**:
-导诊记录落库的 JSON「当时现场」：`retrieved`（召回片段 + 正文缩写）、`retrieved_query`、`model_cited`、`profile`（档案快照）、`memory`（记忆快照）、`alerts`（警报快照）、`prompt_snippet`、`model_output_raw`。**只写不读**——回放与审核读它，**绝不**在读取时重新检索或回查当前档案/记忆。老记录缺 `profile` / `memory` / `alerts` 节点是合法的（读取侧用 `path()` / 可选链，缺节点不报错）；`profile.query` 自 2026-11-14 起不再写，老键仍可安全读。
+导诊记录落库的 JSON「当时现场」：`retrieved`（召回片段 + 正文缩写）、`retrieved_query`、`model_cited`、`profile`（档案快照）、`memory`（记忆快照）、`alerts`（警报快照）、`prompt_snippet`、`model_output_raw`；agent 结论轮另有 `agent_trace`（`[{seq,tool,status,latencyMs,traceId}]` 工具轨迹摘要，不复制大结果）。**只写不读**——回放与审核读它，**绝不**在读取时重新检索或回查当前档案/记忆。老记录缺 `profile` / `memory` / `alerts` 节点是合法的（读取侧用 `path()` / 可选链，缺节点不报错）；`profile.query` 自 2026-11-14 起不再写，老键仍可安全读。
 _Avoid_: 把快照当当前状态用（它就是为防实时回读而存的历史留痕）、缺节点就补默认值（不猜结构，缺就是没有）
+
+**工具轨迹（tool trace / chat_tool_trace）**:
+agent 循环每次执行工具留下的**只追加**记录：会话、触发该轮的用户消息 id、同轮序号 `seq`（从 1 开始）、工具调用 id、工具名、参数、**完整结果**、状态（ok / error / budget）、错误信息、耗时。它同时是两件事的来源——**上下文回放**（下一轮把历史工具调用与结果原样喂回模型，工单 04）与**评测溯源**（哪个问题调了什么工具、成没成、花了多久）；结论轮的证据快照只写摘要（`agent_trace`），不复制结果正文。
+_Avoid_: 与「证据快照」混用（轨迹在 `chat_tool_trace`、每工具一行且不受 7k 证据预算截断；证据快照在 `guide_record.evidence`、只写结论轮）；与「会话消息」混用（工具消息不落 `chat_message`，只存在于回放构建的模型消息里）
 
 **证据链回放（evidence replay）**:
 审核页展示的"系统当时看到了什么、怎么答的"。读的是导诊记录留下的证据快照（含 `profile` 档案快照、`memory` 记忆快照、`alerts` 警报快照），**不重新执行检索、不回查当前档案或当前记忆**——快照保证可复现"当时为什么错"，重新检索或实时回读会拿到已修复/已改动后的结果。
