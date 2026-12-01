@@ -139,10 +139,14 @@ class ChatServiceTest {
             return null;
         }).when(executor).execute(any(Runnable.class));
 
-        chatService = new ChatService(sessionMapper, messageMapper, guideService, ragService,
-                new AnswerParser(new ObjectMapper()), sensitiveGuard, sufficiencyRule, deptService,
-                medicalTermService, recommendableDepts, sysConfigService, healthProfileService,
-                memoryInjectionService, new ObjectMapper(), executor, eventPublisher);
+        // 规则门槛之后的检索-生成-解析已抽到旧链路入口；用同一批 mock 装配，行为断言不变
+        GuideTurnSupport turnSupport = new GuideTurnSupport(sessionMapper, messageMapper, new ObjectMapper());
+        LegacyGuidePipeline legacyGuidePipeline = new LegacyGuidePipeline(messageMapper, guideService,
+                ragService, new AnswerParser(new ObjectMapper()), healthProfileService,
+                memoryInjectionService, recommendableDepts, sysConfigService, turnSupport);
+        chatService = new ChatService(sessionMapper, messageMapper, guideService, sensitiveGuard,
+                sufficiencyRule, deptService, medicalTermService, sysConfigService, executor, eventPublisher,
+                legacyGuidePipeline, turnSupport);
     }
 
     @Test
