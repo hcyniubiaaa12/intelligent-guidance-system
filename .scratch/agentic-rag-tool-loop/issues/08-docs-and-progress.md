@@ -2,7 +2,7 @@
 
 **What to build:** 把最终行为写回基线文档与进度：依赖边界改写；链路 A 架构册新增 agent 循环、工具、预算、失败矩阵、SSE 事件；数据库设计登记工具轨迹表与枚举、证据快照新节点；进度三节与施工日志更新。
 
-**Blocked by:** 03 (单轮 agent 循环), 04 (全量上下文回放), 05 (recent_visits 工具), 06 (安全下限与兜底), 07 (评测 harness)
+**Blocked by:** 03 (单轮 agent 循环), 04 (全量上下文回放), 05 (recent_visits 工具), 06 (安全下限与兜底), 07 (评测 harness), 09 (提示词缓存布局与精简)
 
 **Status:** ready-for-agent
 
