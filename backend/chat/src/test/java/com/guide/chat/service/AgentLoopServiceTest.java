@@ -454,6 +454,26 @@ class AgentLoopServiceTest {
     // —— 模型调用失败（§9 矩阵） ——
 
     @Test
+    @DisplayName("模型已下发正文后调用失败：不重试、不重复生成，error + done")
+    void llmFailureAfterVisibleDeltaDoesNotRetry() {
+        FakeChatModel model = new FakeChatModel();
+        // 正文超过短缓冲 80 字：断开前已经真正下发给用户
+        model.responses.add(new FailureAfterDelta("这是已经下发给用户的半句".repeat(10),
+                new BizException(ErrorCode.LLM_CALL_FAILED, "上游断流")));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(1, model.calls.size(), "用户已看到正文后不得重试，避免半句 + 重新生成");
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "error", "done");
+        assertThat(emitter.eventNames()).doesNotContain("result");
+        assertThat(countEvents(emitter, "done")).isEqualTo(1);
+        assertFalse(emitter.payloadOf("meta").path("fallback").asBoolean());
+        verify(ragService, never()).retrieve(any());
+    }
+
+    @Test
     @DisplayName("模型调用失败且未输出、未执行工具：重试 1 次后成功（失败往返计入预算）")
     void llmFailureRetriesOnceThenAnswers() {
         FakeChatModel model = new FakeChatModel();
@@ -845,6 +865,10 @@ class AgentLoopServiceTest {
         }
     }
 
+    /** 模拟流式过程中已下发部分正文后断开 */
+    private record FailureAfterDelta(String content, RuntimeException failure) {
+    }
+
     /** 可编排的模型桩：按顺序返回响应（或抛出预置异常），并记录每次调用的消息/工具/选择 */
     private static final class FakeChatModel implements ChatModel {
         private final Deque<Object> responses = new ArrayDeque<>();
@@ -878,6 +902,12 @@ class AgentLoopServiceTest {
             Object outcome = responses.removeFirst();
             if (outcome instanceof RuntimeException failure) {
                 throw failure;
+            }
+            if (outcome instanceof FailureAfterDelta failure) {
+                if (failure.content() != null && !failure.content().isEmpty()) {
+                    onDelta.accept(failure.content());
+                }
+                throw failure.failure();
             }
             ChatTurnResult result = (ChatTurnResult) outcome;
             if (result.content() != null && !result.content().isEmpty()) {
