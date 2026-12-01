@@ -20,6 +20,16 @@ public final class SseEvents {
     public static final String DONE = "done";
     public static final String ERROR = "error";
 
+    // —— agent 工具循环新增事件（旧八事件语义不变；前端未知事件静默忽略） ——
+    /** 阶段提示：analyzing（分析）/ tool（调用工具）/ answering（生成回答）；不展示思维链 */
+    public static final String STATUS = "status";
+    /** 工具调用开始（评测与排障用，前端可忽略） */
+    public static final String TOOL_CALL = "tool_call";
+    /** 工具调用结束（ok=false 表示工具错误或预算拒绝） */
+    public static final String TOOL_RESULT = "tool_result";
+    /** 本轮元信息：模型往返数 / 工具数 / 检索数 / token / 耗时 / 是否降级 / 解析是否成功 */
+    public static final String META = "meta";
+
     /**
      * 建流即发：本轮流所属会话 id（前端续聊时回传）+ **本轮是否该会话的首条主诉**。
      *
@@ -65,5 +75,31 @@ public final class SseEvents {
 
     /** 兜底错误：文案说清原因与下一步，不道歉不模糊 */
     public record ErrorEvent(String sessionId, String message) {
+    }
+
+    /**
+     * 阶段提示（agent）。
+     *
+     * @param stage analyzing / tool / answering
+     * @param tool  仅 stage=tool 时有值：正在调用的工具名；其余为 null
+     */
+    public record StatusEvent(String sessionId, String stage, String tool) {
+    }
+
+    /** 工具调用开始 */
+    public record ToolCallEvent(String sessionId, String callId, String tool) {
+    }
+
+    /** 工具调用结束 */
+    public record ToolResultEvent(String sessionId, String callId, String tool, boolean ok, long latencyMs) {
+    }
+
+    /**
+     * 本轮元信息（agent）。{@code fallback} 在本工单恒为 false（降级矩阵归工单 06）；
+     * token 缺失时为 null（服务端未返回 usage），不编造。
+     */
+    public record MetaEvent(String sessionId, int llmCalls, int toolCalls, int retrievals,
+                            Integer promptTokens, Integer completionTokens, long latencyMs,
+                            boolean fallback, boolean parseOk) {
     }
 }

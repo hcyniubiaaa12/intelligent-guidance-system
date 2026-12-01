@@ -34,13 +34,18 @@ public class GuideTurnSupport {
     private final ChatMessageMapper messageMapper;
     private final ObjectMapper objectMapper;
 
-    /** 消息落库（空内容按空串写，与既有行为一致） */
-    public void saveMessage(String sessionId, MessageRole role, String content) {
+    /**
+     * 消息落库（空内容按空串写，与既有行为一致）。
+     *
+     * @return 已回填 id 的消息行——agent 工具轨迹用它的 id 挂到轮次（{@code chat_tool_trace.message_id}）
+     */
+    public ChatMessage saveMessage(String sessionId, MessageRole role, String content) {
         ChatMessage message = new ChatMessage();
         message.setSessionId(sessionId);
         message.setRole(role);
         message.setContent(content == null ? "" : content);
         messageMapper.insert(message);
+        return message;
     }
 
     /**

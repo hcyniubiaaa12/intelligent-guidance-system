@@ -2,6 +2,7 @@ package com.guide.chat.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.guide.auth.service.SysConfigService;
+import com.guide.chat.config.AgentProperties;
 import com.guide.chat.config.ChatExecutorConfig;
 import com.guide.chat.dto.ChatDTO;
 import com.guide.chat.dto.SseEvents;
@@ -63,6 +64,8 @@ public class ChatService {
     private final ThreadPoolTaskExecutor chatSseExecutor;
     private final ApplicationEventPublisher eventPublisher;
     private final LegacyGuidePipeline legacyGuidePipeline;
+    private final AgentLoopService agentLoopService;
+    private final AgentProperties agentProperties;
     private final GuideTurnSupport turnSupport;
 
     public ChatService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
@@ -71,7 +74,8 @@ public class ChatService {
                        MedicalTermService medicalTermService, SysConfigService sysConfigService,
                        @Qualifier(ChatExecutorConfig.CHAT_SSE_EXECUTOR) ThreadPoolTaskExecutor chatSseExecutor,
                        ApplicationEventPublisher eventPublisher,
-                       LegacyGuidePipeline legacyGuidePipeline, GuideTurnSupport turnSupport) {
+                       LegacyGuidePipeline legacyGuidePipeline, AgentLoopService agentLoopService,
+                       AgentProperties agentProperties, GuideTurnSupport turnSupport) {
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.guideService = guideService;
@@ -83,6 +87,8 @@ public class ChatService {
         this.chatSseExecutor = chatSseExecutor;
         this.eventPublisher = eventPublisher;
         this.legacyGuidePipeline = legacyGuidePipeline;
+        this.agentLoopService = agentLoopService;
+        this.agentProperties = agentProperties;
         this.turnSupport = turnSupport;
     }
 
@@ -200,7 +206,8 @@ public class ChatService {
         log.info("患者输入：{}", ChatText.abbreviate(content, 120));
         turnSupport.send(emitter, SseEvents.SESSION, new SseEvents.SessionEvent(sessionId, firstTurn));
 
-        turnSupport.saveMessage(sessionId, MessageRole.USER, content);
+        // 用户消息 id 是工具轨迹的轮次锚点（chat_tool_trace.message_id），agent 路径要用
+        ChatMessage userMessage = turnSupport.saveMessage(sessionId, MessageRole.USER, content);
 
         // ① 敏感词入口前置校验（先于信息充足性判定）
         SensitiveGuard.GuardResult guard = sensitiveGuard.check(userId, sessionId, content);
@@ -244,9 +251,14 @@ public class ChatService {
             return;
         }
 
-        // ③④⑤⑥ 检索 → 流式生成 → 解析 → verdict 分流：旧链路唯一入口。
-        // agent 循环启用时由它在需要降级时调用同一入口，行为与这里完全一致。
-        legacyGuidePipeline.run(userId, session, content, parts, emitter);
+        // ③④⑤⑥ 检索 → 流式生成 → 解析 → verdict 分流。
+        // agent.enabled=false 时完全走旧链路（与今天逐字节一致）；true 时由 agent 循环决定
+        // 何时调用 rag_search，最终回答仍复用旧链路的 verdict 分流。
+        if (agentProperties.isEnabled()) {
+            agentLoopService.run(userId, session, content, parts, userMessage.getId(), emitter);
+        } else {
+            legacyGuidePipeline.run(userId, session, content, parts, emitter);
+        }
     }
 
     /**

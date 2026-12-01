@@ -27,6 +27,11 @@
             <groupId>com.guide</groupId>
             <artifactId>rag</artifactId>
         </dependency>
+        <!-- agent 工具循环直接调用 llm 适配层（ChatModel.chatTurnStream）：chat → llm，方向仍单向 -->
+        <dependency>
+            <groupId>com.guide</groupId>
+            <artifactId>llm</artifactId>
+        </dependency>
         <!-- 入口前置校验：敏感词读 auth.sensitive_word，术语白名单读 kb.medical_term -->
         <dependency>
             <groupId>com.guide</groupId>

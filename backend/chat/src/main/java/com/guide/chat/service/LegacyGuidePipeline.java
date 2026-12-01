@@ -1,13 +1,12 @@
 package com.guide.chat.service;
 
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.guide.auth.service.HealthProfileService;
 import com.guide.auth.service.SysConfigService;
 import com.guide.chat.dto.SseEvents;
-import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.ChatSession;
 import com.guide.chat.enums.MessageRole;
 import com.guide.chat.mapper.ChatMessageMapper;
+import com.guide.chat.support.ChatHistory;
 import com.guide.chat.support.ChatText;
 import com.guide.chat.support.RecommendableDepts;
 import com.guide.chat.support.StreamGate;
@@ -20,7 +19,6 @@ import com.guide.rag.dto.DeptOption;
 import com.guide.rag.dto.RagAnswer;
 import com.guide.rag.dto.RagContext;
 import com.guide.rag.dto.RagRequest;
-import com.guide.rag.dto.RagTurn;
 import com.guide.rag.support.AnswerParser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,20 +39,16 @@ import java.util.List;
  * {@link GuideService#saveConclusion} 落导诊记录与证据快照。
  *
  * <p><b>本入口不包含</b>：会话解析、用户消息落库、敏感词入口校验、规则硬门槛。这些属于
- * {@link ChatService} 的轮次编排，必须在调用本入口之前完成。因此 agent 循环的降级路径可以在
- * "用户尚未看到任何内容"时直接调用 {@link #run}，复用与开关关闭时完全相同的检索-生成-解析行为，
- * 不需要复制一份。
+ * {@link ChatService} 的轮次编排，必须在调用本入口之前完成。
  *
- * <p>本方法同步执行并直接向传入的 emitter 发事件；异常原样上抛，由 {@link ChatService#stream}
- * 侧的统一兜底转成 error + done。调用方负责在结束时 complete emitter。
+ * <p>本类同时给 agent 循环提供两块可复用能力：
+ * {@link #prepare}（装配档案/偏好/科室/RagRequest）与
+ * {@link #finish}（解析后的 verdict 分流）。agent 与旧链路共用同一套装配与分流，避免两处漂移。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class LegacyGuidePipeline {
-
-    /** 送入模型的历史消息条数上限（控制 token 与串话风险） */
-    private static final int HISTORY_LIMIT = 8;
 
     private final ChatMessageMapper messageMapper;
     private final GuideService guideService;
@@ -78,57 +72,16 @@ public class LegacyGuidePipeline {
     public void run(String userId, ChatSession session, String content, List<String> parts,
                     SseEmitter emitter) {
         String sessionId = session.getId();
-        int askMaxRounds = sysConfigService.getInt(SysConfigService.KEY_ASK_MAX_ROUNDS, 3);
-        int askRound = session.getAskRound() == null ? 0 : session.getAskRound();
-
-        // 检索（查询改写 → 双路召回 → RRF → 精排）
-        // forceConclusion 的两半都必要：askRound 达到上限只是"该收口了"，而 !hasResult 才是
-        // "这条会话还没出过卡、收口有意义"。出卡后不再强制收口的原因（工单 05 ②）：
-        // 强制收口会兜底弹第二张卡，而一张补充后兜底出的低置信度卡会把患者原本要挂的那张
-        // （高置信度）卡的入口挡掉——前端只有最后一张卡能挂号（Chat.vue 的 can-register）。
-        boolean hasResult = session.getHasResult() != null && session.getHasResult() == 1;
-        boolean forceConclusion = !hasResult && askRound >= askMaxRounds;
-        // 健康档案由 chat 读档后只把**待注入文本**传进 rag（rag 不感知业务状态，不查档案）：
-        // 档案已退出检索层，不再有召回串——它只进生成提示词，召回固定两路（主诉向量 + 主诉关键词）。
-        // 放在规则门槛之后：被门槛拦下的输入（含"首条主诉过于笼统"）根本不读档案，
-        // 档案无从让它们跳过门槛直接出结论。为空即无档案，链路与今天一致。
-        HealthProfileService.ChatProfile profile = healthProfileService.assembleForChat(userId);
-        String profileText = profile.assembly().profileText().isBlank() ? null : profile.assembly().profileText();
-        // 长期记忆（偏好 + 背景召回端口）：关掉自动记忆时两者都为空/空端口，档案完全不受影响。
-        // 记忆是旁路：读库失败不能把本轮导诊变成 error（rag 侧召回已有兜底，注入侧也要有）。
-        MemoryInjectionService.Injection memory = safeMemoryInjection(userId, sessionId);
-        // 候选科室 = 可推荐科室（启用且有切片）：零切片科室对模型不可见，日志一并给出收敛口径
-        RecommendableDepts.Snapshot depts = recommendableDepts.snapshot();
-        log.info("进入检索：追问轮次 {}/{}｜强制结论={}｜候选科室 {} 个（启用 {}｜可推荐 {}｜无切片剔除 {}）"
-                        + "｜健康档案 {}｜记忆偏好 {} 条（背景召回 {}）｜部位声明 {}",
-                askRound, askMaxRounds, forceConclusion, depts.recommendableCount(),
-                depts.enabledCount(), depts.recommendableCount(), depts.filtered(),
-                profileText == null ? "无" : profileText.length() + " 字",
-                memory.preferences().size(), memory.recallPort() == null ? "关" : "开",
-                parts.isEmpty() ? "无" : String.join("、", parts));
-        RagRequest ragRequest = new RagRequest(content, loadHistory(sessionId), deptOptions(depts.recommendable()),
-                forceConclusion,
-                sysConfigService.getInt(SysConfigService.KEY_RETRIEVE_TOP_K, SysConfigService.DEFAULT_RETRIEVE_TOP_K),
-                sysConfigService.getInt(SysConfigService.KEY_RETRIEVE_TOP_N, SysConfigService.DEFAULT_RETRIEVE_TOP_N),
-                profileText, parts, memory.preferences(), memory.recallPort(),
-                // 与 memory 召回判定读同一个键：快照里记的阈值必须是本轮真正用的那个
-                sysConfigService.getDouble(SysConfigService.KEY_MEMORY_BACKGROUND_RECALL_THRESHOLD,
-                        SysConfigService.DEFAULT_MEMORY_BACKGROUND_RECALL_THRESHOLD),
-                // 记忆注入上限：rag 不依赖 auth，故由 chat 读配置后传入（改库即生效）
-                sysConfigService.getInt(SysConfigService.KEY_MEMORY_BLOCK_CHARS,
-                        SysConfigService.DEFAULT_MEMORY_BLOCK_CHARS),
-                sysConfigService.getInt(SysConfigService.KEY_MEMORY_PREFERENCE_MAX,
-                        SysConfigService.DEFAULT_MEMORY_PREFERENCE_MAX),
-                sysConfigService.getInt(SysConfigService.KEY_MEMORY_BACKGROUND_RECALL_TOP_K,
-                        SysConfigService.DEFAULT_MEMORY_BACKGROUND_RECALL_TOP_K));
-        RagContext context = ragService.retrieve(ragRequest);
+        Prepared prepared = prepare(userId, session, content, parts);
+        logPrepared(prepared);
+        RagContext context = ragService.retrieve(prepared.request());
 
         // 流式生成：闸门分流——自然语言进气泡，结论 JSON 截留待解析
         StreamGate gate = new StreamGate(AnswerParser.MARKER);
         long[] generation = new long[3];  // [0] 首字时间戳 [1] 分片数 [2] 可见文本字数
         long start = System.currentTimeMillis();
         generation[0] = 0;
-        String rawOutput = ragService.streamAnswer(ragRequest, context, delta -> {
+        String rawOutput = ragService.streamAnswer(prepared.request(), context, delta -> {
             if (generation[0] == 0) {
                 generation[0] = System.currentTimeMillis();
             }
@@ -150,18 +103,80 @@ public class LegacyGuidePipeline {
                 firstTokenMs, generationMs, rawOutput.length(), generation[2], generation[1]);
         log.debug("模型原始输出：{}", ChatText.abbreviate(rawOutput, 800));
 
-        // 解析与分流：按模型**显式声明**的 verdict 走三条路，见 RagAnswer.Verdict
         RagAnswer answer = answerParser.parse(rawOutput);
         if (answer.verdict() == RagAnswer.Verdict.RECOMMEND && !rawOutput.contains(AnswerParser.MARKER)) {
-            // 模型漏输出结论分隔符但 JSON 齐全：JSON 已随 delta 流进气泡，这里只留痕，便于后续调 Prompt
             log.warn("模型未输出结论分隔符，按 JSON 兜底解析（结论 JSON 已随 delta 进入气泡）");
         }
+        finish(session, context, rawOutput, answer, snapshot(prepared), prepared.forceConclusion(),
+                false, List.of(), emitter);
+    }
+
+    /**
+     * 装配本轮检索上下文（旧链路与 agent 共用）：档案 / 长期记忆 / 可推荐科室 / RagRequest。
+     *
+     * <p>档案只把**待注入文本**传进 rag（rag 不感知业务状态，不查档案）；记忆是旁路，读失败按无记忆处理。
+     */
+    public Prepared prepare(String userId, ChatSession session, String content, List<String> parts) {
+        String sessionId = session.getId();
+        int askMaxRounds = sysConfigService.getInt(SysConfigService.KEY_ASK_MAX_ROUNDS, 3);
+        int askRound = session.getAskRound() == null ? 0 : session.getAskRound();
+        boolean hasResult = session.getHasResult() != null && session.getHasResult() == 1;
+        boolean forceConclusion = !hasResult && askRound >= askMaxRounds;
+
+        HealthProfileService.ChatProfile profile = healthProfileService.assembleForChat(userId);
+        String profileText = profile.assembly().profileText().isBlank() ? null : profile.assembly().profileText();
+        MemoryInjectionService.Injection memory = safeMemoryInjection(userId, sessionId);
+        RecommendableDepts.Snapshot depts = recommendableDepts.snapshot();
+
+        RagRequest ragRequest = new RagRequest(content, ChatHistory.load(messageMapper, sessionId),
+                deptOptions(depts.recommendable()), forceConclusion,
+                sysConfigService.getInt(SysConfigService.KEY_RETRIEVE_TOP_K, SysConfigService.DEFAULT_RETRIEVE_TOP_K),
+                sysConfigService.getInt(SysConfigService.KEY_RETRIEVE_TOP_N, SysConfigService.DEFAULT_RETRIEVE_TOP_N),
+                profileText, parts, memory.preferences(), memory.recallPort(),
+                sysConfigService.getDouble(SysConfigService.KEY_MEMORY_BACKGROUND_RECALL_THRESHOLD,
+                        SysConfigService.DEFAULT_MEMORY_BACKGROUND_RECALL_THRESHOLD),
+                sysConfigService.getInt(SysConfigService.KEY_MEMORY_BLOCK_CHARS,
+                        SysConfigService.DEFAULT_MEMORY_BLOCK_CHARS),
+                sysConfigService.getInt(SysConfigService.KEY_MEMORY_PREFERENCE_MAX,
+                        SysConfigService.DEFAULT_MEMORY_PREFERENCE_MAX),
+                sysConfigService.getInt(SysConfigService.KEY_MEMORY_BACKGROUND_RECALL_TOP_K,
+                        SysConfigService.DEFAULT_MEMORY_BACKGROUND_RECALL_TOP_K));
+        return new Prepared(ragRequest, profile, memory, depts, askRound, askMaxRounds, forceConclusion);
+    }
+
+    /** 本轮装配摘要（旧链路 INFO 日志；agent 路径同样复用） */
+    public void logPrepared(Prepared prepared) {
+        HealthProfileService.ChatProfile profile = prepared.profile();
+        log.info("进入检索：追问轮次 {}/{}｜强制结论={}｜候选科室 {} 个（启用 {}｜可推荐 {}｜无切片剔除 {}）"
+                        + "｜健康档案 {}｜记忆偏好 {} 条（背景召回 {}）｜部位声明 {}",
+                prepared.askRound(), prepared.askMaxRounds(), prepared.forceConclusion(),
+                prepared.depts().recommendableCount(), prepared.depts().enabledCount(),
+                prepared.depts().recommendableCount(), prepared.depts().filtered(),
+                profile.assembly().profileText().isBlank() ? "无" : profile.assembly().profileText().length() + " 字",
+                prepared.memory().preferences().size(),
+                prepared.memory().recallPort() == null ? "关" : "开",
+                prepared.request().parts().isEmpty() ? "无" : String.join("、", prepared.request().parts()));
+    }
+
+    /**
+     * 解析后的 verdict 分流（旧链路与 agent 共用）。
+     *
+     * <p>agent 与旧链路的唯一差别在 {@code unknownAsError}：旧链路把 UNKNOWN 当普通回答
+     * （历史行为），agent 按工单要求直接 {@code error + done}、不出结论卡。因此 agent 在调用前
+     * 自行判 UNKNOWN 并负责收尾，本方法在 {@code unknownAsError=true} 时**不做任何输出**。
+     *
+     * @param traces 工具轨迹摘要；为空时走 5 参旧方法（旧链路证据快照与今天逐字节一致）
+     */
+    public void finish(ChatSession session, RagContext context, String rawOutput, RagAnswer answer,
+                       GuideService.ProfileSnapshot profile, boolean forceConclusion,
+                       boolean unknownAsError, List<GuideService.AgentTraceNode> traces,
+                       SseEmitter emitter) {
+        String sessionId = session.getId();
         logAnswer(answer, forceConclusion);
         if (forceConclusion) {
             // 追问预算已用尽：链路 A 的承诺是"问满就问不出也要给结论"（提示词已用 {extra} 要求
             // verdict=RECOMMEND）。模型不配合时**不在这一轮降级**——照旧往下走结论路径，
             // 由 saveConclusion 回落检索片段所属科室兜底，否则这个会话会永远闭不了环
-            // （ask_round 已到上限、又永远不出 result，患者挂不上号）
             if (answer.verdict() != RagAnswer.Verdict.RECOMMEND) {
                 log.warn("已达追问上限但模型未声明 RECOMMEND（verdict={}），按强制结论兜底下发", answer.verdict());
             }
@@ -180,8 +195,11 @@ public class LegacyGuidePipeline {
                 return;
             }
             if (answer.verdict() == RagAnswer.Verdict.UNKNOWN) {
-                // 模型没按协议声明：当普通回答发出去，**不占追问轮次、不动会话状态**。
-                // 曾经这里等于"追问"——于是一次协议故障被伪装成正常追问，既没信号还白吃一次预算
+                if (unknownAsError) {
+                    // agent 路径：正文已流出，由调用方发 error + done；这里不落消息、不出结论
+                    return;
+                }
+                // 旧链路：模型没按协议声明，当普通回答发出去，**不占追问轮次、不动会话状态**
                 log.warn("模型未声明 verdict，本轮按普通回答处理（不占追问轮次）：{}",
                         ChatText.abbreviate(answer.reply(), 120));
                 turnSupport.saveMessage(sessionId, MessageRole.AI, answer.reply());
@@ -190,20 +208,26 @@ public class LegacyGuidePipeline {
             }
         }
 
-        // 结论：科室校验 + 导诊记录落库 + result/done
-        GuideService.Conclusion conclusion = guideService.saveConclusion(session, answer, context,
-                rawOutput, new GuideService.ProfileSnapshot(profileText, profile.structure()));
+        // 结论：科室校验 + 导诊记录落库 + result/done。
+        // agent 路径（unknownAsError=true）即使没调工具也走带轨迹的重载——证据快照要有 agent_trace 节点；
+        // 旧链路仍走 5 参方法，快照与今天逐字节一致。
+        GuideService.Conclusion conclusion = unknownAsError || (traces != null && !traces.isEmpty())
+                ? guideService.saveConclusion(session, answer, context, rawOutput, profile,
+                        traces == null ? List.of() : traces)
+                : guideService.saveConclusion(session, answer, context, rawOutput, profile);
         turnSupport.saveMessage(sessionId, MessageRole.AI, answer.reply());
         turnSupport.send(emitter, SseEvents.RESULT, conclusion.payload());
         turnSupport.send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, true));
     }
 
+    /** 本轮档案快照输入（证据快照 profile 节点用） */
+    public GuideService.ProfileSnapshot snapshot(Prepared prepared) {
+        String profileText = prepared.request().profileText();
+        return new GuideService.ProfileSnapshot(profileText, prepared.profile().structure());
+    }
+
     /**
      * 资料回答分支（2026-09-30 加）：患者问的是知识库内容而不是描述症状，如实复述片段作答。
-     *
-     * <p>与追问的区别就三条，每一条都有理由：**不推进 ask_round**（它不需要患者补充信息，
-     * 吃追问预算等于偷走分诊的追问机会）、**不改 has_result**（没推荐科室，会话照旧可续聊）、
-     * **事件定性为 info 而不是 question**（前端据此换标签，患者不会把资料读成分诊结论）。
      */
     private void answerInfo(ChatSession session, String content, SseEmitter emitter) {
         String sessionId = session.getId();
@@ -214,10 +238,7 @@ public class LegacyGuidePipeline {
         turnSupport.send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
     }
 
-    /**
-     * 解析结果留痕：判定分支、模型自报置信度（含是否通过校验）、Top3、引用注号。
-     * 判定按 verdict 三态打，UNKNOWN 单列——它就是「模型没按协议来」的告警面（可 grep `判定=未声明`）。
-     */
+    /** 解析结果留痕：判定分支、模型自报置信度（含是否校验）、Top3、引用注号。 */
     private void logAnswer(RagAnswer answer, boolean forceConclusion) {
         switch (answer.verdict()) {
             case ASK -> log.info("结论解析：判定=追问（信息不足{}）｜追问内容 {} 字",
@@ -247,27 +268,8 @@ public class LegacyGuidePipeline {
         }
     }
 
-    /** 历史消息（不含刚落的当前用户消息），role：question/ai → assistant */
-    private List<RagTurn> loadHistory(String sessionId) {
-        List<ChatMessage> rows = messageMapper.selectList(Wrappers.<ChatMessage>lambdaQuery()
-                .eq(ChatMessage::getSessionId, sessionId)
-                .orderByAsc(ChatMessage::getCreatedAt)
-                .orderByAsc(ChatMessage::getId));
-        List<RagTurn> history = new ArrayList<>();
-        int end = Math.max(0, rows.size() - 1);
-        int from = Math.max(0, end - HISTORY_LIMIT);
-        for (ChatMessage row : rows.subList(from, end)) {
-            String role = row.getRole() == MessageRole.USER ? "user" : "assistant";
-            history.add(new RagTurn(role, row.getContent()));
-        }
-        return history;
-    }
-
     /**
      * 候选科室清单（= 推荐校验白名单）：**只含可推荐科室**（启用且有切片），带科室简介供 prompt 展示。
-     *
-     * <p>清单与 {@link GuideService#saveConclusion} 的校验白名单同源（都取自 {@link RecommendableDepts}）：
-     * 模型能推荐的 ⇔ 校验能通过的，不出现"推荐了但依据无从展示"的科室。
      */
     private List<DeptOption> deptOptions(List<Dept> depts) {
         List<DeptOption> options = new ArrayList<>();
@@ -275,5 +277,13 @@ public class LegacyGuidePipeline {
             options.add(new DeptOption(dept.getId(), dept.getName(), dept.getIntro()));
         }
         return options;
+    }
+
+    /**
+     * 本轮装配结果（旧链路 run 与 agent 循环共用）。
+     */
+    public record Prepared(RagRequest request, HealthProfileService.ChatProfile profile,
+                           MemoryInjectionService.Injection memory, RecommendableDepts.Snapshot depts,
+                           int askRound, int askMaxRounds, boolean forceConclusion) {
     }
 }

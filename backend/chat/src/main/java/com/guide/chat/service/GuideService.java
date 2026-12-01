@@ -78,6 +78,21 @@ public class GuideService {
     @Transactional(rollbackFor = Exception.class)
     public Conclusion saveConclusion(ChatSession session, RagAnswer answer, RagContext context,
                                      String rawOutput, ProfileSnapshot profile) {
+        // null = 旧链路：证据快照不出现 agent_trace 节点（与今天逐字节一致）
+        return saveConclusion(session, answer, context, rawOutput, profile, null);
+    }
+
+    /**
+     * 结论落库 + 组装 result 事件载荷（agent 版：多一份工具轨迹摘要）。
+     *
+     * @param agentTrace 本轮工具轨迹摘要（seq/tool/status/latencyMs/traceId）；**null = 旧链路**，
+     *                   证据快照里不出现 {@code agent_trace} 节点（与今天逐字节一致）；
+     *                   agent 链路传空列表也写空数组——「这一轮是 agent 跑的、没调工具」要可区分
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Conclusion saveConclusion(ChatSession session, RagAnswer answer, RagContext context,
+                                     String rawOutput, ProfileSnapshot profile,
+                                     List<AgentTraceNode> agentTrace) {
         // 校验白名单 = 可推荐科室（启用且有切片），与 ChatService 的候选清单同源：
         // 模型能推荐的 ⇔ 能通过校验的。零切片科室即便被模型写出也会在此被过滤。
         Map<String, Dept> byName = new LinkedHashMap<>();
@@ -126,7 +141,7 @@ public class GuideService {
         record.setRecTop3(top3Json(kept));
         record.setLowConfidence(lowConfidence ? 1 : 0);
         record.setAggregated(0);
-        record.setEvidence(evidenceJson(context, answer, rawOutput, profile, alerts));
+        record.setEvidence(evidenceJson(context, answer, rawOutput, profile, alerts, agentTrace));
         guideRecordMapper.insert(record);
 
         // 出卡即归零追问预算，并标记"这条会话已经出过结论"（同一次 updateById，两个事实一起落）。
@@ -320,8 +335,26 @@ public class GuideService {
 
     /** 证据快照（只写）：系统当时看到了什么、怎么答的，供审核回放与根因归因 */
     private String evidenceJson(RagContext context, RagAnswer answer, String rawOutput,
-                                ProfileSnapshot profile, List<ChatDTO.AlertVO> alerts) {
+                                ProfileSnapshot profile, List<ChatDTO.AlertVO> alerts,
+                                List<AgentTraceNode> agentTrace) {
         ObjectNode evidence = objectMapper.createObjectNode();
+        // 工具轨迹摘要：只写 seq / 工具名 / 状态 / 耗时 / 轨迹 id，**不复制大结果**——
+        // 完整结果在 chat_tool_trace，快照只负责"这一轮调过什么、成没成"。
+        if (agentTrace != null) {
+            ArrayNode trace = evidence.putArray("agent_trace");
+            for (AgentTraceNode node : agentTrace) {
+                ObjectNode item = trace.addObject();
+                item.put("seq", node.seq());
+                item.put("tool", node.tool());
+                item.put("status", node.status());
+                if (node.latencyMs() == null) {
+                    item.putNull("latencyMs");
+                } else {
+                    item.put("latencyMs", node.latencyMs());
+                }
+                item.put("traceId", node.traceId());
+            }
+        }
         ArrayNode retrieved = evidence.putArray("retrieved");
         int rank = 1;
         StringBuilder snippet = new StringBuilder();
@@ -601,6 +634,14 @@ public class GuideService {
      */
     public record ProfileSnapshot(String profileText,
                                   HealthProfileAssembler.Profile structure) {
+    }
+
+    /**
+     * 证据快照 {@code agent_trace} 节点的一行：工具轨迹摘要，不复制结果正文。
+     *
+     * @param traceId chat_tool_trace.id（回查完整结果用）
+     */
+    public record AgentTraceNode(int seq, String tool, String status, Integer latencyMs, String traceId) {
     }
 
     /** 通过校验的候选科室 */
