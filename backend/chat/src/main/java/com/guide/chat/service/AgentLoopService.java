@@ -173,6 +173,8 @@ public class AgentLoopService {
         int consecutiveIdentical = 0;
         ChatTurnResult finalResult = null;
         boolean validAnswer = false;
+        // 无有效回答的具体原因（进降级 WARN；空值表示走到循环出口时没有可归因的分支）
+        String invalidReason = null;
 
         send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "analyzing", null));
         log.info("agent 循环开始：预算 工具≤{} 检索≤{} 往返≤{}｜证据 {} token｜软 {} ms 硬 {} ms",
@@ -183,6 +185,7 @@ public class AgentLoopService {
             long elapsed = state.elapsed();
             if (elapsed >= properties.getTimeHardMs()) {
                 hardTimedOut = true;
+                invalidReason = "硬超时（" + elapsed + " ms）";
                 log.warn("agent 硬超时（{} ms），终止循环", elapsed);
                 break;
             }
@@ -192,6 +195,7 @@ public class AgentLoopService {
                 log.warn("agent 软超时（{} ms），下一次调用不再带工具并收尾", elapsed);
             }
             if (state.llmCalls >= properties.getMaxLlmRounds()) {
+                invalidReason = "模型往返预算用尽（" + state.llmCalls + " 次）";
                 log.warn("agent 模型往返预算用尽（{} 次）仍无终答", state.llmCalls);
                 break;
             }
@@ -239,6 +243,7 @@ public class AgentLoopService {
             }
             if (state.elapsed() >= properties.getTimeHardMs()) {
                 hardTimedOut = true;
+                invalidReason = "硬超时（" + state.elapsed() + " ms）";
                 if (!result.hasToolCalls() && !isBlank(result.content())) {
                     // 终答已经拿到：即便越过硬超时也照常交付，不丢弃用户已经看到的内容
                     finalResult = result;
@@ -255,6 +260,7 @@ public class AgentLoopService {
                         log.warn("模型返回空内容且无工具调用：追加提示后重试 1 次（计入往返预算）");
                         continue;
                     }
+                    invalidReason = "空输出重试后仍为空";
                     log.warn("模型重试后仍为空内容且无工具调用");
                     break;
                 }
@@ -264,6 +270,7 @@ public class AgentLoopService {
             }
             if (!allowTools) {
                 // 已进入收尾轮仍请求工具：不再执行，也拿不到终答
+                invalidReason = "收尾轮仍请求工具";
                 log.warn("模型在收尾轮仍请求工具：不再执行，按无有效回答处理");
                 break;
             }
@@ -388,7 +395,8 @@ public class AgentLoopService {
         if (!validAnswer) {
             // 预算/时间耗尽、空输出重试仍空、收尾轮仍要工具：用户没看到内容且未过硬超时才兜底
             if (!state.deltaSent && !hardTimedOut) {
-                fallbackToLegacy("本轮未产生有效回答", userId, session, content, parts, state, emitter, false);
+                fallbackToLegacy(invalidReason == null ? "本轮未产生有效回答" : invalidReason,
+                        userId, session, content, parts, state, emitter, false);
                 return;
             }
             failAndFinish("本轮未能生成可用的导诊结果，请稍后重试；您也可以重新描述一次症状。",
