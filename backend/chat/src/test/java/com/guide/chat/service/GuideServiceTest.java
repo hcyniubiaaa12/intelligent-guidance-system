@@ -110,6 +110,48 @@ class GuideServiceTest {
     }
 
     @Test
+    @DisplayName("agent_trace 节点：只写工具摘要（seq/tool/status/latencyMs/traceId），不复制大结果")
+    void writesAgentTraceNode() {
+        List<GuideService.AgentTraceNode> traces = List.of(
+                new GuideService.AgentTraceNode(1, "rag_search", "ok", 820, "t1"),
+                new GuideService.AgentTraceNode(2, "recent_visits", "error", 12, "t2"));
+
+        service.saveConclusion(session("s1"), answer(), context(), "raw-output",
+                new GuideService.ProfileSnapshot(null, null), traces);
+
+        JsonNode agentTrace = capturedEvidence(1).path("agent_trace");
+        assertThat(agentTrace.isArray()).isTrue();
+        assertThat(agentTrace).hasSize(2);
+        assertThat(agentTrace.get(0).path("seq").asInt()).isEqualTo(1);
+        assertThat(agentTrace.get(0).path("tool").asText()).isEqualTo("rag_search");
+        assertThat(agentTrace.get(0).path("status").asText()).isEqualTo("ok");
+        assertThat(agentTrace.get(0).path("latencyMs").asInt()).isEqualTo(820);
+        assertThat(agentTrace.get(0).path("traceId").asText()).isEqualTo("t1");
+        // 快照只存摘要：完整结果在 chat_tool_trace，不在 evidence 里复制
+        assertThat(agentTrace.get(0).has("result")).isFalse();
+    }
+
+    @Test
+    @DisplayName("agent 结论轮没调工具：agent_trace 写空数组（与旧链路的「没有该节点」可区分）")
+    void emptyAgentTraceStillWritesNode() {
+        service.saveConclusion(session("s1"), answer(), context(), "raw-output",
+                new GuideService.ProfileSnapshot(null, null), List.of());
+
+        JsonNode agentTrace = capturedEvidence(1).path("agent_trace");
+        assertThat(agentTrace.isArray()).isTrue();
+        assertThat(agentTrace).isEmpty();
+    }
+
+    @Test
+    @DisplayName("旧链路（5 参）不写 agent_trace 节点：证据快照与今天逐字节一致")
+    void legacyEvidenceHasNoAgentTrace() {
+        service.saveConclusion(session("s1"), answer(), context(), "raw-output",
+                new GuideService.ProfileSnapshot(null, null));
+
+        assertThat(capturedEvidence(1).has("agent_trace")).isFalse();
+    }
+
+    @Test
     @DisplayName("无档案：profile 节点为 null（回归——快照除多一个空节点外与今天一致）")
     void emptyProfileYieldsNullNode() {
         service.saveConclusion(session("s1"), answer(), context(), "raw-output",

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.guide.auth.service.HealthProfileService;
 import com.guide.auth.service.SysConfigService;
 import com.guide.auth.support.HealthProfileAssembler;
+import com.guide.chat.config.AgentProperties;
 import com.guide.chat.dto.ChatDTO;
 import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.ChatSession;
@@ -42,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -94,6 +96,8 @@ class ChatServiceTest {
     private RecommendableDepts recommendableDepts;
     private MemoryInjectionService memoryInjectionService;
     private ApplicationEventPublisher eventPublisher;
+    private AgentLoopService agentLoopService;
+    private AgentProperties agentProperties;
     private ChatService chatService;
 
     @BeforeEach
@@ -111,6 +115,11 @@ class ChatServiceTest {
         healthProfileService = mock(HealthProfileService.class);
         memoryInjectionService = mock(MemoryInjectionService.class);
         eventPublisher = mock(ApplicationEventPublisher.class);
+        agentLoopService = mock(AgentLoopService.class);
+        // 本类的大部分用例钉的是旧链路：agent 关闭时必须与今天完全一致。
+        // agent 开启的分流由 AgentLoopServiceTest 与本类末尾的开关用例覆盖。
+        agentProperties = new AgentProperties();
+        agentProperties.setEnabled(false);
         ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
 
         // 新会话：insert 时补 id（真实环境由 MyBatis-Plus 生成；turnTag 要读它，null 会 NPE）
@@ -146,7 +155,7 @@ class ChatServiceTest {
                 memoryInjectionService, recommendableDepts, sysConfigService, turnSupport);
         chatService = new ChatService(sessionMapper, messageMapper, guideService, sensitiveGuard,
                 sufficiencyRule, deptService, medicalTermService, sysConfigService, executor, eventPublisher,
-                legacyGuidePipeline, turnSupport);
+                legacyGuidePipeline, agentLoopService, agentProperties, turnSupport);
     }
 
     @Test
@@ -583,6 +592,29 @@ class ChatServiceTest {
 
         // 走到 INFO 分支的落库就是「本轮正常完成」的等价证明
         assertEquals(MessageRole.INFO, lastMessage().getRole());
+    }
+
+    @Test
+    @DisplayName("agent.enabled=false：完全走旧链路，AgentLoopService 不被调用（与今天一致）")
+    void agentDisabledUsesLegacyPipeline() {
+        modelReturns(RAW_INFO);
+
+        chatService.stream("u1", req("P1事故要记录什么"));
+
+        verify(agentLoopService, never()).run(anyString(), any(), anyString(), any(), any(), any());
+        verify(ragService).streamAnswer(any(), any(), any());
+        assertEquals(MessageRole.INFO, lastMessage().getRole());
+    }
+
+    @Test
+    @DisplayName("agent.enabled=true：轮次编排把本轮交给 AgentLoopService（不再直接走旧链路的生成入口）")
+    void agentEnabledDelegatesToAgentLoop() {
+        agentProperties.setEnabled(true);
+
+        chatService.stream("u1", req("胸口闷三天，活动后加重"));
+
+        verify(agentLoopService).run(eq("u1"), any(), eq("胸口闷三天，活动后加重"), any(), any(), any());
+        verify(ragService, never()).streamAnswer(any(), any(), any());
     }
 
     /** 模型原始输出灌进本轮：streamAnswer 把它推给 onDelta 并原样返回 */

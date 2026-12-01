@@ -1,0 +1,687 @@
+package com.guide.chat.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.guide.auth.service.HealthProfileService;
+import com.guide.auth.service.SysConfigService;
+import com.guide.auth.support.HealthProfileAssembler;
+import com.guide.chat.config.AgentProperties;
+import com.guide.chat.dto.ChatDTO;
+import com.guide.chat.entity.ChatMessage;
+import com.guide.chat.entity.ChatSession;
+import com.guide.chat.entity.ChatToolTrace;
+import com.guide.chat.entity.GuideRecord;
+import com.guide.chat.enums.MessageRole;
+import com.guide.chat.enums.SessionStatus;
+import com.guide.chat.enums.ToolTraceStatus;
+import com.guide.chat.mapper.ChatMessageMapper;
+import com.guide.chat.mapper.ChatSessionMapper;
+import com.guide.chat.mapper.ChatToolTraceMapper;
+import com.guide.chat.support.EvidenceBudget;
+import com.guide.chat.support.RecommendableDepts;
+import com.guide.chat.tool.AgentTool;
+import com.guide.chat.tool.AgentToolContext;
+import com.guide.chat.tool.RagSearchResult;
+import com.guide.chat.tool.ToolExecution;
+import com.guide.chat.tool.ToolRegistry;
+import com.guide.common.config.PromptProperties;
+import com.guide.common.exception.BizException;
+import com.guide.llm.client.ChatModel;
+import com.guide.llm.client.ChatMsg;
+import com.guide.llm.client.ChatTurnResult;
+import com.guide.llm.client.ToolCall;
+import com.guide.llm.client.ToolDefinition;
+import com.guide.memory.service.MemoryInjectionService;
+import com.guide.rag.RagService;
+import com.guide.rag.dto.RagAnswer;
+import com.guide.rag.dto.RagContext;
+import com.guide.rag.support.AnswerParser;
+import com.guide.rag.support.PromptBuilder;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 缝一：agent 单轮工具循环的公开行为。
+ *
+ * <p>全部断言落在外部可观察行为：模型收到/返回的消息序列、工具轨迹落库、SSE 事件与载荷、
+ * 是否产生结论。模型是可编排的桩（{@link FakeChatModel}），工具是可编排的桩，
+ * 不发起真实网络或模型调用。
+ */
+class AgentLoopServiceTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String SESSION_ID = "s-agent-1";
+    private static final String USER_MESSAGE_ID = "m-user-1";
+
+    private static final String RAW_RECOMMEND = "结合证据，建议挂心血管内科。\n"
+            + AnswerParser.MARKER + "\n"
+            + "{\"verdict\":\"RECOMMEND\",\"dept\":\"心血管内科\",\"confidence\":0.82,"
+            + "\"top3\":[{\"dept\":\"心血管内科\",\"confidence\":0.82}],"
+            + "\"note\":\"活动后胸闷\",\"cites\":[1]}";
+
+    private static final String RAW_ASK = "请补充一下持续多久、有没有向左肩放射。\n"
+            + AnswerParser.MARKER + "\n{\"verdict\":\"ASK\"}";
+
+    private static final String RAW_INFO = "根据片段，胸闷需要记录诱因。\n"
+            + AnswerParser.MARKER + "\n{\"verdict\":\"INFO\"}";
+
+    private static final String RAW_PLAIN = "这是一段没有按协议输出的正文。";
+
+    private ChatSessionMapper sessionMapper;
+    private ChatMessageMapper messageMapper;
+    private ChatToolTraceMapper traceMapper;
+    private GuideService guideService;
+    private RagService ragService;
+    private HealthProfileService healthProfileService;
+    private MemoryInjectionService memoryInjectionService;
+    private RecommendableDepts recommendableDepts;
+    private SysConfigService sysConfigService;
+    private AgentProperties props;
+    private AtomicLong now;
+    private LongSupplier clock;
+    private final AtomicInteger messageIdSeq = new AtomicInteger();
+
+    @BeforeEach
+    void setUp() {
+        sessionMapper = mock(ChatSessionMapper.class);
+        messageMapper = mock(ChatMessageMapper.class);
+        traceMapper = mock(ChatToolTraceMapper.class);
+        guideService = mock(GuideService.class);
+        ragService = mock(RagService.class);
+        healthProfileService = mock(HealthProfileService.class);
+        memoryInjectionService = mock(MemoryInjectionService.class);
+        recommendableDepts = mock(RecommendableDepts.class);
+        sysConfigService = mock(SysConfigService.class);
+
+        when(messageMapper.insert(any(ChatMessage.class))).thenAnswer(invocation -> {
+            ChatMessage message = invocation.getArgument(0);
+            if (message.getId() == null) {
+                message.setId("m-" + messageIdSeq.incrementAndGet());
+            }
+            return 1;
+        });
+        when(messageMapper.selectList(any())).thenReturn(List.of());
+        when(sysConfigService.getInt(anyString(), anyInt())).thenReturn(3);
+        when(sysConfigService.getDouble(anyString(), anyDouble())).thenReturn(0.7);
+        when(recommendableDepts.snapshot()).thenReturn(new RecommendableDepts.Snapshot(List.of(), 0));
+        when(healthProfileService.assembleForChat(anyString()))
+                .thenReturn(new HealthProfileService.ChatProfile(
+                        new HealthProfileAssembler.Assembly("", false), null));
+        when(memoryInjectionService.forTurn(anyString(), anyString()))
+                .thenReturn(new MemoryInjectionService.Injection(List.of(), null));
+        when(guideService.saveConclusion(any(), any(), any(), any(), any())).thenReturn(conclusion());
+        when(guideService.saveConclusion(any(), any(), any(), any(), any(), any())).thenReturn(conclusion());
+
+        props = new AgentProperties();
+        now = new AtomicLong(1_000L);
+        clock = now::get;
+    }
+
+    // —— 基本闭环 ——
+
+    @Test
+    @DisplayName("直接回答（无工具调用）：一次模型往返、不出工具轨迹、meta 与结论事件齐全")
+    void directAnswerWithoutToolCall() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷三天", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(1, model.calls.size(), "没有工具调用时只应有一次模型往返");
+        assertThat(model.calls.get(0).tools()).isNotEmpty();
+        assertThat(model.calls.get(0).systemContent()).contains("TOOL_RULES");
+        assertThat(emitter.eventNames()).containsSubsequence("status", "meta", "result", "done");
+        assertThat(emitter.eventNames()).doesNotContain("tool_call", "tool_result");
+
+        JsonNode meta = emitter.payloadOf("meta");
+        assertEquals(1, meta.path("llmCalls").asInt());
+        assertEquals(0, meta.path("toolCalls").asInt());
+        assertEquals(0, meta.path("retrievals").asInt());
+        assertTrue(meta.path("parseOk").asBoolean());
+        assertFalse(meta.path("fallback").asBoolean());
+
+        verify(traceMapper, never()).insert(any(ChatToolTrace.class));
+        // agent 路径即使没调工具也走带轨迹的重载：证据快照要写空 agent_trace 数组
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<GuideService.AgentTraceNode>> traceCaptor = ArgumentCaptor.forClass(List.class);
+        verify(guideService).saveConclusion(any(), any(), any(), any(), any(), traceCaptor.capture());
+        assertTrue(traceCaptor.getValue().isEmpty());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("先 rag_search 再回答：工具轨迹按序落库、tool 消息带注号、SSE 暴露工具与元信息")
+    void ragSearchThenAnswer() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("call-1", "rag_search", "{\"query\":\"活动后胸闷\"}"))));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{\"raw\":\"full\"}", rag("活动后胸闷",
+                hit("c1", "胸痛鉴别", "活动后胸闷、休息可缓解，需排查心脏来源。"),
+                hit("c2", "心内科就诊", "胸痛伴气短应尽快就诊心内科。"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷三天", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertEquals(2, model.calls.size());
+        assertThat(emitter.eventNames()).containsSubsequence(
+                "status", "tool_call", "tool_result", "meta", "result", "done");
+        JsonNode toolCall = emitter.payloadOf("tool_call");
+        assertEquals("call-1", toolCall.path("callId").asText());
+        assertEquals("rag_search", toolCall.path("tool").asText());
+        List<String> stages = emitter.payloadsOf("status").stream()
+                .map(node -> node.path("stage").asText()).toList();
+        assertThat(stages).contains("analyzing", "tool", "answering");
+        assertThat(emitter.payloadsOf("status").stream()
+                .filter(node -> "tool".equals(node.path("stage").asText()))
+                .allMatch(node -> "rag_search".equals(node.path("tool").asText()))).isTrue();
+
+        // 第二次模型调用应能看到 assistant.tool_calls 与 tool 结果，且结果已按注号编号
+        String secondCallMessages = model.calls.get(1).allContents();
+        assertThat(secondCallMessages).contains("注1").contains("注2");
+
+        ArgumentCaptor<ChatToolTrace> traceCaptor = ArgumentCaptor.forClass(ChatToolTrace.class);
+        verify(traceMapper).insert(traceCaptor.capture());
+        ChatToolTrace trace = traceCaptor.getValue();
+        assertEquals(1, trace.getSeq());
+        assertEquals("rag_search", trace.getToolName());
+        assertEquals("call-1", trace.getToolCallId());
+        assertEquals(USER_MESSAGE_ID, trace.getMessageId());
+        assertEquals(SESSION_ID, trace.getSessionId());
+        assertEquals(ToolTraceStatus.OK, trace.getStatus());
+        assertThat(trace.getArguments()).contains("活动后胸闷");
+
+        JsonNode meta = emitter.payloadOf("meta");
+        assertEquals(2, meta.path("llmCalls").asInt());
+        assertEquals(1, meta.path("toolCalls").asInt());
+        assertEquals(1, meta.path("retrievals").asInt());
+        assertTrue(meta.path("parseOk").asBoolean());
+    }
+
+    @Test
+    @DisplayName("meta 汇总 token：多轮 usage 累加，缺失不编造")
+    void metaSumsUsage() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(new ChatTurnResult(null,
+                List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}")),
+                "tool_calls", new com.guide.llm.client.Usage(100, 20, 120)));
+        model.responses.add(new ChatTurnResult(RAW_RECOMMEND, List.of(), "stop",
+                new com.guide.llm.client.Usage(50, 10, 60)));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        JsonNode meta = emitter.payloadOf("meta");
+        assertEquals(150, meta.path("promptTokens").asInt());
+        assertEquals(30, meta.path("completionTokens").asInt());
+        assertTrue(meta.path("latencyMs").asLong() >= 0);
+    }
+
+    @Test
+    @DisplayName("追问分支：落 question、追问轮次 +1、不出结论，meta 先于 question/done")
+    void askBranch() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(RAW_ASK, List.of()));
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+
+        loop(model, List.of(stubRagTool())).run("u1", session, "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "question", "done");
+        assertEquals(1, session.getAskRound());
+        verify(sessionMapper).updateById(session);
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
+        assertThat(messagesOf(MessageRole.QUESTION)).hasSize(1);
+        assertTrue(emitter.payloadOf("meta").path("parseOk").asBoolean());
+    }
+
+    @Test
+    @DisplayName("解析失败（无合法结论 JSON）：不重试、不出结论卡，正文照常下发后 error + done")
+    void parseFailureEmitsErrorAndDone() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(RAW_PLAIN, List.of()));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "error", "done");
+        assertThat(emitter.eventNames()).doesNotContain("result");
+        assertFalse(emitter.payloadOf("meta").path("parseOk").asBoolean());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
+        assertEquals(1, model.calls.size(), "解析失败不重试");
+    }
+
+    // —— 预算 ——
+
+    @Test
+    @DisplayName("工具次数预算：用尽后下一次调用不带工具，仍能出答案")
+    void toolBudgetExhaustionStillAnswers() {
+        props.setMaxToolCalls(1);
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertEquals(2, model.calls.size());
+        assertThat(model.calls.get(1).tools()).isEmpty();
+        assertThat(emitter.eventNames()).contains("result", "done");
+        assertEquals(1, emitter.payloadOf("meta").path("toolCalls").asInt());
+    }
+
+    @Test
+    @DisplayName("检索次数预算：同一响应里的第二个 rag_search 被预算拒绝（status=budget），仍能出答案")
+    void retrievalBudgetRefusesSecondSearch() {
+        props.setMaxRetrievals(1);
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(
+                new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"),
+                new ToolCall("c2", "rag_search", "{\"query\":\"心慌\"}"))));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        ArgumentCaptor<ChatToolTrace> captor = ArgumentCaptor.forClass(ChatToolTrace.class);
+        verify(traceMapper, times(2)).insert(captor.capture());
+        List<ChatToolTrace> traces = captor.getAllValues();
+        assertEquals(ToolTraceStatus.OK, traces.get(0).getStatus());
+        assertEquals(ToolTraceStatus.BUDGET, traces.get(1).getStatus());
+        assertEquals(2, traces.get(1).getSeq());
+        assertThat(emitter.eventNames()).contains("result", "done");
+        assertEquals(1, emitter.payloadOf("meta").path("retrievals").asInt());
+    }
+
+    @Test
+    @DisplayName("模型往返预算：最后一轮不带工具，仍能收敛到终答")
+    void llmRoundBudgetStillAnswers() {
+        props.setMaxLlmRounds(2);
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertEquals(2, model.calls.size());
+        assertThat(model.calls.get(1).tools()).isEmpty();
+        assertThat(emitter.eventNames()).contains("result", "done");
+    }
+
+    @Test
+    @DisplayName("软超时：到达后注入收尾提示，下一次调用不带工具并出答案")
+    void softTimeoutWrapsUp() {
+        FakeChatModel model = new FakeChatModel();
+        AtomicInteger round = new AtomicInteger();
+        // 只在第一次模型调用时推进到软超时，第二次保持不越过硬超时
+        model.beforeRespond = () -> {
+            if (round.getAndIncrement() == 0) {
+                now.addAndGet(20_000L);
+            }
+        };
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertThat(model.calls.get(1).tools()).isEmpty();
+        assertThat(model.calls.get(1).allContents()).contains("预算已用尽");
+        assertThat(emitter.eventNames()).contains("result", "done");
+    }
+
+    @Test
+    @DisplayName("硬超时：直接终止（抛业务异常），不进入模型调用、不落工具轨迹")
+    void hardTimeoutStops() {
+        // 第一次取时钟是 run 开始的 start，第二次取时钟（进入循环）已到硬超时
+        AtomicInteger tick = new AtomicInteger();
+        clock = () -> tick.getAndIncrement() == 0 ? 0L : 30_000L;
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        assertThrows(BizException.class, () -> loop(model, List.of(stubRagTool()))
+                .run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter));
+
+        assertThat(model.calls).isEmpty();
+        verify(traceMapper, never()).insert(any(ChatToolTrace.class));
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("当前轮证据 7k：超限尾部截断并追加固定提示；轨迹仍保存完整结果")
+    void evidenceBudgetTailTruncation() {
+        props.setEvidenceTokenBudget(20);
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        String longContent = "活动后胸闷休息可缓解但反复发作需要尽快排查心脏来源以及伴随症状";
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷",
+                hit("c1", "长标题一", longContent + longContent),
+                hit("c2", "长标题二", longContent + longContent))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        String secondCall = model.calls.get(1).allContents();
+        assertThat(secondCall).contains(EvidenceBudget.TRUNCATION_MARKER);
+        assertThat(secondCall).contains("\"truncated\":true");
+        // 截断后工具被关闭，下一轮不带工具，仍能出答案
+        assertThat(model.calls.get(1).tools()).isEmpty();
+        assertThat(emitter.eventNames()).contains("result", "done");
+
+        ArgumentCaptor<ChatToolTrace> captor = ArgumentCaptor.forClass(ChatToolTrace.class);
+        verify(traceMapper).insert(captor.capture());
+        // 轨迹不受 7k 截断：完整正文仍在，且 truncated=false
+        assertThat(captor.getValue().getResult()).contains(longContent + longContent);
+        assertThat(captor.getValue().getResult()).contains("\"truncated\":false");
+        assertThat(captor.getValue().getResult()).doesNotContain(EvidenceBudget.TRUNCATION_MARKER);
+    }
+
+    // —— 工具失败与证据编号 ——
+
+    @Test
+    @DisplayName("未知工具：写 status=error 轨迹，把错误结果回给模型，模型继续回答")
+    void unknownToolReturnsErrorAndModelContinues() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "recent_visits", "{}"))));
+        model.responses.add(result(RAW_INFO, List.of()));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "我上次挂的什么科", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        ArgumentCaptor<ChatToolTrace> captor = ArgumentCaptor.forClass(ChatToolTrace.class);
+        verify(traceMapper).insert(captor.capture());
+        assertEquals(ToolTraceStatus.ERROR, captor.getValue().getStatus());
+        assertThat(captor.getValue().getErrorMsg()).contains("未知工具");
+        assertThat(model.calls.get(1).allContents()).contains("未知工具").contains("rag_search");
+
+        JsonNode toolResult = emitter.payloadOf("tool_result");
+        assertFalse(toolResult.path("ok").asBoolean());
+        assertThat(emitter.eventNames()).contains("info", "done");
+    }
+
+    @Test
+    @DisplayName("参数非法：错误结果回给模型，模型继续；不是静默丢弃")
+    void invalidArgsReturnsError() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"\"}"))));
+        model.responses.add(result(RAW_INFO, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.error("参数非法：query 不能为空"));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        ArgumentCaptor<ChatToolTrace> captor = ArgumentCaptor.forClass(ChatToolTrace.class);
+        verify(traceMapper).insert(captor.capture());
+        assertEquals(ToolTraceStatus.ERROR, captor.getValue().getStatus());
+        assertThat(model.calls.get(1).allContents()).contains("参数非法");
+        assertThat(emitter.eventNames()).contains("info", "done");
+    }
+
+    @Test
+    @DisplayName("跨调用按 chunkId 去重，注号连续：c1/c2 → 注1/注2，重复 c2 跳过，c3 → 注3")
+    void evidenceDedupeAndCitationNumbering() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(
+                new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"),
+                new ToolCall("c2", "rag_search", "{\"query\":\"心慌\"}"))));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸闷",
+                hit("c1", "标题一", "正文一"), hit("c2", "标题二", "正文二"))));
+        tool.results.add(ToolExecution.okRag("{}", rag("心慌",
+                hit("c2", "标题二", "正文二（重复）"), hit("c3", "标题三", "正文三"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷还心慌", List.of(), USER_MESSAGE_ID, emitter);
+
+        List<ChatMsg> secondCall = model.calls.get(1).messages();
+        List<ChatMsg> toolMessages = secondCall.stream().filter(m -> "tool".equals(m.role())).toList();
+        assertEquals(2, toolMessages.size());
+        assertThat(toolMessages.get(0).content()).contains("注1").contains("注2");
+        assertThat(toolMessages.get(1).content()).contains("注3");
+        assertThat(toolMessages.get(1).content()).doesNotContain("注4");
+        assertThat(emitter.eventNames()).contains("result", "done");
+    }
+
+    // —— 夹具 ——
+
+    private AgentLoopService loop(FakeChatModel model, List<AgentTool> tools) {
+        PromptProperties prompts = new PromptProperties();
+        prompts.getDiagnosis().setSystemTemplate(
+                "SYS[{knowledge}][{profile}][{memory}][{parts}][{depts}][{marker}][{extra}][{tool_rules}]");
+        prompts.getAgent().setToolRules("TOOL_RULES");
+
+        PromptBuilder promptBuilder = new PromptBuilder(prompts);
+        AgentContextBuilder contextBuilder = new AgentContextBuilder(promptBuilder, prompts, messageMapper);
+        GuideTurnSupport turnSupport = new GuideTurnSupport(sessionMapper, messageMapper, JSON);
+        AnswerParser answerParser = new AnswerParser(JSON);
+        ToolTraceService traceService = new ToolTraceService(traceMapper);
+        LegacyGuidePipeline legacyPipeline = new LegacyGuidePipeline(messageMapper, guideService, ragService,
+                answerParser, healthProfileService, memoryInjectionService, recommendableDepts,
+                sysConfigService, turnSupport);
+        return new AgentLoopService(props, model, new ToolRegistry(tools), traceService, contextBuilder,
+                promptBuilder, answerParser, legacyPipeline, turnSupport, JSON, clock);
+    }
+
+    private ChatSession session() {
+        ChatSession session = new ChatSession();
+        session.setId(SESSION_ID);
+        session.setUserId("u1");
+        session.setStatus(SessionStatus.ONGOING);
+        session.setAskRound(0);
+        session.setHasResult(0);
+        return session;
+    }
+
+    private GuideService.Conclusion conclusion() {
+        return new GuideService.Conclusion(new GuideRecord(), new ChatDTO.ResultVO(SESSION_ID, "r1",
+                "d-cardio", "心血管内科", 0.82, List.of(), "活动后胸闷", List.of(), false, null, List.of()));
+    }
+
+    private List<ChatMessage> messagesOf(MessageRole role) {
+        ArgumentCaptor<ChatMessage> captor = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(messageMapper, org.mockito.Mockito.atLeastOnce()).insert(captor.capture());
+        return captor.getAllValues().stream().filter(m -> m.getRole() == role).toList();
+    }
+
+    private static ChatTurnResult result(String content, List<ToolCall> calls) {
+        return new ChatTurnResult(content, calls, calls.isEmpty() ? "stop" : "tool_calls", null);
+    }
+
+    private static RagSearchResult rag(String query, RagSearchResult.RagHit... hits) {
+        return new RagSearchResult(query, List.of(hits), List.of(),
+                new RagContext(query, query, List.of(), 0, 0));
+    }
+
+    private static RagSearchResult.RagHit hit(String chunkId, String title, String content) {
+        return new RagSearchResult.RagHit(chunkId, "d-cardio", title, 0.82, content);
+    }
+
+    private static StubRagTool stubRagTool() {
+        return new StubRagTool();
+    }
+
+    /** 可编排的 rag_search 桩：返回预置结果，记录参数 */
+    private static final class StubRagTool implements AgentTool {
+        private final Deque<ToolExecution> results = new ArrayDeque<>();
+        private String lastArguments;
+
+        @Override
+        public String name() {
+            return "rag_search";
+        }
+
+        @Override
+        public ToolDefinition definition() {
+            return ToolDefinition.function("rag_search", "检索知识库", java.util.Map.of(
+                    "type", "object",
+                    "properties", java.util.Map.of("query", java.util.Map.of("type", "string")),
+                    "required", List.of("query")));
+        }
+
+        @Override
+        public ToolExecution execute(AgentToolContext context, String argumentsJson) {
+            lastArguments = argumentsJson;
+            if (results.isEmpty()) {
+                return ToolExecution.error("测试桩未预置结果");
+            }
+            return results.removeFirst();
+        }
+    }
+
+    /** 可编排的模型桩：按顺序返回响应，并记录每次调用的消息/工具/选择 */
+    private static final class FakeChatModel implements ChatModel {
+        private final Deque<ChatTurnResult> responses = new ArrayDeque<>();
+        private final List<Call> calls = new ArrayList<>();
+        private Runnable beforeRespond = () -> {
+        };
+
+        @Override
+        public String chat(List<ChatMsg> messages) {
+            throw new UnsupportedOperationException("测试桩只支持 chatTurnStream");
+        }
+
+        @Override
+        public String chatStream(List<ChatMsg> messages, Consumer<String> onDelta) {
+            throw new UnsupportedOperationException("测试桩只支持 chatTurnStream");
+        }
+
+        @Override
+        public ChatTurnResult chatTurn(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice) {
+            throw new UnsupportedOperationException("测试桩只支持 chatTurnStream");
+        }
+
+        @Override
+        public ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools,
+                                             String toolChoice, Consumer<String> onDelta) {
+            calls.add(new Call(List.copyOf(messages), List.copyOf(tools), toolChoice));
+            beforeRespond.run();
+            if (responses.isEmpty()) {
+                throw new IllegalStateException("测试桩响应已用尽");
+            }
+            ChatTurnResult result = responses.removeFirst();
+            if (result.content() != null && !result.content().isEmpty()) {
+                onDelta.accept(result.content());
+            }
+            return result;
+        }
+    }
+
+    private record Call(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice) {
+        String systemContent() {
+            return messages.stream().filter(m -> "system".equals(m.role()))
+                    .map(ChatMsg::content).findFirst().orElse("");
+        }
+
+        String allContents() {
+            StringBuilder sb = new StringBuilder();
+            for (ChatMsg message : messages) {
+                sb.append(message.content() == null ? "" : message.content()).append('\n');
+                if (message.toolCalls() != null) {
+                    for (ToolCall call : message.toolCalls()) {
+                        sb.append(call.name()).append(' ').append(call.arguments()).append('\n');
+                    }
+                }
+            }
+            return sb.toString();
+        }
+    }
+
+    /** 捕获 SSE 帧（事件名 + JSON 载荷） */
+    private static final class RecordingEmitter extends SseEmitter {
+        private final List<String> frames = new ArrayList<>();
+
+        @Override
+        public void send(SseEventBuilder builder) throws IOException {
+            StringBuilder frame = new StringBuilder();
+            for (ResponseBodyEmitter.DataWithMediaType part : builder.build()) {
+                frame.append(part.getData());
+            }
+            frames.add(frame.toString());
+        }
+
+        List<String> eventNames() {
+            List<String> names = new ArrayList<>();
+            for (String frame : frames) {
+                int start = frame.indexOf("event:");
+                if (start < 0) {
+                    continue;
+                }
+                int end = frame.indexOf('\n', start);
+                names.add(frame.substring(start + "event:".length(), end));
+            }
+            return names;
+        }
+
+        JsonNode payloadOf(String event) {
+            List<JsonNode> payloads = payloadsOf(event);
+            assertFalse(payloads.isEmpty(), "未收到事件：" + event);
+            return payloads.get(payloads.size() - 1);
+        }
+
+        List<JsonNode> payloadsOf(String event) {
+            List<JsonNode> payloads = new ArrayList<>();
+            for (String frame : frames) {
+                if (!frame.startsWith("event:" + event + "\n")) {
+                    continue;
+                }
+                String json = frame.substring(frame.indexOf("data:") + "data:".length()).trim();
+                try {
+                    payloads.add(JSON.readTree(json));
+                } catch (IOException e) {
+                    throw new IllegalStateException("SSE 载荷不是合法 JSON：" + json, e);
+                }
+            }
+            return payloads;
+        }
+    }
+}
