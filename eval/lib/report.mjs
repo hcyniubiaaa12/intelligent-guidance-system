@@ -143,7 +143,7 @@ function summaryCards(m) {
     ['Token 合计', `${fmtNum(m.tokens?.total)} <small>${escapeHtml(m.tokens?.source || '')}</small>`],
     ['延迟 p50 / p95', `${fmtMs(m.latency?.p50)} / ${fmtMs(m.latency?.p95)}`],
     ['降级率', pct(m.fallback?.caseRate)],
-    ['撞窗口率', pct(m.window?.caseRate)],
+    ['撞窗口率', pct(m.window?.rate)],
     ['解析失败率', pct(m.parseFail?.turnRate)],
     ['HTTP/SSE/超时', `${m.errors?.http ?? 0} / ${m.errors?.sse ?? 0} / ${m.errors?.timeout ?? 0}`]
   ]
