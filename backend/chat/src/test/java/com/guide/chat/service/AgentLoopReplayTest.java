@@ -184,7 +184,7 @@ class AgentLoopReplayTest {
                 promptBuilder, prompts, messageMapper, traceMapper);
         GuideTurnSupport turnSupport = new GuideTurnSupport(sessionMapper, messageMapper, JSON);
         AnswerParser answerParser = new AnswerParser(JSON);
-        ToolTraceService traceService = new ToolTraceService(traceMapper);
+        ToolTraceService traceService = new ToolTraceService(traceMapper, new ObjectMapper());
         LegacyGuidePipeline legacyPipeline = new LegacyGuidePipeline(messageMapper, guideService, ragService,
                 answerParser, healthProfileService, memoryInjectionService, recommendableDepts,
                 sysConfigService, turnSupport);

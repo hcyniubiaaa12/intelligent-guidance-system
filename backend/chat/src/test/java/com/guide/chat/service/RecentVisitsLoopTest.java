@@ -130,7 +130,7 @@ class RecentVisitsLoopTest {
                 new LegacyGuidePipeline.Prepared(request, null, null,
                         new RecommendableDepts.Snapshot(List.of(), 0), 0, 3, false));
         GuideTurnSupport turnSupport = mock(GuideTurnSupport.class);
-        ToolTraceService traceService = new ToolTraceService(traceMapper);
+        ToolTraceService traceService = new ToolTraceService(traceMapper, new ObjectMapper());
         return new AgentLoopService(props, model, new ToolRegistry(List.of(tool)), traceService,
                 contextBuilder, promptBuilder, answerParser, legacyPipeline, turnSupport, JSON,
                 System::currentTimeMillis);
