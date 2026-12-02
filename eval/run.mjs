@@ -481,8 +481,11 @@ function percentile(sorted, p) {
 
 function evaluateCase(item, turns, agentMode) {
   const final = turns[turns.length - 1] || {}
-  const tools = (final.toolCalls || []).map((t) => t.tool).filter(Boolean)
-  const clarify = Boolean(final.question)
+  // 路由口径看**全程**：多轮用例里模型在前几轮合法调用的工具也算数——
+  // 只看末轮会把"第 1 轮检索、第 2 轮直接回答"的用例误判成没检索。
+  // 工具按出现顺序去重合并；澄清 = 任一轮出过 question（末轮 result/回答为准时前轮的追问是合法路径）。
+  const tools = [...new Set(turns.flatMap((t) => (t.toolCalls || []).map((c) => c.tool)).filter(Boolean))]
+  const clarify = turns.some((t) => Boolean(t.question))
   const retrieve = tools.includes('rag_search')
   const result = final.result
   const actualDept = result?.dept || null
