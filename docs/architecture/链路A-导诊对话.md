@@ -72,7 +72,7 @@
 
 - **开关**：`agent.enabled`（`application.yml` 的 `agent.*`，默认 `true`，不进 `sys_config`、不占管理端白名单）。`false` 时 `ChatService` 完全走旧链路入口 `LegacyGuidePipeline.run`，行为与今天一致。
 - **提示词布局（2026-12-02，工单 09）**：`messages[0]` = **静态 system**（身份 + 硬约束 + 输出格式 + 工具规则，逐字节稳定，不含任何按请求变化的值）；`messages[1..n]` = 全量历史回放；`messages[n+1]` = **动态背景共用消息**（候选科室 / 健康档案 / 长期记忆偏好 / 已标部位 / mustRetrieve 提示 / forceConclusion 约束，显式声明「系统提供，不是患者本轮发言」）；`messages[n+2]` = 当前 user。`tools` 仍是顶层结构化字段、`tool_choice` 语义不变。**空输出重试**与**预算收尾**的 system nudge 仍追加在末尾（只出现在重试/收尾路径，不改变前缀）。实测最终静态 system + tools + 一条 user 的 `prompt_tokens=1612`；同一请求第二次 `prompt_cache_hit_tokens=1408` / `miss=204`。动态块用独立 system 消息是真实探针结论（模型能区分背景与患者发言），不是推测。
-- **单轮闭环**：模型经 `ChatModel.chatTurnStream` 决定调用 `rag_search` 或直接给终答；每次循环调用都流式，`delta.tool_calls` 由 llm 适配层按 index 聚合。工具是模型唯一可做的动作；追问不是工具，而是终答里的 `verdict=ASK`。
+- **单轮闭环**：模型经 `ChatModel.chatTurnStream` 决定调用 `rag_search` 或直接给终答；每次循环调用都流式，`delta.tool_calls` 由 llm 适配层按 index 聚合。工具是模型唯一可做的动作；追问不是工具，而是终答里的 `verdict=ASK`。**已知风险（spec 接受，不改缓冲行为）**：正文先于 tool_calls 流出时只有首 80 字进短缓冲，超出部分已作为 delta 下发、患者能看到泄露的过程文字（WARN 观测）；一旦泄露过 delta，`TurnState.deltaSent` 即置位——该轮从此**失去降级资格**，后续失败只能 `error + done`，不再降级旧链路。
 - **证据预算**：每次 `rag_search` 最多 5 条、跨调用按 `chunkId` 去重、**当前轮**总量 7000 token；超出只在尾部截断并追加 `……（后续证据因上下文预算已裁剪）`，不丢弃、不重排、不摘要。注号 `注1..注N` 按最终纳入顺序统一分配，`cites` 与之一一对应；历史轮证据不计入。
 - **预算**：工具 ≤5 次、检索 ≤3 次、模型往返 ≤6 次；软超时 20s 注入收尾提示且下一次调用不带工具，硬超时 30s 终止。工具异常 / 未知工具 / 参数非法一律写 `status=error` 轨迹并把错误结果回给模型；终答解析失败不重试、不出结论卡，正文已流出的照常展示，随后 `error + done`。
 - **工具轨迹**：`chat_tool_trace` 每执行一个工具一行（`seq` 同轮从 1、`message_id` 挂用户消息、`tool_call_id`、参数、**完整结果**、`status=ok/error/budget`、耗时）。结论轮的证据快照另写 `agent_trace` 摘要（不含结果正文）。
