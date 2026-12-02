@@ -21,8 +21,7 @@ public interface ChatModel {
     String chatStream(List<ChatMsg> messages, Consumer<String> onDelta);
 
     /**
-     * 一次性工具轮：携带工具定义与工具选择，返回正文、工具调用、结束原因与用量。
-     * 用于 agent 循环的决策 / 收尾调用。
+     * 非流式工具轮调用，预留给探针与非流式收尾；生产 agent 循环只用 {@link #chatTurnStream}。
      *
      * @param toolChoice 可为 null（不发送 tool_choice）；常见取值 "auto" / "none" / "required"
      */
