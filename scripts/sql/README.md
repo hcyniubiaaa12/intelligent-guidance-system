@@ -69,6 +69,17 @@ mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/profile_birthdate_
 
 脚本可重复执行（先查 `information_schema`），只补结构、不改数据：已有只填年份的档案保持原样。
 
+### agent 工具轨迹表 `chat_tool_trace`（2026-12-02）
+
+agent 链路新增 `chat_tool_trace` 后，存量库要单独执行一次：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/agent_tool_trace_migration.sql
+```
+
+可重复执行（`CREATE TABLE IF NOT EXISTS`），只建表、不改数据。**不建这张表时，agent 第一轮就会
+`BadSqlGrammarException: Table 'guide.chat_tool_trace' doesn't exist`，用户侧只看到 `error + done`。**
+
 ## PostgreSQL + pgvector（后执行）
 
 ```bash
