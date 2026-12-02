@@ -30,7 +30,7 @@ frontend/
 backend/
 ├── common/     # 公共件：统一返回体、异常、工具类、常量；被所有模块依赖，不依赖任何业务模块
 ├── auth/       # 链路 D：Security + JWT 签发/校验、登录注册、角色权限、用户封禁状态校验；sys_config 运行时参数
-├── chat/       # 链路 A：问诊对话编排、SSE 事件流（delta/question/result/done/error + session）、会话/消息落库、信息充足性判定与追问、敏感词入口前置校验
+├── chat/       # 链路 A：问诊对话编排、agent 工具循环（rag_search/recent_visits、工具轨迹、预算与降级）、SSE 事件流（旧八事件 + status/tool_call/tool_result/meta）、会话/消息落库、信息充足性判定与追问、敏感词入口前置校验
 ├── rag/        # RAG 检索层：查询改写→召回→重排→Prompt→解析
 ├── llm/        # LLM 适配层：DeepSeek 对话 / 阿里 embedding / 阿里 rerank / 阿里 DocumentMind 文档解析；唯一外部模型出口
 ├── kb/         # 链路 B：知识库管理、科室/文档/映射维护；唯一写向量库入口；文档解析（格式分流）与切分（三层策略）
@@ -50,7 +50,7 @@ backend/
 - 依赖方向：admin → 各业务模块 → rag → llm；所有模块 → common；禁止反向与循环。`chat → memory → auth/llm`（记忆读取与控制面），`memory` 不依赖 chat/rag/kb（会话与消息经 common 的 `SessionActivityPort` 由 chat 实现）
 - rag 不依赖业务模块，不感知业务状态（会话、用户）；稳定背景召回经 common 的 `MemoryRecallPort`，由 chat 按「用户 + 会话」构造闭包传入，rag 只把已算好的 query 向量交给它
 - **运行时参数一律经 `auth` 的 `SysConfigService` 读**（`sys_config` 表的属主是 auth）：chat 读检索/追问参数、kb 读切分参数、memory 读记忆参数，都是这一条边。它不是业务模块互相依赖——auth 只依赖 common，不成环；参数是全局配置，不是某个模块的领域能力。8 个 `memory.*` 键**不进管理端白名单**（没有管理端记忆配置页），改库即生效
-- chat 不直连向量库 / ES；模型调用只经 llm 适配层（`ChatModel`）；检索只经 rag（agent 循环的 `rag_search` 工具包装 `RagService.retrieve`，不得绕过它自建召回）
+- chat 不直连向量库/ES；模型调用只经 llm 适配层（`ChatModel`）；检索只经 rag（agent 循环的 `rag_search` 工具包装 `RagService.retrieve`，不得绕过它自建召回）
 - kb 是唯一写向量库与 ES chunk 索引入口（上传流水线 + 回流同步）；**双写不是同一事务**——MySQL 在事务内，pgvector 走独立连接、ES 走 HTTP，都吃不到事务，故写入失败必须走写时补偿回删已写入的向量；聚类锚点向量除外，归 feedback 模块直写 pgvector（见数据库设计 cluster_bucket_vec）；**`user_memory_vec` 是第三处写入例外**，归 memory 模块直写（记忆的事实源在 MySQL `user_memory`，向量只服务稳定背景的按需召回；不建 HNSW，写失败靠回填任务收敛）
 - 健康档案（`user_health_profile`）**已退出检索层**：只注入生成提示词与证据快照，是硬警报的唯一来源；**别把档案重新塞回召回**。**档案候选未确认永远不进 prompt、不产生预警**——候选接受后才写档案
 - 文档解析：`pdf`/`docx`/`png` 只经 `llm` 适配层调 DocumentMind（**唯一路径，不降级**）；`html` 走 Tika、`txt`/`md` 原生读；**Tika 不得接 pdf/docx**——降级路径会顺着依赖爬回来
@@ -101,6 +101,15 @@ scope：common / chat / kb / feedback / auth / admin / patient / rag / llm / asy
 - 进度：功能完成后立即回写——**过程记录**（完成内容、耗时、困难点与解法）写 `进度-施工日志.md`；**「总览」「已知坑」「下一步」三节**更新在 `进度.md`
 
 - 校验：功能修改后检查 `.claude/rules/` 下**全部**文档是否过时（清单与触发条件见 §0 导入的索引，新增文档也要登记进去），CLAUDE.md 本身同样校验；过时即同步更新
+
+### agent 工具循环（链路 A 新增校验项）
+
+- 工具轨迹：`chat_tool_trace` append-only、无逻辑删除、不存 token；**存量库要跑 `scripts/sql/agent_tool_trace_migration.sql`**（缺表时 agent 第一轮直接 BadSqlGrammarException）
+- 证据预算：7k 只约束**当前轮**新检索（5 条/次、chunkId 去重、尾部截断）；历史工具结果原样回放、不计入
+- 降级纪律：只在用户**尚未看到任何 delta** 时降级旧链路；`meta` 单点守卫恰好一次，降级时 agent 不补 `done`
+- mustRetrieve 口径：`retrievals` 计**检索尝试**（失败/零命中都算），保证"症状类必须尝试检索"，不保证"有证据"
+- 提示词布局：agent 静态 system（`diagnosis.agent-system-template`）不得混入任何按请求变化的值（启动校验拦截）；动态内容只进背景消息；旧链路模板逐字不动
+- 评测：链路 A 行为改动后跑 `eval/run.mjs`（至少 dry-run + 4 条 smoke），基线对比用后端 `--agent.enabled=false`
 
 ## Agent skills
 

@@ -77,7 +77,18 @@
 - **预算**：工具 ≤5 次、检索 ≤3 次、模型往返 ≤6 次；软超时 20s 注入收尾提示且下一次调用不带工具，硬超时 30s 终止。工具异常 / 未知工具 / 参数非法一律写 `status=error` 轨迹并把错误结果回给模型；终答解析失败不重试、不出结论卡，正文已流出的照常展示，随后 `error + done`。
 - **工具轨迹**：`chat_tool_trace` 每执行一个工具一行（`seq` 同轮从 1、`message_id` 挂用户消息、`tool_call_id`、参数、**完整结果**、`status=ok/error/budget`、耗时）。结论轮的证据快照另写 `agent_trace` 摘要（不含结果正文）。
 - **SSE 新事件**：`status`（analyzing / tool / answering）、`tool_call`、`tool_result`、`meta`（llmCalls / toolCalls / retrievals / promptTokens / completionTokens / latencyMs / fallback / parseOk）。旧八事件语义不变；前端未知事件静默忽略。
-- **本工单边界**：历史沿用文本窗口（`HISTORY_LIMIT=8`），全量工具回放归工单 04；`recent_visits` 归 05；重复调用、mustRetrieve 强制检索与降级矩阵归 06。
+- **全量上下文回放（2026-12-01，工单 04）**：从第二轮起，agent 每次模型调用回放本会话**全部**内容：`chat_message` 的 user/ai/question/info 文本 + `chat_tool_trace` 的 assistant `tool_calls` 与 `tool` 结果，按「用户消息 → 该轮工具轨迹（seq） → 该轮回复」重建（`SessionReplay`）；`tool_calls`/`tool` 永远成对，`tool_call_id` 缺失时按「轨迹 id → messageId+seq」合成稳定 id。历史工具结果**原样回放**：不截断、不摘要、不压缩、不做整轮丢弃、无总上下文预算，也**不计入当前轮 7k、不参与当前轮注号**。旧链路仍用 `HISTORY_LIMIT=8`。超出模型窗口首版不裁剪——由模型 API 报错走失败矩阵（注意：当前实现里首次调用失败会先重试一次、未输出则降级旧链路，与 spec 写的"直接 error+done"有出入，已知偏差）。
+- **`recent_visits` 工具（2026-12-02，工单 05）**：只读**本人**最近已挂号导诊记录（`guide_record` join `chat_session`，`chat_session.user_id = 服务端注入的当前用户`、`actual_dept_id IS NOT NULL`、两表 `deleted=0`，按 `created_at DESC` 取 1–3 条，默认 2）；返回时间、推荐科室、实际科室、是否采纳推荐，**不含医生、号源、时段**；模型参数传不进 userId（`AgentToolContext.userId()` 服务端注入）。无记录返回空结果正常回答。
+- **失败矩阵与降级（2026-12-02，工单 06）**：
+  - **降级唯一前提：用户尚未看到任何 delta**（`TurnState.deltaSent`，由真实写 SSE 的路径置位）。已输出则一律 `meta + error + done`，不重试、不降级——绝不"半句 + 重新生成"。
+  - **mustRetrieve**：`MedicalTermService.matches(content)` 命中即标记医疗/症状类；终答 `verdict≠ASK` 且 `retrievals==0` 时降级旧链路强制检索（未输出时）。口径：`retrievals` 计的是**检索尝试次数**——失败的调用、零命中都算"调过"，系统保证的是"必须尝试检索"，不保证"检索到证据"。
+  - **空输出且无 tool_calls**：追加 system 提示重试 1 次（计入往返预算）；仍空 → 未输出且未硬超时则降级，否则 `error + done`。
+  - **未知工具 / 参数非法 / 执行异常**：写 `status=error` 轨迹，错误 JSON 回给模型自行换路；**重复相同工具+参数**不重复执行，返回上次结果并提示"已调用过"；连续 3 次相同 → 强制收尾（下一次调用不带工具）。
+  - **预算/时间耗尽**：注入收尾提示并去工具强制出答案；仍无有效回答 → 未输出且未硬超时降级，否则 `error + done`。硬超时后已拿到的完整终答仍交付。
+  - **模型调用失败**：未输出 delta 且本轮未执行工具才重试 1 次；仍失败降级。客户端断开直接上抛，不重试不降级。
+  - **事件一致性**：`meta` 单点守卫全出口恰好一次；降级时 agent 只发 `meta(fallback=true)`，旧链路随后发自己的 delta/终态 + `done`，agent 不补 `done`。每次降级打 WARN 带原因。
+  - **已知缺口**（待决策，未改代码）：`forceConclusion && mustRetrieve && retrievals==0` 且模型返回 ASK 时，mustRetrieve 对 ASK 豁免、而 forceConclusion 跳过 ASK 分支直接出结论——可能产出**零检索**的低置信度结论卡；降级轮的证据快照缺 `agent_trace` 节点（旧链路 `traces=List.of()`）。
+- **评测 harness（2026-12-02，工单 07）**：仓库内 `eval/`（零 npm 依赖）——100 条脱敏金标（首轮 20/追问 20/长文本 15/寒暄 10/资料 15/复诊 20，核心 30 条人工标准答案），runner 走真实 HTTP + SSE、客户端不传历史；产出轨迹、路由正确率、回答正确性、相关性、token、p50/p95、降级率、撞窗口率的自包含 HTML 报告；基线用后端 `--agent.enabled=false` 启动后跑 `--agent off`，`compare.mjs` 出对比报告。用法见 `eval/README.md`。
 
 #### 健康档案与长期记忆（2026-11-14 新增）
 
