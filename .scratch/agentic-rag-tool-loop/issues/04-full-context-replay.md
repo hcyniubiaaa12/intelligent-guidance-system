@@ -4,7 +4,13 @@
 
 **Blocked by:** 03 (单轮 agent 循环 + rag_search + 工具轨迹 + SSE)
 
-**Status:** ready-for-agent
+**Status:** resolved
+
+## Comments
+
+### resolved 2026-12-02
+
+实现完成并合入 `feat/agentic-rag-tool-loop`（提交 `035422f` / `522aa77`）。`SessionReplay` 按「用户消息 → 该轮工具轨迹（seq）→ 该轮回复」重建，assistant.tool_calls/tool 永远成对，`tool_call_id` 缺失合成稳定 id；历史证据不裁剪、不计当前轮 7k、不参与注号；无压缩/窗口裁剪。已知偏差：超模型窗口首次失败会重试一次并可能降级旧链路（spec 写"直接 error+done"），已记入架构册与已知坑。
 
 - [ ] 多轮会话按"用户消息 → 该轮工具轨迹 → 该轮回复"顺序重建消息并回放
 - [ ] 历史工具调用与结果成对回放，不拆 `tool_calls`/`tool` 配对

@@ -4,7 +4,13 @@
 
 **Blocked by:** 03 (单轮 agent 循环 + rag_search + 工具轨迹 + SSE)
 
-**Status:** ready-for-agent
+**Status:** resolved
+
+## Comments
+
+### resolved 2026-12-02
+
+实现完成并合入 `feat/agentic-rag-tool-loop`（提交 `579fd15` / `9817b42` / `c08bf1c`）。失败矩阵与 §9.1 全表落地：mustRetrieve（违规→未输出降级/已输出 error+done）、空输出重试 1 次、重复调用"已调用过"+连续 3 次强制收尾、预算/时间收尾、LLM 失败重试条件、降级唯一前提 `!deltaSent`、meta 单点守卫恰好一次、降级不补 done。事件顺序（meta 先于旧链路终态）测试钉住。评审修正：`isDisconnect` 收窄为专用 `SSE_DISCONNECT(3002)` 码（`8299a34`），INTERNAL_ERROR 回归重试→降级矩阵。已知口径：`retrievals` 计检索尝试（失败/零命中都算）；`forceConclusion+ASK+mustRetrieve` 零检索结论卡为已知缺口待决策。
 
 - [ ] 医疗/症状类未调用检索且最终判定不是追问时，降级旧链路强制检索
 - [ ] 空内容且无工具调用时重试一次，仍空则兜底旧链路

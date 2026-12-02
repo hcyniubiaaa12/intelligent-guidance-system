@@ -4,7 +4,13 @@
 
 **Blocked by:** 03 (agent 提示词与循环), 07 (评测 harness：质量闸)
 
-**Status:** ready-for-agent
+**Status:** resolved
+
+## Comments
+
+### resolved 2026-12-02
+
+实现完成并合入 `feat/agentic-rag-tool-loop`（提交 `cd3ee38`）。选定布局（探针证实）：`[静态 system, 全量历史, 动态背景 system 消息, 当前 user]`，静态模板只允许 `{marker}`/`{tool_rules}`（混入动态占位符启动失败）；实测静态 system 3,631→2,118 字符（估算 token -44%），首轮 `prompt_tokens=1612`、同请求第二次缓存命中 1408/1612。live smoke：prompt tokens 17,090→14,007（-18%），工具序列与路由行为不变。旧链路模板逐字不变（评审 `88faf47` 还原三处误改并加快照锚点测试）。未跑：完整 100 条评测对比（见 `进度.md` 下一步）。
 
 ## 为什么做（基线证据）
 

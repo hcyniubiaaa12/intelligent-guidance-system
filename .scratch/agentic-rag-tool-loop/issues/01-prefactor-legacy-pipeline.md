@@ -4,7 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
+
+## Comments
+
+### resolved 2026-12-02
+
+实现完成并合入 `feat/agentic-rag-tool-loop`（提交 `eda5f46` / `eb2542b`）。`LegacyGuidePipeline.run(userId, session, content, parts, emitter)` 为旧链路唯一入口，会话状态机/敏感词/规则门槛留在 `ChatService`；chat 128 例全绿，行为与改动前逐字一致（后续 09 的快照测试继续钉住）。
 
 - [ ] 旧链路的检索、生成、解析可由单一入口复用；agent 降级路径能调用它
 - [ ] 现有导诊分支、SSE 事件顺序、追问/资料回答/结论行为与今天一致

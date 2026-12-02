@@ -4,7 +4,13 @@
 
 **Blocked by:** 03 (单轮 agent 循环), 04 (全量上下文回放), 05 (recent_visits 工具), 06 (安全下限与兜底)
 
-**Status:** ready-for-agent
+**Status:** resolved
+
+## Comments
+
+### resolved 2026-12-02
+
+实现完成并合入 `feat/agentic-rag-tool-loop`（提交 `1626da7`）。100 条金标（核心 30 带人工答案）、run.mjs（真实 HTTP+SSE、客户端不传历史、凭据走环境变量）、自包含 HTML 报告、compare.mjs 基线对比、可选 judge（无 key 跳过）。dry-run 校验通过；live 验证 4 条 smoke（agent on/off 各一遍 + compare 报告生成）通过，期间揪出存量库缺 `chat_tool_trace` 表的真实缺口（见 `进度.md` 已知坑与迁移脚本）。评审修正：撞窗口率字段（`acaff81`）、路由判分改为全程合并工具与澄清（`394813f`）。未跑：完整 100 条 × 两链路 + judge（需评测账号与较长墙钟，见 `进度.md` 下一步）。
 
 - [ ] 100 条脱敏用例覆盖首轮、追问、长文本、寒暄、资料、复诊，并带期望动作与标准答案
 - [ ] runner 走真实 HTTP 与 SSE，按会话顺序发多轮输入，客户端不传历史；凭据走环境变量

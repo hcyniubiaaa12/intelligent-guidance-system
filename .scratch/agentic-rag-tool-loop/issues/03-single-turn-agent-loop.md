@@ -4,7 +4,13 @@
 
 **Blocked by:** 01 (Prefactor：抽出旧链路入口), 02 (llm 工具调用能力)
 
-**Status:** ready-for-agent
+**Status:** resolved
+
+## Comments
+
+### resolved 2026-12-02
+
+实现完成并合入 `feat/agentic-rag-tool-loop`（提交 `cc9e8c6` / `7007c1c` / `8ac7876` / `18445a5` / `e2ddc96`）。AgentLoopService + ToolRegistry + RagSearchTool + EvidenceBudget + chat_tool_trace + SSE 四新事件全部落地；`agent.enabled=false` 行为不变（测试钉住）。已知偏差记录在案：短缓冲只有 80 字阈值无 200ms 定时器（spec 已接受的风险）；`{tool_rules}` 改动最初误触旧链路模板，评审 `88faf47` 已还原并加快照锚点测试。live smoke 4 条通过（c001/c003/c056/c081）。
 
 - [ ] 单轮症状问题能完成"模型调用检索工具 → 基于片段回答 → 出 RECOMMEND/ASK/INFO"的闭环
 - [ ] 工具轨迹按轮次与序号落库，含工具名、参数、完整结果、状态、错误信息、耗时

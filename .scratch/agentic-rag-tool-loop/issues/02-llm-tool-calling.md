@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 真实探针结果留档：`tools` + `stream` + 增量工具调用 + `finish_reason` + usage 是否可用
 - [ ] 请求可携带工具定义与工具选择；消息可表达 assistant 工具调用与 tool 角色，可空正文不触发空指针
@@ -25,3 +25,7 @@
 - 流式**不带** `stream_options` 的对照：工具调用与分片行为一致，`usage` 仍存在（实现仍按"可能缺失"降级，不依赖该字段）。
 - `delta.content` 在本次工具调用轮为空（没有正文分片）。
 - 探针脚本为一次性、放在 gitignore 的 `temp/`，未入库；未打印或记录密钥与请求头。
+
+### resolved 2026-12-02
+
+实现完成并合入 `feat/agentic-rag-tool-loop`（提交 `6541b68` / `5c48ef3` / `8fb3f97`）：探针结论流式 function calling 可用（见上方 Comments），`ChatTurnResult`/`ToolDefinition`/`ToolCall`/`Usage` + `chatTurn`/`chatTurnStream` 落地，旧纯文本调用零回归（llm 37 例全绿）。后续评审（`8b0ff8a`）给 `chatTurn` 补 Javadoc 标注非生产路径。
