@@ -60,10 +60,6 @@ public class AgentLoopService {
     /** 连续多少次相同工具 + 相同参数后强制收尾 */
     private static final int MAX_IDENTICAL_CALLS = 3;
 
-    /** mustRetrieve 的系统提示（安全下限的提示侧） */
-    private static final String MUST_RETRIEVE_HINT =
-            "本轮属于医疗/症状类问题，必须调用 rag_search 检索知识库后再作答，不得凭记忆直接回答。";
-
     /** 空输出且无工具调用时的重试提示 */
     private static final String EMPTY_OUTPUT_NUDGE = "请调用工具或直接回答。";
 
@@ -152,12 +148,9 @@ public class AgentLoopService {
         LegacyGuidePipeline.Prepared prepared = legacyPipeline.prepare(userId, session, content, parts);
         legacyPipeline.logPrepared(prepared);
 
+        // mustRetrieve 的提示侧放进动态背景（历史之后、当前用户之前），静态 system 保持逐字节稳定
         List<ChatMsg> messages = new ArrayList<>(
-                contextBuilder.baseMessages(sessionId, prepared.request(), userMessageId));
-        if (mustRetrieve) {
-            // 安全下限的提示侧：即便模型想跳过检索，system 里也明确约束
-            messages.add(1, ChatMsg.system(MUST_RETRIEVE_HINT));
-        }
+                contextBuilder.baseMessages(sessionId, prepared.request(), userMessageId, mustRetrieve));
         AgentToolContext toolContext = new AgentToolContext(userId, sessionId, prepared.request());
         EvidenceBudget evidence = new EvidenceBudget(properties.getEvidenceTokenBudget());
         List<GuideService.AgentTraceNode> traces = new ArrayList<>();

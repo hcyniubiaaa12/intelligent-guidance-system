@@ -30,6 +30,13 @@ public class PromptBuilder {
     private static final int BACKGROUND_MAX_CHARS = 300;
     private static final int PREFERENCE_MAX_CHARS = 200;
 
+    /**
+     * 「必须检索」的安全下限提示：只在医疗/症状类轮次出现，因此属于**动态背景**，
+     * 不能写进静态 system（写进去会让该轮与普通轮次的 system 前缀不一致）。
+     */
+    public static final String MUST_RETRIEVE_HINT =
+            "本轮属于医疗/症状类问题，必须调用 rag_search 检索知识库后再作答，不得凭记忆直接回答。";
+
     private final PromptProperties prompts;
 
     public PromptBuilder(PromptProperties prompts) {
@@ -56,26 +63,45 @@ public class PromptBuilder {
     }
 
     /**
-     * agent 模式的 Prompt：知识片段不在 system 里（由 {@code rag_search} 工具返回），
-     * 其余档案 / 偏好 / 部位 / 候选科室 / 轮次约束与旧链路完全同源。
+     * agent 模式的**静态 system**（工单 09）：只含身份、硬约束、输出格式与工具规则，
+     * **不含任何按请求变化的值**（科室 / 档案 / 记忆 / 部位 / 检索要求 / 强制结论）。
      *
-     * <p>只渲染偏好、不渲染背景召回：稳定背景由工具结果带回，避免不检索的轮次额外付 embedding。
+     * <p>DeepSeek 按前缀缓存：静态 system 必须逐字节稳定，工具定义又固定传在顶层 {@code tools}，
+     * 两者构成每次请求都能命中的公共前缀。动态内容见 {@link #agentContext}。
      */
-    public List<ChatMsg> buildAgent(RagRequest request, String toolRules) {
-        List<ChatMsg> messages = new ArrayList<>();
-        messages.add(agentSystem(request, toolRules));
-        addHistoryAndUser(messages, request);
-        return messages;
+    public ChatMsg agentSystem(String toolRules) {
+        String prompt = PromptProperties.render(prompts.getDiagnosis().getAgentSystemTemplate(),
+                PromptProperties.PLACEHOLDER_MARKER, AnswerParser.MARKER);
+        // 静态模板里 {tool_rules} 自占一行（前有空行），这里只填内容，不再补前导换行
+        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_TOOL_RULES,
+                toolRules == null ? "" : toolRules.strip());
+        return ChatMsg.system(prompt.stripTrailing());
     }
 
     /**
-     * agent 模式的 system 消息（单独暴露给上下文组装器）。
+     * agent 模式的**本轮背景消息**：候选科室 / 健康档案 / 长期记忆偏好 / 已标部位 /
+     * 必须检索提示 / 强制结论约束。放在全量历史之后、当前用户消息之前。
      *
-     * <p>agent 链路的历史由 {@code SessionReplay} 全量重建（含历史工具轨迹），
-     * 不再走 {@link #buildAgent} 里的文本历史窗口；调用方先取 system，再自行拼接回放与当前用户消息。
+     * <p>角色是独立的 system 消息：真实探针确认 DeepSeek 接受「历史之后再来一条 system」，
+     * 且模型能正确区分「系统背景」与「患者发言」。显式声明「不是患者本轮发言」，
+     * 防止模型把档案或部位当成主诉。
+     *
+     * <p>只渲染偏好、不渲染背景召回：稳定背景由 {@code rag_search} 工具结果带回，
+     * 避免不检索的轮次额外付 embedding。
      */
-    public ChatMsg agentSystem(RagRequest request, String toolRules) {
-        return ChatMsg.system(agentSystemPrompt(request, toolRules));
+    public ChatMsg agentContext(RagRequest request, boolean mustRetrieve, boolean forceConclusion) {
+        String context = PromptProperties.render(prompts.getDiagnosis().getAgentContextTemplate(),
+                PromptProperties.PLACEHOLDER_DEPTS, deptBlock(request));
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_PROFILE, profileBlock(request));
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_MEMORY,
+                memoryBlock(request, List.of()));
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_PARTS, partsBlock(request));
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_MUST_RETRIEVE,
+                mustRetrieveBlock(mustRetrieve));
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_EXTRA,
+                agentExtraBlock(forceConclusion));
+        String rendered = context.stripTrailing();
+        return rendered.isBlank() ? null : ChatMsg.system(rendered);
     }
 
     private void addHistoryAndUser(List<ChatMsg> messages, RagRequest request) {
@@ -100,23 +126,17 @@ public class PromptBuilder {
     }
 
     /**
-     * agent system：知识片段留一句"由工具返回"的占位，工具规则填进 {@code {tool_rules}}。
-     * 其余占位符与旧链路同一套渲染方法，文案不会两处漂移。
+     * 必须检索提示：可选整块，为空时不出现；非空时补「空行 + 【检索要求】标题」。
+     * 它是安全下限的提示侧，但只在医疗/症状类轮次出现，因此必须落在动态背景里。
      */
-    private String agentSystemPrompt(RagRequest request, String toolRules) {
-        String prompt = PromptProperties.render(prompts.getDiagnosis().getSystemTemplate(),
-                PromptProperties.PLACEHOLDER_KNOWLEDGE,
-                "（本轮知识片段由 rag_search 工具返回；未调用工具前不要凭记忆作答）");
-        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_PROFILE, profileBlock(request));
-        // 背景记忆只随 rag_search 召回；此处只渲染偏好（memoryBlock 在无 hits 时只出偏好段）
-        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_MEMORY,
-                memoryBlock(request, List.of()));
-        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_PARTS, partsBlock(request));
-        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_DEPTS, deptBlock(request));
-        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_MARKER, AnswerParser.MARKER);
-        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_EXTRA, extraBlock(request));
-        prompt = PromptProperties.render(prompt, PromptProperties.PLACEHOLDER_TOOL_RULES, toolRulesBlock(toolRules));
-        return prompt.stripTrailing();
+    private String mustRetrieveBlock(boolean mustRetrieve) {
+        return mustRetrieve ? "\n\n【检索要求】\n" + MUST_RETRIEVE_HINT : "";
+    }
+
+    /** agent 动态背景里的强制结论约束：与旧链路 {@link #extraBlock(RagRequest)} 同源，补前导空行。 */
+    private String agentExtraBlock(boolean forceConclusion) {
+        String block = extraBlock(forceConclusion);
+        return block.isEmpty() ? "" : "\n\n" + block;
     }
 
     /**
@@ -276,7 +296,11 @@ public class PromptBuilder {
 
     /** 本轮附加约束：追问超限时强制出低置信度结论（verdict 也要相应给 RECOMMEND，否则会被当未声明降级） */
     private String extraBlock(RagRequest request) {
-        if (!request.forceConclusion()) {
+        return extraBlock(request.forceConclusion());
+    }
+
+    private String extraBlock(boolean forceConclusion) {
+        if (!forceConclusion) {
             return "";
         }
         return "【本轮约束】追问次数已达上限，本轮必须给出结论：即使信息仍不完整也要输出 "

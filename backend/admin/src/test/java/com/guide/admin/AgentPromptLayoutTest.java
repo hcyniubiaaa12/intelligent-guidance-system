@@ -1,0 +1,135 @@
+package com.guide.admin;
+
+import com.guide.common.config.PromptProperties;
+import com.guide.llm.client.ChatMsg;
+import com.guide.rag.dto.DeptOption;
+import com.guide.rag.dto.RagRequest;
+import com.guide.rag.support.AnswerParser;
+import com.guide.rag.support.PromptBuilder;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.yaml.snakeyaml.Yaml;
+
+import java.io.InputStream;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * agent 提示词布局（工单 09）：**逐字节稳定的静态 system** + **每轮变化的普通背景消息**。
+ *
+ * <p>测试加载真实 prompts.yml，钉住三件事：
+ * <ul>
+ *   <li>任意档案 / 记忆 / 部位 / 科室 / 强制结论 / 检索要求组合下，静态 system 逐字节相同；</li>
+ *   <li>这些动态值只出现在背景消息里，静态 system 一个都不含；</li>
+ *   <li>可选段为空时整段消失，不留连续空行。</li>
+ * </ul>
+ */
+class AgentPromptLayoutTest {
+
+    private static final String TOOL_RULES = "TOOL_RULES_MARKER";
+
+    private PromptBuilder builder;
+    private String agentSystemTemplate;
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void setUp() {
+        InputStream in = getClass().getClassLoader().getResourceAsStream("prompts.yml");
+        Map<String, Object> root = new Yaml().load(in);
+        Map<String, Object> prompts = (Map<String, Object>) root.get("prompts");
+        Map<String, Object> diagnosis = (Map<String, Object>) prompts.get("diagnosis");
+        Map<String, Object> agent = (Map<String, Object>) prompts.get("agent");
+
+        PromptProperties properties = new PromptProperties();
+        properties.getDiagnosis().setSystemTemplate((String) diagnosis.get("system-template"));
+        properties.getDiagnosis().setAgentSystemTemplate((String) diagnosis.get("agent-system-template"));
+        properties.getDiagnosis().setAgentContextTemplate((String) diagnosis.get("agent-context-template"));
+        properties.getAgent().setToolRules((String) agent.get("tool-rules"));
+        builder = new PromptBuilder(properties);
+        agentSystemTemplate = properties.getDiagnosis().getAgentSystemTemplate();
+    }
+
+    @Test
+    @DisplayName("静态 agent system：不同档案/记忆/部位/科室/强制结论/检索要求下逐字节相同")
+    void staticSystemIsByteIdenticalAcrossRequestData() {
+        RagRequest first = request("男，58岁，高血压10年，青霉素过敏。",
+                List.of("回答简短", "先说结论"), List.of("胸口"),
+                List.of(new DeptOption("d1", "心血管内科", "诊治冠心病、高血压。")), true);
+        RagRequest second = request("女，32岁，2型糖尿病。",
+                List.of("不要用太专业的词"), List.of("左腹部", "左腿"),
+                List.of(new DeptOption("d2", "消化内科", "诊治胃炎、消化性溃疡。"),
+                        new DeptOption("d3", "内分泌科", "诊治糖尿病。")), false);
+
+        String firstSystem = builder.agentSystem(TOOL_RULES).content();
+        String secondSystem = builder.agentSystem(TOOL_RULES).content();
+
+        assertThat(firstSystem).isEqualTo(secondSystem);
+        assertThat(firstSystem).contains(TOOL_RULES).contains(AnswerParser.MARKER);
+    }
+
+    @Test
+    @DisplayName("静态 system 不含任何按请求变化的值；背景消息才承载档案/记忆/部位/科室/强制结论/检索要求")
+    void dynamicValuesOnlyAppearInContextMessage() {
+        RagRequest request = request("男，58岁，高血压10年，青霉素过敏。",
+                List.of("回答简短"), List.of("胸口"),
+                List.of(new DeptOption("d1", "内分泌科", "诊治糖尿病。")), true);
+
+        String system = builder.agentSystem(TOOL_RULES).content();
+        ChatMsg context = builder.agentContext(request, true, true);
+        String dynamic = context.content();
+
+        assertThat(system)
+                .doesNotContain("高血压10年").doesNotContain("青霉素过敏")
+                .doesNotContain("回答简短").doesNotContain("胸口")
+                .doesNotContain("内分泌科").doesNotContain("诊治糖尿病")
+                .doesNotContain("追问次数已达上限").doesNotContain("必须调用 rag_search");
+        assertThat(dynamic)
+                .contains("高血压10年").contains("青霉素过敏")
+                .contains("回答简短").contains("胸口")
+                .contains("内分泌科").contains("诊治糖尿病")
+                .contains("追问次数已达上限").contains("必须调用 rag_search");
+        assertThat(context.role()).isEqualTo("system");
+    }
+
+    @Test
+    @DisplayName("背景消息的可选段为空时整段消失，不留连续空行；候选科室段保持（无科室时给固定提示）")
+    void emptyOptionalSectionsLeaveNoBlankGap() {
+        RagRequest request = request(null, List.of(), List.of(), List.of(), false);
+
+        String dynamic = builder.agentContext(request, false, false).content();
+
+        assertThat(dynamic).contains("（无可用科室）");
+        assertThat(dynamic).doesNotContain("【患者健康档案】")
+                .doesNotContain("【长期记忆】")
+                .doesNotContain("【患者标明的位置】")
+                .doesNotContain("【检索要求】")
+                .doesNotContain("【本轮约束】");
+        assertThat(dynamic).doesNotContain("\n\n\n");
+    }
+
+    @Test
+    @DisplayName("真实静态模板只用常量占位符：marker 与工具规则，不含任何动态占位符")
+    void realStaticTemplateCarriesOnlyConstantPlaceholders() {
+        assertThat(agentSystemTemplate)
+                .contains(PromptProperties.PLACEHOLDER_MARKER)
+                .contains(PromptProperties.PLACEHOLDER_TOOL_RULES)
+                .doesNotContain(PromptProperties.PLACEHOLDER_KNOWLEDGE)
+                .doesNotContain(PromptProperties.PLACEHOLDER_PROFILE)
+                .doesNotContain(PromptProperties.PLACEHOLDER_MEMORY)
+                .doesNotContain(PromptProperties.PLACEHOLDER_PARTS)
+                .doesNotContain(PromptProperties.PLACEHOLDER_DEPTS)
+                .doesNotContain(PromptProperties.PLACEHOLDER_EXTRA)
+                .doesNotContain(PromptProperties.PLACEHOLDER_MUST_RETRIEVE);
+    }
+
+    // —— 夹具 ——
+
+    private static RagRequest request(String profile, List<String> preferences, List<String> parts,
+                                      List<DeptOption> depts, boolean forceConclusion) {
+        return new RagRequest("胸口闷三天", List.of(), depts, forceConclusion,
+                20, 5, profile, parts, preferences, null);
+    }
+}

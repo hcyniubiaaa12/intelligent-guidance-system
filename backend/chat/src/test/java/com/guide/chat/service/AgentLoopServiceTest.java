@@ -768,6 +768,9 @@ class AgentLoopServiceTest {
         PromptProperties prompts = new PromptProperties();
         prompts.getDiagnosis().setSystemTemplate(
                 "SYS[{knowledge}][{profile}][{memory}][{parts}][{depts}][{marker}][{extra}][{tool_rules}]");
+        prompts.getDiagnosis().setAgentSystemTemplate("AGENT_SYS[{marker}][{tool_rules}]");
+        prompts.getDiagnosis().setAgentContextTemplate(
+                "CTX[{depts}]{profile}{memory}{parts}{must_retrieve}{extra}");
         prompts.getAgent().setToolRules("TOOL_RULES");
 
         PromptBuilder promptBuilder = new PromptBuilder(prompts);

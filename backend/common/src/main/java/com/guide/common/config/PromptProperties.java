@@ -36,6 +36,8 @@ public class PromptProperties {
     public static final String PLACEHOLDER_PARTS = "{parts}";
     /** agent 工具规则（旧链路传空串；agent 链路传 prompts.agent.tool-rules） */
     public static final String PLACEHOLDER_TOOL_RULES = "{tool_rules}";
+    /** agent 动态背景里的「必须检索」安全下限提示（仅医疗/症状类轮次出现） */
+    public static final String PLACEHOLDER_MUST_RETRIEVE = "{must_retrieve}";
     public static final String PLACEHOLDER_DIALOGUE = "{dialogue}";
     /** 禁言话术里的剩余分钟数 */
     public static final String PLACEHOLDER_MINUTES = "{minutes}";
@@ -93,8 +95,29 @@ public class PromptProperties {
     /** 导诊主提示词（rag 检索层拼装） */
     @Data
     public static class Diagnosis {
-        /** 必含 {knowledge} {profile} {memory} {parts} {depts} {marker} {extra} {tool_rules} */
+        /**
+         * 旧链路主模板（{@code agent.enabled=false} 与 agent 降级共用）。
+         * 必含 {knowledge} {profile} {memory} {parts} {depts} {marker} {extra} {tool_rules}；
+         * **保持逐字不变**，它是回滚与基线评测的锚点。
+         */
         private String systemTemplate;
+
+        /**
+         * agent 链路的静态 system 模板：身份 + 硬约束 + 输出格式。
+         *
+         * <p>只允许两个常量占位符：{marker} 与 {tool_rules}；**不得**出现任何按请求变化的值
+         * （科室清单、档案、记忆、部位、检索要求）。启动校验会直接拒绝动态占位符——
+         * 一旦混进来，DeepSeek 的前缀缓存会整段失效，而且没有任何报错。
+         */
+        private String agentSystemTemplate;
+
+        /**
+         * agent 链路的动态背景模板：放在历史之后、当前用户消息之前的一条普通消息。
+         *
+         * <p>承载候选科室 / 健康档案 / 长期记忆 / 已标部位 / 必须检索提示 / 强制结论约束；
+         * 每个可选块为空时连同标题与前后换行整体消失。
+         */
+        private String agentContextTemplate;
     }
 
     /**
@@ -229,6 +252,14 @@ public class PromptProperties {
         require(diagnosis.getSystemTemplate(), "prompts.diagnosis.system-template",
                 List.of(PLACEHOLDER_KNOWLEDGE, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
                         PLACEHOLDER_DEPTS, PLACEHOLDER_MARKER, PLACEHOLDER_EXTRA, PLACEHOLDER_TOOL_RULES));
+        require(diagnosis.getAgentSystemTemplate(), "prompts.diagnosis.agent-system-template",
+                List.of(PLACEHOLDER_MARKER, PLACEHOLDER_TOOL_RULES));
+        forbid(diagnosis.getAgentSystemTemplate(), "prompts.diagnosis.agent-system-template",
+                List.of(PLACEHOLDER_KNOWLEDGE, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
+                        PLACEHOLDER_DEPTS, PLACEHOLDER_EXTRA, PLACEHOLDER_MUST_RETRIEVE));
+        require(diagnosis.getAgentContextTemplate(), "prompts.diagnosis.agent-context-template",
+                List.of(PLACEHOLDER_DEPTS, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
+                        PLACEHOLDER_MUST_RETRIEVE, PLACEHOLDER_EXTRA));
         require(agent.getToolRules(), "prompts.agent.tool-rules", List.of());
         require(rewrite.getSystem(), "prompts.rewrite.system", List.of());
         require(rewrite.getUserTemplate(), "prompts.rewrite.user-template", List.of(PLACEHOLDER_DIALOGUE));
@@ -271,6 +302,19 @@ public class PromptProperties {
             if (!template.contains(placeholder)) {
 throw new IllegalStateException("提示词 " + key + " 缺少占位符 " + placeholder
                         + "——该占位符承载的内容（知识片段/档案背景/已标部位/科室范围/结论分隔符/轮次约束）会静默丢失");
+            }
+        }
+    }
+
+    /**
+     * 静态模板禁止出现的动态占位符：混进来会让逐字节稳定性失效（缓存整段 miss），
+     * 且渲染时该段会静默丢失或漏填，必须在启动时就失败。
+     */
+    private void forbid(String template, String key, List<String> placeholders) {
+        for (String placeholder : placeholders) {
+            if (template.contains(placeholder)) {
+                throw new IllegalStateException("提示词 " + key + " 不得包含动态占位符 " + placeholder
+                        + "——该模板必须逐字节稳定，动态内容请放进 prompts.diagnosis.agent-context-template");
             }
         }
     }

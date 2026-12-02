@@ -139,7 +139,10 @@ class AgentLoopReplayTest {
         assertThat(firstCall.get(3).role()).isEqualTo("tool");
         assertThat(firstCall.get(3).content()).isEqualTo(historicalResult);
         assertThat(firstCall.get(4).content()).isEqualTo("上次回答");
-        assertThat(firstCall.get(5).content()).isEqualTo("现在胸口闷");
+        // 动态背景在历史之后、当前用户之前
+        assertThat(firstCall.get(5).role()).isEqualTo("system");
+        assertThat(firstCall.get(5).content()).startsWith("CTX[");
+        assertThat(firstCall.get(6).content()).isEqualTo("现在胸口闷");
         assertThat(firstCall).filteredOn(m -> "现在胸口闷".equals(m.content())).hasSize(1);
 
         // 当前轮工具结果：注1、未截断；历史大结果仍在且不带注号
@@ -172,6 +175,9 @@ class AgentLoopReplayTest {
         PromptProperties prompts = new PromptProperties();
         prompts.getDiagnosis().setSystemTemplate(
                 "SYS[{knowledge}][{profile}][{memory}][{parts}][{depts}][{marker}][{extra}][{tool_rules}]");
+        prompts.getDiagnosis().setAgentSystemTemplate("AGENT_SYS[{marker}][{tool_rules}]");
+        prompts.getDiagnosis().setAgentContextTemplate(
+                "CTX[{depts}]{profile}{memory}{parts}{must_retrieve}{extra}");
         prompts.getAgent().setToolRules("TOOL_RULES");
         PromptBuilder promptBuilder = new PromptBuilder(prompts);
         AgentContextBuilder contextBuilder = new AgentContextBuilder(

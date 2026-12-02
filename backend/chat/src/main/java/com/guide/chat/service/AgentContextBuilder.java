@@ -38,18 +38,34 @@ public class AgentContextBuilder {
     private final ChatToolTraceMapper traceMapper;
 
     /**
-     * 基础消息：agent 版 system（含工具规则）+ 本会话全量回放 + 当前用户消息。
+     * 基础消息：静态 system + 本会话全量回放 + 本轮背景（可选）+ 当前用户消息。
+     *
+     * <p>顺序刻意如此（工单 09）：静态 system 在最前、逐字节稳定，历史紧随其后，
+     * 让 DeepSeek 的自动前缀缓存能命中「system + 历史」；所有按请求变化的内容
+     * （候选科室 / 档案 / 记忆 / 部位 / 必须检索提示 / 强制结论）只出现在历史之后、
+     * 当前用户消息之前的一条背景消息里。
      *
      * @param sessionId            当前会话 id
-     * @param request              本轮装配参数（system 渲染用）
+     * @param request              本轮装配参数（背景渲染用）
      * @param currentUserMessageId 本轮已落库的用户消息 id（从回放中排除，避免与循环追加重复）
+     * @param mustRetrieve         本轮是否属于医疗/症状类（提示侧放进动态背景，不污染静态 system）
      */
-    public List<ChatMsg> baseMessages(String sessionId, RagRequest request, String currentUserMessageId) {
+    public List<ChatMsg> baseMessages(String sessionId, RagRequest request, String currentUserMessageId,
+                                      boolean mustRetrieve) {
         List<ChatMsg> messages = new ArrayList<>();
-        messages.add(promptBuilder.agentSystem(request, prompts.getAgent().getToolRules()));
+        messages.add(promptBuilder.agentSystem(prompts.getAgent().getToolRules()));
         messages.addAll(replay(sessionId, currentUserMessageId));
+        ChatMsg context = promptBuilder.agentContext(request, mustRetrieve, request.forceConclusion());
+        if (context != null) {
+            messages.add(context);
+        }
         messages.add(ChatMsg.user(request.query()));
         return messages;
+    }
+
+    /** 兼容旧调用：默认非医疗/症状类（不注入必须检索提示）。 */
+    public List<ChatMsg> baseMessages(String sessionId, RagRequest request, String currentUserMessageId) {
+        return baseMessages(sessionId, request, currentUserMessageId, false);
     }
 
     /** 本会话全量历史（不含当前用户消息与当前轮工具轨迹） */

@@ -1,10 +1,12 @@
 package com.guide.rag.support;
 
 import com.guide.common.config.PromptProperties;
+import com.guide.common.model.ChunkHit;
 import com.guide.llm.client.ChatMsg;
 import com.guide.rag.dto.DeptOption;
 import com.guide.rag.dto.RagContext;
 import com.guide.rag.dto.RagRequest;
+import com.guide.rag.dto.RagTurn;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -64,6 +66,36 @@ class PromptBuilderTest {
         String prompt = system(List.of());
 
         assertThat(prompt).contains("（无可用科室）");
+    }
+
+    @Test
+    @DisplayName("旧链路 build() 逐字不变：system + 历史 + 当前用户，动态块仍按旧模板填进 system")
+    void legacyBuildPromptIsBytePinned() {
+        PromptProperties full = new PromptProperties();
+        full.getDiagnosis().setSystemTemplate(
+                "知识：{knowledge}{profile}{memory}{parts}\n科室：\n{depts}\n尾{marker}{extra}");
+        PromptBuilder fullBuilder = new PromptBuilder(full);
+
+        RagRequest request = new RagRequest("当前问题",
+                List.of(RagTurn.user("旧问题"), RagTurn.assistant("旧回答")),
+                List.of(new DeptOption("d1", "心血管内科", "简介")), false, 10, 3,
+                "男，45岁", List.of("胸口"), List.of("回答简短"), null);
+        RagContext context = new RagContext("当前问题", "当前问题",
+                List.of(new ChunkHit("c1", "d1", "标题", "正文", 0.9)), 1, 1);
+
+        List<ChatMsg> messages = fullBuilder.build(request, context);
+
+        assertThat(messages).extracting(ChatMsg::role)
+                .containsExactly("system", "user", "assistant", "user");
+        assertThat(messages.get(0).content()).isEqualTo(
+                "知识：注1（相关度 0.90）《标题》：正文"
+                        + "\n\n【患者健康档案】\n男，45岁"
+                        + "\n\n【长期记忆】\n- 患者偏好：回答简短"
+                        + "\n\n【患者标明的位置】\n胸口"
+                        + "\n科室：\n- 心血管内科：简介\n尾---RESULT---");
+        assertThat(messages.get(1).content()).isEqualTo("旧问题");
+        assertThat(messages.get(2).content()).isEqualTo("旧回答");
+        assertThat(messages.get(3).content()).isEqualTo("当前问题");
     }
 
     private String system(List<DeptOption> depts) {

@@ -46,13 +46,16 @@ class AgentContextBuilderTest {
         PromptProperties prompts = new PromptProperties();
         prompts.getDiagnosis().setSystemTemplate(
                 "SYS[{knowledge}][{profile}][{memory}][{parts}][{depts}][{marker}][{extra}][{tool_rules}]");
+        prompts.getDiagnosis().setAgentSystemTemplate("AGENT_SYS[{marker}][{tool_rules}]");
+        prompts.getDiagnosis().setAgentContextTemplate(
+                "CTX[{depts}]{profile}{memory}{parts}{must_retrieve}{extra}");
         prompts.getAgent().setToolRules("TOOL_RULES");
         builder = new AgentContextBuilder(new PromptBuilder(prompts), prompts, messageMapper, traceMapper);
     }
 
     @Test
-    @DisplayName("消息列表 = agent system + 全量历史（含历史工具调用/结果）+ 当前用户消息，当前原文只出现一次")
-    void baseMessagesRebuildsSystemHistoryAndCurrentUser() {
+    @DisplayName("消息列表 = 静态 system + 全量历史 + 动态背景 + 当前用户；当前原文只出现一次")
+    void baseMessagesRebuildsSystemHistoryContextAndCurrentUser() {
         when(messageMapper.selectList(any())).thenReturn(List.of(
                 msg("m1", MessageRole.USER, "旧问题"),
                 msg("m2", MessageRole.AI, "旧回答"),
@@ -63,15 +66,37 @@ class AgentContextBuilderTest {
         List<ChatMsg> out = builder.baseMessages(SESSION_ID, request("当前问题"), CURRENT);
 
         assertThat(out.get(0).role()).isEqualTo("system");
-        assertThat(out.get(0).content()).contains("TOOL_RULES").contains("心血管内科").contains("回答简短");
+        // 静态 system 只有工具规则，不含科室/偏好等按请求变化的值
+        assertThat(out.get(0).content()).contains("AGENT_SYS").contains("TOOL_RULES")
+                .doesNotContain("心血管内科").doesNotContain("回答简短");
         assertThat(out).extracting(ChatMsg::role).containsExactly(
-                "system", "user", "assistant", "tool", "assistant", "user");
+                "system", "user", "assistant", "tool", "assistant", "system", "user");
         assertThat(out.get(1).content()).isEqualTo("旧问题");
         assertThat(out.get(2).toolCalls()).extracting(call -> call.id()).containsExactly("call-1");
         assertThat(out.get(3).content()).isEqualTo("旧证据");
         assertThat(out.get(4).content()).isEqualTo("旧回答");
-        assertThat(out.get(5).content()).isEqualTo("当前问题");
+        // 动态背景在历史之后、当前用户之前
+        assertThat(out.get(5).role()).isEqualTo("system");
+        assertThat(out.get(5).content()).contains("心血管内科").contains("回答简短");
+        assertThat(out.get(6).content()).isEqualTo("当前问题");
         assertThat(out).filteredOn(m -> "当前问题".equals(m.content())).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("mustRetrieve 提示落在动态背景里，静态 system 不含它；背景仍在当前用户之前")
+    void mustRetrieveHintGoesToDynamicContext() {
+        when(messageMapper.selectList(any())).thenReturn(List.of(
+                msg("m1", MessageRole.USER, "旧问题"),
+                msg("m2", MessageRole.AI, "旧回答"),
+                msg(CURRENT, MessageRole.USER, "当前问题")));
+        when(traceMapper.selectList(any())).thenReturn(List.of());
+
+        List<ChatMsg> out = builder.baseMessages(SESSION_ID, request("当前问题"), CURRENT, true);
+
+        assertThat(out.get(0).content()).doesNotContain("必须调用 rag_search");
+        assertThat(out.get(out.size() - 1).content()).isEqualTo("当前问题");
+        assertThat(out.get(out.size() - 2).role()).isEqualTo("system");
+        assertThat(out.get(out.size() - 2).content()).contains("必须调用 rag_search");
     }
 
     @Test
