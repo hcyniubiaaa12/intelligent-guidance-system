@@ -625,9 +625,10 @@ public class AgentLoopService {
         return "工具调用次数预算已用尽，工具未执行";
     }
 
-    /** 客户端断开（SSE 已不可写）不是模型失败：不重试、不降级，直接终止 */
+    /** 客户端断开（SSE 写失败，专用错误码 SSE_DISCONNECT）不是模型失败：不重试、不降级，直接终止。
+     *  INTERNAL_ERROR 不能当断开判据——请求体序列化失败（HttpJson）也抛它，但那要走重试/降级矩阵。 */
     private boolean isDisconnect(RuntimeException e) {
-        return e instanceof BizException biz && biz.getCode() == ErrorCode.INTERNAL_ERROR.getCode();
+        return e instanceof BizException biz && biz.getCode() == ErrorCode.SSE_DISCONNECT.getCode();
     }
 
     private boolean isBlank(String text) {

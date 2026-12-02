@@ -26,6 +26,7 @@ public enum ErrorCode {
     // chat 3xxx
     SESSION_CLOSED(3000, "会话已结束，请重新描述症状"),
     SENSITIVE_BLOCKED(3001, "输入包含不允许的内容"),
+    SSE_DISCONNECT(3002, "客户端连接已断开"),
 
     // rag 4xxx
     RAG_EMPTY(4000, "知识库暂无相关内容"),

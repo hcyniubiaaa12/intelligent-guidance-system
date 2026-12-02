@@ -89,8 +89,10 @@ public class GuideTurnSupport {
                     .name(event)
                     .data(json, MediaType.APPLICATION_JSON));
         } catch (IOException e) {
-            // 客户端断开：终止本轮流，不再继续生成与落库
-            throw new BizException(ErrorCode.INTERNAL_ERROR, "连接已断开");
+            // 客户端断开：终止本轮流，不再继续生成与落库。
+            // 用专用错误码（而不是 INTERNAL_ERROR）：agent 循环靠它区分「真断开」与
+            // 「模型请求体序列化失败」（后者也抛 INTERNAL_ERROR，但应走重试/降级矩阵）。
+            throw new BizException(ErrorCode.SSE_DISCONNECT, "连接已断开");
         } catch (IllegalStateException e) {
             log.debug("SSE 已完成，跳过事件 {}：{}", event, e.getMessage());
         }

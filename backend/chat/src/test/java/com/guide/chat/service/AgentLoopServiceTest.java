@@ -530,6 +530,42 @@ class AgentLoopServiceTest {
         verify(ragService).streamAnswer(any(), any(), any());
     }
 
+    @Test
+    @DisplayName("客户端断开（SSE_DISCONNECT）：不重试、不降级，直接上抛")
+    void clientDisconnectRethrowsImmediately() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(new BizException(ErrorCode.SSE_DISCONNECT, "连接已断开"));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        assertThrows(BizException.class, () ->
+                loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(),
+                        USER_MESSAGE_ID, emitter));
+
+        assertEquals(1, model.calls.size(), "断开不重试");
+        verify(ragService, never()).retrieve(any());
+        verify(ragService, never()).streamAnswer(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("INTERNAL_ERROR（非断开，如请求体序列化失败）：按失败矩阵走重试→降级，不误判为断开")
+    void internalErrorGoesThroughRetryFallbackMatrix() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(new BizException(ErrorCode.INTERNAL_ERROR, "请求体序列化失败"));
+        model.responses.add(new BizException(ErrorCode.INTERNAL_ERROR, "请求体序列化失败"));
+        stubLegacyAnswer(RAW_RECOMMEND);
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(2, model.calls.size(), "INTERNAL_ERROR 不是断开：重试 1 次");
+        assertThat(countEvents(emitter, "meta")).isEqualTo(1);
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "result", "done");
+        assertThat(emitter.payloadOf("meta").path("fallback").asBoolean()).isTrue();
+        verify(ragService).retrieve(any());
+        verify(ragService).streamAnswer(any(), any(), any());
+    }
+
     // —— 预算 ——
 
     @Test
@@ -778,7 +814,7 @@ class AgentLoopServiceTest {
                 promptBuilder, prompts, messageMapper, traceMapper);
         GuideTurnSupport turnSupport = new GuideTurnSupport(sessionMapper, messageMapper, JSON);
         AnswerParser answerParser = new AnswerParser(JSON);
-        ToolTraceService traceService = new ToolTraceService(traceMapper);
+        ToolTraceService traceService = new ToolTraceService(traceMapper, new ObjectMapper());
         LegacyGuidePipeline legacyPipeline = new LegacyGuidePipeline(messageMapper, guideService, ragService,
                 answerParser, healthProfileService, memoryInjectionService, recommendableDepts,
                 sysConfigService, turnSupport);
