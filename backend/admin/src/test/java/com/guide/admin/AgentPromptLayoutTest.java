@@ -33,6 +33,7 @@ class AgentPromptLayoutTest {
 
     private PromptBuilder builder;
     private String agentSystemTemplate;
+    private String legacySystemTemplate;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -50,6 +51,7 @@ class AgentPromptLayoutTest {
         properties.getAgent().setToolRules((String) agent.get("tool-rules"));
         builder = new PromptBuilder(properties);
         agentSystemTemplate = properties.getDiagnosis().getAgentSystemTemplate();
+        legacySystemTemplate = properties.getDiagnosis().getSystemTemplate();
     }
 
     @Test
@@ -123,6 +125,21 @@ class AgentPromptLayoutTest {
                 .doesNotContain(PromptProperties.PLACEHOLDER_DEPTS)
                 .doesNotContain(PromptProperties.PLACEHOLDER_EXTRA)
                 .doesNotContain(PromptProperties.PLACEHOLDER_MUST_RETRIEVE);
+    }
+
+    @Test
+    @DisplayName("旧链路模板逐字锚点：知识片段表述保持「上方」，工具语义只进 agent 模板")
+    void legacySystemTemplateStaysVerbatimAnchor() {
+        // prompts.diagnosis.system-template 是回滚与基线评测的锚点（PromptProperties Javadoc：
+        // 「保持逐字不变」）。这里钉住最容易被"顺手兼容 agent"改掉的三句——知识只来自上方检索，
+        // 「上方或工具返回」这类 agent 语义只允许出现在 agent-system-template / agent.tool-rules。
+        assertThat(legacySystemTemplate)
+                .contains("结论必须由上方【知识库片段】的注号支撑。")
+                .contains("结论仍必须由【知识库片段】的注号支撑。")
+                .contains("如实复述上方知识片段");
+        assertThat(legacySystemTemplate).doesNotContain("上方或工具返回");
+        // agent 语义在 agent 模板里有自己的表述
+        assertThat(agentSystemTemplate).contains("工具返回的知识片段注号支撑");
     }
 
     // —— 夹具 ——
