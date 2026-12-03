@@ -57,6 +57,17 @@ class PromptPropertiesTest {
                 .hasMessageContaining("{must_retrieve}");
     }
 
+    @Test
+    @DisplayName("协议补判指令未配置：启动失败（不能静默退回空指令）")
+    void missingRepairInstructionFails() {
+        PromptProperties properties = valid();
+        properties.getAgent().setRepairInstruction("  ");
+
+        assertThatThrownBy(properties::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("prompts.agent.repair-instruction");
+    }
+
     private static PromptProperties valid() {
         PromptProperties p = new PromptProperties();
         p.getDiagnosis().setSystemTemplate(
@@ -64,6 +75,7 @@ class PromptPropertiesTest {
         p.getDiagnosis().setAgentSystemTemplate("A[{marker}][{tool_rules}]");
         p.getDiagnosis().setAgentContextTemplate("C[{depts}]{profile}{memory}{parts}{must_retrieve}{extra}");
         p.getAgent().setToolRules("T");
+        p.getAgent().setRepairInstruction("只输出一个含 verdict 的 JSON 对象");
         p.getRewrite().setSystem("R");
         p.getRewrite().setUserTemplate("{dialogue}");
         p.getChat().setTemplateQuestion("q");

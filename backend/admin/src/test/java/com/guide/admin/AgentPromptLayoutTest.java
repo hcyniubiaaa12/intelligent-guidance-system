@@ -35,6 +35,7 @@ class AgentPromptLayoutTest {
     private String agentSystemTemplate;
     private String legacySystemTemplate;
     private String toolRules;
+    private String repairInstruction;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -50,10 +51,12 @@ class AgentPromptLayoutTest {
         properties.getDiagnosis().setAgentSystemTemplate((String) diagnosis.get("agent-system-template"));
         properties.getDiagnosis().setAgentContextTemplate((String) diagnosis.get("agent-context-template"));
         properties.getAgent().setToolRules((String) agent.get("tool-rules"));
+        properties.getAgent().setRepairInstruction((String) agent.get("repair-instruction"));
         builder = new PromptBuilder(properties);
         agentSystemTemplate = properties.getDiagnosis().getAgentSystemTemplate();
         legacySystemTemplate = properties.getDiagnosis().getSystemTemplate();
         toolRules = properties.getAgent().getToolRules();
+        repairInstruction = properties.getAgent().getRepairInstruction();
     }
 
     @Test
@@ -199,6 +202,19 @@ class AgentPromptLayoutTest {
                 .doesNotContain(PromptProperties.PLACEHOLDER_MUST_RETRIEVE);
         // 真实工具规则也参与前缀缓存：同一规则渲染两次必须逐字节相同
         assertThat(builder.agentSystem(toolRules).content()).isEqualTo(system);
+    }
+
+    @Test
+    @DisplayName("协议补判指令外置在 prompts.yml：只补 structured JSON，不重复正文、不再输出分隔符")
+    void repairInstructionIsExternalizedAndNonBlank() {
+        assertThat(repairInstruction).isNotBlank();
+        assertThat(repairInstruction)
+                .contains("verdict")
+                .contains("RECOMMEND")
+                .contains("JSON")
+                .contains("不要重复");
+        // 补判只补结构化尾巴：正文已经展示给患者，不能再要求输出分隔符
+        assertThat(repairInstruction).doesNotContain(AnswerParser.MARKER);
     }
 
     // —— 夹具 ——

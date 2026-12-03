@@ -127,6 +127,14 @@ public class PromptProperties {
     @Data
     public static class Agent {
         private String toolRules;
+
+        /**
+         * 漏协议补判指令：终答有可见正文但漏写结论 JSON 时，后台 JSON Mode 只补结构化尾巴。
+         *
+         * <p>放在配置里而不是 Java 常量：它与主提示词同属导诊质量杠杆，改措辞不该改代码。
+         * **不得包含结论分隔符占位符**——正文已经展示给患者，补判只回 JSON。启动校验保证非空。
+         */
+        private String repairInstruction;
     }
 
     /** 多轮查询改写提示词 */
@@ -261,6 +269,7 @@ public class PromptProperties {
                 List.of(PLACEHOLDER_DEPTS, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
                         PLACEHOLDER_MUST_RETRIEVE, PLACEHOLDER_EXTRA));
         require(agent.getToolRules(), "prompts.agent.tool-rules", List.of());
+        require(agent.getRepairInstruction(), "prompts.agent.repair-instruction", List.of());
         require(rewrite.getSystem(), "prompts.rewrite.system", List.of());
         require(rewrite.getUserTemplate(), "prompts.rewrite.user-template", List.of(PLACEHOLDER_DIALOGUE));
         require(chat.getTemplateQuestion(), "prompts.chat.template-question", List.of());

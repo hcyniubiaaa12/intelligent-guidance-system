@@ -33,9 +33,14 @@ public class PromptBuilder {
     /**
      * 「必须检索」的安全下限提示：只在医疗/症状类轮次出现，因此属于**动态背景**，
      * 不能写进静态 system（写进去会让该轮与普通轮次的 system 前缀不一致）。
+     *
+     * <p>按方案 Y 的路由决策树分两种情形：准备推荐科室或回答医疗/流程资料（RECOMMEND / INFO）
+     * 必须先检索；信息不足需要先追问（ASK）时可以直接提问，不被这条提示逼着检索。
      */
     public static final String MUST_RETRIEVE_HINT =
-            "本轮属于医疗/症状类问题，必须调用 rag_search 检索知识库后再作答，不得凭记忆直接回答。";
+            "本轮属于医疗/症状类问题：若准备推荐科室（verdict=RECOMMEND）或回答医疗/流程资料"
+                    + "（verdict=INFO），必须调用 rag_search 检索知识库后再作答，不得凭记忆直接回答；"
+                    + "若信息不足、需要先做针对性追问（verdict=ASK），可以直接提问，不必调用 rag_search。";
 
     private final PromptProperties prompts;
 

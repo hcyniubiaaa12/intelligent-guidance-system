@@ -28,6 +28,7 @@ import com.guide.common.api.ErrorCode;
 import com.guide.common.config.PromptProperties;
 import com.guide.common.exception.BizException;
 import com.guide.common.model.ChunkHit;
+import com.guide.kb.entity.Dept;
 import com.guide.llm.client.ChatModel;
 import com.guide.llm.client.ChatMsg;
 import com.guide.llm.client.ChatTurnResult;
@@ -143,7 +144,8 @@ class AgentLoopServiceTest {
         when(messageMapper.selectList(any())).thenReturn(List.of());
         when(sysConfigService.getInt(anyString(), anyInt())).thenReturn(3);
         when(sysConfigService.getDouble(anyString(), anyDouble())).thenReturn(0.7);
-        when(recommendableDepts.snapshot()).thenReturn(new RecommendableDepts.Snapshot(List.of(), 0));
+        when(recommendableDepts.snapshot()).thenReturn(
+                new RecommendableDepts.Snapshot(List.of(dept("d-cardio", "心血管内科")), 1));
         when(healthProfileService.assembleForChat(anyString()))
                 .thenReturn(new HealthProfileService.ChatProfile(
                         new HealthProfileAssembler.Assembly("", false), null));
@@ -220,6 +222,34 @@ class AgentLoopServiceTest {
         // 患者已经看到的正文落成普通 AI 消息，不出卡、不占追问轮次
         assertThat(messagesOf(MessageRole.AI)).hasSize(1);
         assertEquals(0, session.getAskRound());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("零检索推荐经强制补检只命中其他科室：不出无依据推荐卡，降级普通 AI 消息 + done")
+    void forcedRetrievalWithoutGroundedDeptDoesNotEmitCard() {
+        when(recommendableDepts.snapshot()).thenReturn(new RecommendableDepts.Snapshot(
+                List.of(dept("d-cardio", "心血管内科"), dept("d-gastro", "消化内科")), 2));
+        FakeChatModel model = new FakeChatModel();
+        // 模型在没有检索的情况下直接猜「心血管内科」
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        // 强制检索只命中消化内科的片段：猜的科室没有被检索证据支撑
+        tool.results.add(ToolExecution.okRag("{}", rag("胸口闷三天",
+                hit("c1", "胃炎鉴别", "上腹不适伴反酸需排查消化系统来源。", "d-gastro"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+
+        loop(model, List.of(tool)).run("u1", session, "胸口闷三天", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(1, tool.executeCount);
+        assertThat(emitter.eventNames()).doesNotContain("result", "error");
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "done");
+        assertEquals(1, emitter.payloadOf("meta").path("retrievals").asInt());
+        assertEquals(0, session.getAskRound());
+        assertThat(messagesOf(MessageRole.AI)).hasSize(1);
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
     }
@@ -484,6 +514,31 @@ class AgentLoopServiceTest {
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
     }
 
+    @Test
+    @DisplayName("硬超时后漏写协议：不再发起后台补判，直接降级普通 AI 消息 + done")
+    void hardTimedOutSkipsRepairAndDegradesToPlainAssistant() {
+        String body = "您这种胸闷还需要补充持续时间与诱因，才能进一步判断。";
+        FakeChatModel model = new FakeChatModel();
+        // 终答在硬超时之后才回来：正文照常交付，但不能再为补判另起一次阻塞调用
+        model.beforeRespond = () -> now.addAndGet(30_000L);
+        model.responses.add(result(body, List.of()));
+        model.jsonResponses.add(new ChatTurnResult("{\"verdict\":\"INFO\"}", List.of(), "stop", null));
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+
+        loop(model, List.of(stubRagTool())).run("u1", session, "胸口闷", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertThat(model.jsonCalls).isEmpty();
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "done");
+        assertThat(emitter.eventNames()).doesNotContain("error", "result", "info", "question");
+        assertFalse(emitter.payloadOf("meta").path("parseOk").asBoolean());
+        assertEquals(0, session.getAskRound());
+        assertThat(messagesOf(MessageRole.AI)).hasSize(1);
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
+    }
+
     // —— 安全下限：mustRetrieve 与"降级只在用户未看到内容时" ——
 
     @Test
@@ -510,22 +565,50 @@ class AgentLoopServiceTest {
     }
 
     @Test
-    @DisplayName("必须检索却未检索但用户已看到正文（资料回答）：沿用安全下限，error + done")
-    void mustRetrieveInfoViolationAfterVisibleOutputStopsWithError() {
+    @DisplayName("必须检索却未检索但用户已看到正文（资料回答）：降级普通 AI 消息 + done，不再 error")
+    void mustRetrieveInfoViolationAfterVisibleOutputDegradesToPlainMessage() {
         FakeChatModel model = new FakeChatModel();
         // 用 INFO 验证保留的安全下限：RECOMMEND 已由出口硬闸无条件接管（见上面的强制补检用例）
         model.responses.add(result(RAW_INFO, List.of()));
         RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
 
-        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷三天", List.of(),
+        loop(model, List.of(stubRagTool())).run("u1", session, "胸口闷三天", List.of(),
                 USER_MESSAGE_ID, true, emitter);
 
-        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "error", "done");
-        assertThat(emitter.eventNames()).doesNotContain("result");
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "done");
+        assertThat(emitter.eventNames()).doesNotContain("error", "result", "info", "question");
         assertThat(countEvents(emitter, "done")).isEqualTo(1);
         assertFalse(emitter.payloadOf("meta").path("fallback").asBoolean());
+        assertEquals(0, session.getAskRound());
+        assertThat(messagesOf(MessageRole.AI)).hasSize(1);
         verify(ragService, never()).retrieve(any());
         verify(ragService, never()).streamAnswer(any(), any(), any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("必须检索却未检索、后台补判为 INFO 且正文已展示：同样降级普通 AI 消息，不弹 error")
+    void mustRetrieveInfoAfterRepairDegradesToPlainMessage() {
+        String body = "根据知识片段，胸闷需要记录诱因与持续时间。";
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(body, List.of()));
+        model.jsonResponses.add(new ChatTurnResult("{\"verdict\":\"INFO\"}", List.of(), "stop", null));
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+
+        loop(model, List.of(stubRagTool())).run("u1", session, "胸口闷三天", List.of(),
+                USER_MESSAGE_ID, true, emitter);
+
+        assertThat(model.jsonCalls).hasSize(1);
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "done");
+        assertThat(emitter.eventNames()).doesNotContain("error", "result", "info", "question");
+        assertTrue(emitter.payloadOf("meta").path("parseOk").asBoolean(), "补判成功：结构化尾巴恢复");
+        assertEquals(0, session.getAskRound());
+        List<ChatMessage> aiMessages = messagesOf(MessageRole.AI);
+        assertThat(aiMessages).hasSize(1);
+        assertThat(aiMessages.get(0).getContent()).isEqualTo(body);
+        verify(ragService, never()).retrieve(any());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
     }
 
@@ -1049,6 +1132,8 @@ class AgentLoopServiceTest {
         prompts.getDiagnosis().setAgentContextTemplate(
                 "CTX[{depts}]{profile}{memory}{parts}{must_retrieve}{extra}");
         prompts.getAgent().setToolRules("TOOL_RULES");
+        prompts.getAgent().setRepairInstruction(
+                "上一段回复已完整展示，不要重复或改写；只输出一个含 verdict 的 JSON 对象。");
 
         PromptBuilder promptBuilder = new PromptBuilder(prompts);
         AgentContextBuilder contextBuilder = new AgentContextBuilder(
@@ -1059,8 +1144,8 @@ class AgentLoopServiceTest {
         LegacyGuidePipeline legacyPipeline = new LegacyGuidePipeline(messageMapper, guideService, ragService,
                 answerParser, healthProfileService, memoryInjectionService, recommendableDepts,
                 sysConfigService, turnSupport);
-        return new AgentLoopService(props, model, new ToolRegistry(tools), traceService, contextBuilder,
-                promptBuilder, answerParser, legacyPipeline, turnSupport, JSON, clock);
+        return new AgentLoopService(props, prompts, model, new ToolRegistry(tools), traceService,
+                contextBuilder, promptBuilder, answerParser, legacyPipeline, turnSupport, JSON, clock);
     }
 
     private ChatSession session() {
@@ -1114,7 +1199,19 @@ class AgentLoopServiceTest {
     }
 
     private static RagSearchResult.RagHit hit(String chunkId, String title, String content) {
-        return new RagSearchResult.RagHit(chunkId, "d-cardio", title, 0.82, content);
+        return hit(chunkId, title, content, "d-cardio");
+    }
+
+    private static RagSearchResult.RagHit hit(String chunkId, String title, String content, String deptId) {
+        return new RagSearchResult.RagHit(chunkId, deptId, title, 0.82, content);
+    }
+
+    private static Dept dept(String id, String name) {
+        Dept dept = new Dept();
+        dept.setId(id);
+        dept.setName(name);
+        dept.setEnabled(1);
+        return dept;
     }
 
     private static StubRagTool stubRagTool() {

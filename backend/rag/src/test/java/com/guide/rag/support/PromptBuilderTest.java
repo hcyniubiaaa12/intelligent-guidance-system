@@ -125,6 +125,39 @@ class PromptBuilderTest {
     }
 
     @Test
+    @DisplayName("必须检索提示按方案 Y 区分：推荐/资料回答必须先检索，信息不足追问可先提问")
+    void mustRetrieveHintAllowsAskWithoutRetrieval() {
+        PromptProperties properties = new PromptProperties();
+        properties.getDiagnosis().setAgentContextTemplate("CTX{must_retrieve}");
+        PromptBuilder agentBuilder = new PromptBuilder(properties);
+        RagRequest request = new RagRequest("胸口闷三天", List.of(), List.of(), false, 10, 3,
+                null, List.of(), List.of(), null);
+
+        String context = agentBuilder.agentContext(request, true, false).content();
+
+        assertThat(context)
+                .contains("必须调用 rag_search")
+                .contains("verdict=ASK")
+                .contains("不必调用 rag_search")
+                .contains("verdict=RECOMMEND")
+                .contains("verdict=INFO");
+    }
+
+    @Test
+    @DisplayName("非医疗/症状类轮次不出现检索要求块")
+    void noMustRetrieveBlockWhenFlagIsFalse() {
+        PromptProperties properties = new PromptProperties();
+        properties.getDiagnosis().setAgentContextTemplate("CTX{must_retrieve}");
+        PromptBuilder agentBuilder = new PromptBuilder(properties);
+        RagRequest request = new RagRequest("你好", List.of(), List.of(), false, 10, 3,
+                null, List.of(), List.of(), null);
+
+        String context = agentBuilder.agentContext(request, false, false).content();
+
+        assertThat(context).doesNotContain("【检索要求】").doesNotContain("rag_search");
+    }
+
+    @Test
     @DisplayName("agent 静态 system 原样填入工具规则；旧链路 build 不含工具规则（旧模板不承载 agent 语义）")
     void agentSystemRendersToolRulesWhileLegacyPipelineDoesNot() {
         PromptProperties properties = new PromptProperties();
