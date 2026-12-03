@@ -7,6 +7,7 @@ import com.guide.chat.config.AgentProperties;
 import com.guide.chat.dto.SseEvents;
 import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.ChatToolTrace;
+import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.ToolTraceStatus;
 import com.guide.chat.support.ChatText;
 import com.guide.chat.support.EvidenceBudget;
@@ -68,6 +69,16 @@ public class AgentLoopService {
 
     /** 重复调用的提示语（评测与测试按它识别复用） */
     private static final String DUPLICATE_NOTICE = "已调用过相同工具与参数，返回上次结果（未重复执行）";
+
+    /**
+     * 漏协议补判指令：只补结构化结论，不重复正文（正文已经流给患者）。
+     * 放在 user 消息里而不是 system——补判本身就是独立请求，不参与前缀缓存。
+     */
+    private static final String REPAIR_INSTRUCTION =
+            "上一段助手回复是本轮要给患者的最终正文，已经完整展示，不要重复或改写。"
+                    + "请只输出一个 JSON 对象，必须包含 verdict 字段（RECOMMEND / ASK / INFO）；"
+                    + "ASK 与 INFO 不需要其他字段；RECOMMEND 需给出 dept、confidence、top3、note、cites。"
+                    + "不要输出分隔符、解释或任何正文。";
 
     private final AgentProperties properties;
     private final ChatModel chatModel;
@@ -399,14 +410,40 @@ public class AgentLoopService {
 
         String finalContent = finalResult.content() == null ? "" : finalResult.content();
         RagAnswer answer = answerParser.parse(finalContent);
-        boolean parseOk = answer.verdict() != RagAnswer.Verdict.UNKNOWN;
-        if (!parseOk) {
-            // 工单要求：解析失败不重试、不出结论卡；已流出的正文照常展示，随后 error + done。
-            log.warn("agent 最终输出未按协议返回结论 JSON（不重试、不出结论卡）：{}",
-                    ChatText.abbreviate(finalContent, 120));
-            failAndFinish("模型未按协议返回结果，请重新描述症状或稍后再试。",
-                    sessionId, state, emitter, false);
-            return;
+        String finishRaw = finalContent;
+        if (answer.verdict() == RagAnswer.Verdict.UNKNOWN) {
+            // 有可见正文才值得补判：模型已经对患者说完一段话，只是漏了协议尾巴。
+            if (answer.reply() != null && !answer.reply().isBlank()) {
+                RepairOutcome repaired = repairVerdict(messages, answer.reply(), state);
+                if (repaired != null) {
+                    log.warn("[repair] agent 终答漏写协议，后台 JSON Mode 补判恢复：verdict={}｜原正文 {} 字",
+                            repaired.answer().verdict(), answer.reply().length());
+                    answer = repaired.answer();
+                    finishRaw = repaired.rawOutput();
+                }
+            }
+            if (answer.verdict() == RagAnswer.Verdict.UNKNOWN) {
+                // 极端兜底：补判失败 / 仍不可解析。正文已经展示给患者，绝不弹 error 红框：
+                // 当普通助手消息落库并正常结束（不占追问轮次、不出结论卡）。
+                String reply = answer.reply() == null ? "" : answer.reply();
+                if (reply.isBlank()) {
+                    // 没有可见正文可落库：维持既有「无有效回答」矩阵（用户未看到内容时仍可降级旧链路）
+                    if (!state.deltaSent) {
+                        fallbackToLegacy("模型未按协议返回可见正文", userId, session, content, parts,
+                                state, emitter, false);
+                        return;
+                    }
+                    failAndFinish("本轮未能生成可用的导诊结果，请稍后重试；您也可以重新描述一次症状。",
+                            sessionId, state, emitter, false);
+                    return;
+                }
+                sendMeta(emitter, sessionId, state, false, false);
+                turnSupport.saveMessage(sessionId, MessageRole.AI, reply);
+                send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
+                log.warn("[repair] 补判失败，已降级为普通助手消息（不占追问轮次、不出结论卡、不发 error）：{} 字",
+                        reply.length());
+                return;
+            }
         }
 
         if (mustRetrieve && state.retrievals == 0 && answer.verdict() != RagAnswer.Verdict.ASK) {
@@ -427,8 +464,49 @@ public class AgentLoopService {
         log.info("agent 循环结束：往返 {}｜工具 {}｜检索 {}｜证据 {} 条{}｜总耗时 {} ms｜判定={}",
                 state.llmCalls, state.toolCalls, state.retrievals, evidence.entries().size(),
                 evidence.isTruncated() ? "（已截断）" : "", state.elapsed(), answer.verdict());
-        legacyPipeline.finish(session, conclusionContext, finalContent, answer,
+        legacyPipeline.finish(session, conclusionContext, finishRaw, answer,
                 legacyPipeline.snapshot(prepared), prepared.forceConclusion(), true, traces, emitter);
+    }
+
+    /**
+     * 后台静默补判：模型终答有正文但漏写协议时，用一次**非流式 JSON Mode** 调用
+     * 只补回 verdict 与结构化结论；**不向用户下发任何 delta**。
+     *
+     * <p>补判 token 计入本轮 meta。返回 {@code null} 表示调用失败或结果仍不可解析，
+     * 由调用方降级为普通助手消息（绝不向前端发 error）。
+     */
+    private RepairOutcome repairVerdict(List<ChatMsg> messages, String visibleReply, TurnState state) {
+        List<ChatMsg> repairMessages = new ArrayList<>(messages);
+        repairMessages.add(ChatMsg.assistant(visibleReply));
+        repairMessages.add(ChatMsg.user(REPAIR_INSTRUCTION));
+        ChatTurnResult repair;
+        state.llmCalls++;
+        try {
+            repair = chatModel.chatJson(repairMessages);
+        } catch (RuntimeException e) {
+            if (isDisconnect(e)) {
+                throw e;
+            }
+            log.warn("[repair] 后台 JSON Mode 补判调用失败：{}", e.getMessage());
+            return null;
+        }
+        if (repair.usage() != null) {
+            state.promptTokens = add(state.promptTokens, repair.usage().promptTokens());
+            state.completionTokens = add(state.completionTokens, repair.usage().completionTokens());
+        }
+        String json = repair.content();
+        if (isBlank(json)) {
+            log.warn("[repair] 后台 JSON Mode 补判返回空内容");
+            return null;
+        }
+        // 与原可见正文拼合后交给同一解析器，恢复出的判定走既有 finish 分流（与正常轮逐字同构）
+        String combined = visibleReply + "\n" + AnswerParser.MARKER + "\n" + json;
+        RagAnswer recovered = answerParser.parse(combined);
+        if (recovered.verdict() == RagAnswer.Verdict.UNKNOWN) {
+            log.warn("[repair] 后台补判结果仍不可解析：{}", ChatText.abbreviate(json, 120));
+            return null;
+        }
+        return new RepairOutcome(recovered, combined);
     }
 
     /**
@@ -648,6 +726,10 @@ public class AgentLoopService {
 
     /** 工具执行结果 + 计时（内部传递用） */
     private record TimedToolExecution(ToolExecution result, long latencyMs) {
+    }
+
+    /** 补判恢复结果：规范判定 + 与原可见正文拼合后的原始输出（结论证据快照用） */
+    private record RepairOutcome(RagAnswer answer, String rawOutput) {
     }
 
     /** 本轮循环状态：预算计数、是否已向用户输出、meta 是否已发 */

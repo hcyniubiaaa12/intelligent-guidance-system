@@ -1,6 +1,8 @@
 package com.guide.llm.client;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.guide.common.api.ErrorCode;
+import com.guide.common.exception.BizException;
 import com.guide.llm.config.LlmProperties;
 import com.guide.llm.support.HttpJson;
 import com.sun.net.httpserver.HttpServer;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * LLM 适配层工具协议测试（缝二）：用本地桩 HTTP 服务验证工具请求携带与工具调用解析，
@@ -156,6 +159,41 @@ class ToolCallingClientTest {
         assertThat(body.has("tool_choice")).isFalse();
     }
 
+    @Test
+    @DisplayName("JSON Mode 非流式：显式 response_format、不带工具与 stream_options，正文与 usage 照常解析")
+    void jsonModeCarriesResponseFormatWithoutTools() {
+        stub("""
+                {"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\\"verdict\\":\\"ASK\\"}"}}],
+                "usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}
+                """);
+
+        ChatTurnResult result = new DeepSeekChatModel(properties, httpJson)
+                .chatJson(List.of(ChatMsg.user("我腰部疼痛持续很久了")));
+
+        assertThat(capturedRequests).hasSize(1);
+        assertThat(capturedRequests.get(0))
+                .contains("\"response_format\":{\"type\":\"json_object\"}")
+                .contains("\"stream\":false")
+                .doesNotContain("\"tools\"")
+                .doesNotContain("\"tool_choice\"")
+                .doesNotContain("\"stream_options\"");
+        assertThat(result.content()).isEqualTo("{\"verdict\":\"ASK\"}");
+        assertThat(result.toolCalls()).isEmpty();
+        assertThat(result.finishReason()).isEqualTo("stop");
+        assertThat(result.usage()).isEqualTo(new Usage(5, 3, 8));
+    }
+
+    @Test
+    @DisplayName("JSON Mode 非 2xx：沿用既有失败矩阵映射为 LLM_CALL_FAILED")
+    void jsonModeFailureMapsToLlmCallFailed() {
+        stubStatus(500, "{\"error\":\"boom\"}");
+
+        assertThatThrownBy(() -> new DeepSeekChatModel(properties, httpJson)
+                .chatJson(List.of(ChatMsg.user("你好"))))
+                .isInstanceOfSatisfying(BizException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(ErrorCode.LLM_CALL_FAILED.getCode()));
+    }
+
     private void stub(String responseBody) {
         ObjectMapper mapper = new ObjectMapper();
         server.createContext("/", exchange -> {
@@ -164,6 +202,18 @@ class ToolCallingClientTest {
             byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
             exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        });
+    }
+
+    private void stubStatus(int status, String responseBody) {
+        server.createContext("/", exchange -> {
+            capturedRequests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
+            exchange.sendResponseHeaders(status, bytes.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(bytes);
             }

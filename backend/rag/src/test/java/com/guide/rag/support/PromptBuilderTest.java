@@ -98,6 +98,32 @@ class PromptBuilderTest {
         assertThat(messages.get(3).content()).isEqualTo("当前问题");
     }
 
+    @Test
+    @DisplayName("agent 动态背景渲染结论分隔符并保留协议提醒；静态 system 不含提醒且逐字节稳定")
+    void agentContextCarriesProtocolReminderWhileStaticSystemStaysStable() {
+        PromptProperties properties = new PromptProperties();
+        properties.getDiagnosis().setAgentSystemTemplate("AGENT[{marker}][{tool_rules}]");
+        properties.getDiagnosis().setAgentContextTemplate(
+                "CTX[{depts}]{profile}{memory}{parts}{must_retrieve}{extra}"
+                        + "\n\n【协议】最终回复末尾必须另起一行输出 {marker} 与含 verdict 的 JSON 对象。");
+        PromptBuilder agentBuilder = new PromptBuilder(properties);
+        RagRequest request = new RagRequest("腰部疼痛", List.of(), List.of(), false, 10, 3,
+                null, List.of(), List.of(), null);
+
+        ChatMsg context = agentBuilder.agentContext(request, false, false);
+        String system = agentBuilder.agentSystem("RULES").content();
+
+        assertThat(context).isNotNull();
+        assertThat(context.role()).isEqualTo("system");
+        assertThat(context.content())
+                .contains(AnswerParser.MARKER)
+                .contains("含 verdict 的 JSON 对象")
+                .doesNotContain("{marker}");
+        assertThat(system).isEqualTo("AGENT[---RESULT---][RULES]");
+        assertThat(system).doesNotContain("【协议】");
+        assertThat(agentBuilder.agentSystem("RULES").content()).isEqualTo(system);
+    }
+
     private String system(List<DeptOption> depts) {
         RagRequest request = new RagRequest("胸闷", List.of(), depts, false, 10, 3, null, List.of(),
                 List.of(), null);
