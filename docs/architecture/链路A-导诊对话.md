@@ -73,10 +73,10 @@
 - **开关**：`agent.enabled`（`application.yml` 的 `agent.*`，默认 `true`，不进 `sys_config`、不占管理端白名单）。`false` 时 `ChatService` 完全走旧链路入口 `LegacyGuidePipeline.run`，行为与今天一致。
 - **提示词布局与分层路由（2026-12-02 工单 09；2026-12-03 加固）**：`messages[0]` = **静态 system**（身份 + 硬约束 + 输出格式 + 工具规则，逐字节稳定，不含任何按请求变化的值）；`messages[1..n]` = 全量历史回放；`messages[n+1]` = **动态背景共用消息**（候选科室 / 健康档案 / 长期记忆偏好 / 已标部位 / mustRetrieve 提示 / forceConclusion 约束 + 末尾协议收尾提醒，显式声明「系统提供，不是患者本轮发言」）；`messages[n+2]` = 当前 user。`tools` 仍是顶层结构化字段、`tool_choice` 语义不变。**空输出重试**与**预算收尾**的 system nudge 仍追加在末尾（只出现在重试/收尾路径，不改变前缀）。实测最终静态 system + tools + 一条 user 的 `prompt_tokens=1612`；同一请求第二次 `prompt_cache_hit_tokens=1408` / `miss=204`。动态块用独立 system 消息是真实探针结论（模型能区分背景与患者发言），不是推测。`prompts.agent.tool-rules` 按优先级决策树编排（方案 Y）：① 信息不足需追问时直接输出 `verdict=ASK`、不调 `rag_search`；② 准备 `RECOMMEND` 或回答医疗/流程资料 `INFO` 时必须先调 `rag_search`（结果不足可改写 query 重查）；③ 复诊/挂号/既往就诊调 `recent_visits`（未归档记录），同时有新症状分诊再按 ①② 决策。
 - **单轮闭环**：模型经 `ChatModel.chatTurnStream` 决定调用 `rag_search` 或直接给终答；每次循环调用都流式，`delta.tool_calls` 由 llm 适配层按 index 聚合。工具是模型唯一可做的动作；追问不是工具，而是终答里的 `verdict=ASK`。**已知风险（spec 接受，不改缓冲行为）**：正文先于 tool_calls 流出时只有首 80 字进短缓冲，超出部分已作为 delta 下发、患者能看到泄露的过程文字（WARN 观测）；一旦泄露过 delta，`TurnState.deltaSent` 即置位——该轮从此**失去降级旧链路资格**，非协议类失败只能 `error + done`，不再降级旧链路。
-- **证据预算**：每次 `rag_search` 最多 5 条、跨调用按 `chunkId` 去重、**当前轮**总量 7000 token；超出只在尾部截断并追加 `……（后续证据因上下文预算已裁剪）`，不丢弃、不重排、不摘要。注号 `注1..注N` 按最终纳入顺序统一分配，`cites` 与之一一对应；历史轮证据不计入。
+- **证据预算**：每次 `rag_search` 最多 5 条、跨调用按 `chunkId` 去重、**当前轮**总量 7000 token；超出只在尾部截断并追加 `……（后续证据因上下文预算已裁剪）`，不丢弃、不重排、不摘要。注号 `注1..注N` 按最终纳入顺序统一分配，`cites` 与之一一对应；历史轮证据不计入。**硬警报兜底（2026-12-03）**：`EvidenceBudget` 另保留本轮全部召回片段的未截断原文（`alertChunks()`），7k 预算发生裁剪时仅传入 `ProfileAlertDetector` 扫描过敏/用药/手术冲突，不改变模型上下文、注号与证据快照 `retrieved`。
 - **预算**：工具 ≤5 次、检索 ≤3 次、模型往返 ≤6 次；软超时 20s 注入收尾提示且下一次调用不带工具，硬超时 30s 终止。工具异常 / 未知工具 / 参数非法一律写 `status=error` 轨迹并把错误结果回给模型；终答漏写协议（`verdict=UNKNOWN`）走下方「协议漏写三道防线」，不再直接弹 `error`。
 - **工具轨迹**：`chat_tool_trace` 每执行一个工具一行（`seq` 同轮从 1、`message_id` 挂用户消息、`tool_call_id`、参数、**完整结果**、`status=ok/error/budget`、耗时）。结论轮的证据快照另写 `agent_trace` 摘要（不含结果正文）。
-- **SSE 新事件**：`status`（analyzing / tool / answering）、`tool_call`、`tool_result`、`meta`（llmCalls / toolCalls / retrievals / promptTokens / completionTokens / latencyMs / fallback / parseOk）。旧八事件语义不变；前端未知事件静默忽略。
+- **SSE 新事件**：`status`（analyzing / tool / answering）、`tool_call`、`tool_result`、`meta`（llmCalls / toolCalls / retrievals / promptTokens / completionTokens / latencyMs / fallback / parseOk）。旧八事件语义不变；前端消费 `status` 展示面向患者的暖心阶段文案（`utils/agentStatus.js`，绝不暴露思维链或原始工具名），其余未知/未订阅事件静默忽略。
 - **全量上下文回放（2026-12-01，工单 04）**：从第二轮起，agent 每次模型调用回放本会话**全部**内容：`chat_message` 的 user/ai/question/info 文本 + `chat_tool_trace` 的 assistant `tool_calls` 与 `tool` 结果，按「用户消息 → 该轮工具轨迹（seq） → 该轮回复」重建（`SessionReplay`）；`tool_calls`/`tool` 永远成对，`tool_call_id` 缺失时按「轨迹 id → messageId+seq」合成稳定 id。历史工具结果**原样回放**：不截断、不摘要、不压缩、不做整轮丢弃、无总上下文预算，也**不计入当前轮 7k、不参与当前轮注号**。旧链路仍用 `HISTORY_LIMIT=8`。超出模型窗口首版不裁剪——由模型 API 报错走失败矩阵（注意：当前实现里首次调用失败会先重试一次、未输出则降级旧链路，与 spec 写的"直接 error+done"有出入，已知偏差）。
 - **`recent_visits` 工具（2026-12-02，工单 05；2026-12-03 起排除已归档会话）**：只读**本人**最近未归档的已挂号导诊记录（`guide_record` join `chat_session`，`chat_session.user_id = 服务端注入的当前用户`、`cs.archived = 0`（患者收进「已归档」的会话不再参与复诊参考，取回主区后恢复可见）、`actual_dept_id IS NOT NULL`、两表 `deleted=0`，按 `created_at DESC` 取 1–3 条，默认 2）；返回时间、推荐科室、实际科室、是否采纳推荐，**不含医生、号源、时段**；模型参数传不进 userId（`AgentToolContext.userId()` 服务端注入）。无记录（含全部归档）返回空结果 `count=0` 正常回答；不对科室名做硬编码过滤。
 - **失败矩阵、协议补判与双保险门禁（2026-12-02 工单 06；2026-12-03 加固）**：
@@ -185,6 +185,7 @@
 ```
 
 > **判定口径（实现定案）**：白名单的"优先"作用在**命中的那个敏感词**上——词库里混入部位/症状词（如"下体"）时不拦；但主诉里出现医学术语不代表整句免疫，句中另有非术语的禁止词（辱骂、过激言论）照样拦截。这样"宁可少拦、不能误杀"与"真拦违规内容"两个目标同时成立。
+> **文本归一（2026-12-03）**：匹配前经 `SensitiveTextNormalizer` 做 NFKC（全角转半角）+ 转小写 + 去不可见零宽格式字符；对含中文且长度 ≥ 2 的敏感词额外比对去空白与标点后的紧凑串（拦住 `傻.逼` / `傻 逼` 等插符号绕过，同时不对英文短词做跨空格拼接以免误伤正常句子）。
 > 词库**实时查表**（表小且带索引），不缓存、不落 Redis——管理端增删停用即时生效。
 
 ### 6.2 三层设计
