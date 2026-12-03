@@ -33,4 +33,14 @@ public interface ChatModel {
      */
     ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice,
                                   Consumer<String> onDelta);
+
+    /**
+     * 非流式 JSON Mode 调用（结构化补判专用）：请求体显式携带
+     * {@code response_format = {"type":"json_object"}}，**不携带任何工具定义**；
+     * 复用非流式超时与用量解析。
+     *
+     * <p>只返回模型输出的原始 JSON 文本（在 {@link ChatTurnResult#content()} 里），
+     * 本层不解释 JSON——判定与校验属于上层（rag 的解析器 / chat 的恢复路径）。
+     */
+    ChatTurnResult chatJson(List<ChatMsg> messages);
 }

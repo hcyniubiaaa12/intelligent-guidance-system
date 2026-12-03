@@ -12,6 +12,7 @@ import com.guide.chat.mapper.GuideRecordMapper;
 import com.guide.chat.support.RecommendableDepts;
 import com.guide.chat.tool.RecentVisitsTool;
 import com.guide.chat.tool.ToolRegistry;
+import com.guide.common.config.PromptProperties;
 import com.guide.kb.entity.Dept;
 import com.guide.kb.service.DeptService;
 import com.guide.llm.client.ChatModel;
@@ -131,7 +132,10 @@ class RecentVisitsLoopTest {
                         new RecommendableDepts.Snapshot(List.of(), 0), 0, 3, false));
         GuideTurnSupport turnSupport = mock(GuideTurnSupport.class);
         ToolTraceService traceService = new ToolTraceService(traceMapper, new ObjectMapper());
-        return new AgentLoopService(props, model, new ToolRegistry(List.of(tool)), traceService,
+        PromptProperties prompts = new PromptProperties();
+        prompts.getAgent().setRepairInstruction(
+                "上一段回复已完整展示，不要重复或改写；只输出一个含 verdict 的 JSON 对象。");
+        return new AgentLoopService(props, prompts, model, new ToolRegistry(List.of(tool)), traceService,
                 contextBuilder, promptBuilder, answerParser, legacyPipeline, turnSupport, JSON,
                 System::currentTimeMillis);
     }

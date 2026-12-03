@@ -7,21 +7,26 @@ import com.guide.chat.config.AgentProperties;
 import com.guide.chat.dto.SseEvents;
 import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.ChatToolTrace;
+import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.ToolTraceStatus;
 import com.guide.chat.support.ChatText;
 import com.guide.chat.support.EvidenceBudget;
 import com.guide.chat.support.StreamGate;
 import com.guide.chat.tool.AgentTool;
 import com.guide.chat.tool.AgentToolContext;
+import com.guide.chat.tool.RagSearchResult;
 import com.guide.chat.tool.RagSearchTool;
 import com.guide.chat.tool.ToolExecution;
 import com.guide.chat.tool.ToolRegistry;
 import com.guide.common.api.ErrorCode;
+import com.guide.common.config.PromptProperties;
 import com.guide.common.exception.BizException;
+import com.guide.common.model.ChunkHit;
 import com.guide.llm.client.ChatModel;
 import com.guide.llm.client.ChatMsg;
 import com.guide.llm.client.ChatTurnResult;
 import com.guide.llm.client.ToolCall;
+import com.guide.rag.dto.DeptOption;
 import com.guide.rag.dto.RagAnswer;
 import com.guide.rag.dto.RagContext;
 import com.guide.rag.support.AnswerParser;
@@ -81,22 +86,25 @@ public class AgentLoopService {
     private final ObjectMapper objectMapper;
     private final LongSupplier clock;
 
+    /** 漏协议补判指令：来自 prompts.yml（{@code prompts.agent.repair-instruction}），改措辞不用改代码 */
+    private final String repairInstruction;
+
     @Autowired
-    public AgentLoopService(AgentProperties properties, ChatModel chatModel, ToolRegistry toolRegistry,
-                            ToolTraceService traceService, AgentContextBuilder contextBuilder,
-                            PromptBuilder promptBuilder, AnswerParser answerParser,
-                            LegacyGuidePipeline legacyPipeline, GuideTurnSupport turnSupport,
-                            ObjectMapper objectMapper) {
-        this(properties, chatModel, toolRegistry, traceService, contextBuilder, promptBuilder,
+    public AgentLoopService(AgentProperties properties, PromptProperties prompts, ChatModel chatModel,
+                            ToolRegistry toolRegistry, ToolTraceService traceService,
+                            AgentContextBuilder contextBuilder, PromptBuilder promptBuilder,
+                            AnswerParser answerParser, LegacyGuidePipeline legacyPipeline,
+                            GuideTurnSupport turnSupport, ObjectMapper objectMapper) {
+        this(properties, prompts, chatModel, toolRegistry, traceService, contextBuilder, promptBuilder,
                 answerParser, legacyPipeline, turnSupport, objectMapper, System::currentTimeMillis);
     }
 
     /** 测试缝：注入可控时钟 */
-    AgentLoopService(AgentProperties properties, ChatModel chatModel, ToolRegistry toolRegistry,
-                     ToolTraceService traceService, AgentContextBuilder contextBuilder,
-                     PromptBuilder promptBuilder, AnswerParser answerParser,
-                     LegacyGuidePipeline legacyPipeline, GuideTurnSupport turnSupport,
-                     ObjectMapper objectMapper, LongSupplier clock) {
+    AgentLoopService(AgentProperties properties, PromptProperties prompts, ChatModel chatModel,
+                     ToolRegistry toolRegistry, ToolTraceService traceService,
+                     AgentContextBuilder contextBuilder, PromptBuilder promptBuilder,
+                     AnswerParser answerParser, LegacyGuidePipeline legacyPipeline,
+                     GuideTurnSupport turnSupport, ObjectMapper objectMapper, LongSupplier clock) {
         this.properties = properties;
         this.chatModel = chatModel;
         this.toolRegistry = toolRegistry;
@@ -108,6 +116,8 @@ public class AgentLoopService {
         this.turnSupport = turnSupport;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.repairInstruction = prompts == null || prompts.getAgent() == null
+                ? "" : prompts.getAgent().getRepairInstruction();
     }
 
     /**
@@ -125,10 +135,15 @@ public class AgentLoopService {
      *
      * <p><b>失败与降级矩阵</b>（spec §9 / design §9.1）：
      * <ul>
-     *   <li>降级只在「用户尚未看到任何 delta」时发生（{@link TurnState#deltaSent}）；否则
-     *       {@code error + done}，绝不出现「半句 + 重新生成」。</li>
-     *   <li>mustRetrieve 且最终判定非 ASK 且未调用 {@code rag_search}：记违规，能降级就降级旧链路
-     *       强制检索，否则 {@code error + done}。</li>
+     *   <li>非协议类致命故障的降级只在「用户尚未看到任何 delta」时发生（{@link TurnState#deltaSent}）；
+     *       否则 {@code error + done}，绝不出现「半句 + 重新生成」。</li>
+     *   <li>协议漏写（终答有可见正文但解析为 {@code UNKNOWN}）：不重发正文，后台静默 JSON Mode
+     *       补判（`chatJson`）；硬超时已触发的轮次跳过补判，避免再起一次阻塞调用。补判失败 /
+     *       仍不可解析时降级为普通 AI 消息 + {@code done}（{@code parseOk=false}），**绝不发 error**。</li>
+     *   <li>出口硬闸（结论卡的地基）：<b>0 检索不产卡</b>——最终判定 RECOMMEND 且本轮回合
+     *       {@code retrievals == 0}、追问满上限 {@code forceConclusion} 且零检索、或 mustRetrieve
+     *       且最终定为 INFO 且零检索。未下发 delta 时降级旧链路强制检索；已下发 delta 时后台补检
+     *       （零命中，或推荐科室不被命中片段支撑，降级普通 AI 消息），绝不产出零检索 / 无依据推荐卡。</li>
      *   <li>空内容且无工具调用：追加提示重试 1 次（计入往返预算）；仍空则按「无有效回答」兜底。</li>
      *   <li>重复相同工具 + 相同参数：不重复执行，返回上次结果并提示「已调用过」；连续 3 次强制收尾。</li>
      *   <li>预算/时间耗尽：注入收尾提示并去掉工具；仍无有效回答则兜底或报错。</li>
@@ -138,9 +153,11 @@ public class AgentLoopService {
      * 每次降级都恰好发一次 {@code meta}（{@code fallback=true}）并 WARN 留痕；降级的 meta 在旧链路
      * 终态事件（question/info/result + done）<b>之前</b>发出，旧链路负责终态事件、不重复发 done。
      *
-     * @param mustRetrieve 本轮是否属于医疗/症状类（{@code MedicalTermService.matches(content)}）。
-     *                     为 true 时，循环结束若未调用过 {@code rag_search} 且最终判定不是追问，
-     *                     按安全下限记违规并降级旧链路强制检索。
+     * @param mustRetrieve 本轮是否属于医疗/症状类，由调用方按
+     *                     {@code MedicalTermService.matches(content) || !parts.isEmpty()} 计算
+     *                     （术语白名单命中 **或** 本轮采纳了部位声明）。为 true 时，循环结束若未调用过
+     *                     {@code rag_search} 且最终判定不是追问，按安全下限处理：未下发 delta 降级旧链路，
+     *                     已下发 delta 则不再弹 error，降级普通 AI 消息。
      */
     public void run(String userId, ChatSession session, String content, List<String> parts,
                     String userMessageId, boolean mustRetrieve, SseEmitter emitter) {
@@ -399,24 +416,76 @@ public class AgentLoopService {
 
         String finalContent = finalResult.content() == null ? "" : finalResult.content();
         RagAnswer answer = answerParser.parse(finalContent);
-        boolean parseOk = answer.verdict() != RagAnswer.Verdict.UNKNOWN;
-        if (!parseOk) {
-            // 工单要求：解析失败不重试、不出结论卡；已流出的正文照常展示，随后 error + done。
-            log.warn("agent 最终输出未按协议返回结论 JSON（不重试、不出结论卡）：{}",
-                    ChatText.abbreviate(finalContent, 120));
-            failAndFinish("模型未按协议返回结果，请重新描述症状或稍后再试。",
-                    sessionId, state, emitter, false);
+        String finishRaw = finalContent;
+        if (answer.verdict() == RagAnswer.Verdict.UNKNOWN) {
+            String reply = answer.reply() == null ? "" : answer.reply();
+            // 有可见正文才值得补判：模型已经对患者说完一段话，只是漏了协议尾巴。
+            // 硬超时已触发的轮次不再补判——正文照常交付，但绝不为此再起一次阻塞调用。
+            if (!reply.isBlank()) {
+                if (hardTimedOut) {
+                    log.warn("[repair] 硬超时后跳过后台补判，直接降级普通助手消息");
+                } else {
+                    RepairOutcome repaired = repairVerdict(messages, reply, state);
+                    if (repaired != null) {
+                        log.warn("[repair] agent 终答漏写协议，后台 JSON Mode 补判恢复：verdict={}｜原正文 {} 字",
+                                repaired.answer().verdict(), reply.length());
+                        answer = repaired.answer();
+                        finishRaw = repaired.rawOutput();
+                    }
+                }
+            }
+            if (answer.verdict() == RagAnswer.Verdict.UNKNOWN) {
+                // 极端兜底：补判失败 / 仍不可解析。正文已经展示给患者，绝不弹 error 红框：
+                // 当普通助手消息落库并正常结束（不占追问轮次、不出结论卡）。
+                if (reply.isBlank()) {
+                    // 没有可见正文可落库：维持既有「无有效回答」矩阵（用户未看到内容时仍可降级旧链路）
+                    if (!state.deltaSent) {
+                        fallbackToLegacy("模型未按协议返回可见正文", userId, session, content, parts,
+                                state, emitter, false);
+                        return;
+                    }
+                    failAndFinish("本轮未能生成可用的导诊结果，请稍后重试；您也可以重新描述一次症状。",
+                            sessionId, state, emitter, false);
+                    return;
+                }
+                plainAssistantAndDone(sessionId, reply, state, emitter, false,
+                        "[repair] 补判失败/跳过，已降级为普通助手消息（不占追问轮次、不出结论卡、不发 error）");
+                return;
+            }
+        }
+
+        // 出口硬闸（工单 03）：检索是结论卡的地基，不能只看入口术语白名单。
+        // 这里用**本轮最终判定**（可能来自补判恢复）而非 mustRetrieve 做判据。
+        boolean zeroRetrieval = state.retrievals == 0;
+
+        // 硬闸①：只要最终判定是 RECOMMEND，本轮检索次数为 0 就一律拦截——不论 mustRetrieve 真假。
+        if (answer.verdict() == RagAnswer.Verdict.RECOMMEND && zeroRetrieval) {
+            log.warn("[guard] 推荐结论未经知识库检索（retrievals=0），拦截：已向用户输出={}", state.deltaSent);
+            guardZeroRetrievalConclusion(userId, session, content, parts, prepared, toolContext,
+                    answer, finishRaw, traces, state, emitter, "推荐结论未经知识库检索", true);
             return;
         }
 
-        if (mustRetrieve && state.retrievals == 0 && answer.verdict() != RagAnswer.Verdict.ASK) {
+        // 硬闸②：追问满上限（forceConclusion）且本轮未检索时，即使模型返回 ASK，也不能直接
+        // 走零检索兜底——saveConclusion 在无证据时会回落「第一个启用科室」，那正是要收口的缺口。
+        if (prepared.forceConclusion() && zeroRetrieval) {
+            log.warn("[guard] 强制结论轮未检索（retrievals=0，verdict={}），先强制检索", answer.verdict());
+            guardZeroRetrievalConclusion(userId, session, content, parts, prepared, toolContext,
+                    answer, finishRaw, traces, state, emitter, "强制结论前未检索", false);
+            return;
+        }
+
+        // 保留的安全下限：mustRetrieve 且最终判定为 INFO（非 ASK）却一次检索都没调。
+        // RECOMMEND 已被硬闸①接管，这里只兜资料回答/其他非追问判定；
+        // 已向患者下发正文时绝不弹 error 红框，降级普通助手消息 + done。
+        if (mustRetrieve && zeroRetrieval && answer.verdict() != RagAnswer.Verdict.ASK) {
             log.warn("[mustRetrieve] 医疗/症状类问题未调用 rag_search 且最终判定={}（违规）", answer.verdict());
             if (!state.deltaSent) {
                 fallbackToLegacy("必须检索却未检索", userId, session, content, parts, state, emitter, true);
                 return;
             }
-            failAndFinish("该问题需要检索知识库后才能回答，请稍后重试；您也可以补充更具体的症状。",
-                    sessionId, state, emitter, true);
+            finishAsPlainMessage(sessionId, answer, state, emitter, true,
+                    "[mustRetrieve] 医疗/症状类问题未检索但正文已展示，已降级为普通助手消息（不发 error）");
             return;
         }
 
@@ -427,8 +496,211 @@ public class AgentLoopService {
         log.info("agent 循环结束：往返 {}｜工具 {}｜检索 {}｜证据 {} 条{}｜总耗时 {} ms｜判定={}",
                 state.llmCalls, state.toolCalls, state.retrievals, evidence.entries().size(),
                 evidence.isTruncated() ? "（已截断）" : "", state.elapsed(), answer.verdict());
-        legacyPipeline.finish(session, conclusionContext, finalContent, answer,
+        legacyPipeline.finish(session, conclusionContext, finishRaw, answer,
                 legacyPipeline.snapshot(prepared), prepared.forceConclusion(), true, traces, emitter);
+    }
+
+    /**
+     * 后台静默补判：模型终答有正文但漏写协议时，用一次**非流式 JSON Mode** 调用
+     * 只补回 verdict 与结构化结论；**不向用户下发任何 delta**。
+     *
+     * <p>补判 token 计入本轮 meta。返回 {@code null} 表示调用失败或结果仍不可解析，
+     * 由调用方降级为普通助手消息（绝不向前端发 error）。
+     */
+    private RepairOutcome repairVerdict(List<ChatMsg> messages, String visibleReply, TurnState state) {
+        List<ChatMsg> repairMessages = new ArrayList<>(messages);
+        repairMessages.add(ChatMsg.assistant(visibleReply));
+        repairMessages.add(ChatMsg.user(repairInstruction));
+        ChatTurnResult repair;
+        state.llmCalls++;
+        try {
+            repair = chatModel.chatJson(repairMessages);
+        } catch (RuntimeException e) {
+            if (isDisconnect(e)) {
+                throw e;
+            }
+            log.warn("[repair] 后台 JSON Mode 补判调用失败：{}", e.getMessage());
+            return null;
+        }
+        if (repair.usage() != null) {
+            state.promptTokens = add(state.promptTokens, repair.usage().promptTokens());
+            state.completionTokens = add(state.completionTokens, repair.usage().completionTokens());
+        }
+        String json = repair.content();
+        if (isBlank(json)) {
+            log.warn("[repair] 后台 JSON Mode 补判返回空内容");
+            return null;
+        }
+        // 与原可见正文拼合后交给同一解析器，恢复出的判定走既有 finish 分流（与正常轮逐字同构）
+        String combined = visibleReply + "\n" + AnswerParser.MARKER + "\n" + json;
+        RagAnswer recovered = answerParser.parse(combined);
+        if (recovered.verdict() == RagAnswer.Verdict.UNKNOWN) {
+            log.warn("[repair] 后台补判结果仍不可解析：{}", ChatText.abbreviate(json, 120));
+            return null;
+        }
+        return new RepairOutcome(recovered, combined);
+    }
+
+    /**
+     * 出口硬闸的强制检索：复用 {@code rag_search} 工具的既有检索路径（RagService.retrieve），
+     * **不向前端重发任何 delta**，只为结论卡补一份真实证据。
+     *
+     * <p>计入本轮 {@code retrievals}（meta 如实反映补检发生过），但**不**计入模型工具调用次数、
+     * 不写工具轨迹——它不是模型发起的工具动作，而是系统的出口兜底。
+     *
+     * @return 有片段的检索结果；工具缺失 / 调用失败 / 零命中时返回 {@code null}
+     */
+    private RagContext forceRetrieve(String content, AgentToolContext toolContext, TurnState state) {
+        AgentTool ragTool = toolRegistry.find(RagSearchTool.NAME);
+        if (ragTool == null) {
+            log.warn("[guard] 强制检索失败：工具注册表缺少 {}", RagSearchTool.NAME);
+            return null;
+        }
+        String arguments;
+        try {
+            ObjectNode args = objectMapper.createObjectNode();
+            args.put("query", content);
+            arguments = args.toString();
+        } catch (RuntimeException e) {
+            log.warn("[guard] 强制检索参数构造失败：{}", e.getMessage());
+            return null;
+        }
+        state.retrievals++;
+        TimedToolExecution execution = execute(toolContext,
+                new ToolCall("guard-" + (state.seq + 1), RagSearchTool.NAME, arguments));
+        ToolExecution result = execution.result();
+        if (!result.ok() || result.ragSearch() == null) {
+            log.warn("[guard] 强制检索未成功：{}", result.errorMessage());
+            return null;
+        }
+        RagContext context = forcedContext(result.ragSearch());
+        if (context == null) {
+            log.warn("[guard] 强制检索零命中：query={}", ChatText.abbreviate(content, 60));
+            return null;
+        }
+        log.info("[guard] 强制检索完成：命中 {} 条，耗时 {} ms", context.chunks().size(),
+                execution.latencyMs());
+        return context;
+    }
+
+    /**
+     * 强制检索的上下文：优先用工具返回的原始 {@link RagContext}；若适配层只回结构化 hits
+     * （raw 为空），按 hits 重建——保证结论卡兜底科室始终来自**真实命中片段**，不回落默认科室。
+     */
+    private RagContext forcedContext(RagSearchResult result) {
+        if (result.raw() != null && !result.raw().isEmpty()) {
+            return result.raw();
+        }
+        List<ChunkHit> chunks = new ArrayList<>();
+        for (RagSearchResult.RagHit hit : result.hits()) {
+            chunks.add(new ChunkHit(hit.chunkId(), hit.deptId(), hit.title(), hit.content(), hit.score()));
+        }
+        if (chunks.isEmpty()) {
+            return null;
+        }
+        return new RagContext(result.query(), result.query(), chunks, 0, 0);
+    }
+
+    /** 硬闸强制检索后出结论：meta 一次、结论分流复用旧链路（forceConclusion 时强制出卡）。 */
+    private void finishWithContext(ChatSession session, LegacyGuidePipeline.Prepared prepared,
+                                   RagAnswer answer, String finishRaw, RagContext conclusionContext,
+                                   List<GuideService.AgentTraceNode> traces, SseEmitter emitter,
+                                   TurnState state) {
+        sendMeta(emitter, session.getId(), state, false, true);
+        log.info("agent 循环结束（出口硬闸强制检索）：往返 {}｜工具 {}｜检索 {}｜证据 {} 条｜判定={}",
+                state.llmCalls, state.toolCalls, state.retrievals, conclusionContext.chunks().size(),
+                answer.verdict());
+        legacyPipeline.finish(session, conclusionContext, finishRaw, answer,
+                legacyPipeline.snapshot(prepared), prepared.forceConclusion(), true, traces, emitter);
+    }
+
+    /**
+     * 出口硬闸的共用收敛（硬闸①②）：检索是结论卡的地基。
+     *
+     * <p>未下发 delta：降级旧链路强制检索；已下发 delta：后台补检一次，拿到片段再出卡。
+     * 补检零命中，或（HC① 要求时）命中片段完全不支撑模型推荐的科室，都降级普通 AI 消息 + done，
+     * **绝不产出零检索 / 无依据推荐卡**。
+     *
+     * @param requireGroundedDept true 时要求推荐科室至少被一条强制命中片段支撑（RECOMMEND 硬闸）
+     */
+    private void guardZeroRetrievalConclusion(String userId, ChatSession session, String content,
+                                              List<String> parts, LegacyGuidePipeline.Prepared prepared,
+                                              AgentToolContext toolContext, RagAnswer answer,
+                                              String finishRaw,
+                                              List<GuideService.AgentTraceNode> traces,
+                                              TurnState state, SseEmitter emitter,
+                                              String fallbackReason, boolean requireGroundedDept) {
+        if (!state.deltaSent) {
+            fallbackToLegacy(fallbackReason, userId, session, content, parts, state, emitter, true);
+            return;
+        }
+        RagContext forced = forceRetrieve(content, toolContext, state);
+        if (forced == null) {
+            finishAsPlainMessage(session.getId(), answer, state, emitter, true,
+                    "[guard] 强制检索未获得可用证据，已降级为普通助手消息（不产出零检索推荐卡）");
+            return;
+        }
+        if (requireGroundedDept && !recommendedDeptGrounded(answer, prepared.request().deptOptions(), forced)) {
+            log.warn("[guard] 强制检索片段不支撑推荐科室「{}」，不出无依据推荐卡",
+                    recommendedDept(answer));
+            finishAsPlainMessage(session.getId(), answer, state, emitter, true,
+                    "[guard] 强制检索未命中推荐科室的证据，已降级为普通助手消息（不产出无依据推荐卡）");
+            return;
+        }
+        finishWithContext(session, prepared, answer, finishRaw, forced, traces, emitter, state);
+    }
+
+    /** 推荐科室（Top3 归一化后的首位；结论主体）。 */
+    private String recommendedDept(RagAnswer answer) {
+        if (answer.top3() == null || answer.top3().isEmpty()) {
+            return null;
+        }
+        return answer.top3().get(0).dept();
+    }
+
+    /**
+     * 推荐科室是否被强制检索命中片段支撑：科室名 → 候选科室 id（chat 层唯一来源），
+     * 再看命中片段的 {@code deptId} 是否包含它。映射不到或一条都不匹配都算未支撑。
+     */
+    private boolean recommendedDeptGrounded(RagAnswer answer, List<DeptOption> options,
+                                            RagContext forced) {
+        String deptName = recommendedDept(answer);
+        if (deptName == null || deptName.isBlank()) {
+            return false;
+        }
+        String deptId = options.stream()
+                .filter(option -> deptName.equals(option.name()))
+                .map(DeptOption::id)
+                .findFirst()
+                .orElse(null);
+        if (deptId == null) {
+            return false;
+        }
+        return forced.chunks().stream().anyMatch(chunk -> deptId.equals(chunk.deptId()));
+    }
+
+    /**
+     * 硬闸补检仍拿不到可用证据时的安全收敛：正文已经展示给患者，绝不弹 error、也绝不出零检索卡，
+     * 只把正文落成普通助手消息并结束本轮（不占追问轮次、不动会话状态）。
+     */
+    private void finishAsPlainMessage(String sessionId, RagAnswer answer, TurnState state,
+                                      SseEmitter emitter, boolean parseOk, String reason) {
+        String reply = answer.reply() == null ? "" : answer.reply();
+        plainAssistantAndDone(sessionId, reply, state, emitter, parseOk, reason);
+    }
+
+    /** 普通 AI 消息落库 + meta + done 的唯一出口；正文为空时才走不可降级的失败出口。 */
+    private void plainAssistantAndDone(String sessionId, String reply, TurnState state,
+                                       SseEmitter emitter, boolean parseOk, String reason) {
+        if (reply == null || reply.isBlank()) {
+            failAndFinish("本轮未能生成可用的导诊结果，请稍后重试；您也可以重新描述一次症状。",
+                    sessionId, state, emitter, parseOk);
+            return;
+        }
+        sendMeta(emitter, sessionId, state, false, parseOk);
+        turnSupport.saveMessage(sessionId, MessageRole.AI, reply);
+        send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
+        log.warn("{}：{} 字", reason, reply.length());
     }
 
     /**
@@ -648,6 +920,10 @@ public class AgentLoopService {
 
     /** 工具执行结果 + 计时（内部传递用） */
     private record TimedToolExecution(ToolExecution result, long latencyMs) {
+    }
+
+    /** 补判恢复结果：规范判定 + 与原可见正文拼合后的原始输出（结论证据快照用） */
+    private record RepairOutcome(RagAnswer answer, String rawOutput) {
     }
 
     /** 本轮循环状态：预算计数、是否已向用户输出、meta 是否已发 */

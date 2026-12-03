@@ -179,6 +179,8 @@ class AgentLoopReplayTest {
         prompts.getDiagnosis().setAgentContextTemplate(
                 "CTX[{depts}]{profile}{memory}{parts}{must_retrieve}{extra}");
         prompts.getAgent().setToolRules("TOOL_RULES");
+        prompts.getAgent().setRepairInstruction(
+                "上一段回复已完整展示，不要重复或改写；只输出一个含 verdict 的 JSON 对象。");
         PromptBuilder promptBuilder = new PromptBuilder(prompts);
         AgentContextBuilder contextBuilder = new AgentContextBuilder(
                 promptBuilder, prompts, messageMapper, traceMapper);
@@ -188,8 +190,9 @@ class AgentLoopReplayTest {
         LegacyGuidePipeline legacyPipeline = new LegacyGuidePipeline(messageMapper, guideService, ragService,
                 answerParser, healthProfileService, memoryInjectionService, recommendableDepts,
                 sysConfigService, turnSupport);
-        return new AgentLoopService(props, model, new ToolRegistry(tools), traceService, contextBuilder,
-                promptBuilder, answerParser, legacyPipeline, turnSupport, JSON, System::currentTimeMillis);
+        return new AgentLoopService(props, prompts, model, new ToolRegistry(tools), traceService,
+                contextBuilder, promptBuilder, answerParser, legacyPipeline, turnSupport, JSON,
+                System::currentTimeMillis);
     }
 
     private ChatSession session() {
@@ -270,6 +273,11 @@ class AgentLoopReplayTest {
 
         @Override
         public ChatTurnResult chatTurn(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ChatTurnResult chatJson(List<ChatMsg> messages) {
             throw new UnsupportedOperationException();
         }
 

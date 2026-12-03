@@ -157,6 +157,27 @@ public class DeepSeekChatModel implements ChatModel {
         return result;
     }
 
+    @Override
+    public ChatTurnResult chatJson(List<ChatMsg> messages) {
+        requireKey();
+        long start = System.currentTimeMillis();
+        JsonNode response = http.postJson(url(), authHeaders(), jsonRequestBody(messages));
+        JsonNode choice = response.path("choices").path(0);
+        JsonNode message = choice.path("message");
+        ChatTurnResult result = new ChatTurnResult(
+                textOrNull(message.path("content")),
+                List.of(),
+                textOrNull(choice.path("finish_reason")),
+                parseUsage(response.path("usage")));
+        if (log.isDebugEnabled()) {
+            log.debug("对话模型（JSON Mode/非流式）：model={} 消息={} 条｜耗时 {} ms｜输出 {} 字｜finish_reason={}",
+                    properties.getDeepseek().getModel(), messages.size(),
+                    System.currentTimeMillis() - start,
+                    result.content() == null ? 0 : result.content().length(), result.finishReason());
+        }
+        return result;
+    }
+
     /** 取 SSE data 行负载；非 data 行（注释、事件名、空行）返回 null */
     private String ssePayload(String line) {
         if (line == null || !line.startsWith("data:")) {
@@ -191,6 +212,13 @@ public class DeepSeekChatModel implements ChatModel {
         if (stream && includeUsage) {
             body.put("stream_options", Map.of("include_usage", true));
         }
+        return body;
+    }
+
+    /** JSON Mode 请求体：普通非流式请求 + {@code response_format}；**不携带工具定义**。 */
+    private Map<String, Object> jsonRequestBody(List<ChatMsg> messages) {
+        Map<String, Object> body = requestBody(messages, List.of(), null, false, false);
+        body.put("response_format", Map.of("type", "json_object"));
         return body;
     }
 

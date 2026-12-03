@@ -255,11 +255,13 @@ public class ChatService {
         // agent.enabled=false 时完全走旧链路（与今天逐字节一致）；true 时由 agent 循环决定
         // 何时调用 rag_search，最终回答仍复用旧链路的 verdict 分流。
         //
-        // mustRetrieve：术语白名单命中即标记为医疗/症状类。它是**安全下限的输入**——循环结束后
-        // 若最终判定不是 ASK 且一次检索都没调用，agent 会记违规并降级旧链路强制检索。
+        // mustRetrieve：术语白名单命中，或本轮采纳了部位声明，都标记为医疗/症状类。
+        // 它是**安全下限的输入**——循环结束后若最终判定不是 ASK 且一次检索都没调用，
+        // agent 会记违规并降级旧链路强制检索。部位声明也要算：患者在人体图上标了位置，
+        // 即使口语用词没命中书面术语白名单，这一轮也必然是医疗分诊主诉。
         // 规则门槛（②）已经直接终止为追问的轮次不会走到这里，追问行为保持不变。
         if (agentProperties.isEnabled()) {
-            boolean mustRetrieve = medicalTermService.matches(content);
+            boolean mustRetrieve = medicalTermService.matches(content) || !parts.isEmpty();
             agentLoopService.run(userId, session, content, parts, userMessage.getId(),
                     mustRetrieve, emitter);
         } else {
