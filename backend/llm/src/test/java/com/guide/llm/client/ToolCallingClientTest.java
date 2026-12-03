@@ -194,6 +194,20 @@ class ToolCallingClientTest {
                         e -> assertThat(e.getCode()).isEqualTo(ErrorCode.LLM_CALL_FAILED.getCode()));
     }
 
+    @Test
+    @DisplayName("usage 缓存命中解析：读取 DeepSeek prompt_cache_hit_tokens 并兼容 cached_tokens")
+    void parsesPromptCacheHitTokens() {
+        stubSse("data: {\"choices\":[{\"delta\":{\"content\":\"好的\"},\"finish_reason\":\"stop\"}],"
+                + "\"usage\":{\"prompt_tokens\":1612,\"completion_tokens\":20,\"total_tokens\":1632,"
+                + "\"prompt_cache_hit_tokens\":1408}}\n\n"
+                + "data: [DONE]\n\n");
+
+        ChatTurnResult streamResult = new DeepSeekChatModel(properties, httpJson)
+                .chatTurnStream(List.of(ChatMsg.user("你好")), List.of(), null, d -> {});
+
+        assertThat(streamResult.usage()).isEqualTo(new Usage(1612, 20, 1632, 1408));
+    }
+
     private void stub(String responseBody) {
         ObjectMapper mapper = new ObjectMapper();
         server.createContext("/", exchange -> {

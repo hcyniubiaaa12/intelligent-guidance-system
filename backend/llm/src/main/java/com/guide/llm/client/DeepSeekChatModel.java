@@ -278,9 +278,15 @@ public class DeepSeekChatModel implements ChatModel {
         if (node == null || !node.isObject()) {
             return null;
         }
+        // DeepSeek 返回顶层 prompt_cache_hit_tokens；兼容 OpenAI 风格的 prompt_tokens_details.cached_tokens
+        Integer cacheHit = intOrNull(node.path("prompt_cache_hit_tokens"));
+        if (cacheHit == null) {
+            cacheHit = intOrNull(node.path("prompt_tokens_details").path("cached_tokens"));
+        }
         return new Usage(intOrNull(node.path("prompt_tokens")),
                 intOrNull(node.path("completion_tokens")),
-                intOrNull(node.path("total_tokens")));
+                intOrNull(node.path("total_tokens")),
+                cacheHit);
     }
 
     private String textOrNull(JsonNode node) {

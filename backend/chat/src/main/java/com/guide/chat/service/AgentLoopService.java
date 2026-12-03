@@ -250,6 +250,7 @@ public class AgentLoopService {
             if (result.usage() != null) {
                 state.promptTokens = add(state.promptTokens, result.usage().promptTokens());
                 state.completionTokens = add(state.completionTokens, result.usage().completionTokens());
+                state.promptCacheHitTokens = add(state.promptCacheHitTokens, result.usage().promptCacheHitTokens());
             }
             if (state.elapsed() >= properties.getTimeHardMs()) {
                 hardTimedOut = true;
@@ -493,9 +494,10 @@ public class AgentLoopService {
         String memoryText = promptBuilder.memoryBlock(prepared.request(), evidence.memoryHits());
         RagContext conclusionContext = evidence.toContext(content, memoryText,
                 prepared.request().memoryThreshold());
-        log.info("agent 循环结束：往返 {}｜工具 {}｜检索 {}｜证据 {} 条{}｜总耗时 {} ms｜判定={}",
+        log.info("agent 循环结束：往返 {}｜工具 {}｜检索 {}｜证据 {} 条{}｜token {}/{}（缓存命中 {}）｜总耗时 {} ms｜判定={}",
                 state.llmCalls, state.toolCalls, state.retrievals, evidence.entries().size(),
-                evidence.isTruncated() ? "（已截断）" : "", state.elapsed(), answer.verdict());
+                evidence.isTruncated() ? "（已截断）" : "", state.promptTokens, state.completionTokens,
+                state.promptCacheHitTokens, state.elapsed(), answer.verdict());
         legacyPipeline.finish(session, conclusionContext, finishRaw, answer,
                 legacyPipeline.snapshot(prepared), prepared.forceConclusion(), true, traces,
                 evidence.isTruncated() ? evidence.alertChunks() : null, emitter);
@@ -526,6 +528,7 @@ public class AgentLoopService {
         if (repair.usage() != null) {
             state.promptTokens = add(state.promptTokens, repair.usage().promptTokens());
             state.completionTokens = add(state.completionTokens, repair.usage().completionTokens());
+            state.promptCacheHitTokens = add(state.promptCacheHitTokens, repair.usage().promptCacheHitTokens());
         }
         String json = repair.content();
         if (isBlank(json)) {
@@ -733,8 +736,8 @@ public class AgentLoopService {
         }
         state.metaSent = true;
         send(emitter, SseEvents.META, new SseEvents.MetaEvent(sessionId, state.llmCalls, state.toolCalls,
-                state.retrievals, state.promptTokens, state.completionTokens, state.elapsed(),
-                fallback, parseOk));
+                state.retrievals, state.promptTokens, state.completionTokens, state.promptCacheHitTokens,
+                state.elapsed(), fallback, parseOk));
     }
 
     /** 一次流式模型调用：正文短缓冲；出现 tool_calls 则丢弃未下发的缓冲 */
@@ -938,6 +941,7 @@ public class AgentLoopService {
         private int seq;
         private Integer promptTokens;
         private Integer completionTokens;
+        private Integer promptCacheHitTokens;
         private boolean deltaSent;
         private boolean metaSent;
 
