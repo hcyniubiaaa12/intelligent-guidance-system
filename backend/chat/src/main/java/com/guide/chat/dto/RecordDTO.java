@@ -138,17 +138,42 @@ public class RecordDTO {
             List<ChatDTO.AlertVO> alerts) {
     }
 
+    /** 近期就诊速览卡里的单条既往挂号记录（来自 {@code recent_visits} 工具结果快照） */
+    public record VisitItem(
+            /** 所属历史会话 id（用于患者点击直接跳转回放；老轨迹缺失时为 null，前端仅展示不可点） */
+            String sessionId,
+            String time,
+            String recommendedDept,
+            String actualDept,
+            boolean followedRecommendation) {
+    }
+
     /**
-     * 一条会话的完整回放（右页正文 + 书签 + 结论卡）。
+     * 回放中的近期就诊速览卡（从 {@code chat_tool_trace} 的 {@code recent_visits} 结果重建）。
+     * 与 {@link CardVO} 共用同一套 {@code afterMessageIndex} 锚点机制，让卡片精确落在对应回复气泡正下方。
+     */
+    public record VisitCardVO(String traceId, int afterMessageIndex, List<VisitItem> visits) {
+    }
+
+    /**
+     * 一条会话的完整回放（右页正文 + 书签 + 结论卡 + 近期就诊速览卡）。
      *
-     * <p>{@code cards} 按产生顺序给出**这条会话出过的每一张卡**（可能多张，见 {@link CardVO}）；
-     * 前端按 {@link CardVO#afterMessageIndex()} 把它们插回消息流的对应位置。
+     * <p>{@code cards} 按产生顺序给出**这条会话出过的每一张结论卡**（可能多张，见 {@link CardVO}）；
+     * {@code visitCards} 给出本会话里通过 {@code recent_visits} 查出的既往就诊卡片；
+     * 前端按各自的 {@code afterMessageIndex} 把它们插回消息流的对应位置。
      */
     public record SessionDetailVO(
             SessionItem session,
             List<MessageItem> messages,
             List<QuestionAnchor> questions,
-            List<CardVO> cards) {
+            List<CardVO> cards,
+            List<VisitCardVO> visitCards) {
+
+        /** 兼容不带 visitCards 的既有构造 */
+        public SessionDetailVO(SessionItem session, List<MessageItem> messages,
+                               List<QuestionAnchor> questions, List<CardVO> cards) {
+            this(session, messages, questions, cards, List.of());
+        }
     }
 
     /**

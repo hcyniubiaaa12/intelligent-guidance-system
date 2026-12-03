@@ -17,6 +17,7 @@ import com.guide.chat.tool.AgentTool;
 import com.guide.chat.tool.AgentToolContext;
 import com.guide.chat.tool.RagSearchResult;
 import com.guide.chat.tool.RagSearchTool;
+import com.guide.chat.tool.RecentVisitsTool;
 import com.guide.chat.tool.TerminalTools;
 import com.guide.chat.tool.ToolExecution;
 import com.guide.chat.tool.ToolRegistry;
@@ -418,9 +419,14 @@ public class AgentLoopService {
                         execution.result().ok() ? null : execution.result().errorMessage(), latency);
                 traces.add(traceNode(state.seq, call.name(), status, latency, trace));
                 messages.add(ChatMsg.tool(call.id(), toolMessageJson));
+                Object toolPayload = execution.result().ok()
+                        ? extractToolPayload(call.name(), fullResultJson) : null;
                 send(emitter, SseEvents.TOOL_RESULT,
-                        new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(),
-                                execution.result().ok(), latency));
+                        toolPayload == null
+                                ? new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(),
+                                        execution.result().ok(), latency)
+                                : new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(),
+                                        true, latency, toolPayload));
                 log.info("[tool={}] 完成：ok={}｜耗时 {} ms｜已纳入证据 {} 条｜截断={}｜本工具调用 {} / 检索 {}",
                         call.name(), execution.result().ok(), latency, evidence.entries().size(),
                         truncated, state.toolCalls, state.retrievals);
@@ -909,6 +915,45 @@ public class AgentLoopService {
         result.memory().forEach(item -> memory.add(item.value()));
         root.put("truncated", false);
         return root.toString();
+    }
+
+    /**
+     * 抽取需要实时展示给患者的轻量工具卡片载荷：
+     * 仅对 {@code recent_visits} 且命中记录非空时返回 {@code {"visits":[...]}}；
+     * 其余工具（如 {@code rag_search}）一律返回 {@code null}，不向 SSE 灌入大块内部片段。
+     */
+    private Object extractToolPayload(String toolName, String fullResultJson) {
+        if (!RecentVisitsTool.NAME.equals(toolName) || fullResultJson == null || fullResultJson.isBlank()) {
+            return null;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(fullResultJson);
+            com.fasterxml.jackson.databind.JsonNode visitsNode = root.path("visits");
+            if (!visitsNode.isArray() || visitsNode.isEmpty()) {
+                return null;
+            }
+            List<Map<String, Object>> visits = new ArrayList<>(visitsNode.size());
+            for (com.fasterxml.jackson.databind.JsonNode n : visitsNode) {
+                String actualDept = n.path("actualDept").isTextual() ? n.path("actualDept").asText() : null;
+                String recDept = n.path("recommendedDept").isTextual() ? n.path("recommendedDept").asText() : null;
+                if (actualDept == null && recDept == null) {
+                    continue;
+                }
+                Map<String, Object> item = new LinkedHashMap<>();
+                if (n.path("sessionId").isTextual() && !n.path("sessionId").asText().isBlank()) {
+                    item.put("sessionId", n.path("sessionId").asText());
+                }
+                item.put("time", n.path("time").isTextual() ? n.path("time").asText() : null);
+                item.put("recommendedDept", recDept);
+                item.put("actualDept", actualDept);
+                item.put("followedRecommendation", n.path("followedRecommendation").asBoolean(false));
+                visits.add(item);
+            }
+            return visits.isEmpty() ? null : Map.of("visits", visits);
+        } catch (Exception e) {
+            log.debug("[tool={}] 解析卡片载荷失败，降级为纯文本展示：{}", toolName, e.getMessage());
+            return null;
+        }
     }
 
     /** 错误结果 JSON：带上可用工具名，模型可以自行换路 */

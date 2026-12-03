@@ -94,6 +94,9 @@ public class RecentVisitsTool implements AgentTool {
         ArrayNode visits = root.putArray("visits");
         for (GuideRecord record : records) {
             ObjectNode visit = visits.addObject();
+            if (record.getSessionId() != null && !record.getSessionId().isBlank()) {
+                visit.put("sessionId", record.getSessionId());
+            }
             LocalDateTime createdAt = record.getCreatedAt();
             if (createdAt == null) {
                 visit.putNull("time");

@@ -90,8 +90,18 @@ public final class SseEvents {
     public record ToolCallEvent(String sessionId, String callId, String tool) {
     }
 
-    /** 工具调用结束 */
-    public record ToolResultEvent(String sessionId, String callId, String tool, boolean ok, long latencyMs) {
+    /**
+     * 工具调用结束（ok=false 表示工具错误或预算拒绝）。
+     * {@code payload} 仅对需要面向患者做结构化卡片展示的轻量只读工具（如 {@code recent_visits}）填值；
+     * {@code rag_search} 等内部大结果一律为 {@code null}，不把召回片段灌进 SSE。
+     */
+    public record ToolResultEvent(String sessionId, String callId, String tool, boolean ok,
+                                  long latencyMs, Object payload) {
+
+        /** 兼容不带结构化载荷的既有构造 */
+        public ToolResultEvent(String sessionId, String callId, String tool, boolean ok, long latencyMs) {
+            this(sessionId, callId, tool, ok, latencyMs, null);
+        }
     }
 
     /**

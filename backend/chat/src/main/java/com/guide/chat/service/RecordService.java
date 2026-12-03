@@ -7,12 +7,16 @@ import com.guide.chat.dto.ChatDTO;
 import com.guide.chat.dto.RecordDTO;
 import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.ChatSession;
+import com.guide.chat.entity.ChatToolTrace;
 import com.guide.chat.entity.GuideRecord;
 import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.SessionStatus;
+import com.guide.chat.enums.ToolTraceStatus;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatSessionMapper;
+import com.guide.chat.mapper.ChatToolTraceMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
+import com.guide.chat.tool.RecentVisitsTool;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
 import com.guide.common.util.TextUtil;
@@ -21,8 +25,8 @@ import com.guide.kb.service.DeptService;
 import com.guide.rag.dto.RagAnswer;
 import com.guide.rag.spi.ChunkTextProvider;
 import com.guide.rag.support.AnswerParser;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -51,7 +55,6 @@ import java.util.Set;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class RecordService {
 
     /** 判断依据里每条证据原文的截断长度（与实时结论卡同口径） */
@@ -66,6 +69,31 @@ public class RecordService {
     private final AnswerParser answerParser;
     private final ChunkTextProvider chunkTextProvider;
     private final ObjectMapper objectMapper;
+    private final ChatToolTraceMapper toolTraceMapper;
+
+    @Autowired
+    public RecordService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
+                         GuideRecordMapper guideRecordMapper, DeptService deptService,
+                         AnswerParser answerParser, ChunkTextProvider chunkTextProvider,
+                         ObjectMapper objectMapper, ChatToolTraceMapper toolTraceMapper) {
+        this.sessionMapper = sessionMapper;
+        this.messageMapper = messageMapper;
+        this.guideRecordMapper = guideRecordMapper;
+        this.deptService = deptService;
+        this.answerParser = answerParser;
+        this.chunkTextProvider = chunkTextProvider;
+        this.objectMapper = objectMapper;
+        this.toolTraceMapper = toolTraceMapper;
+    }
+
+    /** 兼容旧单测夹具：不传 toolTraceMapper 时跳过工具卡片回放（返回空列表） */
+    RecordService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
+                  GuideRecordMapper guideRecordMapper, DeptService deptService,
+                  AnswerParser answerParser, ChunkTextProvider chunkTextProvider,
+                  ObjectMapper objectMapper) {
+        this(sessionMapper, messageMapper, guideRecordMapper, deptService, answerParser,
+                chunkTextProvider, objectMapper, null);
+    }
 
     /** 我的会话列表（主区按天分组 + 归档区平铺，天与会话都最新在前） */
     public RecordDTO.SessionListVO listSessions(String userId) {
@@ -154,7 +182,98 @@ public class RecordService {
         Map<String, Dept> deptCache = new LinkedHashMap<>();
         return new RecordDTO.SessionDetailVO(
                 toItem(session, messages, records, deptCache),
-                replay, questions, buildCards(records, messages, deptCache));
+                replay, questions, buildCards(records, messages, deptCache),
+                buildVisitCards(sessionId, messages));
+    }
+
+    /**
+     * 从本会话的 {@code chat_tool_trace} 重建近期就诊速览卡：只取 {@code tool_name='recent_visits'}
+     * 且 {@code status='ok'}、结果含非空 {@code visits} 的轨迹；同一轮用户消息若多次调用只留最新一条，
+     * 避免回放里出现两张重复卡片。
+     */
+    private List<RecordDTO.VisitCardVO> buildVisitCards(String sessionId, List<ChatMessage> messages) {
+        if (toolTraceMapper == null || messages.isEmpty()) {
+            return List.of();
+        }
+        List<ChatToolTrace> traces = toolTraceMapper.selectList(Wrappers.<ChatToolTrace>lambdaQuery()
+                .eq(ChatToolTrace::getSessionId, sessionId)
+                .eq(ChatToolTrace::getToolName, RecentVisitsTool.NAME)
+                .eq(ChatToolTrace::getStatus, ToolTraceStatus.OK)
+                .orderByAsc(ChatToolTrace::getCreatedAt)
+                .orderByAsc(ChatToolTrace::getId));
+        if (traces == null || traces.isEmpty()) {
+            return List.of();
+        }
+        // 同轮（同一 messageId）只保留最后一次有效结果，避免重复调用叠两张卡片
+        Map<String, ChatToolTrace> latestByTurn = new LinkedHashMap<>();
+        for (ChatToolTrace trace : traces) {
+            String key = trace.getMessageId() != null ? trace.getMessageId() : trace.getId();
+            latestByTurn.put(key, trace);
+        }
+        List<RecordDTO.VisitCardVO> out = new ArrayList<>();
+        for (ChatToolTrace trace : latestByTurn.values()) {
+            List<RecordDTO.VisitItem> visits = parseVisitItems(trace.getResult());
+            if (visits.isEmpty()) {
+                continue;
+            }
+            int anchor = afterTurnMessageIndex(messages, trace.getMessageId(), trace.getId());
+            out.add(new RecordDTO.VisitCardVO(trace.getId(), anchor, visits));
+        }
+        return out;
+    }
+
+    /** 计算某轮工具卡片应插在消息流哪一条之后：该轮 user 消息之后、下一条 user 消息之前的最后一条（即该轮助手回复）。 */
+    private int afterTurnMessageIndex(List<ChatMessage> messages, String userMessageId, String traceId) {
+        if (userMessageId != null) {
+            for (int i = 0; i < messages.size(); i++) {
+                if (userMessageId.equals(messages.get(i).getId())) {
+                    for (int j = i + 1; j < messages.size(); j++) {
+                        if (messages.get(j).getRole() == MessageRole.USER) {
+                            return j - 1;
+                        }
+                    }
+                    return messages.size() - 1;
+                }
+            }
+        }
+        return afterMessageIndex(messages, traceId);
+    }
+
+    private List<RecordDTO.VisitItem> parseVisitItems(String resultJson) {
+        if (resultJson == null || resultJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(resultJson);
+            JsonNode visitsNode = root.path("visits");
+            if (!visitsNode.isArray() || visitsNode.isEmpty()) {
+                return List.of();
+            }
+            List<RecordDTO.VisitItem> items = new ArrayList<>(visitsNode.size());
+            for (JsonNode n : visitsNode) {
+                String sessionId = textOrNull(n.path("sessionId"));
+                String time = textOrNull(n.path("time"));
+                String recDept = textOrNull(n.path("recommendedDept"));
+                String actualDept = textOrNull(n.path("actualDept"));
+                boolean followed = n.path("followedRecommendation").asBoolean(false);
+                if (actualDept == null && recDept == null) {
+                    continue;
+                }
+                items.add(new RecordDTO.VisitItem(sessionId, time, recDept, actualDept, followed));
+            }
+            return items;
+        } catch (Exception e) {
+            log.debug("recent_visits 轨迹解析失败，跳过卡片回放：{}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private String textOrNull(JsonNode node) {
+        if (node == null || !node.isTextual()) {
+            return null;
+        }
+        String text = node.asText().trim();
+        return text.isEmpty() ? null : text;
     }
 
     /**

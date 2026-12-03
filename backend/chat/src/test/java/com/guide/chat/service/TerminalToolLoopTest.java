@@ -279,6 +279,53 @@ class TerminalToolLoopTest {
         assertEquals(MessageRole.AI, msgCaptor.getValue().getRole());
     }
 
+    @Test
+    @DisplayName("recent_visits 命中既往记录：SSE tool_result 透出轻量 visits 载荷，供前端渲染速览卡")
+    void recentVisitsEmitsStructuredPayloadInToolResultEvent() {
+        StreamingFakeModel model = new StreamingFakeModel();
+        model.turns.add(new TurnPlan(
+                new ChatTurnResult(null,
+                        List.of(new ToolCall("tc-v", com.guide.chat.tool.RecentVisitsTool.NAME, "{\"limit\":2}")),
+                        "tool_calls", new Usage(100, 15, 115, 64)),
+                List.of()));
+        String infoArgs = "{\"reply\":\"您最近一次于 2026-11-28 在心血管内科挂号。\"}";
+        model.turns.add(new TurnPlan(
+                new ChatTurnResult(null,
+                        List.of(new ToolCall("tc-info", TerminalTools.ANSWER_INFO, infoArgs)),
+                        "tool_calls", new Usage(160, 25, 185, 96)),
+                List.of(infoArgs)));
+
+        AgentTool visitsTool = new AgentTool() {
+            @Override
+            public String name() {
+                return com.guide.chat.tool.RecentVisitsTool.NAME;
+            }
+
+            @Override
+            public ToolDefinition definition() {
+                return ToolDefinition.function(name(), "查既往记录", Map.of("type", "object"));
+            }
+
+            @Override
+            public ToolExecution execute(AgentToolContext context, String argumentsJson) {
+                return ToolExecution.ok("{\"count\":1,\"visits\":[{\"sessionId\":\"s-prev\","
+                        + "\"time\":\"2026-11-28 09:12\",\"recommendedDept\":\"心血管内科\","
+                        + "\"actualDept\":\"心血管内科\",\"followedRecommendation\":true}]}");
+            }
+        };
+
+        RecordingEmitter emitter = new RecordingEmitter();
+        loop(model, List.of(visitsTool), new AgentProperties()).run("u1", session(), "我之前挂过什么科", List.of(),
+                USER_MSG_ID, false, emitter);
+
+        assertThat(emitter.toolResultPayloads).hasSize(1);
+        JsonNode visits = emitter.toolResultPayloads.get(0).path("payload").path("visits");
+        assertTrue(visits.isArray());
+        assertEquals(1, visits.size());
+        assertEquals("s-prev", visits.get(0).path("sessionId").asText());
+        assertEquals("心血管内科", visits.get(0).path("actualDept").asText());
+    }
+
     // —— 夹具 ——
 
     private AgentLoopService loop(ChatModel model, List<AgentTool> tools, AgentProperties props) {
@@ -409,6 +456,7 @@ class TerminalToolLoopTest {
     private static final class RecordingEmitter extends SseEmitter {
         final List<String> names = new ArrayList<>();
         final List<String> deltaTexts = new ArrayList<>();
+        final List<JsonNode> toolResultPayloads = new ArrayList<>();
 
         @Override
         public void send(SseEventBuilder builder) {
@@ -424,16 +472,18 @@ class TerminalToolLoopTest {
             int evEnd = raw.indexOf('\n', evStart);
             String eventName = raw.substring(evStart + "event:".length(), evEnd).trim();
             names.add(eventName);
-            if ("delta".equals(eventName)) {
-                int dataStart = raw.indexOf("data:");
-                if (dataStart >= 0) {
-                    String json = raw.substring(dataStart + "data:".length()).trim();
-                    try {
-                        JsonNode node = JSON.readTree(json);
+            int dataStart = raw.indexOf("data:");
+            if (dataStart >= 0 && ("delta".equals(eventName) || "tool_result".equals(eventName))) {
+                String json = raw.substring(dataStart + "data:".length()).trim();
+                try {
+                    JsonNode node = JSON.readTree(json);
+                    if ("delta".equals(eventName)) {
                         deltaTexts.add(node.path("text").asText(""));
-                    } catch (Exception e) {
-                        throw new IllegalStateException("delta 载荷解析失败：" + json, e);
+                    } else {
+                        toolResultPayloads.add(node);
                     }
+                } catch (Exception e) {
+                    throw new IllegalStateException("SSE 载荷解析失败：" + json, e);
                 }
             }
         }

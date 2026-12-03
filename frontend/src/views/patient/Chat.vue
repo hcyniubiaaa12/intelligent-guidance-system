@@ -140,6 +140,14 @@
                   @register="goRegister(m)"
                 />
 
+                <!-- 近期就诊速览卡（recent_visits 工具的结构化呈现，支持点条目直接跳转历史会话回放） -->
+                <RecentVisitsCard
+                  v-else-if="m.type === 'visits'"
+                  :visits="m.visits"
+                  :current-session-id="activeSessionId || ''"
+                  @open-session="(sid) => openSession(sid)"
+                />
+
                 <!-- SSE error：line 描边块，文案说清原因与下一步 -->
                 <div v-else-if="m.type === 'error'" class="p-error">
                   {{ m.message }}
@@ -293,9 +301,11 @@ import { rankedTop3 } from '../../utils/conclusion'
 import { copyToClipboard } from '../../utils/clipboard'
 import { pickedLabel } from '../../utils/bodyMap'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
+import { extractRecentVisits, normalizeVisits } from '../../utils/recentVisits'
 import SideRail from '../../components/patient/SideRail.vue'
 import EmptyState from '../../components/patient/EmptyState.vue'
 import ConclusionCard from '../../components/patient/ConclusionCard.vue'
+import RecentVisitsCard from '../../components/patient/RecentVisitsCard.vue'
 import HealthProfileOverlay from '../../components/patient/HealthProfileOverlay.vue'
 import BodyMapOverlay from '../../components/patient/BodyMapOverlay.vue'
 import CopyButton from '../../components/patient/CopyButton.vue'
@@ -481,23 +491,30 @@ function toReplayEntries(d) {
     content: m.content,
     qNo: m.role === 'user' ? m.questionNo : undefined
   }))
-  // 卡按锚点分组，再**从后往前**插：往后插会让后面那些下标因为数组变长而错位
+  // 卡片（近期就诊速览卡 + 导诊结论卡）按锚点分组，再**从后往前**插：往后插会让后面的下标错位。
+  // 同一轮若同时有就诊速览卡与结论卡，先展示查到的既往记录，再展示本次新结论。
   const lastIndex = Math.max(0, out.length - 1)
   const byAnchor = new Map()
+  for (const vc of d.visitCards || []) {
+    const visits = normalizeVisits(vc.visits)
+    if (!visits.length) continue
+    const at = Math.min(Math.max(Number(vc.afterMessageIndex) || 0, 0), lastIndex)
+    byAnchor.set(at, [
+      ...(byAnchor.get(at) || []),
+      { id: `${prefix}-visits-${vc.traceId || at}`, type: 'visits', visits }
+    ])
+  }
   for (const c of d.cards || []) {
     const at = Math.min(Math.max(Number(c.afterMessageIndex) || 0, 0), lastIndex)
-    byAnchor.set(at, [...(byAnchor.get(at) || []), c])
+    // afterMessageIndex 是回放位置，不是卡的内容，别混进 props
+    const { afterMessageIndex, ...card } = c
+    byAnchor.set(at, [
+      ...(byAnchor.get(at) || []),
+      { id: `${prefix}-card-${c.recordId}`, type: 'card', recordId: c.recordId, card }
+    ])
   }
   for (const at of [...byAnchor.keys()].sort((a, b) => b - a)) {
-    out.splice(
-      at + 1,
-      0,
-      ...byAnchor.get(at).map((c) => {
-        // afterMessageIndex 是回放位置，不是卡的内容，别混进 props
-        const { afterMessageIndex, ...card } = c
-        return { id: `${prefix}-card-${c.recordId}`, type: 'card', recordId: c.recordId, card }
-      })
-    )
+    out.splice(at + 1, 0, ...byAnchor.get(at))
   }
   return out
 }
@@ -784,6 +801,14 @@ async function runTurn(content) {
     if (partsToSend.length && !turnErrored) partsSubmitted.value = true
   }
 
+  let pendingVisits = []
+  const flushPendingVisits = () => {
+    if (!pendingVisits.length || turnErrored) return
+    chat.pushEntry({ type: 'visits', visits: pendingVisits })
+    pendingVisits = []
+    scrollToBottom(true)
+  }
+
   turnAbort = new AbortController()
   try {
     await streamChat(
@@ -802,6 +827,12 @@ async function runTurn(content) {
         // 绝不暴露思维链或原始工具名。
         onStatus: (payload) => {
           if (seq === turnSeq) turnStatus.value = formatAgentStatus(payload)
+        },
+
+        // 捕获 recent_visits 工具的结构化返回，待本轮助手回复气泡落定后紧贴气泡下方展示速览卡
+        onToolResult: (payload) => {
+          const visits = extractRecentVisits(payload)
+          if (visits.length) pendingVisits = visits
         },
 
         onDelta: ({ text }) => {
@@ -827,6 +858,7 @@ async function runTurn(content) {
           markPartsDelivered()
           bubble.type = 'question'
           bubble.content = full
+          flushPendingVisits()
           endTurn(`助手在追问：${String(full || '').slice(0, 40)}`)
         },
 
@@ -837,6 +869,7 @@ async function runTurn(content) {
           markPartsDelivered()
           bubble.type = 'info'
           bubble.content = full
+          flushPendingVisits()
           endTurn(`助手已回复：${String(full || '').slice(0, 40)}`)
         },
 
@@ -844,6 +877,7 @@ async function runTurn(content) {
           markPartsDelivered()
           // 结论前的自然语言（若有）保留在气泡里；没有则收起占位气泡
           if (!bubble.content) chat.removeEntry(bubble)
+          flushPendingVisits()
           chat.pushEntry({
             type: 'card',
             recordId: data.recordId,
@@ -872,6 +906,7 @@ async function runTurn(content) {
         // 归零门禁的唯一时机是挂号成功那一刻（见 SimRegister.vue 的成功回调 → chat.reset()）。
         onDone: () => {
           markPartsDelivered()
+          flushPendingVisits()
           endTurn(bubble.content ? `助手已回复：${bubble.content.slice(0, 40)}` : '')
         },
 
