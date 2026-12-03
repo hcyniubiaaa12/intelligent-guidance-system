@@ -118,6 +118,18 @@ public class PromptProperties {
          * 每个可选块为空时连同标题与前后换行整体消失。
          */
         private String agentContextTemplate;
+
+        /**
+         * agent 终态工具模式（{@code agent.terminal-mode=tool}）的静态 system 模板：
+         * 逐字节稳定，只允许常量占位符 {@code {tool_rules}}，严禁混入动态占位符或结论分隔符。
+         */
+        private String agentToolSystemTemplate;
+
+        /**
+         * agent 终态工具模式（{@code agent.terminal-mode=tool}）的动态背景模板：
+         * 与 {@code agentContextTemplate} 同构，末尾提醒调用三个终态工具之一结束本轮。
+         */
+        private String agentToolContextTemplate;
     }
 
     /**
@@ -127,6 +139,9 @@ public class PromptProperties {
     @Data
     public static class Agent {
         private String toolRules;
+
+        /** 终态工具模式（{@code agent.terminal-mode=tool}）下的路由与结束工具规则 */
+        private String terminalToolRules;
 
         /**
          * 漏协议补判指令：终答有可见正文但漏写结论 JSON 时，后台 JSON Mode 只补结构化尾巴。
@@ -268,7 +283,16 @@ public class PromptProperties {
         require(diagnosis.getAgentContextTemplate(), "prompts.diagnosis.agent-context-template",
                 List.of(PLACEHOLDER_DEPTS, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
                         PLACEHOLDER_MUST_RETRIEVE, PLACEHOLDER_EXTRA));
+        require(diagnosis.getAgentToolSystemTemplate(), "prompts.diagnosis.agent-tool-system-template",
+                List.of(PLACEHOLDER_TOOL_RULES));
+        forbid(diagnosis.getAgentToolSystemTemplate(), "prompts.diagnosis.agent-tool-system-template",
+                List.of(PLACEHOLDER_KNOWLEDGE, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
+                        PLACEHOLDER_DEPTS, PLACEHOLDER_EXTRA, PLACEHOLDER_MUST_RETRIEVE));
+        require(diagnosis.getAgentToolContextTemplate(), "prompts.diagnosis.agent-tool-context-template",
+                List.of(PLACEHOLDER_DEPTS, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
+                        PLACEHOLDER_MUST_RETRIEVE, PLACEHOLDER_EXTRA));
         require(agent.getToolRules(), "prompts.agent.tool-rules", List.of());
+        require(agent.getTerminalToolRules(), "prompts.agent.terminal-tool-rules", List.of());
         require(agent.getRepairInstruction(), "prompts.agent.repair-instruction", List.of());
         require(rewrite.getSystem(), "prompts.rewrite.system", List.of());
         require(rewrite.getUserTemplate(), "prompts.rewrite.user-template", List.of(PLACEHOLDER_DIALOGUE));

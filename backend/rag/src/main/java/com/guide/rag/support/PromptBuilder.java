@@ -84,6 +84,42 @@ public class PromptBuilder {
     }
 
     /**
+     * agent 终态工具模式（{@code agent.terminal-mode=tool}）的**静态 system**：
+     * 逐字节稳定，只填充 {@code {tool_rules}}；测试桩未配置专用模板时安全回落 {@link #agentSystem}。
+     */
+    public ChatMsg agentToolSystem(String terminalToolRules) {
+        String template = prompts.getDiagnosis().getAgentToolSystemTemplate();
+        if (template == null || template.isBlank()) {
+            return agentSystem(terminalToolRules);
+        }
+        String prompt = PromptProperties.render(template, PromptProperties.PLACEHOLDER_TOOL_RULES,
+                terminalToolRules == null ? "" : terminalToolRules.strip());
+        return ChatMsg.system(prompt.stripTrailing());
+    }
+
+    /**
+     * agent 终态工具模式（{@code agent.terminal-mode=tool}）的**本轮背景消息**：
+     * 承载全部动态内容并在末尾提醒调用三个终态工具之一；未配置专用模板时回落 {@link #agentContext}。
+     */
+    public ChatMsg agentToolContext(RagRequest request, boolean mustRetrieve, boolean forceConclusion) {
+        String template = prompts.getDiagnosis().getAgentToolContextTemplate();
+        if (template == null || template.isBlank()) {
+            return agentContext(request, mustRetrieve, forceConclusion);
+        }
+        String context = PromptProperties.render(template, PromptProperties.PLACEHOLDER_DEPTS, deptBlock(request));
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_PROFILE, profileBlock(request));
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_MEMORY,
+                memoryBlock(request, List.of()));
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_PARTS, partsBlock(request));
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_MUST_RETRIEVE,
+                mustRetrieveBlock(mustRetrieve));
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_EXTRA,
+                agentExtraBlock(forceConclusion));
+        String rendered = context.stripTrailing();
+        return rendered.isBlank() ? null : ChatMsg.system(rendered);
+    }
+
+    /**
      * agent 模式的**本轮背景消息**：候选科室 / 健康档案 / 长期记忆偏好 / 已标部位 /
      * 必须检索提示 / 强制结论约束。放在全量历史之后、当前用户消息之前。
      *

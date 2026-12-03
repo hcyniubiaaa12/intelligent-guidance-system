@@ -111,6 +111,29 @@ class ToolCallingClientTest {
     }
 
     @Test
+    @DisplayName("流式工具轮 5 参重载：实时回调工具名与参数分片（供终态工具 reply 流式提取）")
+    void streamToolTurnFiresOnToolArgDeltaCallback() {
+        stubSse("""
+                data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"ask_followup","arguments":"{\\"reply\\":\\"请"}}]}}]}
+
+                data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"问持续多久？\\"}"}}]},"finish_reason":"tool_calls"}]}
+
+                data: [DONE]
+
+                """);
+        List<String> toolChunks = new ArrayList<>();
+
+        ChatTurnResult result = new DeepSeekChatModel(properties, httpJson).chatTurnStream(
+                List.of(ChatMsg.user("腰疼")),
+                List.of(ToolDefinition.function("ask_followup", "追问", Map.of("type", "object"))),
+                "auto", s -> {}, (name, chunk) -> toolChunks.add(name + ":" + chunk));
+
+        assertThat(toolChunks).containsExactly("ask_followup:{\"reply\":\"请", "ask_followup:问持续多久？\"}");
+        assertThat(result.toolCalls()).containsExactly(
+                new ToolCall("c1", "ask_followup", "{\"reply\":\"请问持续多久？\"}"));
+    }
+
+    @Test
     @DisplayName("usage 缺失：降级为 null，正文与结束原因照常返回，不抛异常")
     void missingUsageDegradesToNull() {
         stub("""

@@ -11,11 +11,13 @@ import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.ToolTraceStatus;
 import com.guide.chat.support.ChatText;
 import com.guide.chat.support.EvidenceBudget;
+import com.guide.chat.support.JsonStringFieldStreamer;
 import com.guide.chat.support.StreamGate;
 import com.guide.chat.tool.AgentTool;
 import com.guide.chat.tool.AgentToolContext;
 import com.guide.chat.tool.RagSearchResult;
 import com.guide.chat.tool.RagSearchTool;
+import com.guide.chat.tool.TerminalTools;
 import com.guide.chat.tool.ToolExecution;
 import com.guide.chat.tool.ToolRegistry;
 import com.guide.common.api.ErrorCode;
@@ -26,6 +28,7 @@ import com.guide.llm.client.ChatModel;
 import com.guide.llm.client.ChatMsg;
 import com.guide.llm.client.ChatTurnResult;
 import com.guide.llm.client.ToolCall;
+import com.guide.llm.client.ToolDefinition;
 import com.guide.rag.dto.DeptOption;
 import com.guide.rag.dto.RagAnswer;
 import com.guide.rag.dto.RagContext;
@@ -68,8 +71,12 @@ public class AgentLoopService {
     /** 空输出且无工具调用时的重试提示 */
     private static final String EMPTY_OUTPUT_NUDGE = "请调用工具或直接回答。";
 
-    /** 收尾提示（预算/时间用尽，下一次调用不带工具） */
+    /** 收尾提示（预算/时间用尽，marker 模式下一次调用不再带工具） */
     private static final String WRAP_UP_NUDGE = "预算已用尽，请基于现有证据作答，不要再调用工具。";
+
+    /** 终态工具模式下的收尾提示：移除只读检索工具，要求直接调用三个终态工具之一 */
+    private static final String TERMINAL_WRAP_UP_NUDGE =
+            "预算已用尽，请基于现有证据调用终态工具（ask_followup / answer_info / submit_recommendation）收尾，不要再调用检索工具。";
 
     /** 重复调用的提示语（评测与测试按它识别复用） */
     private static final String DUPLICATE_NOTICE = "已调用过相同工具与参数，返回上次结果（未重复执行）";
@@ -162,12 +169,14 @@ public class AgentLoopService {
     public void run(String userId, ChatSession session, String content, List<String> parts,
                     String userMessageId, boolean mustRetrieve, SseEmitter emitter) {
         String sessionId = session.getId();
+        boolean terminalToolMode = properties.isTerminalToolMode();
         LegacyGuidePipeline.Prepared prepared = legacyPipeline.prepare(userId, session, content, parts);
         legacyPipeline.logPrepared(prepared);
 
         // mustRetrieve 的提示侧放进动态背景（历史之后、当前用户之前），静态 system 保持逐字节稳定
         List<ChatMsg> messages = new ArrayList<>(
-                contextBuilder.baseMessages(sessionId, prepared.request(), userMessageId, mustRetrieve));
+                contextBuilder.baseMessages(sessionId, prepared.request(), userMessageId, mustRetrieve,
+                        terminalToolMode));
         AgentToolContext toolContext = new AgentToolContext(userId, sessionId, prepared.request());
         EvidenceBudget evidence = new EvidenceBudget(properties.getEvidenceTokenBudget());
         List<GuideService.AgentTraceNode> traces = new ArrayList<>();
@@ -182,12 +191,15 @@ public class AgentLoopService {
         String previousSignature = null;
         int consecutiveIdentical = 0;
         ChatTurnResult finalResult = null;
+        ToolCall finalTerminalCall = null;
+        String streamedTerminalReply = "";
         boolean validAnswer = false;
         // 无有效回答的具体原因（进降级 WARN；空值表示走到循环出口时没有可归因的分支）
         String invalidReason = null;
 
         send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "analyzing", null));
-        log.info("agent 循环开始：预算 工具≤{} 检索≤{} 往返≤{}｜证据 {} token｜软 {} ms 硬 {} ms",
+        log.info("agent 循环开始（模式={}）：预算 工具≤{} 检索≤{} 往返≤{}｜证据 {} token｜软 {} ms 硬 {} ms",
+                terminalToolMode ? "terminal-tool" : "marker",
                 properties.getMaxToolCalls(), properties.getMaxRetrievals(), properties.getMaxLlmRounds(),
                 properties.getEvidenceTokenBudget(), properties.getTimeSoftMs(), properties.getTimeHardMs());
 
@@ -201,26 +213,26 @@ public class AgentLoopService {
             }
             if (elapsed >= properties.getTimeSoftMs() && toolsAllowed) {
                 toolsAllowed = false;
-                wrapUpInjected = injectWrapUp(messages, wrapUpInjected);
-                log.warn("agent 软超时（{} ms），下一次调用不再带工具并收尾", elapsed);
+                wrapUpInjected = injectWrapUp(messages, wrapUpInjected, terminalToolMode);
+                log.warn("agent 软超时（{} ms），下一次调用不再带只读工具并收尾", elapsed);
             }
             if (state.llmCalls >= properties.getMaxLlmRounds()) {
                 invalidReason = "模型往返预算用尽（" + state.llmCalls + " 次）";
                 log.warn("agent 模型往返预算用尽（{} 次）仍无终答", state.llmCalls);
                 break;
             }
-            // 最后一次模型往返不再带工具：无论模型想做什么，都必须给终答
+            // 最后一次模型往返不再带只读工具：无论模型想做什么，都必须给终答
             boolean allowTools = toolsAllowed && state.llmCalls < properties.getMaxLlmRounds() - 1;
             if (!allowTools) {
-                wrapUpInjected = injectWrapUp(messages, wrapUpInjected);
+                wrapUpInjected = injectWrapUp(messages, wrapUpInjected, terminalToolMode);
             }
             if (state.llmCalls > 0) {
                 send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "answering", null));
             }
 
-            ChatTurnResult result;
+            ModelCallOutcome outcome;
             try {
-                result = callModel(messages, allowTools, emitter, sessionId, state);
+                outcome = callModel(messages, allowTools, terminalToolMode, emitter, sessionId, state);
             } catch (RuntimeException e) {
                 if (isDisconnect(e)) {
                     throw e;
@@ -246,21 +258,50 @@ public class AgentLoopService {
                         sessionId, state, emitter, false);
                 return;
             }
+            ChatTurnResult result = outcome.result();
             state.llmCalls++;
             if (result.usage() != null) {
                 state.promptTokens = add(state.promptTokens, result.usage().promptTokens());
                 state.completionTokens = add(state.completionTokens, result.usage().completionTokens());
                 state.promptCacheHitTokens = add(state.promptCacheHitTokens, result.usage().promptCacheHitTokens());
             }
+
+            // 终态工具模式下把 tool_calls 拆成「业务只读工具」与「终态提交工具」两类
+            ToolCall terminalCall = null;
+            List<ToolCall> readCalls = result.toolCalls();
+            if (terminalToolMode && result.hasToolCalls()) {
+                List<ToolCall> filtered = new ArrayList<>(result.toolCalls().size());
+                for (ToolCall call : result.toolCalls()) {
+                    if (terminalCall == null && TerminalTools.isTerminal(call.name())) {
+                        terminalCall = call;
+                    } else {
+                        filtered.add(call);
+                    }
+                }
+                readCalls = filtered;
+            }
+
             if (state.elapsed() >= properties.getTimeHardMs()) {
                 hardTimedOut = true;
                 invalidReason = "硬超时（" + state.elapsed() + " ms）";
-                if (!result.hasToolCalls() && !isBlank(result.content())) {
+                if (terminalCall != null) {
+                    finalResult = result;
+                    finalTerminalCall = terminalCall;
+                    streamedTerminalReply = outcome.streamedTerminalReply();
+                    validAnswer = true;
+                } else if (!result.hasToolCalls() && !isBlank(result.content())) {
                     // 终答已经拿到：即便越过硬超时也照常交付，不丢弃用户已经看到的内容
                     finalResult = result;
                     validAnswer = true;
                 }
                 log.warn("agent 硬超时（{} ms），终止循环", state.elapsed());
+                break;
+            }
+            if (terminalCall != null && (readCalls.isEmpty() || state.deltaSent)) {
+                finalResult = result;
+                finalTerminalCall = terminalCall;
+                streamedTerminalReply = outcome.streamedTerminalReply();
+                validAnswer = true;
                 break;
             }
             if (!result.hasToolCalls()) {
@@ -280,14 +321,14 @@ public class AgentLoopService {
                 break;
             }
             if (!allowTools) {
-                // 已进入收尾轮仍请求工具：不再执行，也拿不到终答
+                // 已进入收尾轮仍请求只读工具：不再执行，也拿不到终答
                 invalidReason = "收尾轮仍请求工具";
                 log.warn("模型在收尾轮仍请求工具：不再执行，按无有效回答处理");
                 break;
             }
 
-            messages.add(ChatMsg.assistantToolCalls(result.toolCalls()));
-            for (ToolCall call : result.toolCalls()) {
+            messages.add(ChatMsg.assistantToolCalls(readCalls));
+            for (ToolCall call : readCalls) {
                 boolean isRag = RagSearchTool.NAME.equals(call.name());
                 String signature = signature(call);
                 consecutiveIdentical = signature.equals(previousSignature) ? consecutiveIdentical + 1 : 1;
@@ -334,8 +375,8 @@ public class AgentLoopService {
                             call.name(), consecutiveIdentical);
                     if (consecutiveIdentical >= MAX_IDENTICAL_CALLS) {
                         toolsAllowed = false;
-                        wrapUpInjected = injectWrapUp(messages, wrapUpInjected);
-                        log.warn("[tool={}] 连续 {} 次相同调用，强制收尾（下一次调用不再带工具）",
+                        wrapUpInjected = injectWrapUp(messages, wrapUpInjected, terminalToolMode);
+                        log.warn("[tool={}] 连续 {} 次相同调用，强制收尾（下一次调用不再带只读工具）",
                                 call.name(), consecutiveIdentical);
                     }
                     continue;
@@ -398,7 +439,7 @@ public class AgentLoopService {
                     || evidence.isTruncated()
                     || elapsedAfter >= properties.getTimeSoftMs()) {
                 toolsAllowed = false;
-                wrapUpInjected = injectWrapUp(messages, wrapUpInjected);
+                wrapUpInjected = injectWrapUp(messages, wrapUpInjected, terminalToolMode);
             }
         }
 
@@ -415,9 +456,30 @@ public class AgentLoopService {
             return;
         }
 
-        String finalContent = finalResult.content() == null ? "" : finalResult.content();
-        RagAnswer answer = answerParser.parse(finalContent);
-        String finishRaw = finalContent;
+        RagAnswer answer;
+        String finishRaw;
+        if (finalTerminalCall != null) {
+            RagAnswer.Verdict expected = TerminalTools.verdictOf(finalTerminalCall.name());
+            String args = finalTerminalCall.arguments() == null ? "" : finalTerminalCall.arguments();
+            answer = answerParser.parseTerminalTool(expected, args);
+            finishRaw = finalTerminalCall.name() + ":" + args;
+            if (answer.verdict() != RagAnswer.Verdict.UNKNOWN) {
+                // 非流式桩或模型未触发 onToolArgDelta 时，补发 RECOMMEND 正文气泡，避免卡片前无解释正文
+                if (!state.deltaSent && answer.verdict() == RagAnswer.Verdict.RECOMMEND
+                        && answer.reply() != null && !answer.reply().isBlank()) {
+                    emitVisible(emitter, sessionId, answer.reply(), state);
+                }
+            } else {
+                // 终态工具参数畸形/截断：把已流式推出的正文交回下方 JSON Mode 补判与无错降级安全网
+                String visibleFallback = answer.reply() != null && !answer.reply().isBlank()
+                        ? answer.reply() : streamedTerminalReply;
+                answer = RagAnswer.unknown(visibleFallback == null ? "" : visibleFallback);
+            }
+        } else {
+            String finalContent = finalResult.content() == null ? "" : finalResult.content();
+            answer = answerParser.parse(finalContent);
+            finishRaw = finalContent;
+        }
         if (answer.verdict() == RagAnswer.Verdict.UNKNOWN) {
             String reply = answer.reply() == null ? "" : answer.reply();
             // 有可见正文才值得补判：模型已经对患者说完一段话，只是漏了协议尾巴。
@@ -740,17 +802,39 @@ public class AgentLoopService {
                 state.elapsed(), fallback, parseOk));
     }
 
-    /** 一次流式模型调用：正文短缓冲；出现 tool_calls 则丢弃未下发的缓冲 */
-    private ChatTurnResult callModel(List<ChatMsg> messages, boolean allowTools,
-                                     SseEmitter emitter, String sessionId, TurnState state) {
+    /** 一次流式模型调用：正文短缓冲；终态工具模式下同步从工具参数首字段 reply 实时流式推送 delta */
+    private ModelCallOutcome callModel(List<ChatMsg> messages, boolean allowTools, boolean terminalToolMode,
+                                       SseEmitter emitter, String sessionId, TurnState state) {
         StreamGate gate = new StreamGate(AnswerParser.MARKER);
         ShortBuffer buffer = new ShortBuffer(delta -> {
             String visible = gate.accept(delta);
             emitVisible(emitter, sessionId, visible, state);
         });
-        ChatTurnResult result = chatModel.chatTurnStream(messages,
-                allowTools ? toolRegistry.definitions() : List.of(),
-                allowTools ? "auto" : null, buffer::accept);
+        JsonStringFieldStreamer replyStreamer = terminalToolMode
+                ? new JsonStringFieldStreamer("reply", text -> emitVisible(emitter, sessionId, text, state))
+                : null;
+        List<ToolDefinition> requestTools;
+        String toolChoice;
+        if (terminalToolMode) {
+            List<ToolDefinition> combined = new ArrayList<>();
+            if (allowTools) {
+                combined.addAll(toolRegistry.definitions());
+            }
+            combined.addAll(TerminalTools.definitions());
+            requestTools = combined;
+            toolChoice = "auto";
+        } else {
+            requestTools = allowTools ? toolRegistry.definitions() : List.of();
+            toolChoice = allowTools ? "auto" : null;
+        }
+        ChatTurnResult result = replyStreamer == null
+                ? chatModel.chatTurnStream(messages, requestTools, toolChoice, buffer::accept)
+                : chatModel.chatTurnStream(messages, requestTools, toolChoice, buffer::accept,
+                        (toolName, argChunk) -> {
+                            if (TerminalTools.isTerminal(toolName)) {
+                                replyStreamer.accept(argChunk);
+                            }
+                        });
         if (!result.hasToolCalls()) {
             // 测试桩/非增量响应：模型没走 onDelta 时，把完整正文补进闸门
             if (!buffer.receivedAny() && result.content() != null && !result.content().isEmpty()) {
@@ -767,7 +851,7 @@ public class AgentLoopService {
                 log.warn("模型在工具调用前输出了正文，未下发缓冲已丢弃（已下发部分见 delta）");
             }
         }
-        return result;
+        return new ModelCallOutcome(result, replyStreamer == null ? "" : replyStreamer.emitted());
     }
 
     /** 执行工具并计时；未知工具 / 参数非法 / 异常都转成错误结果，绝不静默 */
@@ -843,11 +927,11 @@ public class AgentLoopService {
     }
 
     /** 注入一次收尾提示；已注入过则不动 */
-    private boolean injectWrapUp(List<ChatMsg> messages, boolean alreadyInjected) {
+    private boolean injectWrapUp(List<ChatMsg> messages, boolean alreadyInjected, boolean terminalToolMode) {
         if (alreadyInjected) {
             return true;
         }
-        messages.add(ChatMsg.system(WRAP_UP_NUDGE));
+        messages.add(ChatMsg.system(terminalToolMode ? TERMINAL_WRAP_UP_NUDGE : WRAP_UP_NUDGE));
         return true;
     }
 
@@ -991,5 +1075,9 @@ public class AgentLoopService {
         void discardRemaining() {
             buffer.setLength(0);
         }
+    }
+
+    /** 单次模型流式调用结果 + 终态工具参数中已流式推出的 reply 文本（用于参数截断时兜底） */
+    private record ModelCallOutcome(ChatTurnResult result, String streamedTerminalReply) {
     }
 }

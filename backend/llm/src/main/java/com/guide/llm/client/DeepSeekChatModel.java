@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -102,6 +103,13 @@ public class DeepSeekChatModel implements ChatModel {
     @Override
     public ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice,
                                          Consumer<String> onDelta) {
+        return chatTurnStream(messages, tools, toolChoice, onDelta, null);
+    }
+
+    @Override
+    public ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice,
+                                         Consumer<String> onDelta,
+                                         BiConsumer<String, String> onToolArgDelta) {
         requireKey();
         long start = System.currentTimeMillis();
         StringBuilder full = new StringBuilder();
@@ -138,7 +146,10 @@ public class DeepSeekChatModel implements ChatModel {
                     for (JsonNode fragment : fragments) {
                         int index = fragment.path("index").asInt(0);
                         ToolCallBuilder builder = toolCalls.computeIfAbsent(index, k -> new ToolCallBuilder());
-                        builder.append(fragment);
+                        String argChunk = builder.append(fragment);
+                        if (onToolArgDelta != null && argChunk != null && !argChunk.isEmpty()) {
+                            onToolArgDelta.accept(builder.currentName(), argChunk);
+                        }
                     }
                 }
             } catch (Exception e) {
@@ -321,7 +332,7 @@ public class DeepSeekChatModel implements ChatModel {
         private final StringBuilder name = new StringBuilder();
         private final StringBuilder arguments = new StringBuilder();
 
-        void append(JsonNode fragment) {
+        String append(JsonNode fragment) {
             JsonNode idNode = fragment.path("id");
             if (idNode.isTextual()) {
                 id.append(idNode.asText());
@@ -333,8 +344,15 @@ public class DeepSeekChatModel implements ChatModel {
             }
             JsonNode argumentsNode = function.path("arguments");
             if (argumentsNode.isTextual()) {
-                arguments.append(argumentsNode.asText());
+                String chunk = argumentsNode.asText();
+                arguments.append(chunk);
+                return chunk;
             }
+            return null;
+        }
+
+        String currentName() {
+            return name.toString();
         }
 
         ToolCall build() {

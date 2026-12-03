@@ -156,6 +156,8 @@ class AgentLoopServiceTest {
         when(guideService.saveConclusion(any(), any(), any(), any(), any(), any(), any())).thenReturn(conclusion());
 
         props = new AgentProperties();
+        // 本测试类覆盖 marker 模式（传统分隔符 + 补判/降级全矩阵）；默认 tool 模式由 TerminalToolLoopTest 专门覆盖
+        props.setTerminalMode("marker");
         now = new AtomicLong(1_000L);
         clock = now::get;
     }
