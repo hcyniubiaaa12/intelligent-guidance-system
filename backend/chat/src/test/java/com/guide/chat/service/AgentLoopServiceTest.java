@@ -27,6 +27,7 @@ import com.guide.chat.tool.ToolRegistry;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.config.PromptProperties;
 import com.guide.common.exception.BizException;
+import com.guide.common.model.ChunkHit;
 import com.guide.llm.client.ChatModel;
 import com.guide.llm.client.ChatMsg;
 import com.guide.llm.client.ChatTurnResult;
@@ -159,35 +160,68 @@ class AgentLoopServiceTest {
     // —— 基本闭环 ——
 
     @Test
-    @DisplayName("直接回答（无工具调用）：一次模型往返、不出工具轨迹、meta 与结论事件齐全")
-    void directAnswerWithoutToolCall() {
+    @DisplayName("模型未调工具直接出推荐：出口硬闸强制补一次检索后再出卡，不产出零检索推荐卡")
+    void directRecommendWithoutToolCallIsForcedThroughRag() {
         FakeChatModel model = new FakeChatModel();
         model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        // 模型自己没检索，出口硬闸必须替它补一次真实检索
+        tool.results.add(ToolExecution.okRag("{}",
+                rag("胸口闷三天", hit("c1", "胸痛鉴别", "活动后胸闷、休息可缓解，需排查心脏来源。"))));
         RecordingEmitter emitter = new RecordingEmitter();
 
-        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷三天", List.of(),
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷三天", List.of(),
                 USER_MESSAGE_ID, emitter);
 
         assertEquals(1, model.calls.size(), "没有工具调用时只应有一次模型往返");
+        assertEquals(1, tool.executeCount, "零检索推荐必须被出口硬闸强制补检一次");
         assertThat(model.calls.get(0).tools()).isNotEmpty();
         assertThat(model.calls.get(0).systemContent()).contains("TOOL_RULES");
         assertThat(emitter.eventNames()).containsSubsequence("status", "meta", "result", "done");
-        assertThat(emitter.eventNames()).doesNotContain("tool_call", "tool_result");
+        assertThat(emitter.eventNames()).doesNotContain("tool_call", "tool_result", "error");
 
         JsonNode meta = emitter.payloadOf("meta");
         assertEquals(1, meta.path("llmCalls").asInt());
         assertEquals(0, meta.path("toolCalls").asInt());
-        assertEquals(0, meta.path("retrievals").asInt());
+        assertEquals(1, meta.path("retrievals").asInt(), "强制补检要如实计入 meta");
         assertTrue(meta.path("parseOk").asBoolean());
         assertFalse(meta.path("fallback").asBoolean());
 
+        // 强制补检不写工具轨迹（它不是模型发起的工具调用），证据快照 agent_trace 仍为空
         verify(traceMapper, never()).insert(any(ChatToolTrace.class));
-        // agent 路径即使没调工具也走带轨迹的重载：证据快照要写空 agent_trace 数组
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<GuideService.AgentTraceNode>> traceCaptor = ArgumentCaptor.forClass(List.class);
-        verify(guideService).saveConclusion(any(), any(), any(), any(), any(), traceCaptor.capture());
+        ArgumentCaptor<RagContext> contextCaptor = ArgumentCaptor.forClass(RagContext.class);
+        verify(guideService).saveConclusion(any(), any(), contextCaptor.capture(), any(), any(),
+                traceCaptor.capture());
         assertTrue(traceCaptor.getValue().isEmpty());
+        assertThat(contextCaptor.getValue().chunks()).isNotEmpty();
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("推荐结论零检索且强制补检零命中：绝不产出零检索推荐卡，降级为普通助手消息 + done")
+    void recommendWithoutRetrievalAndNoEvidenceDegradesToPlainMessage() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸口闷三天")));  // 零命中
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+
+        loop(model, List.of(tool)).run("u1", session, "胸口闷三天", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(1, tool.executeCount);
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "done");
+        assertThat(emitter.eventNames()).doesNotContain("result", "error");
+        assertEquals(1, emitter.payloadOf("meta").path("retrievals").asInt());
+        assertFalse(emitter.payloadOf("meta").path("fallback").asBoolean());
+        // 患者已经看到的正文落成普通 AI 消息，不出卡、不占追问轮次
+        assertThat(messagesOf(MessageRole.AI)).hasSize(1);
+        assertEquals(0, session.getAskRound());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -368,25 +402,33 @@ class AgentLoopServiceTest {
     }
 
     @Test
-    @DisplayName("漏写协议但有正文：后台补判 RECOMMEND，走科室校验与导诊记录落库，出 result + done")
+    @DisplayName("漏写协议补判 RECOMMEND 且零检索：出口硬闸同样接管，先强制补检再出卡")
     void protocolOmissionRepairedAsRecommend() {
         String body = "结合知识片段，建议挂心血管内科。";
         FakeChatModel model = new FakeChatModel();
         model.responses.add(result(body, List.of()));
         model.jsonResponses.add(new ChatTurnResult(REPAIR_JSON_RECOMMEND, List.of(), "stop",
                 new com.guide.llm.client.Usage(12, 4, 16)));
+        StubRagTool tool = stubRagTool();
+        // 补判恢复的 verdict 同样受出口硬闸约束：零检索推荐必须补一次真实检索
+        tool.results.add(ToolExecution.okRag("{}", rag("胸口闷三天", hit("c1", "标题", "正文"))));
         RecordingEmitter emitter = new RecordingEmitter();
         ChatSession session = session();
 
-        loop(model, List.of(stubRagTool())).run("u1", session, "胸口闷三天", List.of(),
+        loop(model, List.of(tool)).run("u1", session, "胸口闷三天", List.of(),
                 USER_MESSAGE_ID, emitter);
 
         assertThat(emitter.eventNames()).doesNotContain("error");
         assertThat(emitter.eventNames()).containsSubsequence("meta", "result", "done");
+        assertEquals(1, tool.executeCount, "补判恢复的零检索推荐也要强制补检");
+        assertEquals(1, emitter.payloadOf("meta").path("retrievals").asInt());
         assertTrue(emitter.payloadOf("meta").path("parseOk").asBoolean());
         assertThat(messagesOf(MessageRole.AI)).hasSize(1);
         ArgumentCaptor<String> rawCaptor = ArgumentCaptor.forClass(String.class);
-        verify(guideService).saveConclusion(any(), any(), any(), rawCaptor.capture(), any(), any());
+        ArgumentCaptor<RagContext> contextCaptor = ArgumentCaptor.forClass(RagContext.class);
+        verify(guideService).saveConclusion(any(), any(), contextCaptor.capture(), rawCaptor.capture(),
+                any(), any());
+        assertThat(contextCaptor.getValue().chunks()).isNotEmpty();
         assertThat(rawCaptor.getValue())
                 .contains(body)
                 .contains(AnswerParser.MARKER)
@@ -468,10 +510,11 @@ class AgentLoopServiceTest {
     }
 
     @Test
-    @DisplayName("必须检索却未检索但用户已看到正文：不降级（不出现半句+重新生成），error + done")
-    void mustRetrieveViolationAfterVisibleOutputStopsWithError() {
+    @DisplayName("必须检索却未检索但用户已看到正文（资料回答）：沿用安全下限，error + done")
+    void mustRetrieveInfoViolationAfterVisibleOutputStopsWithError() {
         FakeChatModel model = new FakeChatModel();
-        model.responses.add(result(RAW_RECOMMEND, List.of()));
+        // 用 INFO 验证保留的安全下限：RECOMMEND 已由出口硬闸无条件接管（见上面的强制补检用例）
+        model.responses.add(result(RAW_INFO, List.of()));
         RecordingEmitter emitter = new RecordingEmitter();
 
         loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷三天", List.of(),
@@ -484,6 +527,53 @@ class AgentLoopServiceTest {
         verify(ragService, never()).retrieve(any());
         verify(ragService, never()).streamAnswer(any(), any(), any());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("追问满上限但零检索且模型返回 ASK：先强制检索，再基于真实片段出结论卡（不出零检索兜底卡）")
+    void forceConclusionWithoutRetrievalForcesRagBeforeCard() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(RAW_ASK, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}",
+                rag("腰部疼痛", hit("c1", "腰痛分诊", "腰痛伴下肢放射痛需排查腰椎间盘突出。"))));
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+        session.setAskRound(3);  // 追问预算已满 ⇒ prepared.forceConclusion()=true
+
+        loop(model, List.of(tool)).run("u1", session, "腰部疼痛持续很久了", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(1, tool.executeCount, "强制结论轮零检索必须先补一次检索");
+        assertThat(emitter.eventNames()).doesNotContain("error", "question");
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "result", "done");
+        assertEquals(1, emitter.payloadOf("meta").path("retrievals").asInt());
+
+        ArgumentCaptor<RagContext> contextCaptor = ArgumentCaptor.forClass(RagContext.class);
+        verify(guideService).saveConclusion(any(), any(), contextCaptor.capture(), any(), any(), any());
+        assertThat(contextCaptor.getValue().chunks()).isNotEmpty();
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("追问满上限、零检索且强制补检零命中：不出零检索兜底结论卡")
+    void forceConclusionWithoutRetrievalAndNoEvidenceDoesNotEmitCard() {
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(RAW_ASK, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("腰部疼痛")));  // 零命中
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+        session.setAskRound(3);
+
+        loop(model, List.of(tool)).run("u1", session, "腰部疼痛持续很久了", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertEquals(1, tool.executeCount);
+        assertThat(emitter.eventNames()).doesNotContain("result", "question", "error");
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "done");
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -511,9 +601,11 @@ class AgentLoopServiceTest {
         FakeChatModel model = new FakeChatModel();
         model.responses.add(result("", List.of()));
         model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸口闷", hit("c1", "标题", "正文"))));
         RecordingEmitter emitter = new RecordingEmitter();
 
-        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(),
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(),
                 USER_MESSAGE_ID, emitter);
 
         assertEquals(2, model.calls.size(), "空输出必须重试一次");
@@ -626,9 +718,11 @@ class AgentLoopServiceTest {
         FakeChatModel model = new FakeChatModel();
         model.responses.add(new BizException(ErrorCode.LLM_CALL_FAILED, "上游超时"));
         model.responses.add(result(RAW_RECOMMEND, List.of()));
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", rag("胸口闷", hit("c1", "标题", "正文"))));
         RecordingEmitter emitter = new RecordingEmitter();
 
-        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(),
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷", List.of(),
                 USER_MESSAGE_ID, emitter);
 
         assertEquals(2, model.calls.size());
@@ -1009,8 +1103,14 @@ class AgentLoopServiceTest {
     }
 
     private static RagSearchResult rag(String query, RagSearchResult.RagHit... hits) {
+        // raw 也带上片段：出口硬闸的强制检索直接复用 raw（与真实 RagSearchTool 同构），
+        // 否则「补检成功但 raw 为空」会被误判成零命中。
+        List<ChunkHit> chunks = new ArrayList<>();
+        for (RagSearchResult.RagHit hit : hits) {
+            chunks.add(new ChunkHit(hit.chunkId(), hit.deptId(), hit.title(), hit.content(), hit.score()));
+        }
         return new RagSearchResult(query, List.of(hits), List.of(),
-                new RagContext(query, query, List.of(), 0, 0));
+                new RagContext(query, query, chunks, 0, 0));
     }
 
     private static RagSearchResult.RagHit hit(String chunkId, String title, String content) {

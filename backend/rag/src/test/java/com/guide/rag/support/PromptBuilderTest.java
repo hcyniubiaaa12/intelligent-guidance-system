@@ -124,6 +124,28 @@ class PromptBuilderTest {
         assertThat(agentBuilder.agentSystem("RULES").content()).isEqualTo(system);
     }
 
+    @Test
+    @DisplayName("agent 静态 system 原样填入工具规则；旧链路 build 不含工具规则（旧模板不承载 agent 语义）")
+    void agentSystemRendersToolRulesWhileLegacyPipelineDoesNot() {
+        PromptProperties properties = new PromptProperties();
+        properties.getDiagnosis().setSystemTemplate("LEGACY[{knowledge}][{marker}]");
+        properties.getDiagnosis().setAgentSystemTemplate("AGENT[{marker}][{tool_rules}]");
+        PromptBuilder agentBuilder = new PromptBuilder(properties);
+        // 决策树的核心两条：不足先 ASK 不检索；推荐/资料回答必须先检索
+        String rules = "1. 信息不足直接 ASK，不要调用 rag_search\n2. 推荐科室前必须先调用 rag_search";
+
+        String system = agentBuilder.agentSystem(rules).content();
+
+        assertThat(system).isEqualTo("AGENT[---RESULT---]["
+                + "1. 信息不足直接 ASK，不要调用 rag_search\n2. 推荐科室前必须先调用 rag_search]");
+        // 旧链路走 system-template，{tool_rules} 不在模板里，agent 规则不得泄漏进去
+        RagRequest request = new RagRequest("腰部疼痛", List.of(), List.of(), false, 10, 3,
+                null, List.of(), List.of(), null);
+        RagContext context = new RagContext("腰部疼痛", "腰部疼痛", List.of(), 0, 0);
+        assertThat(agentBuilder.build(request, context).get(0).content())
+                .doesNotContain("rag_search").doesNotContain("verdict=ASK");
+    }
+
     private String system(List<DeptOption> depts) {
         RagRequest request = new RagRequest("胸闷", List.of(), depts, false, 10, 3, null, List.of(),
                 List.of(), null);

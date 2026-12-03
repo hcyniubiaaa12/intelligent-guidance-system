@@ -34,6 +34,7 @@ class AgentPromptLayoutTest {
     private PromptBuilder builder;
     private String agentSystemTemplate;
     private String legacySystemTemplate;
+    private String toolRules;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -52,6 +53,7 @@ class AgentPromptLayoutTest {
         builder = new PromptBuilder(properties);
         agentSystemTemplate = properties.getDiagnosis().getAgentSystemTemplate();
         legacySystemTemplate = properties.getDiagnosis().getSystemTemplate();
+        toolRules = properties.getAgent().getToolRules();
     }
 
     @Test
@@ -159,6 +161,44 @@ class AgentPromptLayoutTest {
         assertThat(legacySystemTemplate).doesNotContain("上方或工具返回");
         // agent 语义在 agent 模板里有自己的表述
         assertThat(agentSystemTemplate).contains("工具返回的知识片段注号支撑");
+    }
+
+    @Test
+    @DisplayName("工具规则是优先级决策树：信息不足先 ASK 不检索；推荐/资料回答必须先 rag_search")
+    void toolRulesEncodeRoutingDecisionTree() {
+        // 工单 03（方案 Y）：旧的「症状问题一律先检索」与「信息不足不调工具」并列冲突，
+        // 这里钉住无冲突的优先级顺序——先判信息是否足够，不足直接 ASK 且不检索；
+        // 只有准备推荐科室或回答医疗/流程资料时才必须先 rag_search。
+        assertThat(toolRules)
+                .contains("先判断信息是否足够")
+                .contains("verdict=ASK")
+                .contains("不要调用 rag_search")
+                .contains("必须先调用 rag_search")
+                .contains("recent_visits");
+        // 旧的冲突表述必须消失，否则模型又会陷入「症状类必检索 vs 不足就不调工具」的两难
+        assertThat(toolRules).doesNotContain("症状、诊疗、科室相关的问题**必须先调用 rag_search**");
+    }
+
+    @Test
+    @DisplayName("静态 system 渲染真实决策树工具规则，仍不含任何动态占位符或按请求变化的值")
+    void staticSystemRendersRealToolRulesWithoutDynamicValues() {
+        String system = builder.agentSystem(toolRules).content();
+
+        assertThat(system)
+                .contains("先判断信息是否足够")
+                .contains("不要调用 rag_search")
+                .contains("必须先调用 rag_search")
+                .doesNotContain(PromptProperties.PLACEHOLDER_TOOL_RULES)
+                .doesNotContain(PromptProperties.PLACEHOLDER_MARKER)
+                .doesNotContain(PromptProperties.PLACEHOLDER_KNOWLEDGE)
+                .doesNotContain(PromptProperties.PLACEHOLDER_PROFILE)
+                .doesNotContain(PromptProperties.PLACEHOLDER_MEMORY)
+                .doesNotContain(PromptProperties.PLACEHOLDER_PARTS)
+                .doesNotContain(PromptProperties.PLACEHOLDER_DEPTS)
+                .doesNotContain(PromptProperties.PLACEHOLDER_EXTRA)
+                .doesNotContain(PromptProperties.PLACEHOLDER_MUST_RETRIEVE);
+        // 真实工具规则也参与前缀缓存：同一规则渲染两次必须逐字节相同
+        assertThat(builder.agentSystem(toolRules).content()).isEqualTo(system);
     }
 
     // —— 夹具 ——
