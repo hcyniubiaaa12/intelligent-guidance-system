@@ -497,7 +497,8 @@ public class AgentLoopService {
                 state.llmCalls, state.toolCalls, state.retrievals, evidence.entries().size(),
                 evidence.isTruncated() ? "（已截断）" : "", state.elapsed(), answer.verdict());
         legacyPipeline.finish(session, conclusionContext, finishRaw, answer,
-                legacyPipeline.snapshot(prepared), prepared.forceConclusion(), true, traces, emitter);
+                legacyPipeline.snapshot(prepared), prepared.forceConclusion(), true, traces,
+                evidence.isTruncated() ? evidence.alertChunks() : null, emitter);
     }
 
     /**

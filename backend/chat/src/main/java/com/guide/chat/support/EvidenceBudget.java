@@ -32,8 +32,11 @@ public final class EvidenceBudget {
 
     private final int tokenBudget;
     private final List<Entry> entries = new ArrayList<>();
+    /** 本轮召回的未截断片段（按 chunkId 去重）：只服务档案硬警报检测，不进模型上下文、不进注号 */
+    private final List<ChunkHit> rawChunks = new ArrayList<>();
     private final List<MemoryHit> memoryHits = new ArrayList<>();
     private final Set<String> seenChunkIds = new HashSet<>();
+    private final Set<String> seenRawChunkIds = new HashSet<>();
     private final Set<String> seenMemoryIds = new HashSet<>();
     private int usedTokens;
     private boolean truncated;
@@ -50,6 +53,18 @@ public final class EvidenceBudget {
      */
     public CallView add(RagSearchResult result) {
         lastQuery = result.query();
+        // 先收录全部未截断片段供档案硬警报扫描：即使尾部片段因 7k 预算被裁掉，
+        // 过敏 / 用药 / 手术冲突也不该被静默漏报（不改变模型上下文与注号口径）。
+        int rawCount = 0;
+        for (RagSearchResult.RagHit hit : result.hits()) {
+            if (rawCount >= MAX_HITS_PER_CALL) {
+                break;
+            }
+            rawCount++;
+            if (hit.chunkId() == null || seenRawChunkIds.add(hit.chunkId())) {
+                rawChunks.add(new ChunkHit(hit.chunkId(), hit.deptId(), hit.title(), hit.content(), hit.score()));
+            }
+        }
         List<RenderedHit> renderedHits = new ArrayList<>();
         int addedThisCall = 0;
         for (RagSearchResult.RagHit hit : result.hits()) {
@@ -133,6 +148,11 @@ public final class EvidenceBudget {
 
     public List<Entry> entries() {
         return List.copyOf(entries);
+    }
+
+    /** 本轮全部召回片段的未截断原文（供档案硬警报检测，不进注号与证据快照 retrieved） */
+    public List<ChunkHit> alertChunks() {
+        return List.copyOf(rawChunks);
     }
 
     public List<MemoryHit> memoryHits() {

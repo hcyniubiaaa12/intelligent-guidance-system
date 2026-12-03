@@ -93,6 +93,21 @@ public class GuideService {
     public Conclusion saveConclusion(ChatSession session, RagAnswer answer, RagContext context,
                                      String rawOutput, ProfileSnapshot profile,
                                      List<AgentTraceNode> agentTrace) {
+        return saveConclusion(session, answer, context, rawOutput, profile, agentTrace, null);
+    }
+
+    /**
+     * 结论落库 + 组装 result 事件载荷（agent 截断证据警报兜底重载）。
+     *
+     * @param alertChunks 未截断的当前轮召回片段（可空，为空时回退 {@code context.chunks()}）；
+     *                    只用于 {@link ProfileAlertDetector} 规则警报检测，不改变 {@code evidence.retrieved}
+     *                    与注号口径——避免 7k 预算裁剪尾部片段时漏报过敏/用药/手术硬警报
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Conclusion saveConclusion(ChatSession session, RagAnswer answer, RagContext context,
+                                     String rawOutput, ProfileSnapshot profile,
+                                     List<AgentTraceNode> agentTrace,
+                                     List<ChunkHit> alertChunks) {
         // 校验白名单 = 可推荐科室（启用且有切片），与 ChatService 的候选清单同源：
         // 模型能推荐的 ⇔ 能通过校验的。零切片科室即便被模型写出也会在此被过滤。
         Map<String, Dept> byName = new LinkedHashMap<>();
@@ -132,7 +147,7 @@ public class GuideService {
 
         // 顶部警报：规则（档案词面命中召回正文）优先，模型补充在后，合并去重、总量受上限约束。
         // 只算一次，下发与证据快照共用同一份——两处不一致等于"患者看到的"和"事后回放的"不是一回事。
-        List<ChatDTO.AlertVO> alerts = mergeAlerts(answer, context, profile);
+        List<ChatDTO.AlertVO> alerts = mergeAlerts(answer, context, profile, alertChunks);
 
         GuideRecord record = new GuideRecord();
         record.setSessionId(session.getId());
@@ -189,12 +204,14 @@ public class GuideService {
      * 丢弃并记 WARN——患者不能收到一条点不到依据的风险提示。
      */
     private List<ChatDTO.AlertVO> mergeAlerts(RagAnswer answer, RagContext context,
-                                              ProfileSnapshot profile) {
+                                              ProfileSnapshot profile, List<ChunkHit> alertChunks) {
         List<ChatDTO.AlertVO> merged = new ArrayList<>();
         Set<String> texts = new HashSet<>();
 
+        List<ChunkHit> ruleSource = (alertChunks != null && !alertChunks.isEmpty())
+                ? alertChunks : context.chunks();
         List<ProfileAlertDetector.Alert> ruleAlerts = ProfileAlertDetector.detect(
-                profile == null ? null : profile.structure(), context.chunks());
+                profile == null ? null : profile.structure(), ruleSource);
         for (ProfileAlertDetector.Alert alert : ruleAlerts) {
             if (merged.size() >= ProfileAlertDetector.MAX_ALERTS) {
                 break;
@@ -285,6 +302,9 @@ public class GuideService {
         if (record.getActualDeptId() != null) {
             throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED);
         }
+        if (session.getStatus() == SessionStatus.CLOSED) {
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED.getCode(), "本次就诊已完成挂号，请勿重复挂号");
+        }
         Dept dept = deptService.getById(request.getDeptId());
         if (dept == null) {
             throw new BizException(ErrorCode.DEPT_NOT_FOUND);
@@ -293,15 +313,25 @@ public class GuideService {
             throw new BizException(ErrorCode.DEPT_DISABLED);
         }
 
-        record.setActualDeptId(dept.getId());
-        record.setTop1Hit(dept.getId().equals(record.getRecDeptId()) ? 1 : 0);
-        record.setTop3Hit(top3Contains(record.getRecTop3(), dept.getId()) ? 1 : 0);
-        guideRecordMapper.updateById(record);
-        log.info("挂号确认：recordId={} 实际科室={}｜命中 top1={} top3={}（top1 未中 top3 中=排序精度问题，不进回流）",
-                record.getId(), dept.getName(), record.getTop1Hit(), record.getTop3Hit());
+        // 原子先关会话、再落记录：同一会话可能有多张结论卡，两条条件更新同事务保证
+        // 「一个会话最多一条已挂号记录」的不变式在并发双击或旧标签页提交下不被击穿。
+        int closed = sessionMapper.tryCloseOngoing(session.getId());
+        if (closed == 0) {
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED.getCode(), "本次就诊已完成挂号，请勿重复挂号");
+        }
 
+        int top1Hit = dept.getId().equals(record.getRecDeptId()) ? 1 : 0;
+        int top3Hit = top3Contains(record.getRecTop3(), dept.getId()) ? 1 : 0;
+        int updated = guideRecordMapper.tryConfirmRegister(record.getId(), dept.getId(), top1Hit, top3Hit);
+        if (updated == 0) {
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED);
+        }
+        record.setActualDeptId(dept.getId());
+        record.setTop1Hit(top1Hit);
+        record.setTop3Hit(top3Hit);
         session.setStatus(SessionStatus.CLOSED);
-        sessionMapper.updateById(session);
+        log.info("挂号确认：recordId={} 实际科室={}｜命中 top1={} top3={}（top1 未中 top3 中=排序精度问题，不进回流）",
+                record.getId(), dept.getName(), top1Hit, top3Hit);
 
         return new ChatDTO.RegisterVO(session.getId(), dept.getId(), dept.getName(), dept.getLocation());
     }

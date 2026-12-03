@@ -569,6 +569,22 @@ class RecordServiceTest {
         assertThrows(BizException.class, () -> service.registerStatus(ME, "2002"));
     }
 
+    @Test
+    @DisplayName("同一会话已由另一张卡挂号关闭时，查旧卡挂号状态直接回显已挂科室")
+    void registerStatusReturnsBookedDeptWhenSiblingCardBooked() {
+        GuideRecord oldCard = record("2001", "d-digest", null);
+        GuideRecord bookedCard = record("2002", "d-neuro", "d-neuro");
+        when(recordMapper.selectById("2001")).thenReturn(oldCard);
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(20, 9, 0), SessionStatus.CLOSED, 1));
+        when(recordMapper.selectList(any())).thenReturn(List.of(oldCard, bookedCard));
+
+        RecordDTO.RegisterStatusVO vo = service.registerStatus(ME, "2001");
+
+        assertTrue(vo.booked());
+        assertEquals("神经内科", vo.actualDept());
+        assertEquals("门诊楼 4 层 A 区", vo.actualDeptLocation());
+    }
+
     // ---------------------------------------------------------------- 夹具
 
     private Dept dept(String id, String name, String location) {

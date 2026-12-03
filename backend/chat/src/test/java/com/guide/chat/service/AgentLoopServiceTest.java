@@ -153,6 +153,7 @@ class AgentLoopServiceTest {
                 .thenReturn(new MemoryInjectionService.Injection(List.of(), null));
         when(guideService.saveConclusion(any(), any(), any(), any(), any())).thenReturn(conclusion());
         when(guideService.saveConclusion(any(), any(), any(), any(), any(), any())).thenReturn(conclusion());
+        when(guideService.saveConclusion(any(), any(), any(), any(), any(), any(), any())).thenReturn(conclusion());
 
         props = new AgentProperties();
         now = new AtomicLong(1_000L);

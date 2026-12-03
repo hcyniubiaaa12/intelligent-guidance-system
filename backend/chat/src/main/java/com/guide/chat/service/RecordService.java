@@ -229,10 +229,21 @@ public class RecordService {
         if (session == null || !userId.equals(session.getUserId())) {
             throw new BizException(ErrorCode.RECORD_NOT_FOUND);
         }
-        if (record.getActualDeptId() == null) {
+        String bookedDeptId = record.getActualDeptId();
+        if (bookedDeptId == null && session.getStatus() == SessionStatus.CLOSED) {
+            // 同一会话可出多张卡：若患者已给另一张卡挂过号并结束了本次就诊，
+            // 旧卡的挂号链接打开时也直接回显本次就诊已挂的科室，避免提供必然失败的确认按钮。
+            List<GuideRecord> sessionRecords = loadRecordsBySession(List.of(session.getId()))
+                    .getOrDefault(session.getId(), List.of());
+            GuideRecord bookedRecord = bookedOf(sessionRecords);
+            if (bookedRecord != null) {
+                bookedDeptId = bookedRecord.getActualDeptId();
+            }
+        }
+        if (bookedDeptId == null) {
             return new RecordDTO.RegisterStatusVO(false, null, null);
         }
-        Dept actual = dept(record.getActualDeptId(), new LinkedHashMap<>());
+        Dept actual = dept(bookedDeptId, new LinkedHashMap<>());
         return new RecordDTO.RegisterStatusVO(true,
                 actual == null ? null : actual.getName(),
                 actual == null ? null : actual.getLocation());
