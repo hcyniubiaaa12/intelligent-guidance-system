@@ -17,7 +17,7 @@ export function formatAgentStatus(payload) {
   const tool = typeof payload?.tool === 'string' ? payload.tool.trim() : ''
   if (stage === 'analyzing') return '正在理解您的描述…'
   if (stage === 'tool') {
-    if (tool === 'rag_search') return '正在查阅分诊资料…'
+    if (tool === 'rag_search') return '正在查阅导诊资料…'
     if (tool === 'recent_visits') return '正在核对您近期的就诊记录…'
     return '正在核对相关信息…'
   }

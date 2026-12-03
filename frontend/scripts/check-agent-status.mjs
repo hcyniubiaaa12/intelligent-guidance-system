@@ -18,7 +18,7 @@ check('tool 阶段按工具映射患者可读文案，且不泄露原始工具�
   const visits = formatAgentStatus({ stage: 'tool', tool: 'recent_visits' })
   const unknown = formatAgentStatus({ stage: 'tool', tool: 'future_tool' })
 
-  assert.equal(rag, '正在查阅分诊资料…')
+  assert.equal(rag, '正在查阅导诊资料…')
   assert.equal(visits, '正在核对您近期的就诊记录…')
   assert.equal(unknown, '正在核对相关信息…')
 

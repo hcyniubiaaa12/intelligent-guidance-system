@@ -4,7 +4,7 @@
     <header class="p-topbar">
       <div class="p-reg__headleft">
         <button type="button" class="p-reg__back" @click="backToChat">← 返回对话</button>
-        <div class="p-topbar__title">模拟挂号</div>
+        <div class="p-topbar__title">挂号</div>
       </div>
       <div class="p-topbar__sub">就诊科室 · 选定</div>
     </header>
@@ -32,7 +32,7 @@
       <template v-else>
         <!-- 缺少导诊记录（直接访问本页）／加载或挂号失败：说清原因与下一步 -->
         <div v-if="!recordId" class="p-error p-reg__tip">
-          缺少导诊记录，请先在对话页完成一次分诊再来挂号。
+          缺少导诊记录，请先在对话页完成一次导诊再来挂号。
           <button class="p-error__retry" @click="backToChat">返回对话页</button>
         </div>
         <!-- 失败提示必须给出下一步：列表加载失败可重试，提交失败（已挂过号/科室停用/网络）回对话页 -->
@@ -88,7 +88,7 @@
         :class="done ? 'p-steps__item--done' : 'p-steps__item--now'"
         :aria-current="!done ? 'step' : undefined"
       >
-        <span class="p-steps__no">{{ done ? '✓' : '2' }}</span>模拟挂号
+        <span class="p-steps__no">{{ done ? '✓' : '2' }}</span>挂号
       </span>
       <span class="p-steps__link" />
       <span

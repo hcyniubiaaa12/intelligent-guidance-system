@@ -12,7 +12,7 @@
         </span>
         <div>
           <h1 class="p-login__title">智能导诊</h1>
-          <p class="p-login__hint">登录后就能开始分诊 · 管理员进控制台</p>
+          <p class="p-login__hint">登录后就能开始导诊 · 管理员进控制台</p>
         </div>
       </div>
 
@@ -225,16 +225,17 @@ async function submit() {
 
 .p-login {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  min-height: 100dvh; /* 避免手机地址栏变化时把表单底部挡住 */
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh; /* 避免手机地址栏变化时把表单底部挡住，且由患者端容器接管滑动显隐滚动条 */
+  overflow-y: auto;
   padding: 20px;
   background: var(--stage-aura), var(--bg);
 }
 .p-login__box {
   width: 100%;
   max-width: 412px;
+  margin: auto;
   padding: 28px 22px 22px;
   background: var(--surface);
   border: 1px solid var(--line);

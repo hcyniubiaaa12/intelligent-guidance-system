@@ -1,4 +1,4 @@
-// 分诊结论纯派生的自检（零依赖，随 `npm run check` 与 pre-commit 常驻）。
+// 导诊结论纯派生的自检（零依赖，随 `npm run check` 与 pre-commit 常驻）。
 import assert from 'node:assert/strict'
 import { cardText, confText, isLow, rankedTop3 } from '../src/utils/conclusion.js'
 
@@ -50,9 +50,9 @@ check('cardText：复制纯文本包含硬警报、相关提示、候选科室�
   })
   assert.equal(text.includes('重要提醒：与您的过敏史「青霉素类」相关'), true)
   assert.equal(text.includes('相关提示：与您提到的「2型糖尿病」相关'), true)
-  assert.equal(text.includes('分诊结论：心血管内科（参考置信度 82%）'), true)
+  assert.equal(text.includes('导诊结论：心血管内科（参考置信度 82%）'), true)
   assert.equal(text.includes('判断依据：'), true)
-  assert.equal(text.includes('分诊建议，不能替代医生诊断'), true)
+  assert.equal(text.includes('导诊建议，不能替代医生诊断'), true)
 })
 
-console.log(`\n✓ 分诊结论纯规则 ${count} 组断言全部通过`)
+console.log(`\n✓ 导诊结论纯规则 ${count} 组断言全部通过`)

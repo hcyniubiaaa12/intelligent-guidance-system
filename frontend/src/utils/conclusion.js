@@ -55,7 +55,7 @@ export function cardText(card) {
       lines.push(`${label}：${a.text}`)
     })
   }
-  lines.push(`分诊结论：${card.dept}（参考置信度 ${confText(card.confidence)}）`)
+  lines.push(`导诊结论：${card.dept}（参考置信度 ${confText(card.confidence)}）`)
   if (card.top3?.length) {
     lines.push('候选科室：' + rankedTop3(card).map((c, k) => `${k + 1}. ${c.name}${c.pct == null ? '' : ' ' + c.pct + '%'}`).join('，'))
   }
@@ -65,6 +65,6 @@ export function cardText(card) {
     card.cites.forEach((c) => lines.push(`  注${c.no}　${c.title}\n    ${c.content}`))
   }
   if (card.profileText) lines.push(`已参考您的健康档案：${card.profileText}`)
-  lines.push('（分诊建议，不能替代医生诊断）')
+  lines.push('（导诊建议，不能替代医生诊断）')
   return lines.join('\n')
 }

@@ -38,8 +38,8 @@
   --alert-soft: #FDF0EE;      /* 危险浅底 */
   --mask: rgba(18, 30, 26, .44); /* 浮层遮罩 */
   --on-accent: #FFFFFF;       /* 派生：主色实心底上的文字/图标 */
-  --scroll-thumb: rgba(27, 38, 34, .16);       /* 派生：滚动条滑块 */
-  --scroll-thumb-hover: rgba(27, 38, 34, .30); /* 派生：滚动条滑块 hover */
+  --scroll-thumb: rgba(15, 123, 108, .26);       /* 派生：滚动条滑块（与清瓷玉绿配色协调） */
+  --scroll-thumb-hover: rgba(15, 123, 108, .46); /* 派生：滚动条滑块悬停/拖拽态 */
   --hover-rail: rgba(255, 255, 255, .78);      /* 派生：侧栏条目悬停 */
   --hover-soft: rgba(15, 123, 108, .055);      /* 派生：浅底条目悬停 */
   --accent-wash: rgba(255, 255, 255, .18);     /* 主色按钮上的图标浅底 */
@@ -75,6 +75,52 @@
 .patient-root *:focus-visible {
   outline: 2px solid var(--leaf);
   outline-offset: 2px;
+}
+
+/* 患者端统一滚动条：未滑动时完全隐藏，仅在滚动（.is-scrolling）或悬停/拖拽滑块时
+   显示清瓷玉绿圆角细滑块，彻底消除各页原生灰轨道滚动条。
+   注意：Chromium 121+ 识别 scrollbar-width 会禁用 ::-webkit-scrollbar，因此仅用
+   @supports not selector(::-webkit-scrollbar) 为 Firefox 单独兜底。 */
+.patient-root::-webkit-scrollbar,
+.patient-root *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.patient-root::-webkit-scrollbar-track,
+.patient-root *::-webkit-scrollbar-track,
+.patient-root::-webkit-scrollbar-corner,
+.patient-root *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.patient-root::-webkit-scrollbar-thumb,
+.patient-root *::-webkit-scrollbar-thumb {
+  border-radius: var(--r-full);
+  border: 2px solid transparent;
+  background: transparent;
+  background-clip: content-box;
+}
+.patient-root.is-scrolling::-webkit-scrollbar-thumb,
+.patient-root .is-scrolling::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  background-clip: content-box;
+}
+.patient-root::-webkit-scrollbar-thumb:hover,
+.patient-root *::-webkit-scrollbar-thumb:hover,
+.patient-root::-webkit-scrollbar-thumb:active,
+.patient-root *::-webkit-scrollbar-thumb:active {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .patient-root,
+  .patient-root * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  .patient-root.is-scrolling,
+  .patient-root .is-scrolling {
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
 }
 
 /* ============================================================

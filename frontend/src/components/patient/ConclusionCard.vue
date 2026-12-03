@@ -14,7 +14,7 @@
 
     <div class="p-card__head">
       <div>
-        <div class="p-eyebrow">给您的分诊结论</div>
+        <div class="p-eyebrow">给您的导诊结论</div>
         <div class="p-card__dept">{{ card.dept }}</div>
       </div>
       <div class="p-card__conf" :class="{ 'p-card__conf--low': isLow(card) }">
@@ -62,7 +62,7 @@
     <CopyButton
       class="p-card__copy"
       :copied="copied"
-      aria-label="复制这条分诊结论"
+      aria-label="复制这条导诊结论"
       text="复制结论"
       @copy="copy"
     />
@@ -97,7 +97,7 @@
       :disabled="!canRegister"
       @click="emit('register')"
     >
-      我陪您 · 去模拟挂号
+      我陪您 · 去挂号
     </button>
   </section>
 </template>

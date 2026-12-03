@@ -81,7 +81,7 @@
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16v11H8l-4 4z"/><path d="M12 9v5M9.5 11.5h5"/></svg>
                   </span>
                   <div class="p-ai__bd">
-                  <div class="p-ai__tag">陪诊助手 · 追问</div>
+                  <div class="p-ai__tag">导诊助手 · 追问</div>
                   <div class="p-ai__text p-ask">{{ m.content }}</div>
                   <CopyButton
                     v-if="m.content"
@@ -99,7 +99,7 @@
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16v11H8l-4 4z"/><path d="M12 9v5M9.5 11.5h5"/></svg>
                   </span>
                   <div class="p-ai__bd">
-                  <div class="p-ai__tag">陪诊助手 · 资料</div>
+                  <div class="p-ai__tag">导诊助手 · 资料</div>
                   <div class="p-ai__text">{{ m.content }}</div>
                   <CopyButton
                     v-if="m.content"
@@ -117,7 +117,7 @@
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16v11H8l-4 4z"/><path d="M12 9v5M9.5 11.5h5"/></svg>
                   </span>
                   <div class="p-ai__bd">
-                  <div class="p-ai__tag">陪诊助手</div>
+                  <div class="p-ai__tag">导诊助手</div>
                   <div class="p-ai__text">{{ m.content }}<span v-if="!isReplay && chat.streaming && i === shown.length - 1 && !m.content" class="p-ai__wait" role="status"><span class="p-ai__dot" aria-hidden="true" />{{ turnStatus }}</span></div>
                   <CopyButton
                     v-if="m.content"
@@ -149,11 +149,11 @@
             </template>
           </main>
 
-          <!-- 步进流程条：① 导诊结论 → ② 模拟挂号 → ③ 确认完成（空状态时还没有任何步骤，不显示） -->
+          <!-- 步进流程条：① 导诊结论 → ② 挂号 → ③ 确认完成（空状态时还没有任何步骤，不显示） -->
           <nav v-if="!isEmpty" class="p-steps">
             <span class="p-steps__item" :class="hasConclusion ? 'p-steps__item--done' : 'p-steps__item--now'" :aria-current="!hasConclusion ? 'step' : undefined"><span class="p-steps__no">{{ hasConclusion ? '✓' : '1' }}</span>导诊结论</span>
             <span class="p-steps__link" />
-            <span class="p-steps__item" :class="{ 'p-steps__item--now': hasConclusion }" :aria-current="hasConclusion ? 'step' : undefined"><span class="p-steps__no">2</span>模拟挂号</span>
+            <span class="p-steps__item" :class="{ 'p-steps__item--now': hasConclusion }" :aria-current="hasConclusion ? 'step' : undefined"><span class="p-steps__no">2</span>挂号</span>
             <span class="p-steps__link" />
             <span class="p-steps__item"><span class="p-steps__no">3</span>确认完成</span>
           </nav>
@@ -197,7 +197,7 @@
                 <!-- 免责语那一格：已登录是免责语，游客态**换成**「登录后我才能给您导诊 · 去登录」。
                      同位置、同角色，**不是新增一行**（医疗产品的免责在游客态下由这句话承担）。
                      它是个按钮而不是纯文本：点发送那一刻焦点要交给它，键盘用户也才够得着。 -->
-                <span v-if="!user.isGuest" class="p-composer__hint">分诊建议，不能替代医生诊断</span>
+                <span v-if="!user.isGuest" class="p-composer__hint">导诊建议，不能替代医生诊断</span>
                 <button
                   v-else
                   ref="loginHintEl"
@@ -863,7 +863,7 @@ async function runTurn(content) {
           // 推荐卡渲染完成 = result_view 触点（旁路上报，失败静默）
           if (data.recordId) track('result_view', { recordId: data.recordId })
           scrollToBottom(true)
-          endTurn(`已给出分诊结论：建议就诊 ${data.dept || '所推荐科室'}`)
+          endTurn(`已给出导诊结论：建议就诊 ${data.dept || '所推荐科室'}`)
         },
 
         // error 之后后端还会补一个 done：此时流式态已结束，重复收尾无害。
@@ -1115,23 +1115,13 @@ onBeforeUnmount(() => {
   padding: 12px 16px 16px;
 }
 
-/* 滚动条：显式定宽 12px 并淡化。定宽是为了让问题导航的把手能**精确**停在它左边
-   （宽度不定就只能靠猜）。**不能再写 `scrollbar-width`**——Chromium 一旦认了那个
-   标准属性，下面这套伪元素就整个失效。 */
+/* 滚动条：颜色与未滑动隐藏规则统一继承 patient.css；这里只保留 12px 定宽，
+   让问题导航的把手能**精确**停在滚动条左边（3px 透明边框使中间圆角滑块保持 6px）。 */
 .p-chat__thread::-webkit-scrollbar,
 .p-chat__main::-webkit-scrollbar { width: 12px; }
-.p-chat__thread::-webkit-scrollbar-track,
-.p-chat__main::-webkit-scrollbar-track { background: transparent; }
 .p-chat__thread::-webkit-scrollbar-thumb,
 .p-chat__main::-webkit-scrollbar-thumb {
-  background: var(--scroll-thumb);
-  border: 3px solid transparent; /* 12px 轨道里只画中间 6px */
-  background-clip: content-box;
-}
-.p-chat__thread::-webkit-scrollbar-thumb:hover,
-.p-chat__main::-webkit-scrollbar-thumb:hover {
-  background: var(--scroll-thumb-hover);
-  background-clip: content-box;
+  border: 3px solid transparent;
 }
 
 /* 空状态：导诊卡与输入区当一整块，在顶栏以下的空白里垂直居中。
