@@ -55,12 +55,13 @@
       </div>
 
       <div v-if="mode === 'register'" class="p-login__field">
-        <label id="p-login-l-birth" class="p-eyebrow">出生日期（选填）</label>
-        <PatientDatePicker
-          id="p-login-birth"
+        <div class="p-login__fieldhd">
+          <label id="p-login-l-birth" class="p-eyebrow">出生日期（选填）</label>
+          <span v-if="birthAgeHint" class="p-login__age">{{ birthAgeHint }}</span>
+        </div>
+        <PatientBirthInput
           label-id="p-login-l-birth"
-          v-model="form.birthDate"
-          placeholder="选择出生日期（选填）"
+          v-model="form.birthParts"
         />
       </div>
 
@@ -80,12 +81,12 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useUserStore } from '../../stores/user'
 import { login, register } from '../../api/auth'
-import { toBirthYear } from '../../utils/datePicker'
-import PatientDatePicker from '../../components/patient/PatientDatePicker.vue'
+import { ageFromBirthParts, parseBirthParts } from '../../utils/datePicker'
+import PatientBirthInput from '../../components/patient/PatientBirthInput.vue'
 import PatientSelect from '../../components/patient/PatientSelect.vue'
 import '../../styles/patient.css'
 
@@ -95,7 +96,20 @@ const user = useUserStore()
 
 const mode = ref('login') // login / register（注册默认患者角色，链路 D）
 const loading = ref(false)
-const form = ref({ username: '', password: '', nickname: '', gender: '', birthDate: '' })
+const form = ref({
+  username: '',
+  password: '',
+  nickname: '',
+  gender: '',
+  birthParts: { year: '', month: '', day: '' }
+})
+
+const birthAgeHint = computed(() => {
+  const age = ageFromBirthParts(form.value.birthParts)
+  if (age == null) return ''
+  const hasFullDate = Boolean(form.value.birthParts.month && form.value.birthParts.day)
+  return hasFullDate ? `${age} 岁` : `约 ${age} 岁`
+})
 
 // 注册页未登录，取不到 `/api/profile` 的 options；性别只有两个固定值，就地列出。
 // 档案浮层（已登录）仍从后端读回体拿，不在前端重复定义。
@@ -142,14 +156,15 @@ async function submit() {
     error.value = '密码长度需在 6-64 位之间'
     return
   }
-  // 日历选的是完整日期；服务端只保存年份（`birth_year`），这里换算后再提交
-  let birthYear = null
-  if (mode.value === 'register' && form.value.birthDate) {
-    birthYear = toBirthYear(form.value.birthDate)
-    if (birthYear == null) {
-      error.value = '请选择 1900 年到今天的出生日期'
+  // 与健康档案同一套三格手填校验（年必填、月日可空）；服务端落 birth_year / birth_month / birth_day
+  let birth = { year: null, month: null, day: null }
+  if (mode.value === 'register') {
+    const parsed = parseBirthParts(form.value.birthParts)
+    if (!parsed.ok) {
+      error.value = parsed.error || '请填写有效的出生日期'
       return
     }
+    birth = parsed
   }
   loading.value = true
   error.value = ''
@@ -163,7 +178,9 @@ async function submit() {
           nickname: form.value.nickname || undefined,
           // 选填：填了就随注册在同一事务里写进健康档案
           gender: form.value.gender || undefined,
-          birthYear: birthYear ?? undefined
+          birthYear: birth.year ?? undefined,
+          birthMonth: birth.month ?? undefined,
+          birthDay: birth.day ?? undefined
         })
     user.setLogin(vo)
     router.push(landingPath(vo.role))
@@ -225,6 +242,18 @@ async function submit() {
 }
 .p-login__field { margin-top: 16px; }
 .p-login__field label { display: block; margin-bottom: 8px; }
+.p-login__fieldhd {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.p-login__fieldhd label { margin-bottom: 0; }
+.p-login__age {
+  font-size: 12px;
+  color: var(--leaf-deep);
+}
 .p-login__input {
   width: 100%;
   min-height: 44px; /* 触控目标 ≥ 44px */

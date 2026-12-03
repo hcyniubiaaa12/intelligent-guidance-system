@@ -53,6 +53,7 @@
               @quick="onQuickPick"
               @rechoose="rechooseParts"
             />
+            <p v-else-if="opening && isEmpty" class="p-empty" role="status">正在打开就诊记录…</p>
 
             <!-- 回放与实时共用同一套条目渲染：shown = 回放条目或本次对话条目 -->
             <template v-else>
@@ -117,7 +118,7 @@
                   </span>
                   <div class="p-ai__bd">
                   <div class="p-ai__tag">陪诊助手</div>
-                  <div class="p-ai__text">{{ m.content }}<span v-if="!isReplay && chat.streaming && i === shown.length - 1 && !m.content" class="p-ai__wait">正在整理…</span></div>
+                  <div class="p-ai__text">{{ m.content }}<span v-if="!isReplay && chat.streaming && i === shown.length - 1 && !m.content" class="p-ai__wait" role="status"><span class="p-ai__dot" aria-hidden="true" />{{ turnStatus }}</span></div>
                   <CopyButton
                     v-if="m.content"
                     :copied="copiedKey === m.id"
@@ -162,9 +163,11 @@
              等待态（新会话还没声明部位，草案 06）：输入框只读 + 发送不可用。
              「人体图选部位」小按钮**等待态也不禁**——草案里它禁用是因为引导区有大按钮兜着，
              但结论卡出现后 EmptyState 已不在，禁掉它就是死路（声明就没了入口）。 -->
-          <div v-if="openFailure" class="p-error" role="alert">
-            {{ openFailure.message }}
-            <button class="p-error__retry" @click="openSession(openFailure.id, openFailure.mode)">重新加载</button>
+          <div v-if="openFailure" class="p-chat__openfail">
+            <div class="p-error" role="alert">
+              {{ openFailure.message }}
+              <button class="p-error__retry" @click="openSession(openFailure.id, openFailure.mode)">重新加载</button>
+            </div>
           </div>
           <footer v-else-if="!opening && !isReplay" class="p-composer" :class="{ 'is-waiting': partStage === 'awaiting' }">
             <button v-if="hasNewReply && !followingBottom" type="button" class="p-composer__newreply" @click="scrollToBottom(true)">↓ 有新回复</button>
@@ -289,6 +292,7 @@ import { track } from '../../utils/track'
 import { rankedTop3 } from '../../utils/conclusion'
 import { copyToClipboard } from '../../utils/clipboard'
 import { pickedLabel } from '../../utils/bodyMap'
+import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import SideRail from '../../components/patient/SideRail.vue'
 import EmptyState from '../../components/patient/EmptyState.vue'
 import ConclusionCard from '../../components/patient/ConclusionCard.vue'
@@ -309,6 +313,8 @@ const chat = useChatStore()
 
 const draft = ref('')
 const turnAnnouncement = ref('')
+/** 本轮流式等待阶段文案（由 SSE status 事件实时更新，首字到达后隐藏） */
+const turnStatus = ref(DEFAULT_WAIT_TEXT)
 const threadEl = ref(null)
 const inputEl = ref(null)
 const rail = ref(null)
@@ -749,7 +755,9 @@ async function runTurn(content) {
   const seq = ++turnSeq
   chat.streaming = true
   turnAnnouncement.value = ''
+  turnStatus.value = DEFAULT_WAIT_TEXT
   let announced = false
+  let turnErrored = false
   // 占位气泡的响应式引用：delta 直接追加到它，逐字填充同一个文本节点。
   // 用 let 是因为处置提示（notice）会另起一泡，之后答案的 delta 要落到新气泡里
   let bubble = chat.pushEntry({ type: 'ai', content: '' })
@@ -763,12 +771,18 @@ async function runTurn(content) {
       announced = true
     }
     chat.streaming = false
+    turnStatus.value = DEFAULT_WAIT_TEXT
     scrollToBottom()
   }
 
   // 本轮带不带位置声明：按**前端自己的状态**决定（走了声明流程、且这份声明还没发出去过）。
   // **后端会不会采纳是后端的事**——非首轮它一律丢弃，且有日志。不拿 sessionId 猜会话状态。
   const partsToSend = partStage.value === 'locked' && !partsSubmitted.value ? parts.value.locations : []
+  const markPartsDelivered = () => {
+    // 只有非错误收尾才锁定为「已提交」：若首轮在 session 之后因超时/模型异常走 error，
+    // 后端 askRound/hasResult 均未推进，点「重新发送」仍需带着本次部位声明。
+    if (partsToSend.length && !turnErrored) partsSubmitted.value = true
+  }
 
   turnAbort = new AbortController()
   try {
@@ -776,14 +790,18 @@ async function runTurn(content) {
       { sessionId: chat.sessionId, content, parts: partsToSend },
       {
         // 会话事实由后端给（不再自己拿 sessionId 推）：
-        //   ① 收到 session 事件 ⇒ 请求确实到了后端 ⇒ 这份声明算「已提交」，追问轮不再重复带；
-        //   ② firstTurn = 后端把这轮当成新就诊的首条。若患者这轮**没走过声明流程**
-        //      （本地不是 locked），说明会话在后端已经翻页而我们还在旧形态里（比如挂号成功后
-        //      会话被置 closed，下一句就是新会话），把门禁摆回等待态请患者重新声明。
+        // firstTurn = 后端把这轮当成新就诊的首条。若患者这轮**没走过声明流程**
+        // （本地不是 locked），说明会话在后端已经翻页而我们还在旧形态里（比如挂号成功后
+        // 会话被置 closed，下一句就是新会话），把门禁摆回等待态请患者重新声明。
         onSession: ({ sessionId, firstTurn }) => {
           chat.setSession(sessionId)
-          if (partsToSend.length) partsSubmitted.value = true
           if (firstTurn && partStage.value !== 'locked') partStage.value = 'awaiting'
+        },
+
+        // agent 阶段提示（analyzing / tool / answering）：只在首字到达前展示面向患者的暖心进度，
+        // 绝不暴露思维链或原始工具名。
+        onStatus: (payload) => {
+          if (seq === turnSeq) turnStatus.value = formatAgentStatus(payload)
         },
 
         onDelta: ({ text }) => {
@@ -806,6 +824,7 @@ async function runTurn(content) {
           // 两条来源：① 模型已随 delta 流出追问文本——本事件只是定性标记，内容以事件为准，
           // 绝不能重复渲染；② 规则模板兜底（无 delta，占位气泡本就是空的）。
           // 两种情况下都复用当前气泡，视觉上等价于「新建一个追问气泡」。
+          markPartsDelivered()
           bubble.type = 'question'
           bubble.content = full
           endTurn(`助手在追问：${String(full || '').slice(0, 40)}`)
@@ -815,12 +834,14 @@ async function runTurn(content) {
         // 事件只做定性——复用当前气泡换个标签即可。它既不是追问（系统没在要信息）也不是结论
         // （没有科室推荐），必须让患者看出来，否则会把一段资料读成分诊结论。
         onInfo: ({ content: full }) => {
+          markPartsDelivered()
           bubble.type = 'info'
           bubble.content = full
           endTurn(`助手已回复：${String(full || '').slice(0, 40)}`)
         },
 
         onResult: (data) => {
+          markPartsDelivered()
           // 结论前的自然语言（若有）保留在气泡里；没有则收起占位气泡
           if (!bubble.content) chat.removeEntry(bubble)
           chat.pushEntry({
@@ -850,10 +871,12 @@ async function runTurn(content) {
         // 患者出结论后接着问「那我该注意什么」仍是同一次就诊的续聊，不该被要求重新声明部位。
         // 归零门禁的唯一时机是挂号成功那一刻（见 SimRegister.vue 的成功回调 → chat.reset()）。
         onDone: () => {
+          markPartsDelivered()
           endTurn(bubble.content ? `助手已回复：${bubble.content.slice(0, 40)}` : '')
         },
 
         onError: ({ message }) => {
+          turnErrored = true
           if (!bubble.content) chat.removeEntry(bubble)
           chat.pushEntry({
             type: 'error',
@@ -872,6 +895,7 @@ async function runTurn(content) {
     if (seq === turnSeq) {
       turnAbort = null
       chat.streaming = false
+      turnStatus.value = DEFAULT_WAIT_TEXT
     }
     // 这一轮可能刚落库：刷新左侧列表（新会话 / 提问数 / 挂号状态都靠它）
     rail.value?.reload()
@@ -1061,12 +1085,34 @@ onBeforeUnmount(() => {
 }
 .p-ai__bd { flex: 1; min-width: 0; }
 
-/* 流式等待：首字到达前的轻提示，随 delta 填充自动消失 */
+/* 流式等待：首字到达前的轻提示（随 agent status 阶段更新），随 delta 填充自动消失 */
 .p-ai__wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-family: var(--sans);
   font-size: 12px;
   letter-spacing: .06em;
-  color: var(--ink-3);
+  color: var(--ink-2);
+}
+.p-ai__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-full);
+  background: var(--leaf);
+  animation: p-wait-pulse 1.4s ease-in-out infinite;
+}
+@keyframes p-wait-pulse {
+  0%, 100% { opacity: .35; transform: scale(.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .p-ai__dot { animation: none; opacity: .7; }
+}
+.p-chat__openfail {
+  flex: none;
+  padding: 12px 16px 16px;
 }
 
 /* 滚动条：显式定宽 12px 并淡化。定宽是为了让问题导航的把手能**精确**停在它左边
@@ -1306,7 +1352,8 @@ onBeforeUnmount(() => {
   .p-chat .p-thread,
   .p-chat .p-steps,
   .p-chat .p-composer,
-  .p-chat .p-chat__lock {
+  .p-chat .p-chat__lock,
+  .p-chat .p-chat__openfail {
     width: 100%;
     max-width: none;
     margin: 0;

@@ -1,8 +1,11 @@
 <template>
   <div class="patient-root p-reg">
-    <!-- 顶栏：病历抬头式 -->
+    <!-- 顶栏：病历抬头式 + 返回对话出口（未挂号时患者可回进行中的会话继续补充） -->
     <header class="p-topbar">
-      <div class="p-topbar__title">模拟挂号</div>
+      <div class="p-reg__headleft">
+        <button type="button" class="p-reg__back" @click="backToChat">← 返回对话</button>
+        <div class="p-topbar__title">模拟挂号</div>
+      </div>
       <div class="p-topbar__sub">就诊科室 · 选定</div>
     </header>
 
@@ -17,8 +20,8 @@
         <div class="p-card__foot">
           <span class="p-eyebrow">就诊信息</span>
           <p class="p-cite"><span class="p-cite__no">科室</span>　{{ booked.deptName }}</p>
-          <p class="p-cite"><span class="p-cite__no">位置</span>　{{ booked.location }}</p>
-          <p class="p-cite"><span class="p-cite__no">状态</span>　register_success</p>
+          <p v-if="booked.location" class="p-cite"><span class="p-cite__no">位置</span>　{{ booked.location }}</p>
+          <p class="p-cite"><span class="p-cite__no">状态</span>　已登记就诊</p>
         </div>
         <button class="p-btn p-btn--ghost p-reg__gap" @click="backToChat">
           开始新的咨询
@@ -56,9 +59,10 @@
             @click="pick(d)"
           >
             <span class="p-dept__c" aria-hidden="true"></span>
-            <span>
-              {{ d.name }}
-              <span class="p-cite p-dept__loc">{{ d.location }}</span>
+            <span class="p-dept__info">
+              <span class="p-dept__name">{{ d.name }}</span>
+              <span v-if="d.location" class="p-cite p-dept__loc">{{ d.location }}</span>
+              <span v-if="d.intro" class="p-dept__intro">{{ d.intro }}</span>
             </span>
             <span v-if="d.id === recDeptId" class="p-dept__hint">推荐</span>
             <span v-else-if="recRank(d.id)" class="p-dept__hint p-dept__hint--alt">备选 {{ recRank(d.id) }}</span>
@@ -70,21 +74,29 @@
           :disabled="!selected || submitting || !recordId"
           @click="confirm"
         >
-          确认挂号
+          {{ submitting ? '正在为您登记…' : '确认挂号' }}
         </button>
       </template>
     </main>
 
-    <!-- 步进流程条 -->
+    <!-- 步进流程条：未完成时只有第 2 步高亮当前态，成功后三步全部完成 -->
     <nav class="p-steps">
-      <span class="p-steps__item p-steps__item--done"><span class="p-steps__no">1</span>导诊结论</span>
+      <span class="p-steps__item p-steps__item--done"><span class="p-steps__no">✓</span>导诊结论</span>
       <span class="p-steps__link" />
-      <span class="p-steps__item" :class="done ? 'p-steps__item--done' : 'p-steps__item--now'">
-        <span class="p-steps__no">2</span>模拟挂号
+      <span
+        class="p-steps__item"
+        :class="done ? 'p-steps__item--done' : 'p-steps__item--now'"
+        :aria-current="!done ? 'step' : undefined"
+      >
+        <span class="p-steps__no">{{ done ? '✓' : '2' }}</span>模拟挂号
       </span>
       <span class="p-steps__link" />
-      <span class="p-steps__item" :class="{ 'p-steps__item--done': done, 'p-steps__item--now': !done }">
-        <span class="p-steps__no">3</span>确认完成
+      <span
+        class="p-steps__item"
+        :class="{ 'p-steps__item--done': done }"
+        :aria-current="done ? 'step' : undefined"
+      >
+        <span class="p-steps__no">{{ done ? '✓' : '3' }}</span>确认完成
       </span>
     </nav>
   </div>
@@ -265,6 +277,32 @@ onMounted(async () => {
   overflow-y: auto;
   /* 桌面端由 patient.css §5 收成 1000px 居中并把左右内边距放宽到 32px */
   padding: 20px 16px;
+}
+.p-reg__headleft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.p-reg__back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px; /* 触控目标 ≥ 44px */
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  background: none;
+  font-family: var(--sans);
+  font-size: 12px;
+  letter-spacing: .06em;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: border-color .18s ease, color .18s ease;
+}
+.p-reg__back:hover {
+  border-color: var(--leaf);
+  color: var(--leaf-deep);
 }
 /* 成功态：卡里科室名紧跟 eyebrow，别留一道缝 */
 .p-reg__done .p-card__dept { margin-top: 4px; }

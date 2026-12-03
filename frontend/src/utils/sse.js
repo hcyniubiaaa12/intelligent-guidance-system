@@ -6,14 +6,18 @@
 import { onUnauthorized } from './authRedirect'
 import { buildChatBody } from './chatBody'
 
-// SSE 事件名 → handlers 回调名
+// SSE 事件名 → handlers 回调名（旧八事件 + agent 阶段/轨迹/元信息四事件；未传回调时静默忽略）
 const HANDLER = {
   session: 'onSession',
+  status: 'onStatus',
+  tool_call: 'onToolCall',
+  tool_result: 'onToolResult',
   delta: 'onDelta',
   question: 'onQuestion',
   info: 'onInfo',
   result: 'onResult',
   notice: 'onNotice',
+  meta: 'onMeta',
   done: 'onDone',
   error: 'onError'
 }
