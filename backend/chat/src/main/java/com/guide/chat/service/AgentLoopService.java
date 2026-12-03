@@ -14,11 +14,13 @@ import com.guide.chat.support.EvidenceBudget;
 import com.guide.chat.support.StreamGate;
 import com.guide.chat.tool.AgentTool;
 import com.guide.chat.tool.AgentToolContext;
+import com.guide.chat.tool.RagSearchResult;
 import com.guide.chat.tool.RagSearchTool;
 import com.guide.chat.tool.ToolExecution;
 import com.guide.chat.tool.ToolRegistry;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
+import com.guide.common.model.ChunkHit;
 import com.guide.llm.client.ChatModel;
 import com.guide.llm.client.ChatMsg;
 import com.guide.llm.client.ChatTurnResult;
@@ -446,6 +448,51 @@ public class AgentLoopService {
             }
         }
 
+        // 出口硬闸（工单 03）：检索是结论卡的地基，不能只看入口术语白名单。
+        // 这里用**本轮最终判定**（可能来自补判恢复）而非 mustRetrieve 做判据。
+        boolean zeroRetrieval = state.retrievals == 0;
+
+        // 硬闸①：只要最终判定是 RECOMMEND，本轮检索次数为 0 就一律拦截——不论 mustRetrieve 真假。
+        // 未下发正文：降级旧链路（有真实检索 + 流式生成）；已下发正文：不重复流式输出，
+        // 在后台补一次强制检索，拿到真实片段再出结论；补检零命中则降级普通助手消息，
+        // **绝不产出零检索推荐卡**。
+        if (answer.verdict() == RagAnswer.Verdict.RECOMMEND && zeroRetrieval) {
+            log.warn("[guard] 推荐结论未经知识库检索（retrievals=0），拦截：已向用户输出={}", state.deltaSent);
+            if (!state.deltaSent) {
+                fallbackToLegacy("推荐结论未经知识库检索", userId, session, content, parts,
+                        state, emitter, true);
+                return;
+            }
+            RagContext forced = forceRetrieve(content, toolContext, state);
+            if (forced == null) {
+                finishAsPlainMessage(sessionId, answer, state, emitter);
+                return;
+            }
+            finishWithContext(session, prepared, answer, finishRaw, forced, traces, emitter, state);
+            return;
+        }
+
+        // 硬闸②：追问满上限（forceConclusion）且本轮未检索时，即使模型返回 ASK，也不能直接
+        // 走零检索兜底——saveConclusion 在无证据时会回落「第一个启用科室」，那正是要收口的缺口。
+        // 先强制检索，再基于真实片段生成结论卡；补检零命中则降级普通助手消息。
+        if (prepared.forceConclusion() && zeroRetrieval) {
+            log.warn("[guard] 强制结论轮未检索（retrievals=0，verdict={}），先强制检索", answer.verdict());
+            if (!state.deltaSent) {
+                fallbackToLegacy("强制结论前未检索", userId, session, content, parts,
+                        state, emitter, true);
+                return;
+            }
+            RagContext forced = forceRetrieve(content, toolContext, state);
+            if (forced == null) {
+                finishAsPlainMessage(sessionId, answer, state, emitter);
+                return;
+            }
+            finishWithContext(session, prepared, answer, finishRaw, forced, traces, emitter, state);
+            return;
+        }
+
+        // 保留的安全下限：mustRetrieve 且最终判定为 INFO（非 ASK）却一次检索都没调。
+        // RECOMMEND 已被硬闸①接管，这里只兜资料回答/其他非追问判定。
         if (mustRetrieve && state.retrievals == 0 && answer.verdict() != RagAnswer.Verdict.ASK) {
             log.warn("[mustRetrieve] 医疗/症状类问题未调用 rag_search 且最终判定={}（违规）", answer.verdict());
             if (!state.deltaSent) {
@@ -507,6 +554,98 @@ public class AgentLoopService {
             return null;
         }
         return new RepairOutcome(recovered, combined);
+    }
+
+    /**
+     * 出口硬闸的强制检索：复用 {@code rag_search} 工具的既有检索路径（RagService.retrieve），
+     * **不向前端重发任何 delta**，只为结论卡补一份真实证据。
+     *
+     * <p>计入本轮 {@code retrievals}（meta 如实反映补检发生过），但**不**计入模型工具调用次数、
+     * 不写工具轨迹——它不是模型发起的工具动作，而是系统的出口兜底。
+     *
+     * @return 有片段的检索结果；工具缺失 / 调用失败 / 零命中时返回 {@code null}
+     */
+    private RagContext forceRetrieve(String content, AgentToolContext toolContext, TurnState state) {
+        AgentTool ragTool = toolRegistry.find(RagSearchTool.NAME);
+        if (ragTool == null) {
+            log.warn("[guard] 强制检索失败：工具注册表缺少 {}", RagSearchTool.NAME);
+            return null;
+        }
+        String arguments;
+        try {
+            ObjectNode args = objectMapper.createObjectNode();
+            args.put("query", content);
+            arguments = args.toString();
+        } catch (RuntimeException e) {
+            log.warn("[guard] 强制检索参数构造失败：{}", e.getMessage());
+            return null;
+        }
+        state.retrievals++;
+        TimedToolExecution execution = execute(toolContext,
+                new ToolCall("guard-" + (state.seq + 1), RagSearchTool.NAME, arguments));
+        ToolExecution result = execution.result();
+        if (!result.ok() || result.ragSearch() == null) {
+            log.warn("[guard] 强制检索未成功：{}", result.errorMessage());
+            return null;
+        }
+        RagContext context = forcedContext(result.ragSearch());
+        if (context == null) {
+            log.warn("[guard] 强制检索零命中：query={}", ChatText.abbreviate(content, 60));
+            return null;
+        }
+        log.info("[guard] 强制检索完成：命中 {} 条，耗时 {} ms", context.chunks().size(),
+                execution.latencyMs());
+        return context;
+    }
+
+    /**
+     * 强制检索的上下文：优先用工具返回的原始 {@link RagContext}；若适配层只回结构化 hits
+     * （raw 为空），按 hits 重建——保证结论卡兜底科室始终来自**真实命中片段**，不回落默认科室。
+     */
+    private RagContext forcedContext(RagSearchResult result) {
+        if (result.raw() != null && !result.raw().isEmpty()) {
+            return result.raw();
+        }
+        List<ChunkHit> chunks = new ArrayList<>();
+        for (RagSearchResult.RagHit hit : result.hits()) {
+            chunks.add(new ChunkHit(hit.chunkId(), hit.deptId(), hit.title(), hit.content(), hit.score()));
+        }
+        if (chunks.isEmpty()) {
+            return null;
+        }
+        return new RagContext(result.query(), result.query(), chunks, 0, 0);
+    }
+
+    /** 硬闸强制检索后出结论：meta 一次、结论分流复用旧链路（forceConclusion 时强制出卡）。 */
+    private void finishWithContext(ChatSession session, LegacyGuidePipeline.Prepared prepared,
+                                   RagAnswer answer, String finishRaw, RagContext conclusionContext,
+                                   List<GuideService.AgentTraceNode> traces, SseEmitter emitter,
+                                   TurnState state) {
+        sendMeta(emitter, session.getId(), state, false, true);
+        log.info("agent 循环结束（出口硬闸强制检索）：往返 {}｜工具 {}｜检索 {}｜证据 {} 条｜判定={}",
+                state.llmCalls, state.toolCalls, state.retrievals, conclusionContext.chunks().size(),
+                answer.verdict());
+        legacyPipeline.finish(session, conclusionContext, finishRaw, answer,
+                legacyPipeline.snapshot(prepared), prepared.forceConclusion(), true, traces, emitter);
+    }
+
+    /**
+     * 硬闸补检仍拿不到可用证据时的安全收敛：正文已经展示给患者，绝不弹 error、也绝不出零检索卡，
+     * 只把正文落成普通助手消息并结束本轮（不占追问轮次、不动会话状态）。
+     */
+    private void finishAsPlainMessage(String sessionId, RagAnswer answer, TurnState state,
+                                      SseEmitter emitter) {
+        String reply = answer.reply() == null ? "" : answer.reply();
+        if (reply.isBlank()) {
+            failAndFinish("本轮未能生成可用的导诊结果，请稍后重试；您也可以重新描述一次症状。",
+                    sessionId, state, emitter, true);
+            return;
+        }
+        sendMeta(emitter, sessionId, state, false, true);
+        turnSupport.saveMessage(sessionId, MessageRole.AI, reply);
+        send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
+        log.warn("[guard] 强制检索未获得可用证据，已降级为普通助手消息（不产出零检索推荐卡）：{} 字",
+                reply.length());
     }
 
     /**

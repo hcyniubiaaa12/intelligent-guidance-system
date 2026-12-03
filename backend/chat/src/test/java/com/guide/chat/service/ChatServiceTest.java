@@ -630,6 +630,33 @@ class ChatServiceTest {
                 eq(true), any());
     }
 
+    @Test
+    @DisplayName("部位声明非空：即使主诉未命中术语白名单，mustRetrieve 仍为 true（工单 03 入口补强）")
+    void agentReceivesMustRetrieveWhenPartsDeclared() {
+        agentProperties.setEnabled(true);
+        // 口语「腰疼」不在书面术语表里，但患者已在人体图上标明部位 → 仍属医疗主诉
+        when(medicalTermService.matches("腰疼好几天了")).thenReturn(false);
+
+        chatService.stream("u1", req("腰疼好几天了", null, List.of("腰部")));
+
+        verify(agentLoopService).run(eq("u1"), any(), eq("腰疼好几天了"), eq(List.of("腰部")), any(),
+                eq(true), any());
+    }
+
+    @Test
+    @DisplayName("非首轮的部位声明被丢弃，不触发 mustRetrieve（位置上下文里已有）")
+    void droppedPartsDoNotTriggerMustRetrieve() {
+        agentProperties.setEnabled(true);
+        ChatSession asked = ongoingSession(1);
+        when(sessionMapper.selectById("s1234567890")).thenReturn(asked);
+        when(medicalTermService.matches("两天了，一阵一阵")).thenReturn(false);
+
+        chatService.stream("u1", req("两天了，一阵一阵", "s1234567890", List.of("腰部")));
+
+        verify(agentLoopService).run(eq("u1"), any(), eq("两天了，一阵一阵"), eq(List.of()), any(),
+                eq(false), any());
+    }
+
     /** 模型原始输出灌进本轮：streamAnswer 把它推给 onDelta 并原样返回 */
     @SuppressWarnings("unchecked")
     private void modelReturns(String raw) {
