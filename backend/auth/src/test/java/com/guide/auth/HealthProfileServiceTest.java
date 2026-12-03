@@ -525,6 +525,24 @@ class HealthProfileServiceTest {
     }
 
     @Test
+    @DisplayName("注册采集：支持年/月/日三段写入，非法月日或日缺月拒绝并回滚")
+    void createOnRegisterWritesFullBirthDatePartsAndValidates() {
+        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
+
+        service.createOnRegister("u1", "male", 2000, 2, 29);
+
+        ArgumentCaptor<UserHealthProfile> captor = ArgumentCaptor.forClass(UserHealthProfile.class);
+        verify(profileMapper).insert(captor.capture());
+        UserHealthProfile saved = captor.getValue();
+        assertThat(saved.getBirthYear()).isEqualTo(2000);
+        assertThat(saved.getBirthMonth()).isEqualTo(2);
+        assertThat(saved.getBirthDay()).isEqualTo(29);
+
+        assertThrows(BizException.class, () -> service.createOnRegister("u2", "male", 1900, 2, 29));
+        assertThrows(BizException.class, () -> service.createOnRegister("u2", "male", 1990, null, 15));
+    }
+
+    @Test
     @DisplayName("标签词表只读列表：只取启用项，映射出 type 编码值")
     void listsEnabledTags() {
         HealthTag surgery = new HealthTag();

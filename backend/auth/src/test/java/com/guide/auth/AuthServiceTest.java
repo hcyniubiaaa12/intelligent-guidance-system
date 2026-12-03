@@ -109,12 +109,12 @@ class AuthServiceTest {
         assertEquals("patient", vo.getRole());
         assertEquals("newpatient", vo.getNickname());
         verify(redisUtil).set(startsWith("auth:token:"), eq("1"), any(Duration.class));
-        // 未填性别/出生年：交给档案服务，由它决定不建档（空档案行没有意义）
-        verify(healthProfileService).createOnRegister("u001", null, null);
+        // 未填性别/出生日期：交给档案服务，由它决定不建档（空档案行没有意义）
+        verify(healthProfileService).createOnRegister("u001", null, null, null, null);
     }
 
     @Test
-    void registerWritesOptionalGenderAndBirthYearIntoProfile() {
+    void registerWritesOptionalGenderAndBirthDateIntoProfile() {
         when(userMapper.selectCount(any())).thenReturn(0L);
         when(userMapper.insert(any(User.class))).thenAnswer(invocation -> {
             invocation.getArgument(0, User.class).setId("u002");
@@ -126,9 +126,11 @@ class AuthServiceTest {
         dto.setPassword("123456");
         dto.setGender("female");
         dto.setBirthYear(1990);
+        dto.setBirthMonth(8);
+        dto.setBirthDay(15);
         authService.register(dto);
 
-        verify(healthProfileService).createOnRegister("u002", "female", 1990);
+        verify(healthProfileService).createOnRegister("u002", "female", 1990, 8, 15);
     }
 
     @Test
@@ -139,7 +141,7 @@ class AuthServiceTest {
             return 1;
         });
         doThrow(new BizException(1001, "出生年需在 1900 到 2026 之间"))
-                .when(healthProfileService).createOnRegister(anyString(), any(), any());
+                .when(healthProfileService).createOnRegister(anyString(), any(), any(), any(), any());
 
         AuthDTO.Register dto = new AuthDTO.Register();
         dto.setUsername("newpatient");

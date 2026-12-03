@@ -76,8 +76,9 @@ public class AuthService {
         } catch (DataIntegrityViolationException e) {
             throw new BizException(ErrorCode.USERNAME_EXISTS);
         }
-        // 选填的性别 / 出生年顺手写进档案（都为空则不建档，空档案行没有意义）
-        healthProfileService.createOnRegister(user.getId(), dto.getGender(), dto.getBirthYear());
+        // 选填的性别 / 出生日期顺手写进档案（都为空则不建档，空档案行没有意义）
+        healthProfileService.createOnRegister(user.getId(), dto.getGender(),
+                dto.getBirthYear(), dto.getBirthMonth(), dto.getBirthDay());
         // 注册成功即登录：直接签发 token
         String tokenId = UUID.randomUUID().toString().replace("-", "");
         JwtUtil.TokenInfo tokenInfo = jwtUtil.issue(user.getId(), user.getUsername(),

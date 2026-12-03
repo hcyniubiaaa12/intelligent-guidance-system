@@ -42,6 +42,12 @@ public final class AuthDTO {
 
         /** 出生年（选填，1900–当前年）；注册成功后随档案一起写入 */
         private Integer birthYear;
+
+        /** 出生月（选填，1–12；需与出生年同填）；只服务表单回填与年龄精度，不进提示词 */
+        private Integer birthMonth;
+
+        /** 出生日（选填，1–当月天数；需与出生年月同填）；只服务表单回填与年龄精度，不进提示词 */
+        private Integer birthDay;
     }
 
     /** 登录/注册成功响应：token + 用户信息 */
