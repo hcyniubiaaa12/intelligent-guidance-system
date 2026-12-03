@@ -57,7 +57,7 @@ class RecentVisitsToolTest {
         ToolDefinition definition = tool.definition();
 
         assertThat(definition.name()).isEqualTo("recent_visits");
-        assertThat(definition.description()).contains("复诊").contains("挂号").contains("既往就诊");
+        assertThat(definition.description()).contains("未归档").contains("已挂号").contains("复诊").contains("挂号").contains("既往就诊");
         assertThat(definition.parameters()).containsEntry("type", "object");
 
         Map<String, Object> properties = (Map<String, Object>) definition.parameters().get("properties");
@@ -156,7 +156,7 @@ class RecentVisitsToolTest {
     }
 
     @Test
-    @DisplayName("查询 SQL 只取本人、已挂号、双方未删除，并按时间倒序截断")
+    @DisplayName("查询 SQL 只取本人、已挂号、未归档、双方未删除，并按时间倒序截断")
     void queryRestrictsToCurrentUserAndRegisteredRecords() throws Exception {
         org.apache.ibatis.annotations.Select select = GuideRecordMapper.class
                 .getMethod("findRecentVisits", String.class, int.class)
@@ -165,11 +165,13 @@ class RecentVisitsToolTest {
 
         assertThat(sql).contains("cs.user_id = #{userId}")
                 .contains("cs.deleted = 0")
+                .contains("cs.archived = 0")
                 .contains("gr.deleted = 0")
                 .contains("gr.actual_dept_id IS NOT NULL")
                 .contains("ORDER BY gr.created_at DESC, gr.id DESC")
                 .contains("LIMIT #{limit}");
         assertThat(sql).containsOnlyOnce("cs.user_id = #{userId}");
+        assertThat(sql).containsOnlyOnce("cs.archived = 0");
     }
 
     @Test
