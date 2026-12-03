@@ -100,6 +100,8 @@ public class PromptBuilder {
                 mustRetrieveBlock(mustRetrieve));
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_EXTRA,
                 agentExtraBlock(forceConclusion));
+        // 协议收尾提醒里的 {marker} 与静态 system 同源（AnswerParser.MARKER），不硬编码分隔符
+        context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_MARKER, AnswerParser.MARKER);
         String rendered = context.stripTrailing();
         return rendered.isBlank() ? null : ChatMsg.system(rendered);
     }

@@ -95,7 +95,10 @@ class AgentLoopServiceTest {
     private static final String RAW_INFO = "根据片段，胸闷需要记录诱因。\n"
             + AnswerParser.MARKER + "\n{\"verdict\":\"INFO\"}";
 
-    private static final String RAW_PLAIN = "这是一段没有按协议输出的正文。";
+    /** 后台 JSON Mode 补判只返回的结论 JSON（没有自然语言、没有分隔符） */
+    private static final String REPAIR_JSON_RECOMMEND = "{\"verdict\":\"RECOMMEND\",\"dept\":\"心血管内科\","
+            + "\"confidence\":0.82,\"top3\":[{\"dept\":\"心血管内科\",\"confidence\":0.82}],"
+            + "\"note\":\"活动后胸闷\",\"cites\":[1]}";
 
     /** 只含结论 JSON、没有任何自然语言：用户看不到 delta，可用于验证"降级只在用户未看到内容时" */
     private static final String RAW_RECOMMEND_JSON_ONLY = AnswerParser.MARKER + "\n"
@@ -276,23 +279,167 @@ class AgentLoopServiceTest {
         assertTrue(emitter.payloadOf("meta").path("parseOk").asBoolean());
     }
 
+    // —— 协议漏写：后台 JSON Mode 静默补判 + 极端降级（工单 02）——
+
     @Test
-    @DisplayName("解析失败（无合法结论 JSON）：不重试、不出结论卡，正文照常下发后 error + done")
-    void parseFailureEmitsErrorAndDone() {
+    @DisplayName("漏写协议但有正文：后台补判 ASK，原正文落 question、轮次 +1、补判 token 计入 meta，且不补发 delta")
+    void protocolOmissionRepairedAsAsk() {
+        String body = "请补充一下症状持续多久了，有没有向其他部位放射。";
         FakeChatModel model = new FakeChatModel();
-        model.responses.add(result(RAW_PLAIN, List.of()));
+        model.responses.add(new ChatTurnResult(body, List.of(), "stop",
+                new com.guide.llm.client.Usage(100, 20, 120)));
+        model.jsonResponses.add(new ChatTurnResult("{\"verdict\":\"ASK\"}", List.of(), "stop",
+                new com.guide.llm.client.Usage(30, 5, 35)));
         RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
 
-        loop(model, List.of(stubRagTool())).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+        loop(model, List.of(stubRagTool())).run("u1", session, "我腰部疼痛持续很久了", List.of(),
+                USER_MESSAGE_ID, emitter);
 
-        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "error", "done");
-        assertThat(emitter.eventNames()).doesNotContain("result");
+        assertThat(model.calls).hasSize(1);
+        assertThat(model.jsonCalls).hasSize(1);
+        assertThat(emitter.eventNames()).doesNotContain("error");
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "question", "done");
+        assertEquals(1, session.getAskRound());
+        List<ChatMessage> questions = messagesOf(MessageRole.QUESTION);
+        assertThat(questions).hasSize(1);
+        assertThat(questions.get(0).getContent()).isEqualTo(body);
+
+        JsonNode meta = emitter.payloadOf("meta");
+        assertTrue(meta.path("parseOk").asBoolean());
+        assertEquals(130, meta.path("promptTokens").asInt());
+        assertEquals(25, meta.path("completionTokens").asInt());
+
+        // 补判不再向用户下发任何新的 delta：气泡内容仍只有原正文
+        String deltas = emitter.payloadsOf("delta").stream()
+                .map(node -> node.path("text").asText()).reduce("", String::concat);
+        assertThat(deltas).isEqualTo(body).doesNotContain("verdict").doesNotContain(AnswerParser.MARKER);
+
+        // 补判消息带原上下文 + 已生成正文 + 只要 JSON 的简短指令
+        List<ChatMsg> repairMessages = model.jsonCalls.get(0);
+        assertThat(repairMessages).anyMatch(message ->
+                "assistant".equals(message.role()) && body.equals(message.content()));
+        assertThat(repairMessages.get(repairMessages.size() - 1).content()).contains("verdict");
+    }
+
+    @Test
+    @DisplayName("结论分隔符后 JSON 非法：同样后台补判恢复，气泡只保留分隔符前的可见正文")
+    void protocolOmissionWithInvalidJsonAfterMarkerIsRepaired() {
+        String body = "请补充一下疼痛是刺痛还是胀痛。";
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(body + "\n" + AnswerParser.MARKER + "\n{这不是合法 JSON", List.of()));
+        model.jsonResponses.add(new ChatTurnResult("{\"verdict\":\"ASK\"}", List.of(), "stop", null));
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+
+        loop(model, List.of(stubRagTool())).run("u1", session, "我腰部疼痛持续很久了", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertThat(emitter.eventNames()).doesNotContain("error");
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "question", "done");
+        List<ChatMessage> questions = messagesOf(MessageRole.QUESTION);
+        assertThat(questions).hasSize(1);
+        assertThat(questions.get(0).getContent()).isEqualTo(body);
+        String deltas = emitter.payloadsOf("delta").stream()
+                .map(node -> node.path("text").asText()).reduce("", String::concat);
+        assertThat(deltas).isEqualTo(body).doesNotContain(AnswerParser.MARKER);
+    }
+
+    @Test
+    @DisplayName("漏写协议但有正文：后台补判 INFO，落 info、不占追问轮次、不出结论卡")
+    void protocolOmissionRepairedAsInfo() {
+        String body = "根据知识片段，胸闷需要记录诱因。";
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(body, List.of()));
+        model.jsonResponses.add(new ChatTurnResult("{\"verdict\":\"INFO\"}", List.of(), "stop", null));
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+
+        loop(model, List.of(stubRagTool())).run("u1", session, "胸口闷", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertThat(emitter.eventNames()).doesNotContain("error", "result", "question");
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "info", "done");
+        assertThat(emitter.payloadOf("info").path("content").asText()).isEqualTo(body);
+        assertEquals(0, session.getAskRound());
+        assertThat(messagesOf(MessageRole.INFO)).hasSize(1);
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("漏写协议但有正文：后台补判 RECOMMEND，走科室校验与导诊记录落库，出 result + done")
+    void protocolOmissionRepairedAsRecommend() {
+        String body = "结合知识片段，建议挂心血管内科。";
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(body, List.of()));
+        model.jsonResponses.add(new ChatTurnResult(REPAIR_JSON_RECOMMEND, List.of(), "stop",
+                new com.guide.llm.client.Usage(12, 4, 16)));
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+
+        loop(model, List.of(stubRagTool())).run("u1", session, "胸口闷三天", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertThat(emitter.eventNames()).doesNotContain("error");
+        assertThat(emitter.eventNames()).containsSubsequence("meta", "result", "done");
+        assertTrue(emitter.payloadOf("meta").path("parseOk").asBoolean());
+        assertThat(messagesOf(MessageRole.AI)).hasSize(1);
+        ArgumentCaptor<String> rawCaptor = ArgumentCaptor.forClass(String.class);
+        verify(guideService).saveConclusion(any(), any(), any(), rawCaptor.capture(), any(), any());
+        assertThat(rawCaptor.getValue())
+                .contains(body)
+                .contains(AnswerParser.MARKER)
+                .contains("\"verdict\":\"RECOMMEND\"");
+        assertEquals(0, session.getAskRound());
+    }
+
+    @Test
+    @DisplayName("后台补判调用失败：降级普通助手消息 + done，不发 error、不占追问轮次、不出结论卡")
+    void repairFailureDegradesToPlainAssistantWithoutError() {
+        String body = "我理解您的腰部疼痛持续很久了，想再确认一下疼痛的性质和诱因。";
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(body, List.of()));
+        model.jsonResponses.add(new BizException(ErrorCode.LLM_CALL_FAILED, "补判超时"));
+        RecordingEmitter emitter = new RecordingEmitter();
+        ChatSession session = session();
+
+        loop(model, List.of(stubRagTool())).run("u1", session, "我腰部疼痛持续很久了", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "done");
+        assertThat(emitter.eventNames()).doesNotContain("error", "question", "info", "result");
         assertThat(countEvents(emitter, "meta")).isEqualTo(1);
         assertThat(countEvents(emitter, "done")).isEqualTo(1);
         assertFalse(emitter.payloadOf("meta").path("parseOk").asBoolean());
+        assertEquals(0, session.getAskRound());
+        List<ChatMessage> aiMessages = messagesOf(MessageRole.AI);
+        assertThat(aiMessages).hasSize(1);
+        assertThat(aiMessages.get(0).getContent()).isEqualTo(body);
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
-        assertEquals(1, model.calls.size(), "解析失败不重试");
+        verify(ragService, never()).retrieve(any());
+        assertEquals(1, model.calls.size(), "补判失败不再重试流式调用");
+    }
+
+    @Test
+    @DisplayName("后台补判结果仍不可解析：同样降级普通助手消息 + done，不发 error")
+    void repairUnparseableDegradesToPlainAssistant() {
+        String body = "您这种情况还需要补充一些信息才能判断。";
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(body, List.of()));
+        model.jsonResponses.add(new ChatTurnResult("这不是一个合法的 JSON", List.of(), "stop", null));
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(stubRagTool())).run("u1", session(), "我不舒服", List.of(),
+                USER_MESSAGE_ID, emitter);
+
+        assertThat(emitter.eventNames()).doesNotContain("error", "question", "info", "result");
+        assertThat(emitter.eventNames()).containsSubsequence("delta", "meta", "done");
+        assertFalse(emitter.payloadOf("meta").path("parseOk").asBoolean());
+        assertThat(messagesOf(MessageRole.AI)).hasSize(1);
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
     }
 
     // —— 安全下限：mustRetrieve 与"降级只在用户未看到内容时" ——
@@ -911,7 +1058,9 @@ class AgentLoopServiceTest {
     /** 可编排的模型桩：按顺序返回响应（或抛出预置异常），并记录每次调用的消息/工具/选择 */
     private static final class FakeChatModel implements ChatModel {
         private final Deque<Object> responses = new ArrayDeque<>();
+        private final Deque<Object> jsonResponses = new ArrayDeque<>();
         private final List<Call> calls = new ArrayList<>();
+        private final List<List<ChatMsg>> jsonCalls = new ArrayList<>();
         private Runnable beforeRespond = () -> {
         };
 
@@ -928,6 +1077,19 @@ class AgentLoopServiceTest {
         @Override
         public ChatTurnResult chatTurn(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice) {
             throw new UnsupportedOperationException("测试桩只支持 chatTurnStream");
+        }
+
+        @Override
+        public ChatTurnResult chatJson(List<ChatMsg> messages) {
+            jsonCalls.add(List.copyOf(messages));
+            if (jsonResponses.isEmpty()) {
+                throw new BizException(ErrorCode.LLM_CALL_FAILED, "测试桩未预置 JSON Mode 响应");
+            }
+            Object outcome = jsonResponses.removeFirst();
+            if (outcome instanceof RuntimeException failure) {
+                throw failure;
+            }
+            return (ChatTurnResult) outcome;
         }
 
         @Override

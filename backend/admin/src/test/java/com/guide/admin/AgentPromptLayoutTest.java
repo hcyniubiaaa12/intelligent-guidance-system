@@ -109,7 +109,26 @@ class AgentPromptLayoutTest {
                 .doesNotContain("【患者标明的位置】")
                 .doesNotContain("【检索要求】")
                 .doesNotContain("【本轮约束】");
+        // 协议收尾提醒始终存在（每轮动态背景末尾），它不属于可选段
+        assertThat(dynamic).contains("【协议】").contains(AnswerParser.MARKER).contains("verdict");
         assertThat(dynamic).doesNotContain("\n\n\n");
+    }
+
+    @Test
+    @DisplayName("动态背景末尾带极短协议收尾提醒；静态 system 不承载提醒")
+    void contextEndsWithShortProtocolReminder() {
+        RagRequest request = request(null, List.of(), List.of(), List.of(), false);
+
+        String system = builder.agentSystem(TOOL_RULES).content();
+        String dynamic = builder.agentContext(request, false, false).content();
+
+        assertThat(system).doesNotContain("【协议】").doesNotContain("最终回复末尾必须另起一行输出");
+        assertThat(dynamic)
+                .contains("【协议】")
+                .contains("最终回复末尾必须另起一行输出")
+                .contains(AnswerParser.MARKER)
+                .contains("verdict");
+        assertThat(dynamic.stripTrailing()).endsWith("JSON 对象。");
     }
 
     @Test

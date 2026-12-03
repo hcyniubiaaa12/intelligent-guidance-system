@@ -274,6 +274,11 @@ class AgentLoopReplayTest {
         }
 
         @Override
+        public ChatTurnResult chatJson(List<ChatMsg> messages) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools,
                                              String toolChoice, Consumer<String> onDelta) {
             calls.add(new Call(List.copyOf(messages)));
