@@ -1135,8 +1135,12 @@ onBeforeUnmount(() => {
 }
 
 /* 空状态：导诊卡与输入区当一整块，在顶栏以下的空白里垂直居中。
-   用上下 auto 外边距而不是 justify-content——空间不够时它退化成 0，不会把顶部裁掉 */
-.p-chat__main.is-empty { overflow-y: auto; }
+   用上下 auto 外边距而不是 justify-content——空间不够时它退化成 0，不会把顶部裁掉；
+   顶部铺一层极淡青绿柔光，且输入区与导诊卡同宽居中（720px），消除左右不齐。 */
+.p-chat__main.is-empty {
+  overflow-y: auto;
+  background: var(--stage-aura), var(--stage);
+}
 .p-chat__main.is-empty .p-chat__thread {
   flex: 0 1 auto;
   margin-top: auto;
@@ -1148,6 +1152,11 @@ onBeforeUnmount(() => {
   background: none;
   padding-top: 20px;
   margin-bottom: auto;
+}
+.p-chat__main.is-empty .p-composer__box {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
 }
 
 /* ---------- 回放时的只读条（替代输入区） ---------- */

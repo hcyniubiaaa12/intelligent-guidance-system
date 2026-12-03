@@ -16,6 +16,29 @@
         </div>
       </div>
 
+      <div class="p-login__tabs" role="tablist" aria-label="登录或注册">
+        <button
+          type="button"
+          role="tab"
+          class="p-login__tab"
+          :class="{ 'is-on': mode === 'login' }"
+          :aria-selected="mode === 'login' ? 'true' : 'false'"
+          @click="setMode('login')"
+        >
+          账号登录
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="p-login__tab"
+          :class="{ 'is-on': mode === 'register' }"
+          :aria-selected="mode === 'register' ? 'true' : 'false'"
+          @click="setMode('register')"
+        >
+          注册患者账号
+        </button>
+      </div>
+
       <div class="p-login__field">
         <label class="p-eyebrow" for="u">用户名</label>
         <input id="u" v-model="form.username" class="p-login__input" placeholder="请输入用户名" />
@@ -68,12 +91,14 @@
       <p v-if="error" class="p-login__err">{{ error }}</p>
 
       <button class="p-btn p-login__submit" :disabled="loading" @click="submit">
-        {{ loading ? '请稍候…' : mode === 'login' ? '登录' : '注册' }}
+        {{ loading ? '请稍候…' : mode === 'login' ? '登录' : '完成注册并开始' }}
       </button>
 
-      <p class="p-login__switch" @click="switchMode">
-        {{ mode === 'login' ? '还没有账号？注册一个（患者身份）' : '已有账号？返回登录' }}
-      </p>
+      <div class="p-login__foot">
+        <button type="button" class="p-login__guest" @click="router.push('/')">
+          ← 先以游客身份浏览
+        </button>
+      </div>
 
       <p class="p-login__tip">演示：admin / 123456 进管理端，患者账号可注册后登录</p>
     </div>
@@ -138,8 +163,8 @@ function landingPath(role) {
 }
 const error = ref('')
 
-function switchMode() {
-  mode.value = mode.value === 'login' ? 'register' : 'login'
+function setMode(next) {
+  mode.value = next
   error.value = ''
 }
 
@@ -205,16 +230,47 @@ async function submit() {
   min-height: 100vh;
   min-height: 100dvh; /* 避免手机地址栏变化时把表单底部挡住 */
   padding: 20px;
-  background: var(--bg);
+  background: var(--stage-aura), var(--bg);
 }
 .p-login__box {
   width: 100%;
-  max-width: 380px;
+  max-width: 412px;
   padding: 28px 22px 22px;
   background: var(--surface);
   border: 1px solid var(--line);
+  border-top: 3px solid var(--leaf);
   border-radius: var(--r-lg);
   box-shadow: var(--sh-rest);
+}
+.p-login__tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 20px;
+  padding: 4px;
+  border-radius: var(--r-full);
+  background: var(--rail-pill);
+}
+.p-login__tab {
+  flex: 1;
+  min-height: 36px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: none;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background .18s ease, color .18s ease, box-shadow .18s ease;
+}
+.p-login__tab:hover { color: var(--leaf-deep); }
+.p-login__tab.is-on {
+  background: var(--surface);
+  color: var(--leaf-deep);
+  font-weight: 600;
+  box-shadow: var(--sh-raised);
+}
+@media (hover: none) {
+  .p-login__tab { min-height: 44px; }
 }
 .p-login__hd { display: flex; align-items: center; gap: 12px; }
 .p-login__mark {
@@ -267,7 +323,8 @@ async function submit() {
   transition: border-color .18s ease, box-shadow .18s ease;
 }
 .p-login__input::placeholder { color: var(--ink-3); }
-.p-login__input:focus {
+.p-login__input:focus,
+.p-login__input:focus-visible {
   outline: none;
   border-color: var(--leaf);
   box-shadow: 0 0 0 3px var(--leaf-glow);
@@ -284,17 +341,26 @@ async function submit() {
   color: var(--alert);
 }
 .p-login__submit { margin-top: 20px; }
-.p-login__switch {
-  margin-top: 16px;
+.p-login__foot {
+  margin-top: 12px;
   text-align: center;
-  font-size: 12.5px;
-  color: var(--leaf-deep);
-  cursor: pointer;
 }
-.p-login__switch:hover { text-decoration: underline; }
+.p-login__guest {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: color .18s ease;
+}
+.p-login__guest:hover { color: var(--leaf-deep); }
 .p-login__tip {
-  margin-top: 16px;
+  margin-top: 8px;
   text-align: center;
+  text-wrap: balance;
   font-size: 12px;
   color: var(--ink-3);
 }

@@ -196,7 +196,7 @@ const emit = defineEmits([
 const FOLD_OVER = 10
 const FOLD_SHOW = 2
 const SIDE_HIDDEN_KEY = 'p-chat-side-hidden'
-const SIDE_W = 228
+const SIDE_W = 248
 
 const days = ref([])
 const archivedDays = ref([])
@@ -406,22 +406,32 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
 }
 .p-chat__new:hover { background: var(--leaf-deep); }
 
-.p-chat__sidehd { padding: 12px 12px 0; border-bottom: 1px solid var(--line); }
+.p-chat__sidehd { padding: 12px 12px 12px; border-bottom: 1px solid var(--line); }
 /* 就诊次数：只是列表的量词，跟在标签后面，颜色比会话条目还弱一档 */
 .p-chat__lb b { color: var(--leaf-deep); font-weight: 600; letter-spacing: .04em; }
-.p-chat__tabs { display: flex; gap: 8px; margin-top: 12px; padding-bottom: 12px; }
+.p-chat__tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 4px;
+  border-radius: var(--r-full);
+  background: var(--rail-pill);
+}
 .p-chat__tabs button {
   flex: 1;
-  min-height: 44px; /* 触控目标 ≥ 44px */
+  min-height: 36px;
   border: none;
   border-radius: var(--r-full);
   background: none;
   cursor: pointer;
   font-family: var(--sans);
   font-size: 12px;
-  letter-spacing: .08em;
+  letter-spacing: .06em;
   color: var(--ink-2);
   transition: background .18s ease, color .18s ease, box-shadow .18s ease;
+}
+@media (hover: none) {
+  .p-chat__tabs button { min-height: 44px; }
 }
 .p-chat__tabs button:hover { color: var(--leaf-deep); }
 .p-chat__tabs button.on {
@@ -457,8 +467,10 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   gap: 8px;
   margin: 0 8px 12px;
   padding: 12px;
+  border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface);
+  box-shadow: var(--sh-raised);
 }
 /* 昵称首字：杏色底，与"陪您走完流程的人"这层语气一致，比一行纯文字更有归属感 */
 .p-chat__uava {
@@ -668,6 +680,7 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   .p-chat__side {
     display: block;
     flex: none;
+    border-right: 1px solid var(--line);
     /* 收起/展开平滑过渡；宽度 0 时裁掉侧栏内容 */
     overflow: hidden;
     transition: width .2s ease;

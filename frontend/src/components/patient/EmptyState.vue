@@ -21,12 +21,12 @@
       <div class="p-hello__bub">
         <span class="p-hello__opt">随后问</span>
         <b>② 时间</b>
-        <span>大概多久了</span>
+        <span class="p-hello__bubval">大概多久了</span>
       </div>
       <div class="p-hello__bub">
         <span class="p-hello__opt">随后问</span>
         <b>③ 感觉</b>
-        <span>是怎么个难受法</span>
+        <span class="p-hello__bubval">是怎么个难受法</span>
       </div>
     </div>
 
@@ -121,7 +121,7 @@ const lockedSideOf = (id) => lockedSides.value[id] || ''
 <style scoped>
 /* ---------- 空状态：导诊卡 ----------
    问候行 + 三格 slots + （等待态：大按钮/示例/快捷词 ｜ 锁定态：回执/重选）。见设计文档 §3.6。 */
-.p-hello { display: flex; flex-direction: column; max-width: 640px; }
+.p-hello { display: flex; flex-direction: column; width: 100%; max-width: 720px; margin: 0 auto; }
 .p-hello__hd { display: flex; align-items: center; gap: 12px; }
 .p-hello__ava {
   flex: none;
@@ -168,20 +168,22 @@ const lockedSideOf = (id) => lockedSides.value[id] || ''
   letter-spacing: .08em;
   color: var(--leaf-deep);
 }
-.p-hello__bub span { display: block; margin-top: 8px; font-size: 12.5px; line-height: 1.7; color: var(--ink-2); }
-.p-hello__bub--req { border-color: var(--leaf); background: var(--leaf-soft); }
+.p-hello__bubval { display: block; margin-top: 8px; font-size: 12.5px; line-height: 1.7; color: var(--ink-2); }
+.p-hello__bub--req { border-color: var(--leaf-line); background: var(--leaf-soft); }
 .p-hello__bub--req b { color: var(--leaf-deep); }
-.p-hello__bub--req span { color: var(--leaf-deep); font-weight: 600; }
+/* 仅作用于值文本，避免选择器权重压过 .p-hello__must 导致「必填」徽标文字变深绿不可读 */
+.p-hello__bub--req .p-hello__bubval { color: var(--leaf-deep); font-weight: 600; }
 .p-hello__must,
 .p-hello__opt {
   position: absolute;
   right: 11px;
   top: 11px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: var(--r-full);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: .08em;
+  letter-spacing: .06em;
+  line-height: 1.5;
 }
 .p-hello__must { background: var(--leaf); color: var(--on-accent); }
 .p-hello__opt { border: 1px solid var(--line-2); color: var(--ink-3); font-weight: 400; }
@@ -193,18 +195,19 @@ const lockedSideOf = (id) => lockedSides.value[id] || ''
   gap: 14px;
   width: 100%;
   margin-top: 20px;
-  padding: 17px 20px;
+  padding: 16px 20px;
   border: 0;
   border-radius: var(--r-md);
-  background: var(--leaf);
+  background: var(--leaf-grad);
   color: var(--on-accent);
   font-family: var(--sans);
   text-align: left;
   cursor: pointer;
   box-shadow: var(--sh-primary);
-  transition: background .18s ease, transform .18s ease;
+  transition: filter .18s ease, transform .18s ease, box-shadow .18s ease;
 }
-.p-hello__pick:hover { background: var(--leaf-deep); transform: translateY(-1px); }
+.p-hello__pick:hover { filter: brightness(.95); transform: translateY(-1px); }
+.p-hello__pick:hover .p-hello__pickar { transform: translateX(3px); }
 .p-hello__pick:focus-visible { outline: 2px solid var(--leaf-deep); outline-offset: 2px; }
 .p-hello__pickic {
   flex: none;
@@ -218,8 +221,8 @@ const lockedSideOf = (id) => lockedSides.value[id] || ''
 }
 .p-hello__pickt { flex: 1; min-width: 0; }
 .p-hello__pickt b { display: block; font-size: 15px; font-weight: 600; }
-.p-hello__pickt small { display: block; margin-top: 5px; font-size: 12px; color: var(--on-accent-muted); }
-.p-hello__pickar { flex: none; font-size: 18px; opacity: .85; }
+.p-hello__pickt small { display: block; margin-top: 4px; font-size: 12px; color: var(--on-accent-muted); }
+.p-hello__pickar { flex: none; font-size: 18px; opacity: .9; transition: transform .18s ease; }
 
 .p-hello__eg {
   margin-top: 20px;
@@ -260,7 +263,7 @@ const lockedSideOf = (id) => lockedSides.value[id] || ''
 .p-hello__locked { margin-top: 20px; }
 .p-hello__lockedrow {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
   padding: 11px 15px;
   border-radius: var(--r-sm);
@@ -269,7 +272,7 @@ const lockedSideOf = (id) => lockedSides.value[id] || ''
   font-size: 13px;
   line-height: 1.7;
 }
-.p-hello__lockedrow svg { flex: none; margin-top: 3px; }
+.p-hello__lockedrow svg { flex: none; }
 .p-hello__lockedrow .p-hello__minibody { width: 24px; height: 56px; margin-top: 0; }
 .p-hello__lockedrow b { font-weight: 600; }
 .p-hello__relink {

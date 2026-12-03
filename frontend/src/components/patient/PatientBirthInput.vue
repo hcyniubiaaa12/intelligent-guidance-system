@@ -115,7 +115,9 @@ function onInput(field, event) {
 }
 .p-birth__in::placeholder { color: var(--ink-3); }
 .p-birth__in:hover { border-color: var(--line-2); }
-.p-birth__in:focus {
+.p-birth__in:focus,
+.p-birth__in:focus-visible {
+  outline: none;
   border-color: var(--leaf);
   box-shadow: 0 0 0 4px var(--leaf-glow);
 }
