@@ -19,11 +19,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * {@code recent_visits} 工具：读取**当前患者本人**最近已挂号的导诊记录。
+ * {@code recent_visits} 工具：读取**当前患者本人**最近未归档的已挂号导诊记录。
  *
  * <p>隐私边界：用户标识只从服务端注入的 {@link AgentToolContext#userId()} 取，
  * 模型参数里即使出现 userId 也一律忽略；查询固定要求
- * {@code actual_dept_id IS NOT NULL}（已挂号）且两表均未逻辑删除。
+ * {@code actual_dept_id IS NOT NULL}（已挂号）、所属会话未归档（{@code cs.archived = 0}）且两表均未逻辑删除。
  *
  * <p>只返回时间、推荐科室、实际科室、是否采纳推荐（既有 {@code top1_hit} 语义）；
  * 不含医生、号源、时段——系统仍不做预约。工具只读。
@@ -71,7 +71,7 @@ public class RecentVisitsTool implements AgentTool {
         parameters.put("type", "object");
         parameters.put("properties", properties);
         return ToolDefinition.function(NAME,
-                "查询当前患者最近已挂号的科室记录，仅在用户询问复诊、挂号、既往就诊相关问题时调用。",
+                "查询当前患者最近未归档的已挂号科室记录，仅在用户询问复诊、挂号、既往就诊相关问题时调用。",
                 parameters);
     }
 
