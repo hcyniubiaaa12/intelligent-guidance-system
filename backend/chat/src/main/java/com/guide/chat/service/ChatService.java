@@ -135,6 +135,11 @@ public class ChatService {
         return guideService.confirmRegister(userId, request);
     }
 
+    /** 代挂记录单次自主改科（允许在已关闭会话下修改 1 次，改后永久锁定为 agent_modified） */
+    public ChatDTO.RegisterVO modifyRegister(String userId, ChatDTO.RegisterReq request) {
+        return guideService.modifyRegister(userId, request);
+    }
+
     private void handle(String userId, ChatDTO.MessageReq request, SseEmitter emitter) {
         String sessionId = null;
         long start = System.currentTimeMillis();

@@ -116,7 +116,18 @@ public class ChatDTO {
             List<AlertVO> alerts) {
     }
 
-    /** 挂号确认结果 */
-    public record RegisterVO(String sessionId, String deptId, String deptName, String location) {
+    /** 挂号确认 / 代挂改科结果 */
+    public record RegisterVO(
+            String sessionId,
+            String deptId,
+            String deptName,
+            String location,
+            String registerSource,
+            boolean modifiable) {
+
+        /** 兼容旧四参构造 */
+        public RegisterVO(String sessionId, String deptId, String deptName, String location) {
+            this(sessionId, deptId, deptName, location, null, false);
+        }
     }
 }
