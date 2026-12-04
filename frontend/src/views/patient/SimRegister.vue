@@ -282,7 +282,7 @@ async function submit() {
     booked.value = await confirmRegister({ recordId, deptId: selected.value.id })
     mode.value = 'locked'
     done.value = true
-    closeConversation()
+    openSessionReplay()
   } catch (e) {
     error.value = {
       message: e.message || (mode.value === 'modify' ? '修改科室失败，请稍后重试' : '挂号失败，请稍后重试'),
@@ -294,18 +294,9 @@ async function submit() {
 }
 
 /**
- * 首次挂号成功 = 这次就诊收尾（2026-10-14 工单 04 定案）。
- * 先取走 sessionId 再 reset，随后请求打开刚结束会话的只读回放。
+ * 结束当前活动对话并跳回首页打开该会话的只读回放（首次挂号成功收尾与锁定态「查看本次就诊记录」共用）。
+ * 先取走 sessionId 再 reset，避免 reset 清空后丢失目标会话。
  */
-function closeConversation() {
-  const endedSessionId = booked.value?.sessionId
-  chat.reset()
-  if (endedSessionId) {
-    chat.requestReplay(endedSessionId)
-  }
-  router.push('/')
-}
-
 function openSessionReplay() {
   const targetSessionId = booked.value?.sessionId
   chat.reset()

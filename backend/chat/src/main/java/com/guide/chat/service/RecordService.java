@@ -17,6 +17,7 @@ import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.ChatToolTraceMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
+import com.guide.chat.support.EvidenceAlertExtractor;
 import com.guide.chat.tool.RecentVisitsTool;
 import com.guide.chat.tool.RegisterDeptTool;
 import com.guide.common.api.ErrorCode;
@@ -246,7 +247,8 @@ public class RecordService {
             Dept actual = dept(record.getActualDeptId(), deptCache);
             boolean modifiable = record.getRegisterSource() == RegisterSource.AGENT;
             boolean isTop1 = record.getActualDeptId().equals(record.getRecDeptId());
-            List<ChatDTO.AlertVO> hardAlerts = parseHardAlerts(record.getEvidence(), record.getId());
+            List<ChatDTO.AlertVO> hardAlerts = EvidenceAlertExtractor.extractHardAlertItems(
+                    objectMapper, record.getEvidence());
             out.add(new RecordDTO.BookingCardVO(
                     record.getId(),
                     anchor,
@@ -274,36 +276,6 @@ public class RecordService {
         } catch (Exception e) {
             log.debug("register_dept 轨迹解析失败，忽略锚点匹配：{}", e.getMessage());
             return null;
-        }
-    }
-
-    private List<ChatDTO.AlertVO> parseHardAlerts(String evidenceJson, String recordId) {
-        if (evidenceJson == null || evidenceJson.isBlank()) {
-            return List.of();
-        }
-        try {
-            JsonNode evidence = objectMapper.readTree(evidenceJson);
-            List<ChatDTO.AlertVO> alerts = new ArrayList<>();
-            for (JsonNode node : evidence.path("alerts")) {
-                String level = node.path("level").asText(null);
-                if (!"hard".equalsIgnoreCase(level)) {
-                    continue;
-                }
-                String text = node.path("text").asText("");
-                if (text.isBlank()) {
-                    continue;
-                }
-                alerts.add(new ChatDTO.AlertVO(
-                        level,
-                        text,
-                        node.path("anchor").asText(null),
-                        node.path("source").asText(null),
-                        node.path("memoryId").asText(null)));
-            }
-            return alerts;
-        } catch (Exception e) {
-            log.warn("代挂成功卡硬警报解析失败（记录 {}）：{}", recordId, e.getMessage());
-            return List.of();
         }
     }
 

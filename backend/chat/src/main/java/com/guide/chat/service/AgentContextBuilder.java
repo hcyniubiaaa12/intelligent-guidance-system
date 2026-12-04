@@ -9,6 +9,7 @@ import com.guide.chat.entity.GuideRecord;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatToolTraceMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
+import com.guide.chat.support.EvidenceAlertExtractor;
 import com.guide.chat.support.SessionReplay;
 import com.guide.common.config.PromptProperties;
 import com.guide.llm.client.ChatMsg;
@@ -150,7 +151,7 @@ public class AgentContextBuilder {
             sb.append("\nTop3 推荐：").append(top3Text);
         }
 
-        List<String> hardAlerts = extractHardAlerts(latest.getEvidence());
+        List<String> hardAlerts = EvidenceAlertExtractor.extractHardAlerts(objectMapper, latest.getEvidence());
         if (!hardAlerts.isEmpty()) {
             sb.append("\n硬警报（代挂成功回复中必须逐条复述）：").append(String.join("；", hardAlerts));
         }
@@ -183,31 +184,6 @@ public class AgentContextBuilder {
         } catch (Exception e) {
             log.debug("最新结论卡 Top3 摘要解析失败：{}", e.getMessage());
             return "";
-        }
-    }
-
-    private List<String> extractHardAlerts(String evidenceJson) {
-        if (evidenceJson == null || evidenceJson.isBlank()) {
-            return List.of();
-        }
-        try {
-            JsonNode alerts = objectMapper.readTree(evidenceJson).path("alerts");
-            if (!alerts.isArray() || alerts.isEmpty()) {
-                return List.of();
-            }
-            List<String> hard = new ArrayList<>();
-            for (JsonNode alert : alerts) {
-                if ("hard".equalsIgnoreCase(alert.path("level").asText(""))) {
-                    String text = alert.path("text").asText("").trim();
-                    if (!text.isEmpty()) {
-                        hard.add(text);
-                    }
-                }
-            }
-            return hard;
-        } catch (Exception e) {
-            log.debug("最新结论卡硬警报解析失败：{}", e.getMessage());
-            return List.of();
         }
     }
 }

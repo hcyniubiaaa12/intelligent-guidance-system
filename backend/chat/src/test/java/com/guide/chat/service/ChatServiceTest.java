@@ -657,6 +657,41 @@ class ChatServiceTest {
                 eq(false), any());
     }
 
+    @Test
+    @DisplayName("新会话首轮发送「帮我挂号」不被 ruleGate 拦截：不消耗 askRound，直接放行给 Agent 告知尚无结论卡")
+    void firstTurnShortBookingIntentBypassesRuleGate() {
+        com.guide.common.config.PromptProperties prompts = new com.guide.common.config.PromptProperties();
+        prompts.getChat().setTemplateQuestion(TEMPLATE);
+        prompts.getChat().setTemplateQuestionRepeat(TEMPLATE_REPEAT);
+        SufficiencyRule realRule = new SufficiencyRule(medicalTermService, prompts);
+        SensitiveGuard sensitiveGuard = mock(SensitiveGuard.class);
+        when(sensitiveGuard.check(anyString(), any(), anyString())).thenReturn(SensitiveGuard.GuardResult.pass());
+        ThreadPoolTaskExecutor syncExecutor = mock(ThreadPoolTaskExecutor.class);
+        doAnswer(invocation -> {
+            invocation.getArgument(0, Runnable.class).run();
+            return null;
+        }).when(syncExecutor).execute(any(Runnable.class));
+
+        agentProperties.setEnabled(true);
+        when(medicalTermService.matches("帮我挂号")).thenReturn(false);
+
+        GuideTurnSupport turnSupport = new GuideTurnSupport(sessionMapper, messageMapper, new ObjectMapper());
+        LegacyGuidePipeline legacyGuidePipeline = new LegacyGuidePipeline(messageMapper, guideService,
+                ragService, new AnswerParser(new ObjectMapper()), healthProfileService,
+                memoryInjectionService, recommendableDepts, sysConfigService, turnSupport);
+        ChatService serviceWithRealRule = new ChatService(sessionMapper, messageMapper, guideService,
+                sensitiveGuard, realRule, deptService, medicalTermService, sysConfigService, syncExecutor,
+                eventPublisher, legacyGuidePipeline, agentLoopService, agentProperties, turnSupport);
+
+        serviceWithRealRule.stream("u1", req("帮我挂号"));
+
+        verify(agentLoopService).run(eq("u1"), any(), eq("帮我挂号"), eq(List.of()), any(), eq(false), any());
+        verify(sessionMapper, never()).updateById(any());
+        ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(messageMapper, times(1)).insert(saved.capture());
+        assertEquals(MessageRole.USER, saved.getValue().getRole());
+    }
+
     /** 模型原始输出灌进本轮：streamAnswer 把它推给 onDelta 并原样返回 */
     @SuppressWarnings("unchecked")
     private void modelReturns(String raw) {

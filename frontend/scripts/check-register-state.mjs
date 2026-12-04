@@ -90,7 +90,7 @@ check('resolveInitialSelectedDept：首次挂号预选推荐科室，改科态�
   )
 })
 
-check('getRegisterSubmitState：改科态选中原科室时禁用提交并提示「当前已挂该科室」', () => {
+check('getRegisterSubmitState：改科态选中原科室时禁用提交并提示「当前已挂该科室，请选择其他科室」', () => {
   assert.deepEqual(
     getRegisterSubmitState({
       mode: 'modify',
@@ -103,7 +103,7 @@ check('getRegisterSubmitState：改科态选中原科室时禁用提交并提示
       disabled: true,
       isSameDept: true,
       label: '确认修改科室',
-      hint: '当前已挂该科室'
+      hint: '当前已挂该科室，请选择其他科室'
     }
   )
 
@@ -181,7 +181,7 @@ check('getRegisterSubmitState：首次挂号态与锁定态的禁用口径', () 
 check('registerSourceLabel：挂号方式展示文案', () => {
   assert.equal(registerSourceLabel('manual'), '自挂')
   assert.equal(registerSourceLabel('agent'), '代挂')
-  assert.equal(registerSourceLabel('agent_modified'), '代挂 · 已改科')
+  assert.equal(registerSourceLabel('agent_modified'), '代挂·已改')
   assert.equal(registerSourceLabel(null), '')
   assert.equal(registerSourceLabel('unknown'), '')
 })

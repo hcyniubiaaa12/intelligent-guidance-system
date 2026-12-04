@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -117,48 +118,65 @@ public class RegisterDeptTool implements AgentTool {
         return value.isEmpty() ? null : value;
     }
 
-    private String toResultJson(GuideService.AgentRegisterResult result) {
+    /**
+     * 统一组装 {@code register_dept} 成功 / 幂等回包的 10 字段 JSON，供 {@link RegisterDeptTool}
+     * 与 {@link com.guide.chat.service.AgentLoopService} 的同轮幂等短路共用，确保两处协议字段不漂移。
+     */
+    public static String toBookingResultJson(ObjectMapper objectMapper, boolean alreadyBooked, String message,
+                                             String recordId, String deptId, String deptName, String location,
+                                             String registerSource, boolean modifiable, boolean isTop1,
+                                             List<String> alerts) {
         ObjectNode root = objectMapper.createObjectNode();
-        root.put("ok", result.ok());
-        if (result.ok()) {
-            if (result.alreadyBooked()) {
-                root.put("alreadyBooked", true);
-                if (result.message() != null && !result.message().isBlank()) {
-                    root.put("message", result.message());
-                }
+        root.put("ok", true);
+        if (alreadyBooked) {
+            root.put("alreadyBooked", true);
+            if (message != null && !message.isBlank()) {
+                root.put("message", message);
             }
-            root.put("recordId", result.recordId());
-            root.put("deptId", result.deptId());
-            root.put("deptName", result.deptName());
-            if (result.location() == null) {
-                root.putNull("location");
-            } else {
-                root.put("location", result.location());
-            }
-            root.put("registerSource", result.registerSource());
-            root.put("modifiable", result.modifiable());
-            root.put("isTop1", result.isTop1());
-            ArrayNode alerts = root.putArray("alerts");
-            result.alerts().forEach(alerts::add);
+        }
+        root.put("recordId", recordId);
+        root.put("deptId", deptId);
+        root.put("deptName", deptName);
+        if (location == null) {
+            root.putNull("location");
         } else {
-            root.put("errorCode", result.errorCode());
-            root.put("message", result.message());
-            if (result.deptId() != null) {
-                root.put("deptId", result.deptId());
-            }
-            if (result.deptName() != null) {
-                root.put("deptName", result.deptName());
-            }
-            if (result.location() != null) {
-                root.put("location", result.location());
-            }
-            if (result.registerSource() != null) {
-                root.put("registerSource", result.registerSource());
-            }
-            if (result.top3() != null && !result.top3().isEmpty()) {
-                ArrayNode top3 = root.putArray("top3");
-                result.top3().forEach(top3::add);
-            }
+            root.put("location", location);
+        }
+        root.put("registerSource", registerSource);
+        root.put("modifiable", modifiable);
+        root.put("isTop1", isTop1);
+        ArrayNode alertsNode = root.putArray("alerts");
+        if (alerts != null) {
+            alerts.forEach(alertsNode::add);
+        }
+        return root.toString();
+    }
+
+    private String toResultJson(GuideService.AgentRegisterResult result) {
+        if (result.ok()) {
+            return toBookingResultJson(objectMapper, result.alreadyBooked(), result.message(),
+                    result.recordId(), result.deptId(), result.deptName(), result.location(),
+                    result.registerSource(), result.modifiable(), result.isTop1(), result.alerts());
+        }
+        ObjectNode root = objectMapper.createObjectNode();
+        root.put("ok", false);
+        root.put("errorCode", result.errorCode());
+        root.put("message", result.message());
+        if (result.deptId() != null) {
+            root.put("deptId", result.deptId());
+        }
+        if (result.deptName() != null) {
+            root.put("deptName", result.deptName());
+        }
+        if (result.location() != null) {
+            root.put("location", result.location());
+        }
+        if (result.registerSource() != null) {
+            root.put("registerSource", result.registerSource());
+        }
+        if (result.top3() != null && !result.top3().isEmpty()) {
+            ArrayNode top3 = root.putArray("top3");
+            result.top3().forEach(top3::add);
         }
         return root.toString();
     }

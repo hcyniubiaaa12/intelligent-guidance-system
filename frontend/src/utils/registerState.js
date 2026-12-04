@@ -63,7 +63,7 @@ export function resolveInitialSelectedDept(depts, { mode, recDeptId, actualDeptI
 
 /**
  * 挂号页主提交按钮的禁用状态、按钮文案与辅助提示：
- * 改科态下选中当前已挂科室时禁用提交并提示「当前已挂该科室」，避免浪费唯一一次修改权。
+ * 改科态下选中当前已挂科室时禁用提交并提示「当前已挂该科室，请选择其他科室」，避免浪费唯一一次修改权。
  */
 export function getRegisterSubmitState({
   mode,
@@ -78,7 +78,7 @@ export function getRegisterSubmitState({
       disabled: !recordId || !selectedDeptId || Boolean(submitting) || isSameDept,
       isSameDept,
       label: submitting ? '正在为您修改…' : '确认修改科室',
-      hint: isSameDept ? '当前已挂该科室' : ''
+      hint: isSameDept ? '当前已挂该科室，请选择其他科室' : ''
     }
   }
   if (mode === 'create') {
@@ -97,7 +97,7 @@ export function getRegisterSubmitState({
   }
 }
 
-/** 挂号方式枚举编码 → 患者端展示文案 */
+/** 挂号方式枚举编码 → 患者端展示文案（与 CONTEXT.md / 卡片 / 管理端看板一致） */
 export function registerSourceLabel(registerSource) {
   switch (registerSource) {
     case 'manual':
@@ -105,7 +105,7 @@ export function registerSourceLabel(registerSource) {
     case 'agent':
       return '代挂'
     case 'agent_modified':
-      return '代挂 · 已改科'
+      return '代挂·已改'
     default:
       return ''
   }
