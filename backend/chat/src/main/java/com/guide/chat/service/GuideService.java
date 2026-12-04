@@ -462,7 +462,7 @@ public class GuideService {
             return AgentRegisterResult.rejected("SESSION_NOT_FOUND", "当前会话不存在或无权操作，暂不能办理代挂");
         }
         if (session.getStatus() != SessionStatus.ONGOING) {
-            return AgentRegisterResult.rejected("SESSION_CLOSED", "本次会话已完成挂号或已关闭，无法重复代挂");
+            return resolveAlreadyBooked(sessionId, "本次会话已完成挂号或已关闭，无法重复代挂");
         }
 
         GuideRecord latest = guideRecordMapper.findLatestBySessionId(sessionId);
@@ -471,7 +471,7 @@ public class GuideService {
                     "当前会话尚未生成导诊结论卡，请先描述症状完成导诊后再办理挂号");
         }
         if (latest.getActualDeptId() != null) {
-            return AgentRegisterResult.rejected("SESSION_CLOSED", "本次导诊记录已完成挂号，请勿重复代挂");
+            return resolveAlreadyBooked(sessionId, "本次导诊记录已完成挂号，请勿重复代挂");
         }
         if (Integer.valueOf(1).equals(latest.getLowConfidence())) {
             return AgentRegisterResult.rejected("LOW_CONFIDENCE",
@@ -522,7 +522,7 @@ public class GuideService {
 
         int closed = sessionMapper.tryCloseOngoing(sessionId);
         if (closed == 0) {
-            return AgentRegisterResult.rejected("SESSION_CLOSED", "本次会话已完成挂号或已关闭，请勿重复代挂");
+            return resolveAlreadyBooked(sessionId, "本次会话已完成挂号或已关闭，请勿重复代挂");
         }
 
         int top1Hit = isTop1 ? 1 : 0;
@@ -547,6 +547,48 @@ public class GuideService {
 
         return AgentRegisterResult.success(latest.getId(), dept.getId(), dept.getName(), dept.getLocation(),
                 RegisterSource.AGENT.getCode(), true, isTop1, hardAlerts, top3Names);
+    }
+
+    /**
+     * 会话已关闭或并发关会话 CAS 返回 0 后的回查裁决：
+     * <ul>
+     *   <li>若已存在 {@code register_source == AGENT} 的挂号记录：返回幂等成功结果，提醒模型直接收尾；</li>
+     *   <li>若已存在 {@code MANUAL} / {@code AGENT_MODIFIED}（或存量无来源）记录：返回明确错误码
+     *       {@code ALREADY_REGISTERED_MANUALLY} 及已挂科室名与位置，让模型如实告知患者、绝不覆盖；</li>
+     *   <li>若查不到已挂记录（例如异常关闭的无挂号会话）：回落 {@code SESSION_CLOSED}。</li>
+     * </ul>
+     */
+    private AgentRegisterResult resolveAlreadyBooked(String sessionId, String fallbackMessage) {
+        GuideRecord booked = guideRecordMapper.findBookedBySessionId(sessionId);
+        if (booked == null || isBlank(booked.getActualDeptId())) {
+            return AgentRegisterResult.rejected("SESSION_CLOSED", fallbackMessage);
+        }
+        Dept bookedDept = deptService.getById(booked.getActualDeptId());
+        String deptName = bookedDept != null && !isBlank(bookedDept.getName())
+                ? bookedDept.getName() : booked.getActualDeptId();
+        String location = bookedDept != null ? bookedDept.getLocation() : null;
+        if (booked.getRegisterSource() == RegisterSource.AGENT) {
+            boolean isTop1 = !isBlank(booked.getRecDeptId())
+                    ? booked.getRecDeptId().equals(booked.getActualDeptId())
+                    : Integer.valueOf(1).equals(booked.getTop1Hit());
+            List<String> hardAlerts = extractHardAlerts(booked.getEvidence());
+            List<String> top3Names = parseTop3Entries(booked.getRecTop3()).stream()
+                    .map(Top3Entry::deptName).toList();
+            log.info("对话代挂幂等命中：sessionId={} recordId={} 实际科室={}（已由代挂完成，未重复写库）",
+                    sessionId, booked.getId(), deptName);
+            return AgentRegisterResult.alreadyBooked(booked.getId(), booked.getActualDeptId(), deptName, location,
+                    RegisterSource.AGENT.getCode(), true, isTop1, hardAlerts, top3Names,
+                    "本次会话已通过代挂完成挂号，请勿重复挂号，直接向患者确认结果并收尾。");
+        }
+        String sourceCode = booked.getRegisterSource() == null
+                ? RegisterSource.MANUAL.getCode() : booked.getRegisterSource().getCode();
+        String locationText = isBlank(location) ? "" : "（" + location + "）";
+        String msg = "本次会话已由您完成手动挂号（已挂科室：" + deptName + locationText
+                + "），系统未覆盖您的选择，请如实告知患者。";
+        log.info("对话代挂并发冲突（输给手动挂号/已锁定记录）：sessionId={} recordId={} 实际科室={} 来源={}",
+                sessionId, booked.getId(), deptName, sourceCode);
+        return AgentRegisterResult.alreadyRegisteredManually(booked.getId(), booked.getActualDeptId(),
+                deptName, location, sourceCode, msg);
     }
 
     /** 解析 rec_top3 快照为有序候选清单（供代挂 Top3 校验复用） */
@@ -952,6 +994,7 @@ public class GuideService {
      */
     public record AgentRegisterResult(
             boolean ok,
+            boolean alreadyBooked,
             String errorCode,
             String message,
             String recordId,
@@ -968,10 +1011,29 @@ public class GuideService {
                                                   String location, String registerSource,
                                                   boolean modifiable, boolean isTop1,
                                                   List<String> alerts, List<String> top3) {
-            return new AgentRegisterResult(true, null, null, recordId, deptId, deptName, location,
+            return new AgentRegisterResult(true, false, null, null, recordId, deptId, deptName, location,
                     registerSource, modifiable, isTop1,
                     alerts == null ? List.of() : List.copyOf(alerts),
                     top3 == null ? List.of() : List.copyOf(top3));
+        }
+
+        public static AgentRegisterResult alreadyBooked(String recordId, String deptId, String deptName,
+                                                        String location, String registerSource,
+                                                        boolean modifiable, boolean isTop1,
+                                                        List<String> alerts, List<String> top3,
+                                                        String message) {
+            return new AgentRegisterResult(true, true, null, message, recordId, deptId, deptName, location,
+                    registerSource, modifiable, isTop1,
+                    alerts == null ? List.of() : List.copyOf(alerts),
+                    top3 == null ? List.of() : List.copyOf(top3));
+        }
+
+        public static AgentRegisterResult alreadyRegisteredManually(String recordId, String deptId,
+                                                                    String deptName, String location,
+                                                                    String registerSource, String message) {
+            return new AgentRegisterResult(false, false, "ALREADY_REGISTERED_MANUALLY", message,
+                    recordId, deptId, deptName, location, registerSource, false, false,
+                    List.of(), List.of());
         }
 
         public static AgentRegisterResult rejected(String errorCode, String message) {
@@ -979,7 +1041,7 @@ public class GuideService {
         }
 
         public static AgentRegisterResult rejected(String errorCode, String message, List<String> top3) {
-            return new AgentRegisterResult(false, errorCode, message, null, null, null, null,
+            return new AgentRegisterResult(false, false, errorCode, message, null, null, null, null,
                     null, false, false, List.of(),
                     top3 == null ? List.of() : List.copyOf(top3));
         }

@@ -918,6 +918,100 @@ class GuideServiceTest {
         verify(eventPublisher, never()).publishEvent(any());
     }
 
+    @Test
+    @DisplayName("对话代挂并发幂等：关会话 CAS 返回 0 且回查为 agent 代挂时，返回幂等成功结果且不重复写库/发事件")
+    void confirmAgentRegisterReturnsIdempotentSuccessWhenAlreadyBookedByAgent() {
+        ChatSession ongoing = session("s1");
+        GuideRecord latest = top3Record("r-latest", "s1", 0);
+        GuideRecord booked = top3Record("r-latest", "s1", 0);
+        booked.setActualDeptId("d-cardio");
+        booked.setRegisterSource(RegisterSource.AGENT);
+        booked.setTop1Hit(1);
+        booked.setTop3Hit(1);
+        booked.setEvidence("{\"alerts\":["
+                + "{\"level\":\"hard\",\"text\":\"青霉素过敏冲突\",\"anchor\":\"cite:1\",\"source\":\"rule\"}"
+                + "]}");
+        Dept cardio = dept("d-cardio", "心血管内科");
+        cardio.setLocation("门诊楼 2 层");
+
+        when(sessionMapper.selectById("s1")).thenReturn(ongoing);
+        when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(latest);
+        when(deptService.getById("d-cardio")).thenReturn(cardio);
+        when(sessionMapper.tryCloseOngoing("s1")).thenReturn(0);
+        when(guideRecordMapper.findBookedBySessionId("s1")).thenReturn(booked);
+
+        GuideService.AgentRegisterResult result = service.confirmAgentRegister("u1", "s1", null);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.alreadyBooked()).isTrue();
+        assertThat(result.recordId()).isEqualTo("r-latest");
+        assertThat(result.deptId()).isEqualTo("d-cardio");
+        assertThat(result.deptName()).isEqualTo("心血管内科");
+        assertThat(result.location()).isEqualTo("门诊楼 2 层");
+        assertThat(result.registerSource()).isEqualTo("agent");
+        assertThat(result.modifiable()).isTrue();
+        assertThat(result.isTop1()).isTrue();
+        assertThat(result.alerts()).containsExactly("青霉素过敏冲突");
+        verify(guideRecordMapper, never()).tryConfirmRegister(
+                anyString(), anyString(), anyInt(), anyInt(), anyString());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    @DisplayName("对话代挂并发输给手动挂号：CAS 返回 0 且回查为 manual 时，返回 ALREADY_REGISTERED_MANUALLY 及已挂科室信息")
+    void confirmAgentRegisterReturnsAlreadyRegisteredManuallyWhenConcurrentRaceLostToManual() {
+        ChatSession ongoing = session("s1");
+        GuideRecord latest = top3Record("r-latest", "s1", 0);
+        GuideRecord manualBooked = top3Record("r-latest", "s1", 0);
+        manualBooked.setActualDeptId("d-resp");
+        manualBooked.setRegisterSource(RegisterSource.MANUAL);
+        Dept cardio = dept("d-cardio", "心血管内科");
+        Dept resp = dept("d-resp", "呼吸内科");
+        resp.setLocation("门诊楼 3 层");
+
+        when(sessionMapper.selectById("s1")).thenReturn(ongoing);
+        when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(latest);
+        when(deptService.getById("d-cardio")).thenReturn(cardio);
+        when(deptService.getById("d-resp")).thenReturn(resp);
+        when(sessionMapper.tryCloseOngoing("s1")).thenReturn(0);
+        when(guideRecordMapper.findBookedBySessionId("s1")).thenReturn(manualBooked);
+
+        GuideService.AgentRegisterResult result = service.confirmAgentRegister("u1", "s1", null);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.errorCode()).isEqualTo("ALREADY_REGISTERED_MANUALLY");
+        assertThat(result.deptId()).isEqualTo("d-resp");
+        assertThat(result.deptName()).isEqualTo("呼吸内科");
+        assertThat(result.location()).isEqualTo("门诊楼 3 层");
+        assertThat(result.message()).contains("呼吸内科");
+        verify(guideRecordMapper, never()).tryConfirmRegister(
+                anyString(), anyString(), anyInt(), anyInt(), anyString());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    @DisplayName("对话代挂会话已关闭回查：已自挂或代挂已改返回 ALREADY_REGISTERED_MANUALLY，已代挂返回幂等成功")
+    void confirmAgentRegisterClosedSessionRequeriesBookedRecord() {
+        ChatSession closed = closedSession("s-closed-manual");
+        GuideRecord modifiedBooked = top3Record("r-mod", "s-closed-manual", 0);
+        modifiedBooked.setActualDeptId("d-gi");
+        modifiedBooked.setRegisterSource(RegisterSource.AGENT_MODIFIED);
+        Dept gi = dept("d-gi", "消化内科");
+        gi.setLocation("门诊楼 4 层");
+
+        when(sessionMapper.selectById("s-closed-manual")).thenReturn(closed);
+        when(guideRecordMapper.findBookedBySessionId("s-closed-manual")).thenReturn(modifiedBooked);
+        when(deptService.getById("d-gi")).thenReturn(gi);
+
+        GuideService.AgentRegisterResult result = service.confirmAgentRegister("u1", "s-closed-manual", null);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.errorCode()).isEqualTo("ALREADY_REGISTERED_MANUALLY");
+        assertThat(result.deptName()).isEqualTo("消化内科");
+        assertThat(result.location()).isEqualTo("门诊楼 4 层");
+        verify(sessionMapper, never()).tryCloseOngoing("s-closed-manual");
+    }
+
     private GuideRecord top3Record(String id, String sessionId, int lowConfidence) {
         GuideRecord record = new GuideRecord();
         record.setId(id);

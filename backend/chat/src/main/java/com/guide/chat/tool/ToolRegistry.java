@@ -34,6 +34,17 @@ public class ToolRegistry {
         return byName.values().stream().map(AgentTool::definition).toList();
     }
 
+    /** 给模型的工具定义列表，排除指定工具（如代挂已提交后同轮后续调用撤下 {@code register_dept}） */
+    public List<ToolDefinition> definitionsExcluding(String excludedName) {
+        if (excludedName == null) {
+            return definitions();
+        }
+        return byName.entrySet().stream()
+                .filter(e -> !excludedName.equals(e.getKey()))
+                .map(e -> e.getValue().definition())
+                .toList();
+    }
+
     /** 按名字取实现；未注册返回 null（由循环写 error 轨迹并回错误结果） */
     public AgentTool find(String name) {
         return name == null ? null : byName.get(name);
