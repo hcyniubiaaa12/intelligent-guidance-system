@@ -121,6 +121,12 @@ public class RegisterDeptTool implements AgentTool {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("ok", result.ok());
         if (result.ok()) {
+            if (result.alreadyBooked()) {
+                root.put("alreadyBooked", true);
+                if (result.message() != null && !result.message().isBlank()) {
+                    root.put("message", result.message());
+                }
+            }
             root.put("recordId", result.recordId());
             root.put("deptId", result.deptId());
             root.put("deptName", result.deptName());
@@ -137,6 +143,18 @@ public class RegisterDeptTool implements AgentTool {
         } else {
             root.put("errorCode", result.errorCode());
             root.put("message", result.message());
+            if (result.deptId() != null) {
+                root.put("deptId", result.deptId());
+            }
+            if (result.deptName() != null) {
+                root.put("deptName", result.deptName());
+            }
+            if (result.location() != null) {
+                root.put("location", result.location());
+            }
+            if (result.registerSource() != null) {
+                root.put("registerSource", result.registerSource());
+            }
             if (result.top3() != null && !result.top3().isEmpty()) {
                 ArrayNode top3 = root.putArray("top3");
                 result.top3().forEach(top3::add);

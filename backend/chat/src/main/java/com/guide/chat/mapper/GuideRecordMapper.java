@@ -82,4 +82,19 @@ public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
             + "WHERE session_id = #{sessionId} AND deleted = 0 "
             + "ORDER BY created_at DESC, id DESC LIMIT 1")
     GuideRecord findLatestBySessionId(@Param("sessionId") String sessionId);
+
+    /**
+     * 查询指定会话中已完成挂号（{@code actual_dept_id IS NOT NULL}）的导诊记录，供并发关会话 CAS 返回 0
+     * 或会话已关闭时回查：区分「已代挂（幂等回包）」与「并发输给手动挂号（明确告知已挂科室）」。
+     *
+     * <p>使用 {@code LOCK IN SHARE MODE} 走 InnoDB 当前读，避免同事务先读过快照导致 REPEATABLE READ 下
+     * 看不到刚刚提交的并发挂号结果；自定义 SQL 不受 {@code @TableLogic} 影响，{@code deleted = 0} 显式写。
+     */
+    @Select("SELECT id, session_id, rec_dept_id, confidence, rec_top3, low_confidence, "
+            + "actual_dept_id, register_source, top1_hit, top3_hit, aggregated, bucket_id, "
+            + "evidence, deleted, created_at, updated_at "
+            + "FROM guide_record "
+            + "WHERE session_id = #{sessionId} AND deleted = 0 AND actual_dept_id IS NOT NULL "
+            + "ORDER BY updated_at DESC, id DESC LIMIT 1 LOCK IN SHARE MODE")
+    GuideRecord findBookedBySessionId(@Param("sessionId") String sessionId);
 }

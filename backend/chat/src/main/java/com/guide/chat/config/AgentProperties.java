@@ -55,4 +55,7 @@ public class AgentProperties {
 
     /** 硬超时：到达后强制结束，本轮无最终回答则 error + done */
     private long timeHardMs = 30_000L;
+
+    /** 写工具执行前硬超时余量门槛（毫秒）：剩余硬超时低于该值时直接拒绝执行写库并短路提示 */
+    private long writeToolMinRemainingMs = 2_000L;
 }
