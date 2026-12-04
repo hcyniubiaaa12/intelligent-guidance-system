@@ -18,6 +18,7 @@ import com.guide.chat.tool.AgentToolContext;
 import com.guide.chat.tool.RagSearchResult;
 import com.guide.chat.tool.RagSearchTool;
 import com.guide.chat.tool.RecentVisitsTool;
+import com.guide.chat.tool.RegisterDeptTool;
 import com.guide.chat.tool.TerminalTools;
 import com.guide.chat.tool.ToolExecution;
 import com.guide.chat.tool.ToolRegistry;
@@ -407,7 +408,9 @@ public class AgentLoopService {
                     fullResultJson = execution.result().resultJson();
                     toolMessageJson = fullResultJson;
                 } else {
-                    fullResultJson = errorJson(execution.result().errorMessage());
+                    String structuredError = execution.result().resultJson();
+                    fullResultJson = (structuredError != null && !structuredError.isBlank())
+                            ? structuredError : errorJson(execution.result().errorMessage());
                     toolMessageJson = fullResultJson;
                 }
                 resultsBySignature.put(signature, toolMessageJson);
@@ -919,11 +922,21 @@ public class AgentLoopService {
 
     /**
      * 抽取需要实时展示给患者的轻量工具卡片载荷：
-     * 仅对 {@code recent_visits} 且命中记录非空时返回 {@code {"visits":[...]}}；
-     * 其余工具（如 {@code rag_search}）一律返回 {@code null}，不向 SSE 灌入大块内部片段。
+     * <ul>
+     *   <li>{@code recent_visits}：命中记录非空时返回 {@code {"visits":[...]}}；</li>
+     *   <li>{@code register_dept}：代挂成功（{@code ok == true}）时返回轻量代挂卡结构
+     *       {@code {recordId, deptId, deptName, location, registerSource, modifiable, isTop1, alerts}}；</li>
+     *   <li>其余工具（如 {@code rag_search}）一律返回 {@code null}，不向 SSE 灌入大块内部片段。</li>
+     * </ul>
      */
     private Object extractToolPayload(String toolName, String fullResultJson) {
-        if (!RecentVisitsTool.NAME.equals(toolName) || fullResultJson == null || fullResultJson.isBlank()) {
+        if (fullResultJson == null || fullResultJson.isBlank()) {
+            return null;
+        }
+        if (RegisterDeptTool.NAME.equals(toolName)) {
+            return extractRegisterPayload(fullResultJson);
+        }
+        if (!RecentVisitsTool.NAME.equals(toolName)) {
             return null;
         }
         try {
@@ -952,6 +965,45 @@ public class AgentLoopService {
             return visits.isEmpty() ? null : Map.of("visits", visits);
         } catch (Exception e) {
             log.debug("[tool={}] 解析卡片载荷失败，降级为纯文本展示：{}", toolName, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 抽取 {@code register_dept} 成功结果的轻量代挂成功卡载荷 */
+    private Object extractRegisterPayload(String fullResultJson) {
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(fullResultJson);
+            if (!root.path("ok").asBoolean(false)) {
+                return null;
+            }
+            String recordId = root.path("recordId").isTextual() ? root.path("recordId").asText() : null;
+            String deptId = root.path("deptId").isTextual() ? root.path("deptId").asText() : null;
+            String deptName = root.path("deptName").isTextual() ? root.path("deptName").asText() : null;
+            if (recordId == null || deptId == null || deptName == null) {
+                return null;
+            }
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("recordId", recordId);
+            payload.put("deptId", deptId);
+            payload.put("deptName", deptName);
+            payload.put("location", root.path("location").isTextual() ? root.path("location").asText() : null);
+            payload.put("registerSource", root.path("registerSource").isTextual()
+                    ? root.path("registerSource").asText() : null);
+            payload.put("modifiable", root.path("modifiable").asBoolean(false));
+            payload.put("isTop1", root.path("isTop1").asBoolean(false));
+            List<String> alerts = new ArrayList<>();
+            com.fasterxml.jackson.databind.JsonNode alertsNode = root.path("alerts");
+            if (alertsNode.isArray()) {
+                for (com.fasterxml.jackson.databind.JsonNode item : alertsNode) {
+                    if (item.isTextual() && !item.asText().isBlank()) {
+                        alerts.add(item.asText());
+                    }
+                }
+            }
+            payload.put("alerts", alerts);
+            return payload;
+        } catch (Exception e) {
+            log.debug("[tool={}] 解析代挂载荷失败：{}", RegisterDeptTool.NAME, e.getMessage());
             return null;
         }
     }

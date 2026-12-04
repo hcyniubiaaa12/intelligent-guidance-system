@@ -1,11 +1,14 @@
 package com.guide.chat.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.ChatToolTrace;
+import com.guide.chat.entity.GuideRecord;
 import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.ToolTraceStatus;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatToolTraceMapper;
+import com.guide.chat.mapper.GuideRecordMapper;
 import com.guide.chat.support.ChatHistory;
 import com.guide.common.config.PromptProperties;
 import com.guide.llm.client.ChatMsg;
@@ -139,6 +142,76 @@ class AgentContextBuilderTest {
         assertThat(history.get(7).content()).isEqualTo("回复9");
         assertThat(history.get(7).role()).isEqualTo("assistant");
         verify(messageMapper).selectList(any());
+    }
+
+    @Test
+    @DisplayName("动态背景注入最新结论卡摘要（无卡 / 正常 Top3+硬警报 / 低置信度），静态 system 始终逐字节稳定")
+    void dynamicContextCarriesLatestConclusionCardSummaryInBothModes() {
+        GuideRecordMapper recordMapper = mock(GuideRecordMapper.class);
+        PromptProperties prompts = new PromptProperties();
+        prompts.getDiagnosis().setSystemTemplate(
+                "SYS[{knowledge}][{profile}][{memory}][{parts}][{depts}][{marker}][{extra}][{tool_rules}]");
+        prompts.getDiagnosis().setAgentSystemTemplate("AGENT_SYS[{marker}][{tool_rules}]");
+        prompts.getDiagnosis().setAgentContextTemplate(
+                "CTX[{depts}]{profile}{memory}{parts}{latest_card}{must_retrieve}{extra}");
+        prompts.getDiagnosis().setAgentToolSystemTemplate("TOOL_SYS[{tool_rules}]");
+        prompts.getDiagnosis().setAgentToolContextTemplate(
+                "TOOL_CTX[{depts}]{profile}{memory}{parts}{latest_card}{must_retrieve}{extra}");
+        prompts.getAgent().setToolRules("TOOL_RULES");
+        prompts.getAgent().setTerminalToolRules("TERMINAL_RULES");
+        AgentContextBuilder withCards = new AgentContextBuilder(
+                new PromptBuilder(prompts), prompts, messageMapper, traceMapper, recordMapper, new ObjectMapper());
+
+        when(messageMapper.selectList(any())).thenReturn(List.of(msg(CURRENT, MessageRole.USER, "帮我挂号")));
+        when(traceMapper.selectList(any())).thenReturn(List.of());
+
+        // 1. 尚无结论卡
+        when(recordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(null);
+        List<ChatMsg> noCardMsgs = withCards.baseMessages(SESSION_ID, request("帮我挂号"), CURRENT, false, true);
+        String sys1 = noCardMsgs.get(0).content();
+        String ctxNoCard = noCardMsgs.get(noCardMsgs.size() - 2).content();
+        assertThat(ctxNoCard).contains("【当前会话最新结论卡】").contains("尚无导诊结论卡");
+        assertThat(sys1).doesNotContain("尚无导诊结论卡");
+
+        // 2. 正常置信度 + Top3 + 硬警报（不含 advisory）
+        GuideRecord normal = new GuideRecord();
+        normal.setId("r-1");
+        normal.setSessionId(SESSION_ID);
+        normal.setRecDeptId("d1");
+        normal.setLowConfidence(0);
+        normal.setRecTop3("[{\"deptId\":\"d1\",\"dept\":\"心血管内科\",\"confidence\":0.82},"
+                + "{\"deptId\":\"d2\",\"dept\":\"呼吸内科\",\"confidence\":0.11}]");
+        normal.setEvidence("{\"alerts\":["
+                + "{\"level\":\"hard\",\"text\":\"青霉素过敏提醒\",\"anchor\":\"cite:1\",\"source\":\"rule\"},"
+                + "{\"level\":\"advisory\",\"text\":\"记忆提醒不进硬警报\",\"anchor\":\"memory:m1\",\"source\":\"memory\"}"
+                + "]}");
+        when(recordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(normal);
+        List<ChatMsg> normalMsgs = withCards.baseMessages(SESSION_ID, request("帮我挂号"), CURRENT, false, true);
+        String sys2 = normalMsgs.get(0).content();
+        String ctxNormal = normalMsgs.get(normalMsgs.size() - 2).content();
+        assertThat(sys2).isEqualTo(sys1);
+        assertThat(ctxNormal)
+                .contains("【当前会话最新结论卡】")
+                .contains("可代挂")
+                .contains("心血管内科")
+                .contains("82%")
+                .contains("呼吸内科")
+                .contains("11%")
+                .contains("青霉素过敏提醒")
+                .doesNotContain("记忆提醒不进硬警报");
+
+        // 3. 低置信度（marker 模式同样注入）
+        GuideRecord low = new GuideRecord();
+        low.setId("r-2");
+        low.setSessionId(SESSION_ID);
+        low.setRecDeptId("d1");
+        low.setLowConfidence(1);
+        low.setRecTop3("[{\"deptId\":\"d1\",\"dept\":\"心血管内科\",\"confidence\":0.38}]");
+        when(recordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(low);
+        List<ChatMsg> lowMsgs = withCards.baseMessages(SESSION_ID, request("帮我挂号"), CURRENT, false, false);
+        String ctxLow = lowMsgs.get(lowMsgs.size() - 2).content();
+        assertThat(lowMsgs.get(0).content()).doesNotContain("低置信度");
+        assertThat(ctxLow).contains("低置信度").contains("禁止代挂").contains("38%");
     }
 
     // —— 夹具 ——

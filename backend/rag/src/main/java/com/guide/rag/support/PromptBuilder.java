@@ -102,15 +102,24 @@ public class PromptBuilder {
      * 承载全部动态内容并在末尾提醒调用三个终态工具之一；未配置专用模板时回落 {@link #agentContext}。
      */
     public ChatMsg agentToolContext(RagRequest request, boolean mustRetrieve, boolean forceConclusion) {
+        return agentToolContext(request, mustRetrieve, forceConclusion, null);
+    }
+
+    /**
+     * agent 终态工具模式的本轮背景消息（带当前会话最新结论卡摘要，供代挂工具决策使用）。
+     */
+    public ChatMsg agentToolContext(RagRequest request, boolean mustRetrieve, boolean forceConclusion,
+                                    String latestCardSummary) {
         String template = prompts.getDiagnosis().getAgentToolContextTemplate();
         if (template == null || template.isBlank()) {
-            return agentContext(request, mustRetrieve, forceConclusion);
+            return agentContext(request, mustRetrieve, forceConclusion, latestCardSummary);
         }
         String context = PromptProperties.render(template, PromptProperties.PLACEHOLDER_DEPTS, deptBlock(request));
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_PROFILE, profileBlock(request));
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_MEMORY,
                 memoryBlock(request, List.of()));
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_PARTS, partsBlock(request));
+        context = renderLatestCard(context, latestCardSummary);
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_MUST_RETRIEVE,
                 mustRetrieveBlock(mustRetrieve));
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_EXTRA,
@@ -121,7 +130,7 @@ public class PromptBuilder {
 
     /**
      * agent 模式的**本轮背景消息**：候选科室 / 健康档案 / 长期记忆偏好 / 已标部位 /
-     * 必须检索提示 / 强制结论约束。放在全量历史之后、当前用户消息之前。
+     * 最新结论卡摘要 / 必须检索提示 / 强制结论约束。放在全量历史之后、当前用户消息之前。
      *
      * <p>角色是独立的 system 消息：真实探针确认 DeepSeek 接受「历史之后再来一条 system」，
      * 且模型能正确区分「系统背景」与「患者发言」。显式声明「不是患者本轮发言」，
@@ -131,12 +140,21 @@ public class PromptBuilder {
      * 避免不检索的轮次额外付 embedding。
      */
     public ChatMsg agentContext(RagRequest request, boolean mustRetrieve, boolean forceConclusion) {
+        return agentContext(request, mustRetrieve, forceConclusion, null);
+    }
+
+    /**
+     * agent 模式的本轮背景消息（带当前会话最新结论卡摘要，供代挂工具决策使用）。
+     */
+    public ChatMsg agentContext(RagRequest request, boolean mustRetrieve, boolean forceConclusion,
+                                String latestCardSummary) {
         String context = PromptProperties.render(prompts.getDiagnosis().getAgentContextTemplate(),
                 PromptProperties.PLACEHOLDER_DEPTS, deptBlock(request));
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_PROFILE, profileBlock(request));
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_MEMORY,
                 memoryBlock(request, List.of()));
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_PARTS, partsBlock(request));
+        context = renderLatestCard(context, latestCardSummary);
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_MUST_RETRIEVE,
                 mustRetrieveBlock(mustRetrieve));
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_EXTRA,
@@ -145,6 +163,22 @@ public class PromptBuilder {
         context = PromptProperties.render(context, PromptProperties.PLACEHOLDER_MARKER, AnswerParser.MARKER);
         String rendered = context.stripTrailing();
         return rendered.isBlank() ? null : ChatMsg.system(rendered);
+    }
+
+    /** 最新结论卡可代挂摘要：模板含 {@code {latest_card}} 时原地替换；精简测试模板缺失占位符时非空追加 */
+    private String renderLatestCard(String context, String latestCardSummary) {
+        String block = latestCardBlock(latestCardSummary);
+        if (context.contains(PromptProperties.PLACEHOLDER_LATEST_CARD)) {
+            return PromptProperties.render(context, PromptProperties.PLACEHOLDER_LATEST_CARD, block);
+        }
+        return block.isEmpty() ? context : context + block;
+    }
+
+    private String latestCardBlock(String latestCardSummary) {
+        if (latestCardSummary == null || latestCardSummary.isBlank()) {
+            return "";
+        }
+        return "\n\n【当前会话最新结论卡】\n" + latestCardSummary.strip();
     }
 
     private void addHistoryAndUser(List<ChatMsg> messages, RagRequest request) {

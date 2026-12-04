@@ -807,6 +807,131 @@ class GuideServiceTest {
         return req;
     }
 
+    @Test
+    @DisplayName("对话代挂默认 Top1：原子关会话 + 写 agent 来源 + top1_hit=1/top3_hit=1 + 发事件 + 仅透出 hard 警报")
+    void confirmAgentRegisterDefaultsToTop1AndExtractsHardAlerts() {
+        ChatSession ongoing = session("s1");
+        GuideRecord latest = top3Record("r-latest", "s1", 0);
+        latest.setEvidence("{\"alerts\":["
+                + "{\"level\":\"hard\",\"text\":\"青霉素过敏冲突\",\"anchor\":\"cite:1\",\"source\":\"rule\"},"
+                + "{\"level\":\"advisory\",\"text\":\"与您提到的「糖尿病」相关\",\"anchor\":\"memory:m1\",\"source\":\"memory\"}"
+                + "]}");
+        Dept cardio = dept("d-cardio", "心血管内科");
+        cardio.setLocation("门诊楼 2 层");
+
+        when(sessionMapper.selectById("s1")).thenReturn(ongoing);
+        when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(latest);
+        when(deptService.getById("d-cardio")).thenReturn(cardio);
+        when(sessionMapper.tryCloseOngoing("s1")).thenReturn(1);
+        when(guideRecordMapper.tryConfirmRegister("r-latest", "d-cardio", 1, 1, "agent")).thenReturn(1);
+
+        GuideService.AgentRegisterResult result = service.confirmAgentRegister("u1", "s1", null);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.recordId()).isEqualTo("r-latest");
+        assertThat(result.deptId()).isEqualTo("d-cardio");
+        assertThat(result.deptName()).isEqualTo("心血管内科");
+        assertThat(result.location()).isEqualTo("门诊楼 2 层");
+        assertThat(result.registerSource()).isEqualTo("agent");
+        assertThat(result.modifiable()).isTrue();
+        assertThat(result.isTop1()).isTrue();
+        assertThat(result.alerts()).containsExactly("青霉素过敏冲突");
+        verify(sessionMapper).tryCloseOngoing("s1");
+        verify(guideRecordMapper).tryConfirmRegister("r-latest", "d-cardio", 1, 1, "agent");
+        verify(eventPublisher).publishEvent(new RegisterSuccessEvent("r-latest", "u1", "d-cardio"));
+    }
+
+    @Test
+    @DisplayName("对话代挂指定备选 Top2/Top3：精确匹配科室名，写 top1_hit=0 / top3_hit=1 / isTop1=false")
+    void confirmAgentRegisterSupportsSpecifiedTop2OrTop3Dept() {
+        ChatSession ongoing = session("s1");
+        GuideRecord latest = top3Record("r-latest", "s1", 0);
+        Dept resp = dept("d-resp", "呼吸内科");
+        resp.setLocation("门诊楼 3 层");
+
+        when(sessionMapper.selectById("s1")).thenReturn(ongoing);
+        when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(latest);
+        when(deptService.getById("d-resp")).thenReturn(resp);
+        when(sessionMapper.tryCloseOngoing("s1")).thenReturn(1);
+        when(guideRecordMapper.tryConfirmRegister("r-latest", "d-resp", 0, 1, "agent")).thenReturn(1);
+
+        GuideService.AgentRegisterResult result = service.confirmAgentRegister("u1", "s1", " 呼吸内科 ");
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.deptId()).isEqualTo("d-resp");
+        assertThat(result.deptName()).isEqualTo("呼吸内科");
+        assertThat(result.isTop1()).isFalse();
+        assertThat(result.registerSource()).isEqualTo("agent");
+        assertThat(result.modifiable()).isTrue();
+        verify(guideRecordMapper).tryConfirmRegister("r-latest", "d-resp", 0, 1, "agent");
+        verify(eventPublisher).publishEvent(new RegisterSuccessEvent("r-latest", "u1", "d-resp"));
+    }
+
+    @Test
+    @DisplayName("对话代挂硬拒绝：无结论卡 / 低置信度 / 超出 Top3 / 科室停用 / 会话已关闭或越权")
+    void confirmAgentRegisterHardRejectsInvalidStates() {
+        // 1. 越权或会话不存在
+        when(sessionMapper.selectById("s-other")).thenReturn(session("s-other"));
+        GuideService.AgentRegisterResult wrongUser = service.confirmAgentRegister("u2", "s-other", null);
+        assertThat(wrongUser.ok()).isFalse();
+        assertThat(wrongUser.errorCode()).isEqualTo("SESSION_NOT_FOUND");
+
+        // 2. 会话已关闭
+        ChatSession closed = session("s-closed");
+        closed.setStatus(SessionStatus.CLOSED);
+        when(sessionMapper.selectById("s-closed")).thenReturn(closed);
+        GuideService.AgentRegisterResult closedRes = service.confirmAgentRegister("u1", "s-closed", null);
+        assertThat(closedRes.ok()).isFalse();
+        assertThat(closedRes.errorCode()).isEqualTo("SESSION_CLOSED");
+
+        // 3. 无结论卡
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1"));
+        when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(null);
+        GuideService.AgentRegisterResult noCard = service.confirmAgentRegister("u1", "s1", null);
+        assertThat(noCard.ok()).isFalse();
+        assertThat(noCard.errorCode()).isEqualTo("NO_CONCLUSION_CARD");
+
+        // 4. 低置信度
+        when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(top3Record("r-low", "s1", 1));
+        GuideService.AgentRegisterResult lowConf = service.confirmAgentRegister("u1", "s1", null);
+        assertThat(lowConf.ok()).isFalse();
+        assertThat(lowConf.errorCode()).isEqualTo("LOW_CONFIDENCE");
+
+        // 5. 指定 Top3 之外的科室（附带 Top3 清单）
+        when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(top3Record("r-ok", "s1", 0));
+        GuideService.AgentRegisterResult outOfTop3 = service.confirmAgentRegister("u1", "s1", "骨科");
+        assertThat(outOfTop3.ok()).isFalse();
+        assertThat(outOfTop3.errorCode()).isEqualTo("OUT_OF_TOP3");
+        assertThat(outOfTop3.top3()).containsExactly("心血管内科", "呼吸内科", "消化内科");
+
+        // 6. 目标科室已停用
+        Dept disabled = dept("d-cardio", "心血管内科");
+        disabled.setEnabled(0);
+        when(deptService.getById("d-cardio")).thenReturn(disabled);
+        GuideService.AgentRegisterResult disabledRes = service.confirmAgentRegister("u1", "s1", null);
+        assertThat(disabledRes.ok()).isFalse();
+        assertThat(disabledRes.errorCode()).isEqualTo("DEPT_DISABLED");
+
+        verify(sessionMapper, never()).tryCloseOngoing(anyString());
+        verify(guideRecordMapper, never()).tryConfirmRegister(
+                anyString(), anyString(), anyInt(), anyInt(), anyString());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    private GuideRecord top3Record(String id, String sessionId, int lowConfidence) {
+        GuideRecord record = new GuideRecord();
+        record.setId(id);
+        record.setSessionId(sessionId);
+        record.setRecDeptId("d-cardio");
+        record.setLowConfidence(lowConfidence);
+        record.setRecTop3("["
+                + "{\"deptId\":\"d-cardio\",\"dept\":\"心血管内科\",\"confidence\":0.82},"
+                + "{\"deptId\":\"d-resp\",\"dept\":\"呼吸内科\",\"confidence\":0.11},"
+                + "{\"deptId\":\"d-gi\",\"dept\":\"消化内科\",\"confidence\":0.05}"
+                + "]");
+        return record;
+    }
+
     // ---------------------------------------------------------------- 夹具
 
     private RagContext contextWithMemory(String memoryText, String memoryQuery, double threshold,

@@ -21,4 +21,9 @@ public record ToolExecution(boolean ok, String resultJson, RagSearchResult ragSe
     public static ToolExecution error(String message) {
         return new ToolExecution(false, null, null, message);
     }
+
+    /** 带结构化错误 JSON 的失败结果（如代挂业务硬拒绝，模型需读取 errorCode / top3 等结构化字段） */
+    public static ToolExecution error(String message, String resultJson) {
+        return new ToolExecution(false, resultJson, null, message);
+    }
 }
