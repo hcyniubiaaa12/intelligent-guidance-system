@@ -290,7 +290,7 @@ npm run dev
 访问地址：
 - 患者端：`http://localhost:5173/`
 - 管理端：`http://localhost:5173/admin`
-- OpenAPI 文档：`http://localhost:8080/swagger-ui.html`
+
 
 > 演示快速装载科室蓝本与种子语料：启动后端时附加 `--guide.seed.enabled=true`（幂等按科室名补齐，正式通过知识库上传文档后关闭）。
 
