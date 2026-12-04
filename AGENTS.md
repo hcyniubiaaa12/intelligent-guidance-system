@@ -30,7 +30,7 @@ frontend/
 backend/
 ├── common/     # 公共件：统一返回体、异常、工具类、常量；被所有模块依赖，不依赖任何业务模块
 ├── auth/       # 链路 D：Security + JWT 签发/校验、登录注册、角色权限、用户封禁状态校验；sys_config 运行时参数
-├── chat/       # 链路 A：问诊对话编排、agent 工具循环（rag_search/recent_visits、工具轨迹、预算与降级）、SSE 事件流（旧八事件 + status/tool_call/tool_result/meta）、会话/消息落库、信息充足性判定与追问、敏感词入口前置校验
+├── chat/       # 链路 A：问诊对话编排、agent 工具循环（rag_search/recent_visits/register_dept、工具轨迹、预算/写工具安全防线与降级）、SSE 事件流（旧八事件 + status/tool_call/tool_result/meta）、会话/消息与挂号/单次改科落库、信息充足性判定与追问、敏感词入口前置校验
 ├── rag/        # RAG 检索层：查询改写→召回→重排→Prompt→解析
 ├── llm/        # LLM 适配层：DeepSeek 对话 / 阿里 embedding / 阿里 rerank / 阿里 DocumentMind 文档解析；唯一外部模型出口
 ├── kb/         # 链路 B：知识库管理、科室/文档/映射维护；唯一写向量库入口；文档解析（格式分流）与切分（三层策略）
@@ -104,11 +104,12 @@ scope：common / chat / kb / feedback / auth / admin / patient / rag / llm / asy
 
 ### agent 工具循环（链路 A 新增校验项）
 
-- 工具轨迹：`chat_tool_trace` append-only、无逻辑删除、不存 token；**存量库要跑 `scripts/sql/agent_tool_trace_migration.sql`**（缺表时 agent 第一轮直接 BadSqlGrammarException）
+- 工具轨迹与存量迁移：`chat_tool_trace` append-only、无逻辑删除、不存 token；**存量库须跑 `scripts/sql/agent_tool_trace_migration.sql`**（缺表时 agent 第一轮直接 BadSqlGrammarException）与 **`scripts/sql/guide_record_register_source_migration.sql`**（幂等补 `guide_record.register_source` 列并将存量已挂号记录回填为 `manual`）
+- 写工具（`register_dept`）五层安全防线：① 单库 ACID 事务原子关会话+写记录，事务提交后经 `RegisterSuccessEvent` 旁路补记 `register_success` 埋点（`feedback → chat` 单向解耦）；② 并发关会话 CAS 返回 0 时经 `LOCK IN SHARE MODE` 当前读回查，区分同轮/代挂幂等回包与并发输给手动挂号（绝不覆盖）；③ 已提交副作用锁（`committedBooking`）：撤下写工具、严禁重试、严禁降级旧链路、豁免 `mustRetrieve`/零检索出口硬闸、模型终答失败走确定性收尾文案（必含原卡硬警报原文，绝不弹 `error`）；④ 写工具执行前硬超时余量预检（`agent.write-tool-min-remaining-ms`，默认 `2000ms`），余量不足直接拒绝写库并短路提示（不降级旧链路），轨迹写失败只 WARN 不回滚挂号；⑤ 前端 SSE 断连自动静默对账，已代挂则原地只读收尾
 - 证据预算：7k 只约束**当前轮**新检索（5 条/次、chunkId 去重、尾部截断）；历史工具结果原样回放、不计入
-- 降级纪律：只在用户**尚未看到任何 delta** 时降级旧链路；`meta` 单点守卫恰好一次，降级时 agent 不补 `done`
+- 降级纪律：只在用户**尚未看到任何 delta** 且本轮**未提交写工具副作用**时降级旧链路；`meta` 单点守卫恰好一次，降级时 agent 不补 `done`
 - mustRetrieve 口径：`retrievals` 计**检索尝试**（失败/零命中都算），保证"症状类必须尝试检索"，不保证"有证据"
-- 提示词布局：agent 静态 system（`diagnosis.agent-system-template`）不得混入任何按请求变化的值（启动校验拦截）；动态内容只进背景消息；旧链路模板逐字不动
+- 提示词布局：agent 静态 system（`diagnosis.agent-system-template` / `agent-tool-system-template`）不得混入任何按请求变化的值（启动校验拦截）；最新结论卡摘要等动态内容只进背景消息；`register_dept` 常驻工具清单；旧链路模板逐字不动
 - 评测：链路 A 行为改动后跑 `eval/run.mjs`（至少 dry-run + 4 条 smoke），基线对比用后端 `--agent.enabled=false`
 
 ## Agent skills
