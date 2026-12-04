@@ -734,6 +734,159 @@ class RecordServiceTest {
         assertTrue(card.visits().get(0).followedRecommendation());
     }
 
+    @Test
+    @DisplayName("会话回放：代挂成功卡以 guide_record 为事实源，用 register_dept 轨迹锚定位置并过滤硬警报")
+    void sessionDetailBuildsBookingCardAnchoredByRegisterTrace() {
+        com.guide.chat.mapper.ChatToolTraceMapper traceMapper = mock(com.guide.chat.mapper.ChatToolTraceMapper.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        RecordService withTraces = new RecordService(sessionMapper, messageMapper, recordMapper, deptService,
+                new AnswerParser(objectMapper), chunkTextProvider, objectMapper, traceMapper);
+
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(10, 9, 0), SessionStatus.CLOSED, 0));
+        ChatMessage u1 = message("s1", MessageRole.USER, "头痛两天了", at(10, 9, 0));
+        u1.setId("100");
+        ChatMessage a1 = message("s1", MessageRole.AI, "建议就诊神经内科。", at(10, 9, 1));
+        a1.setId("102");
+        ChatMessage u2 = message("s1", MessageRole.USER, "帮我挂号", at(10, 9, 2));
+        u2.setId("103");
+        ChatMessage a2 = message("s1", MessageRole.INFO, "已为您挂号神经内科。", at(10, 9, 3));
+        a2.setId("104");
+        when(messageMapper.selectList(any())).thenReturn(List.of(u1, a1, u2, a2));
+
+        GuideRecord booked = record("101", "d-neuro", "d-neuro");
+        booked.setRegisterSource(RegisterSource.AGENT);
+        booked.setEvidence("""
+                {"retrieved":[],
+                 "alerts":[
+                   {"level":"hard","text":"与您的过敏史「青霉素类」相关","anchor":"field:allergy","source":"rule","memoryId":null},
+                   {"level":"advisory","text":"与您提到的「2型糖尿病」相关","anchor":"memory:m1","source":"memory","memoryId":"m1"}
+                 ]}
+                """);
+        when(recordMapper.selectList(any())).thenReturn(List.of(booked));
+
+        com.guide.chat.entity.ChatToolTrace trace = new com.guide.chat.entity.ChatToolTrace();
+        trace.setId("200");
+        trace.setSessionId("s1");
+        trace.setMessageId("103");
+        trace.setToolName("register_dept");
+        trace.setStatus(com.guide.chat.enums.ToolTraceStatus.OK);
+        trace.setResult("{\"ok\":true,\"recordId\":\"101\",\"deptId\":\"d-neuro\",\"deptName\":\"神经内科\"}");
+        when(traceMapper.selectList(any())).thenReturn(List.of(trace));
+
+        RecordDTO.SessionDetailVO detail = withTraces.sessionDetail(ME, "s1");
+
+        assertEquals(1, detail.bookingCards().size());
+        RecordDTO.BookingCardVO bc = detail.bookingCards().get(0);
+        assertEquals("101", bc.recordId());
+        assertEquals(3, bc.afterMessageIndex(), "应落在代挂轮助手回复（下标 3）之后");
+        assertEquals("d-neuro", bc.deptId());
+        assertEquals("神经内科", bc.deptName());
+        assertEquals("门诊楼 4 层 A 区", bc.location());
+        assertEquals("agent", bc.registerSource());
+        assertTrue(bc.modifiable());
+        assertTrue(bc.isTop1());
+        assertEquals(1, bc.alerts().size(), "代挂卡只透出硬警报（level=hard），忽略 advisory");
+        assertEquals("hard", bc.alerts().get(0).level());
+        assertEquals("与您的过敏史「青霉素类」相关", bc.alerts().get(0).text());
+    }
+
+    @Test
+    @DisplayName("会话回放：代挂改科（agent_modified）后回放反映最新科室与锁定态，不以旧轨迹为准")
+    void sessionDetailBookingCardReflectsLiveModifiedDeptNotStaleTrace() {
+        com.guide.chat.mapper.ChatToolTraceMapper traceMapper = mock(com.guide.chat.mapper.ChatToolTraceMapper.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        RecordService withTraces = new RecordService(sessionMapper, messageMapper, recordMapper, deptService,
+                new AnswerParser(objectMapper), chunkTextProvider, objectMapper, traceMapper);
+
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(10, 9, 0), SessionStatus.CLOSED, 0));
+        ChatMessage u1 = message("s1", MessageRole.USER, "头痛两天了", at(10, 9, 0));
+        u1.setId("100");
+        ChatMessage a1 = message("s1", MessageRole.AI, "建议就诊神经内科。", at(10, 9, 1));
+        a1.setId("102");
+        ChatMessage u2 = message("s1", MessageRole.USER, "帮我挂号", at(10, 9, 2));
+        u2.setId("103");
+        ChatMessage a2 = message("s1", MessageRole.INFO, "已为您挂号神经内科。", at(10, 9, 3));
+        a2.setId("104");
+        when(messageMapper.selectList(any())).thenReturn(List.of(u1, a1, u2, a2));
+
+        // guide_record 已被患者改成消化内科并锁定为 agent_modified
+        GuideRecord modified = record("101", "d-neuro", "d-digest");
+        modified.setRegisterSource(RegisterSource.AGENT_MODIFIED);
+        when(recordMapper.selectList(any())).thenReturn(List.of(modified));
+
+        // 轨迹里仍然是当时挂神经内科的旧结果
+        com.guide.chat.entity.ChatToolTrace trace = new com.guide.chat.entity.ChatToolTrace();
+        trace.setId("200");
+        trace.setSessionId("s1");
+        trace.setMessageId("103");
+        trace.setToolName("register_dept");
+        trace.setStatus(com.guide.chat.enums.ToolTraceStatus.OK);
+        trace.setResult("{\"ok\":true,\"recordId\":\"101\",\"deptId\":\"d-neuro\",\"deptName\":\"神经内科\"}");
+        when(traceMapper.selectList(any())).thenReturn(List.of(trace));
+
+        RecordDTO.SessionDetailVO detail = withTraces.sessionDetail(ME, "s1");
+
+        assertEquals(1, detail.bookingCards().size());
+        RecordDTO.BookingCardVO bc = detail.bookingCards().get(0);
+        assertEquals("d-digest", bc.deptId(), "事实源是 guide_record，应返回改科后的消化内科");
+        assertEquals("消化内科", bc.deptName());
+        assertEquals("门诊楼 3 层 A 区", bc.location());
+        assertEquals("agent_modified", bc.registerSource());
+        assertFalse(bc.modifiable(), "改科后已锁定，modifiable 必须为 false");
+        assertFalse(bc.isTop1(), "实际科室不再等于原 Top1 推荐科室");
+    }
+
+    @Test
+    @DisplayName("会话回放：register_dept 轨迹缺失时（如轨迹写失败），代挂卡仍重建并回落到会话末条消息")
+    void sessionDetailBookingCardFallsBackWhenTraceMissing() {
+        com.guide.chat.mapper.ChatToolTraceMapper traceMapper = mock(com.guide.chat.mapper.ChatToolTraceMapper.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        RecordService withTraces = new RecordService(sessionMapper, messageMapper, recordMapper, deptService,
+                new AnswerParser(objectMapper), chunkTextProvider, objectMapper, traceMapper);
+
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(10, 9, 0), SessionStatus.CLOSED, 0));
+        ChatMessage u1 = message("s1", MessageRole.USER, "头痛", at(10, 9, 0));
+        u1.setId("100");
+        ChatMessage a1 = message("s1", MessageRole.AI, "建议神经内科", at(10, 9, 1));
+        a1.setId("102");
+        ChatMessage u2 = message("s1", MessageRole.USER, "帮我挂号", at(10, 9, 2));
+        u2.setId("103");
+        ChatMessage a2 = message("s1", MessageRole.INFO, "已为您挂号神经内科", at(10, 9, 3));
+        a2.setId("104");
+        when(messageMapper.selectList(any())).thenReturn(List.of(u1, a1, u2, a2));
+
+        GuideRecord agent = record("101", "d-neuro", "d-neuro");
+        agent.setRegisterSource(RegisterSource.AGENT);
+        when(recordMapper.selectList(any())).thenReturn(List.of(agent));
+        when(traceMapper.selectList(any())).thenReturn(List.of());
+
+        RecordDTO.SessionDetailVO detail = withTraces.sessionDetail(ME, "s1");
+
+        assertEquals(1, detail.bookingCards().size());
+        assertEquals(3, detail.bookingCards().get(0).afterMessageIndex(), "缺轨迹时回落到最后一条消息下标");
+        assertEquals("神经内科", detail.bookingCards().get(0).deptName());
+        assertTrue(detail.bookingCards().get(0).modifiable());
+    }
+
+    @Test
+    @DisplayName("会话回放：患者手动挂号（manual）不生成代挂成功卡")
+    void sessionDetailExcludesManualBookingFromBookingCards() {
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(10, 9, 0), SessionStatus.CLOSED, 0));
+        ChatMessage u1 = message("s1", MessageRole.USER, "头痛", at(10, 9, 0));
+        u1.setId("100");
+        ChatMessage a1 = message("s1", MessageRole.AI, "建议神经内科", at(10, 9, 1));
+        a1.setId("102");
+        when(messageMapper.selectList(any())).thenReturn(List.of(u1, a1));
+
+        GuideRecord manual = record("101", "d-neuro", "d-neuro");
+        manual.setRegisterSource(RegisterSource.MANUAL);
+        when(recordMapper.selectList(any())).thenReturn(List.of(manual));
+
+        RecordDTO.SessionDetailVO detail = service.sessionDetail(ME, "s1");
+
+        assertTrue(detail.bookingCards().isEmpty(), "manual 手动挂号不应生成代挂成功卡");
+    }
+
     // ---------------------------------------------------------------- 夹具
 
     private Dept dept(String id, String name, String location) {

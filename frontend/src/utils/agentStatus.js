@@ -19,6 +19,7 @@ export function formatAgentStatus(payload) {
   if (stage === 'tool') {
     if (tool === 'rag_search') return '正在查阅导诊资料…'
     if (tool === 'recent_visits') return '正在核对您近期的就诊记录…'
+    if (tool === 'register_dept') return '正在为您办理挂号…'
     return '正在核对相关信息…'
   }
   if (stage === 'answering') return '正在为您整理建议…'

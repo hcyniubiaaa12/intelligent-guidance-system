@@ -131,13 +131,14 @@
                 <!-- 处置提示（敏感词累计触发的警告）：单独成泡，视觉上与诊断结论区分开 -->
                 <div v-else-if="m.type === 'notice'" class="p-notice">{{ m.content }}</div>
 
-                <!-- 推荐卡（签名元素 · 链路 A 结论单）：只有最新一张能继续挂号；回放时整张只读 -->
+                <!-- 推荐卡（签名元素 · 链路 A 结论单）：只有最新一张能继续挂号；回放时已代挂未改科仍可点「修改科室」 -->
                 <ConclusionCard
                   v-else-if="m.type === 'card'"
                   :entry="m"
                   :replay="isReplay"
                   :can-register="i === lastCardIndex && !opening && !openFailure"
                   @register="goRegister(m)"
+                  @modify="goModifyRegister(m)"
                 />
 
                 <!-- 近期就诊速览卡（recent_visits 工具的结构化呈现，支持点条目直接跳转历史会话回放） -->
@@ -146,6 +147,13 @@
                   :visits="m.visits"
                   :current-session-id="activeSessionId || ''"
                   @open-session="(sid) => openSession(sid)"
+                />
+
+                <!-- 代挂成功卡（register_dept 工具的结构化呈现，支持实时对话与历史回放） -->
+                <AgentBookingCard
+                  v-else-if="m.type === 'booking'"
+                  :booking="m.booking"
+                  @modify="goModifyRegister(m.booking)"
                 />
 
                 <!-- SSE error：line 描边块，文案说清原因与下一步 -->
@@ -159,11 +167,11 @@
 
           <!-- 步进流程条：① 导诊结论 → ② 挂号 → ③ 确认完成（空状态时还没有任何步骤，不显示） -->
           <nav v-if="!isEmpty" class="p-steps">
-            <span class="p-steps__item" :class="hasConclusion ? 'p-steps__item--done' : 'p-steps__item--now'" :aria-current="!hasConclusion ? 'step' : undefined"><span class="p-steps__no">{{ hasConclusion ? '✓' : '1' }}</span>导诊结论</span>
+            <span class="p-steps__item" :class="(hasConclusion || isBooked) ? 'p-steps__item--done' : 'p-steps__item--now'" :aria-current="!(hasConclusion || isBooked) ? 'step' : undefined"><span class="p-steps__no">{{ (hasConclusion || isBooked) ? '✓' : '1' }}</span>导诊结论</span>
             <span class="p-steps__link" />
-            <span class="p-steps__item" :class="{ 'p-steps__item--now': hasConclusion }" :aria-current="hasConclusion ? 'step' : undefined"><span class="p-steps__no">2</span>挂号</span>
+            <span class="p-steps__item" :class="isBooked ? 'p-steps__item--done' : { 'p-steps__item--now': hasConclusion }" :aria-current="!isBooked && hasConclusion ? 'step' : undefined"><span class="p-steps__no">{{ isBooked ? '✓' : '2' }}</span>挂号</span>
             <span class="p-steps__link" />
-            <span class="p-steps__item"><span class="p-steps__no">3</span>确认完成</span>
+            <span class="p-steps__item" :class="{ 'p-steps__item--done': isBooked }" :aria-current="isBooked ? 'step' : undefined"><span class="p-steps__no">{{ isBooked ? '✓' : '3' }}</span>确认完成</span>
           </nav>
 
 <!-- 输入区：一整块「书写区」——上面写字，下面一行小字＋发送。
@@ -297,15 +305,22 @@ import { logout as apiLogout } from '../../api/auth'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { track } from '../../utils/track'
-import { rankedTop3 } from '../../utils/conclusion'
 import { copyToClipboard } from '../../utils/clipboard'
 import { pickedLabel } from '../../utils/bodyMap'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import { extractRecentVisits, normalizeVisits } from '../../utils/recentVisits'
+import {
+  extractAgentBooking,
+  normalizeBookingCard,
+  applyBookingToEntries,
+  reconcileDisconnect,
+  buildBookingModifyQuery
+} from '../../utils/agentBooking'
 import SideRail from '../../components/patient/SideRail.vue'
 import EmptyState from '../../components/patient/EmptyState.vue'
 import ConclusionCard from '../../components/patient/ConclusionCard.vue'
 import RecentVisitsCard from '../../components/patient/RecentVisitsCard.vue'
+import AgentBookingCard from '../../components/patient/AgentBookingCard.vue'
 import HealthProfileOverlay from '../../components/patient/HealthProfileOverlay.vue'
 import BodyMapOverlay from '../../components/patient/BodyMapOverlay.vue'
 import CopyButton from '../../components/patient/CopyButton.vue'
@@ -513,10 +528,52 @@ function toReplayEntries(d) {
       { id: `${prefix}-card-${c.recordId}`, type: 'card', recordId: c.recordId, card }
     ])
   }
+  for (const bc of d.bookingCards || []) {
+    const booking = normalizeBookingCard(bc)
+    if (!booking) continue
+    const at = Math.min(Math.max(Number(bc.afterMessageIndex) || 0, 0), lastIndex)
+    byAnchor.set(at, [
+      ...(byAnchor.get(at) || []),
+      { id: `${prefix}-booking-${booking.recordId}`, type: 'booking', recordId: booking.recordId, booking }
+    ])
+  }
   for (const at of [...byAnchor.keys()].sort((a, b) => b - a)) {
     out.splice(at + 1, 0, ...byAnchor.get(at))
   }
   return out
+}
+
+/** 将当前实时消息流原地转为只读收尾态（代挂成功后不离页、不跳动滚动条，同时补齐问题书签编号） */
+function enterInPlaceBookedReplay({ session, entries, questions, justBooked = true }) {
+  replay.value = {
+    session,
+    entries,
+    questions,
+    justBooked
+  }
+  chat.reset()
+  parts.value = emptyParts()
+  partStage.value = 'awaiting'
+  partsSubmitted.value = false
+  hasNewReply.value = false
+  activeQ.value = null
+  qRefs.value = {}
+  markRefs.value = {}
+  marksOpen.value = false
+  nextTick(() => watchMarks())
+}
+
+/** 从实时消息流派生用户问题书签，供原地切只读收尾态后右侧问题导航立即可用 */
+function snapshotLiveEntriesWithQuestions(entries) {
+  const questions = []
+  let no = 0
+  const patched = entries.map((entry) => {
+    if (entry.type !== 'user') return entry
+    const qNo = ++no
+    questions.push({ no: qNo, content: entry.content, at: null })
+    return entry.qNo === qNo ? entry : { ...entry, qNo }
+  })
+  return { entries: patched, questions }
 }
 
 const opening = ref(false)
@@ -713,6 +770,13 @@ const lastCardIndex = computed(() => {
 })
 // 结论已经出现时患者的下一步是挂号，不能继续把导诊标成当前步骤。
 const hasConclusion = computed(() => lastCardIndex.value >= 0)
+// 本次就诊是否已完成挂号（实时代挂或已挂号回放）：步进条三步全亮。
+const isBooked = computed(() =>
+  Boolean(
+    replay.value?.session?.booked ||
+    shown.value.some((e) => e.type === 'booking' || (e.type === 'card' && e.card?.booked))
+  )
+)
 
 const followingBottom = ref(true)
 const hasNewReply = ref(false)
@@ -802,14 +866,27 @@ async function runTurn(content) {
   }
 
   let pendingVisits = []
-  const flushPendingVisits = () => {
-    if (!pendingVisits.length || turnErrored) return
-    chat.pushEntry({ type: 'visits', visits: pendingVisits })
-    pendingVisits = []
-    scrollToBottom(true)
+  let pendingBooking = null
+  let turnBooking = null
+  let errorMessage = ''
+  const flushPendingTools = () => {
+    if (turnErrored) return
+    let pushed = false
+    if (pendingVisits.length) {
+      chat.pushEntry({ type: 'visits', visits: pendingVisits })
+      pendingVisits = []
+      pushed = true
+    }
+    if (pendingBooking) {
+      chat.pushEntry({ type: 'booking', recordId: pendingBooking.recordId, booking: pendingBooking })
+      pendingBooking = null
+      pushed = true
+    }
+    if (pushed) scrollToBottom(true)
   }
 
-  turnAbort = new AbortController()
+  const abortController = new AbortController()
+  turnAbort = abortController
   try {
     await streamChat(
       { sessionId: chat.sessionId, content, parts: partsToSend },
@@ -829,10 +906,18 @@ async function runTurn(content) {
           if (seq === turnSeq) turnStatus.value = formatAgentStatus(payload)
         },
 
-        // 捕获 recent_visits 工具的结构化返回，待本轮助手回复气泡落定后紧贴气泡下方展示速览卡
+        // 捕获 recent_visits / register_dept 工具的结构化返回：
+        // - recent_visits：待本轮助手回复落定后贴在气泡下方展示速览卡；
+        // - register_dept：立即同步更新消息流中对应结论卡的已代挂/可修改态，并待气泡落定后展示代挂成功卡。
         onToolResult: (payload) => {
           const visits = extractRecentVisits(payload)
           if (visits.length) pendingVisits = visits
+          const booking = extractAgentBooking(payload)
+          if (booking) {
+            pendingBooking = booking
+            turnBooking = booking
+            chat.entries = applyBookingToEntries(chat.entries, booking)
+          }
         },
 
         onDelta: ({ text }) => {
@@ -858,7 +943,7 @@ async function runTurn(content) {
           markPartsDelivered()
           bubble.type = 'question'
           bubble.content = full
-          flushPendingVisits()
+          flushPendingTools()
           endTurn(`助手在追问：${String(full || '').slice(0, 40)}`)
         },
 
@@ -869,7 +954,7 @@ async function runTurn(content) {
           markPartsDelivered()
           bubble.type = 'info'
           bubble.content = full
-          flushPendingVisits()
+          flushPendingTools()
           endTurn(`助手已回复：${String(full || '').slice(0, 40)}`)
         },
 
@@ -877,7 +962,7 @@ async function runTurn(content) {
           markPartsDelivered()
           // 结论前的自然语言（若有）保留在气泡里；没有则收起占位气泡
           if (!bubble.content) chat.removeEntry(bubble)
-          flushPendingVisits()
+          flushPendingTools()
           chat.pushEntry({
             type: 'card',
             recordId: data.recordId,
@@ -903,26 +988,105 @@ async function runTurn(content) {
         // error 之后后端还会补一个 done：此时流式态已结束，重复收尾无害。
         // 出结论**不再**把门禁摆回等待态（工单 05）：会话边界从"出结论"改成"挂号"（status=closed），
         // 患者出结论后接着问「那我该注意什么」仍是同一次就诊的续聊，不该被要求重新声明部位。
-        // 归零门禁的唯一时机是挂号成功那一刻（见 SimRegister.vue 的成功回调 → chat.reset()）。
+        // 归零门禁的唯一时机是挂号成功那一刻（手动挂号回调或本轮对话内代挂收尾）。
         onDone: () => {
+          if (turnErrored) return
           markPartsDelivered()
-          flushPendingVisits()
+          flushPendingTools()
           endTurn(bubble.content ? `助手已回复：${bubble.content.slice(0, 40)}` : '')
         },
 
         onError: ({ message }) => {
           turnErrored = true
+          errorMessage = message || '网络中断，请检查连接后重试'
+        }
+      },
+      abortController.signal
+    )
+
+    // 流正常结束后处理两类收尾：
+    // ① 异常中断/超时：若 sessionId 非空，先静默向后端对账；若服务端已 closed 且完成挂号则直接收敛为只读收尾态，
+    //    避免患者误判失败而重发误开新会话。
+    // ② 正常结束且本轮完成了对话内代挂：不跳转离页，原地切为只读收尾态并清活动会话，让患者完整阅读回复与硬警报。
+    if (seq === turnSeq && !abortController.signal.aborted && !user.isGuest) {
+      if (turnErrored) {
+        let reconciled = false
+        const currentSessionId = chat.sessionId
+        if (currentSessionId) {
+          turnStatus.value = '正在核对挂号结果…'
+          let detail = null
+          try {
+            detail = await sessionDetail(currentSessionId)
+          } catch {
+            detail = null
+          }
+          if (seq !== turnSeq || abortController.signal.aborted || user.isGuest) return
+          const recon = reconcileDisconnect(detail)
+          if (recon.recovered) {
+            reconciled = true
+            enterInPlaceBookedReplay({
+              session: detail.session,
+              entries: toReplayEntries(detail),
+              questions: detail.questions || [],
+              justBooked: recon.justBooked
+            })
+            const deptName = recon.booking?.deptName || detail.session?.actualDept || ''
+            endTurn(deptName ? `已为您完成挂号：${deptName}` : '本次挂号已完成')
+            nextTick(() => scrollToBottom(true))
+          }
+        }
+        if (!reconciled && turnBooking) {
+          // 后端已通过 tool_result(ok=true) 确认代挂落库，但随后断网且对账拉取失败：
+          // 仍按已代挂原地收尾，绝不向患者误报「挂号失败」并诱导重发。
+          reconciled = true
+          if (!bubble.content) chat.removeEntry(bubble)
+          if (pendingBooking) {
+            chat.pushEntry({ type: 'booking', recordId: pendingBooking.recordId, booking: pendingBooking })
+            pendingBooking = null
+          }
+          const { entries, questions } = snapshotLiveEntriesWithQuestions(chat.entries)
+          enterInPlaceBookedReplay({
+            session: {
+              id: currentSessionId,
+              status: 'closed',
+              booked: true,
+              actualDept: turnBooking.deptName
+            },
+            entries,
+            questions,
+            justBooked: true
+          })
+          endTurn(`已为您完成挂号：${turnBooking.deptName}`)
+          nextTick(() => scrollToBottom(true))
+        }
+        if (!reconciled) {
           if (!bubble.content) chat.removeEntry(bubble)
           chat.pushEntry({
             type: 'error',
-            message: message || '网络中断，请检查连接后重试',
+            message: errorMessage || '网络中断，请检查连接后重试',
             text: content
           })
-          endTurn(message || '网络中断，请检查连接后重试')
+          endTurn(errorMessage || '网络中断，请检查连接后重试')
         }
-      },
-      turnAbort.signal
-    )
+      } else if (turnBooking) {
+        flushPendingTools()
+        if (!bubble.content) chat.removeEntry(bubble)
+        const bookedSessionId = chat.sessionId
+        const { entries, questions } = snapshotLiveEntriesWithQuestions(chat.entries)
+        enterInPlaceBookedReplay({
+          session: {
+            id: bookedSessionId,
+            status: 'closed',
+            booked: true,
+            actualDept: turnBooking.deptName
+          },
+          entries,
+          questions,
+          justBooked: true
+        })
+        endTurn(`已为您完成挂号：${turnBooking.deptName}`)
+      }
+    }
   } catch (e) {
     // streamChat 内部已兜底全部异常路径，这里只兜住意外，避免未处理的 Promise 拒绝
     console.error('[chat] 对话流异常', e)
@@ -932,7 +1096,7 @@ async function runTurn(content) {
       chat.streaming = false
       turnStatus.value = DEFAULT_WAIT_TEXT
     }
-    // 这一轮可能刚落库：刷新左侧列表（新会话 / 提问数 / 挂号状态都靠它）
+    // 这一轮可能刚落库或完成代挂收尾：刷新左侧列表（新会话 / 提问数 / 挂号状态都靠它）
     rail.value?.reload()
   }
 }
@@ -948,15 +1112,19 @@ function retry(entry) {
 function goRegister(cardEntry) {
   // 把 Top3 的科室 id 按推荐次序一并带过去（逗号分隔）：挂号页据此把推荐科室提到列表最前，
   // 否则整份列表只能按创建时间序排，推荐科室夹在中间（患者要自己找哪条是「推荐」）
-  const rec = rankedTop3(cardEntry.card).map((c) => c.deptId).filter(Boolean)
-  router.push({
-    path: '/register',
-    query: {
-      recordId: cardEntry.recordId,
-      deptId: cardEntry.card.deptId,
-      ...(rec.length ? { rec: rec.join(',') } : {})
-    }
-  })
+  const query = buildBookingModifyQuery(cardEntry)
+  if (!query.recordId) return
+  router.push({ path: '/register', query })
+}
+
+function goModifyRegister(bookingOrCardEntry) {
+  const fallbackCard =
+    bookingOrCardEntry && !bookingOrCardEntry.card && bookingOrCardEntry.recordId
+      ? shown.value.find((e) => e.type === 'card' && e.recordId === bookingOrCardEntry.recordId) || null
+      : null
+  const query = buildBookingModifyQuery(bookingOrCardEntry, fallbackCard)
+  if (!query.recordId) return
+  router.push({ path: '/register', query })
 }
 
 // 退出登录：先调后端删 Redis 登录态（登出即时失效），再清本地态，**留在 `/` 的游客态**（工单 06）。
