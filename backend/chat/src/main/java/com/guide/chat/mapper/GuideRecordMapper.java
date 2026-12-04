@@ -31,6 +31,24 @@ public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
                            @Param("registerSource") String registerSource);
 
     /**
+     * 代挂记录单次自主改科的原子 CAS 更新：仅当记录未删、来源为 {@code agent} 且目标科室不同于原科室时生效，
+     * 同语句重算命中位并永久锁定为 {@code agent_modified}。
+     *
+     * <p>为什么必须用单条 CAS SQL：兜住并发双击改科或已锁定记录的二次提交；
+     * 自定义 {@code @Update} 不受 {@code @TableLogic} 影响，{@code deleted = 0} 显式写。
+     *
+     * @return 影响行数：1 = 修改成功并锁定；0 = 已锁定、同科室或记录不存在
+     */
+    @Update("UPDATE guide_record SET actual_dept_id = #{actualDeptId}, top1_hit = #{top1Hit}, "
+            + "top3_hit = #{top3Hit}, register_source = 'agent_modified', updated_at = NOW() "
+            + "WHERE id = #{recordId} AND deleted = 0 AND register_source = 'agent' "
+            + "AND actual_dept_id <> #{actualDeptId}")
+    int tryModifyAgentRegister(@Param("recordId") String recordId,
+                               @Param("actualDeptId") String actualDeptId,
+                               @Param("top1Hit") int top1Hit,
+                               @Param("top3Hit") int top3Hit);
+
+    /**
      * 当前用户已挂号（实际科室非空）且所属会话未归档的最近导诊记录（recent_visits 工具）。
      *
      * <p>为什么必须自定义 SQL：{@code guide_record} 没有 user_id，归属只能经

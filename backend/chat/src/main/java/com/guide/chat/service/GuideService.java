@@ -368,7 +368,73 @@ public class GuideService {
         log.info("挂号确认：recordId={} 实际科室={} 来源={}｜命中 top1={} top3={}（top1 未中 top3 中=排序精度问题，不进回流）",
                 record.getId(), dept.getName(), RegisterSource.MANUAL.getCode(), top1Hit, top3Hit);
 
-        return new ChatDTO.RegisterVO(session.getId(), dept.getId(), dept.getName(), dept.getLocation());
+        return new ChatDTO.RegisterVO(session.getId(), dept.getId(), dept.getName(), dept.getLocation(),
+                RegisterSource.MANUAL.getCode(), false);
+    }
+
+    /**
+     * 代挂记录单次自主改科：仅允许 {@code register_source = agent} 的已挂号记录修改 1 次为其他启用科室。
+     *
+     * <p>显式放行 {@code chat_session.status == CLOSED} 且不设过期时间：代挂成功后会话即已收尾，
+     * 改科不产生新对话消息、也不新挂第二张卡；同语句 CAS 更新 {@code actual_dept_id}、重算
+     * {@code top1_hit / top3_hit} 并将来源永久锁定为 {@code agent_modified}，此后与手动挂号同权不可再改。
+     * 若新科室落到 Top3 之外（{@code top3_hit = 0}），记录保持 {@code aggregated = 0}，由下次链路 C 离线聚合自动拾取归桶。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ChatDTO.RegisterVO modifyRegister(String userId, ChatDTO.RegisterReq request) {
+        GuideRecord record = guideRecordMapper.selectById(request.getRecordId());
+        if (record == null) {
+            throw new BizException(ErrorCode.RECORD_NOT_FOUND);
+        }
+        ChatSession session = sessionMapper.selectById(record.getSessionId());
+        if (session == null || !userId.equals(session.getUserId())) {
+            throw new BizException(ErrorCode.RECORD_NOT_FOUND);
+        }
+
+        RegisterSource source = record.getRegisterSource();
+        if (source == null) {
+            if (record.getActualDeptId() == null) {
+                throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "该导诊记录尚未完成挂号，无法修改科室");
+            }
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED.getCode(), "手动挂号不可修改");
+        }
+        if (source == RegisterSource.MANUAL) {
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED.getCode(), "手动挂号不可修改");
+        }
+        if (source == RegisterSource.AGENT_MODIFIED) {
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED.getCode(), "代挂科室仅支持修改 1 次，已修改并锁定");
+        }
+        if (record.getActualDeptId() == null) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "该导诊记录尚未完成挂号，无法修改科室");
+        }
+        if (request.getDeptId().equals(record.getActualDeptId())) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "当前已挂该科室，请选择其他科室");
+        }
+
+        Dept dept = deptService.getById(request.getDeptId());
+        if (dept == null) {
+            throw new BizException(ErrorCode.DEPT_NOT_FOUND);
+        }
+        if (dept.getEnabled() == null || dept.getEnabled() != 1) {
+            throw new BizException(ErrorCode.DEPT_DISABLED);
+        }
+
+        int top1Hit = dept.getId().equals(record.getRecDeptId()) ? 1 : 0;
+        int top3Hit = top3Contains(record.getRecTop3(), dept.getId()) ? 1 : 0;
+        int updated = guideRecordMapper.tryModifyAgentRegister(record.getId(), dept.getId(), top1Hit, top3Hit);
+        if (updated == 0) {
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED.getCode(), "代挂科室已修改并锁定，请勿重复提交");
+        }
+
+        record.setActualDeptId(dept.getId());
+        record.setRegisterSource(RegisterSource.AGENT_MODIFIED);
+        record.setTop1Hit(top1Hit);
+        record.setTop3Hit(top3Hit);
+        log.info("代挂改科：recordId={} 新科室={} 来源={}｜重算命中 top1={} top3={}",
+                record.getId(), dept.getName(), RegisterSource.AGENT_MODIFIED.getCode(), top1Hit, top3Hit);
+
+        return new ChatDTO.RegisterVO(session.getId(), dept.getId(), dept.getName(), dept.getLocation(),
+                RegisterSource.AGENT_MODIFIED.getCode(), false);
     }
 
     /** 检索片段所属科室兜底（取第一个启用科室；片段科室可能已停用） */

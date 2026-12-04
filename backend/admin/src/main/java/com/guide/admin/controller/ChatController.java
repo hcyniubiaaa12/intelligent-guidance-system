@@ -14,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -51,6 +52,12 @@ public class ChatController {
     @PostMapping("/register")
     public Result<ChatDTO.RegisterVO> register(@Valid @RequestBody ChatDTO.RegisterReq request) {
         return Result.ok(chatService.confirmRegister(currentUserId(), request));
+    }
+
+    /** 代挂记录自主改科：仅 register_source=agent 可在任意时间修改 1 次，改后锁定为 agent_modified */
+    @PutMapping("/register")
+    public Result<ChatDTO.RegisterVO> modifyRegister(@Valid @RequestBody ChatDTO.RegisterReq request) {
+        return Result.ok(chatService.modifyRegister(currentUserId(), request));
     }
 
     /**
