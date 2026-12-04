@@ -10,8 +10,8 @@
         挂号登记已完成
       </span>
       <span
-        class="p-booking__badge"
-        :class="item.modifiable ? 'p-booking__badge--agent' : 'p-booking__badge--locked'"
+        class="p-source-pill"
+        :class="item.modifiable ? 'p-source-pill--agent' : 'p-source-pill--locked'"
       >
         {{ item.modifiable ? '已代挂' : '代挂·已改' }}
       </span>
@@ -31,7 +31,7 @@
     <footer class="p-booking__foot">
       <template v-if="item.modifiable">
         <span class="p-booking__note">由导诊助手代挂 · 可自行修改 1 次科室</span>
-        <button type="button" class="p-booking__modify" @click="emit('modify', item)">
+        <button type="button" class="p-btn-outline p-booking__modify" @click="emit('modify', item)">
           修改科室
         </button>
       </template>
@@ -95,22 +95,6 @@ const item = computed(() => normalizeBookingCard(props.booking))
   background: var(--leaf-soft);
   color: var(--leaf-deep);
 }
-.p-booking__badge {
-  flex: none;
-  padding: 4px 8px;
-  border-radius: var(--r-full);
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-.p-booking__badge--agent {
-  background: var(--leaf-soft);
-  color: var(--leaf-deep);
-}
-.p-booking__badge--locked {
-  background: var(--rail);
-  color: var(--ink-2);
-}
 .p-booking__body {
   padding-top: 12px;
 }
@@ -161,28 +145,6 @@ const item = computed(() => normalizeBookingCard(props.booking))
   font-size: 12px;
   line-height: 1.7;
   color: var(--ink-3);
-}
-.p-booking__modify {
-  flex: none;
-  min-height: 44px; /* 触控目标 ≥ 44px */
-  padding: 8px 16px;
-  border: 1px solid var(--leaf);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  color: var(--leaf-deep);
-  font-family: var(--sans);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background .18s ease, color .18s ease, border-color .18s ease;
-}
-.p-booking__modify:hover {
-  background: var(--leaf-soft);
-  border-color: var(--leaf-deep);
-}
-.p-booking__modify:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 4px var(--leaf-glow);
 }
 
 @media (max-width: 520px) {

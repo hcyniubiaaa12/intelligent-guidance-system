@@ -74,8 +74,8 @@
           就诊　{{ card.actualDept }}<template v-if="card.actualDeptLocation"> · {{ card.actualDeptLocation }}</template>
         </span>
         <span
-          class="p-card__source"
-          :class="card.modifiable ? 'p-card__source--agent' : 'p-card__source--locked'"
+          class="p-source-pill"
+          :class="card.modifiable ? 'p-source-pill--agent' : 'p-source-pill--locked'"
         >
           {{ bookedBadgeText }}
         </span>
@@ -83,7 +83,7 @@
       <button
         v-if="card.modifiable"
         type="button"
-        class="p-card__modify"
+        class="p-btn-outline"
         @click="emit('modify')"
       >
         修改科室
@@ -195,43 +195,6 @@ onBeforeUnmount(() => clearTimeout(timer))
 }
 .p-card__visittxt {
   letter-spacing: .04em;
-}
-.p-card__source {
-  padding: 4px 8px;
-  border-radius: var(--r-full);
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-.p-card__source--agent {
-  background: var(--leaf-soft);
-  color: var(--leaf-deep);
-}
-.p-card__source--locked {
-  background: var(--rail);
-  color: var(--ink-2);
-}
-.p-card__modify {
-  flex: none;
-  min-height: 44px; /* 触控目标 ≥ 44px */
-  padding: 8px 16px;
-  border: 1px solid var(--leaf);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  color: var(--leaf-deep);
-  font-family: var(--sans);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background .18s ease, border-color .18s ease;
-}
-.p-card__modify:hover {
-  background: var(--leaf-soft);
-  border-color: var(--leaf-deep);
-}
-.p-card__modify:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 4px var(--leaf-glow);
 }
 /* 卡里最后那个主操作（陪伴带之后），与陪伴带保持一个档位的间距 */
 .p-card__go { margin-top: 16px; }

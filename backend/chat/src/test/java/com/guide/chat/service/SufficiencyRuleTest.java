@@ -115,6 +115,25 @@ class SufficiencyRuleTest {
     }
 
     @Test
+    @DisplayName("首轮明确挂号意愿不落入过短门槛，让 Agent 明确告知尚无结论卡；无关短句行为不变")
+    void bookingIntentPassesFirstTurnGateWhileOtherShortInputsStayBlocked() {
+        SufficiencyRule rule = rule();
+
+        assertThat(rule.noSignal("帮我挂号")).isFalse();
+        assertThat(rule.tooVague("帮我挂号")).isFalse();
+        assertThat(rule.tooVague("挂号")).isFalse();
+        assertThat(rule.tooVague("预约挂号")).isFalse();
+        assertThat(rule.tooVague("帮我挂个号")).isFalse();
+        assertThat(rule.tooVague("帮我代挂")).isFalse();
+        assertThat(rule.tooVague("帮我挂骨科")).isFalse();
+
+        // 无关短句仍维持既有拦截口径
+        assertThat(rule.noSignal("你好")).isTrue();
+        assertThat(rule.tooVague("疼")).isTrue();
+        assertThat(rule.tooVague("我不舒服")).isTrue();
+    }
+
+    @Test
     @DisplayName("模板追问话术取自 prompts.yml 配置（两档都在）")
     void templateQuestionFromConfig() {
         SufficiencyRule rule = rule();

@@ -207,8 +207,12 @@ class RegisterDeptLoopTest {
         assertThat(payload.path("alerts").isArray()).isTrue();
         assertThat(payload.path("alerts")).isEmpty();
 
-        assertThat(emitter.eventNames).containsSubsequence("status", "tool_call", "tool_result", "delta", "meta", "info", "done");
-        assertThat(emitter.eventNames).doesNotContain("result", "error");
+        assertThat(emitter.eventNames).containsSubsequence("status", "tool_call", "tool_result", "delta", "meta", "done");
+        assertThat(emitter.eventNames).doesNotContain("info", "result", "error");
+        ArgumentCaptor<ChatMessage> msgCaptor = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(messageMapper).insert(msgCaptor.capture());
+        assertThat(msgCaptor.getValue().getRole()).isEqualTo(MessageRole.AI);
+        assertThat(msgCaptor.getValue().getContent()).contains("已为您挂号心血管内科");
     }
 
     @Test
@@ -248,8 +252,12 @@ class RegisterDeptLoopTest {
         assertThat(payload.path("deptId").asText()).isEqualTo("d-resp");
         assertThat(payload.path("deptName").asText()).isEqualTo("呼吸内科");
         assertThat(payload.path("isTop1").asBoolean()).isFalse();
-        assertThat(emitter.eventNames).containsSubsequence("tool_call", "tool_result", "meta", "info", "done");
-        assertThat(emitter.eventNames).doesNotContain("result", "error");
+        assertThat(emitter.eventNames).containsSubsequence("tool_call", "tool_result", "delta", "meta", "done");
+        assertThat(emitter.eventNames).doesNotContain("info", "result", "error");
+        ArgumentCaptor<ChatMessage> msgCaptor = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(messageMapper).insert(msgCaptor.capture());
+        assertThat(msgCaptor.getValue().getRole()).isEqualTo(MessageRole.AI);
+        assertThat(msgCaptor.getValue().getContent()).contains("呼吸内科");
     }
 
     @Test
@@ -792,8 +800,12 @@ class RegisterDeptLoopTest {
         assertThat(emitter.metaEvents.get(0).path("fallback").asBoolean()).isFalse();
         assertThat(emitter.doneEvents).hasSize(1);
         assertThat(emitter.doneEvents.get(0).path("hasResult").asBoolean()).isFalse();
-        assertThat(emitter.eventNames).containsSubsequence("tool_result", "meta", "info", "done");
-        assertThat(emitter.eventNames).doesNotContain("error", "result");
+        assertThat(emitter.deltaText.toString()).contains("已为您挂号心血管内科");
+        assertThat(emitter.eventNames).containsSubsequence("tool_result", "delta", "meta", "done");
+        assertThat(emitter.eventNames).doesNotContain("info", "error", "result");
+        ArgumentCaptor<ChatMessage> msgCaptor = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(messageMapper).insert(msgCaptor.capture());
+        assertThat(msgCaptor.getValue().getRole()).isEqualTo(MessageRole.AI);
     }
 
     @Test
@@ -884,8 +896,11 @@ class RegisterDeptLoopTest {
         assertThat(emitter.metaEvents.get(0).path("fallback").asBoolean()).isFalse();
         assertThat(emitter.doneEvents).hasSize(1);
         assertThat(emitter.doneEvents.get(0).path("hasResult").asBoolean()).isFalse();
-        assertThat(emitter.eventNames).containsSubsequence("tool_result", "delta", "meta", "info", "done");
-        assertThat(emitter.eventNames).doesNotContain("error", "result");
+        assertThat(emitter.eventNames).containsSubsequence("tool_result", "delta", "meta", "done");
+        assertThat(emitter.eventNames).doesNotContain("info", "error", "result");
+        ArgumentCaptor<ChatMessage> msgCaptor = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(messageMapper).insert(msgCaptor.capture());
+        assertThat(msgCaptor.getValue().getRole()).isEqualTo(MessageRole.AI);
     }
 
     // —— 夹具 ——

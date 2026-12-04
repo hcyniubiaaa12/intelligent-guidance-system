@@ -598,30 +598,28 @@ public class AgentLoopService {
         }
 
         // 防线 3：代挂已提交后豁免全部零检索出口硬闸（RECOMMEND / forceConclusion / mustRetrieve），
-        // 严禁降级旧链路；若模型误返回 RECOMMEND 或 ASK，绝不在已关闭会话上再创建第二条 GuideRecord。
+        // 严禁降级旧链路；不论模型终答声明何种 verdict，一律按普通助手消息（MessageRole.AI）收尾：
+        // ① 避免把代挂确认气泡标成面向知识库复述的「导诊助手 · 资料」（MessageRole.INFO）；
+        // ② 绝不在已关闭会话上再创建第二条 GuideRecord。
         if (state.committedBooking != null) {
             if (isBlank(answer.reply())) {
                 finishCommittedWrapUp("代挂已提交但模型终答正文为空", sessionId, state, emitter, null);
                 return;
             }
-            if (answer.verdict() != RagAnswer.Verdict.INFO) {
-                if (!state.deltaSent) {
-                    emitVisible(emitter, sessionId, answer.reply(), state);
-                }
-                plainAssistantAndDone(sessionId, answer.reply(), state, emitter, true,
-                        "[booking] 代挂已提交，忽略终答判定 " + answer.verdict()
-                                + " 并按普通回复收尾（不再生成第二条导诊记录）");
-                return;
+            if (!state.deltaSent) {
+                emitVisible(emitter, sessionId, answer.reply(), state);
             }
-            sendMeta(emitter, sessionId, state, false, true);
-            String memoryText = promptBuilder.memoryBlock(prepared.request(), evidence.memoryHits());
-            RagContext conclusionContext = evidence.toContext(content, memoryText,
-                    prepared.request().memoryThreshold());
-            log.info("agent 循环结束（代挂收尾）：往返 {}｜工具 {}｜检索 {}｜token {}/{}（缓存命中 {}）｜总耗时 {} ms｜判定=INFO",
-                    state.llmCalls, state.toolCalls, state.retrievals,
-                    state.promptTokens, state.completionTokens, state.promptCacheHitTokens, state.elapsed());
-            legacyPipeline.finish(session, conclusionContext, finishRaw, answer,
-                    legacyPipeline.snapshot(prepared), false, true, traces, null, emitter);
+            boolean abnormalVerdict = answer.verdict() != RagAnswer.Verdict.INFO;
+            if (!abnormalVerdict) {
+                log.info("agent 循环结束（代挂收尾）：往返 {}｜工具 {}｜检索 {}｜token {}/{}（缓存命中 {}）｜总耗时 {} ms｜判定=AI",
+                        state.llmCalls, state.toolCalls, state.retrievals,
+                        state.promptTokens, state.completionTokens, state.promptCacheHitTokens, state.elapsed());
+            }
+            String reason = abnormalVerdict
+                    ? "[booking] 代挂已提交，忽略终答判定 " + answer.verdict()
+                            + " 并按普通回复收尾（不再生成第二条导诊记录）"
+                    : "[booking] 代挂已提交，按普通助手消息收尾";
+            plainAssistantAndDone(sessionId, answer.reply(), state, emitter, true, reason, abnormalVerdict);
             return;
         }
 
@@ -866,6 +864,11 @@ public class AgentLoopService {
     /** 普通 AI 消息落库 + meta + done 的唯一出口；正文为空时才走不可降级的失败出口。 */
     private void plainAssistantAndDone(String sessionId, String reply, TurnState state,
                                        SseEmitter emitter, boolean parseOk, String reason) {
+        plainAssistantAndDone(sessionId, reply, state, emitter, parseOk, reason, true);
+    }
+
+    private void plainAssistantAndDone(String sessionId, String reply, TurnState state,
+                                       SseEmitter emitter, boolean parseOk, String reason, boolean warn) {
         if (reply == null || reply.isBlank()) {
             failAndFinish("本轮未能生成可用的导诊结果，请稍后重试；您也可以重新描述一次症状。",
                     sessionId, state, emitter, parseOk);
@@ -874,7 +877,11 @@ public class AgentLoopService {
         sendMeta(emitter, sessionId, state, false, parseOk);
         turnSupport.saveMessage(sessionId, MessageRole.AI, reply);
         send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
-        log.warn("{}：{} 字", reason, reply.length());
+        if (warn) {
+            log.warn("{}：{} 字", reason, reply.length());
+        } else {
+            log.info("{}：{} 字", reason, reply.length());
+        }
     }
 
     /**
@@ -1170,24 +1177,10 @@ public class AgentLoopService {
 
     /** 同轮重复调 {@code register_dept} 的幂等结果 JSON（未二次写库，提示模型直接收尾） */
     private String idempotentBookingJson(CommittedBooking booking) {
-        ObjectNode root = objectMapper.createObjectNode();
-        root.put("ok", true);
-        root.put("alreadyBooked", true);
-        root.put("message", "本次会话已完成代挂，请勿重复挂号，直接向患者确认结果并收尾。");
-        root.put("recordId", booking.recordId());
-        root.put("deptId", booking.deptId());
-        root.put("deptName", booking.deptName());
-        if (booking.location() == null) {
-            root.putNull("location");
-        } else {
-            root.put("location", booking.location());
-        }
-        root.put("registerSource", booking.registerSource());
-        root.put("modifiable", booking.modifiable());
-        root.put("isTop1", booking.isTop1());
-        ArrayNode alerts = root.putArray("alerts");
-        booking.alerts().forEach(alerts::add);
-        return root.toString();
+        return RegisterDeptTool.toBookingResultJson(objectMapper, true,
+                "本次会话已完成代挂，请勿重复挂号，直接向患者确认结果并收尾。",
+                booking.recordId(), booking.deptId(), booking.deptName(), booking.location(),
+                booking.registerSource(), booking.modifiable(), booking.isTop1(), booking.alerts());
     }
 
     /** 错误结果 JSON：带上可用工具名，模型可以自行换路 */

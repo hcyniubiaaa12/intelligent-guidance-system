@@ -16,6 +16,7 @@ import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.event.RegisterSuccessEvent;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
+import com.guide.chat.support.EvidenceAlertExtractor;
 import com.guide.chat.support.ProfileAlertDetector;
 import com.guide.chat.support.RecommendableDepts;
 import com.guide.common.api.ErrorCode;
@@ -540,7 +541,7 @@ public class GuideService {
         session.setStatus(SessionStatus.CLOSED);
         eventPublisher.publishEvent(new RegisterSuccessEvent(latest.getId(), userId, dept.getId()));
 
-        List<String> hardAlerts = extractHardAlerts(latest.getEvidence());
+        List<String> hardAlerts = EvidenceAlertExtractor.extractHardAlerts(objectMapper, latest.getEvidence());
         log.info("对话代挂成功：sessionId={} recordId={} 实际科室={} 来源={}｜命中 top1={} top3={}｜硬警报 {} 条",
                 sessionId, latest.getId(), dept.getName(), RegisterSource.AGENT.getCode(),
                 top1Hit, top3Hit, hardAlerts.size());
@@ -571,7 +572,7 @@ public class GuideService {
             boolean isTop1 = !isBlank(booked.getRecDeptId())
                     ? booked.getRecDeptId().equals(booked.getActualDeptId())
                     : Integer.valueOf(1).equals(booked.getTop1Hit());
-            List<String> hardAlerts = extractHardAlerts(booked.getEvidence());
+            List<String> hardAlerts = EvidenceAlertExtractor.extractHardAlerts(objectMapper, booked.getEvidence());
             List<String> top3Names = parseTop3Entries(booked.getRecTop3()).stream()
                     .map(Top3Entry::deptName).toList();
             log.info("对话代挂幂等命中：sessionId={} recordId={} 实际科室={}（已由代挂完成，未重复写库）",
@@ -612,32 +613,6 @@ public class GuideService {
             return entries;
         } catch (Exception e) {
             log.warn("Top3 快照解析失败：{}", e.getMessage());
-            return List.of();
-        }
-    }
-
-    /** 抽取证据快照中的全部硬警报原文（仅 {@code level == "hard"}；忽略 advisory 记忆提醒） */
-    private List<String> extractHardAlerts(String evidenceJson) {
-        if (isBlank(evidenceJson)) {
-            return List.of();
-        }
-        try {
-            JsonNode alertsNode = objectMapper.readTree(evidenceJson).path("alerts");
-            if (!alertsNode.isArray() || alertsNode.isEmpty()) {
-                return List.of();
-            }
-            List<String> hard = new ArrayList<>();
-            for (JsonNode alert : alertsNode) {
-                if ("hard".equalsIgnoreCase(alert.path("level").asText(""))) {
-                    String text = alert.path("text").asText("").trim();
-                    if (!text.isEmpty()) {
-                        hard.add(text);
-                    }
-                }
-            }
-            return hard;
-        } catch (Exception e) {
-            log.warn("证据快照硬警报解析失败：{}", e.getMessage());
             return List.of();
         }
     }
