@@ -73,47 +73,65 @@
 ```mermaid
 flowchart TB
     subgraph FE["表现层（Vue 3 + Vite 单工程 · 双端物理隔离）"]
-        P["患者端（手写 CSS · 导诊伙伴）<br/>对话 / 人体图 / 结论卡 / 健康档案 / 挂号与改科"]
-        A["管理端（Element Plus · 冷靛控制台）<br/>知识库 / 审核队列 / 数据看板 / 用户治理 / LLM 配置"]
+        P["患者端 · 手写 CSS 导诊伙伴<br>对话 / 人体图 / 结论卡 / 健康档案 / 挂号与改科"]
+        A["管理端 · Element Plus 冷靛控制台<br>知识库 / 审核队列 / 数据看板 / 用户治理 / LLM 配置"]
     end
 
     subgraph BE["业务层（Spring Boot 3 · 11 个 Maven 模块单向依赖）"]
-        API["admin（启动器与 Controller 层）"]
-        AUTH["auth<br/>Security + JWT / 封禁 / sys_config"]
-        CHAT["chat（链路 A）<br/>会话状态机 / Agent 循环 / SSE / 挂号与改科"]
-        MEM["memory<br/>长期记忆抽取 / 判重 / 按需召回 / 档案候选"]
-        RAG["rag<br/>查询改写 / 双路召回 / RRF / 重排 / Prompt"]
-        KB["kb（链路 B）<br/>文档解析分流 / 三层切分 / 术语抽取 / 唯一切片写入口"]
-        ASYNC["async<br/>离线入库线程池 + ingest_task 编排"]
-        FB["feedback（链路 C）<br/>事件旁路埋点 / 两级归桶 / 审核与回流"]
-        STATS["stats<br/>看板纯读实时聚合"]
-        LLM["llm（唯一外部模型出口）<br/>DeepSeek · DashScope Embedding/Rerank · DocumentMind"]
+        API["admin 启动器与 Controller 层"]
+        AUTH["auth<br>Security + JWT / 封禁 / sys_config"]
+        CHAT["chat 链路 A<br>会话状态机 / Agent 循环 / SSE / 挂号与改科"]
+        MEM["memory<br>长期记忆抽取 / 判重 / 按需召回 / 档案候选"]
+        RAG["rag<br>查询改写 / 双路召回 / RRF / 重排 / Prompt"]
+        KB["kb 链路 B<br>文档解析分流 / 三层切分 / 术语抽取 / 切片三写"]
+        ASYNC["async<br>离线入库线程池 + ingest_task 编排"]
+        FB["feedback 链路 C<br>事件旁路埋点 / 两级归桶 / 审核与回流"]
+        STATS["stats<br>看板纯读实时聚合"]
+        LLM["llm 唯一外部模型出口<br>DeepSeek · DashScope · DocumentMind"]
     end
 
     subgraph STORE["数据与存储层"]
-        MYSQL[("MySQL<br/>业务事实源 / 轨迹 / 记忆")]
-        PG[("PostgreSQL + pgvector<br/>切片向量 / 聚类锚点 / 记忆向量")]
-        ES[("Elasticsearch<br/>BM25 全文 + 术语加分")]
-        REDIS[("Redis<br/>JWT 登录态")]
-        MINIO[("MinIO<br/>原始文档存储")]
+        MYSQL[("MySQL<br>业务事实源 / 轨迹 / 记忆")]
+        PG[("PostgreSQL + pgvector<br>切片向量 / 聚类锚点 / 记忆向量")]
+        ES[("Elasticsearch<br>BM25 全文 + 术语加分")]
+        REDIS[("Redis<br>JWT 登录态")]
+        MINIO[("MinIO<br>原始文档存储")]
     end
 
-    P -->|"HTTP + SSE (JWT)"| API
-    A -->|"HTTP (JWT · ROLE_ADMIN)"| API
-    API --> AUTH & CHAT & KB & ASYNC & FB & STATS
-    CHAT --> MEM & RAG & LLM & AUTH
-    MEM --> AUTH & LLM
+    P -->|HTTP + SSE| API
+    A -->|HTTP ROLE_ADMIN| API
+
+    API --> AUTH
+    API --> CHAT
+    API --> KB
+    API --> ASYNC
+    API --> FB
+    API --> STATS
+
+    CHAT --> MEM
+    CHAT --> RAG
+    CHAT --> LLM
+    CHAT --> AUTH
+    MEM --> AUTH
+    MEM --> LLM
     RAG --> LLM
     ASYNC --> KB
-    FB -.->|"Spring 事件单向监听<br/>SensitiveHit / RegisterSuccess"| CHAT
-    FB -->|"approve 合成语料回流"| KB
-    STATS -.->|"纯读聚合"| MYSQL
 
-    AUTH --> REDIS & MYSQL
+    FB -.->|Spring 事件单向监听| CHAT
+    FB -->|approve 合成语料回流| KB
+    STATS -.->|纯读聚合| MYSQL
+
+    AUTH --> REDIS
+    AUTH --> MYSQL
     CHAT --> MYSQL
-    KB --> MYSQL & PG & ES & MINIO
-    FB --> MYSQL & PG
-    MEM --> MYSQL & PG
+    KB --> MYSQL
+    KB --> PG
+    KB --> ES
+    KB --> MINIO
+    FB --> MYSQL
+    FB --> PG
+    MEM --> MYSQL
+    MEM --> PG
 ```
 
 ---
@@ -122,28 +140,30 @@ flowchart TB
 
 ```mermaid
 flowchart TD
-    U["患者输入主诉（首轮可携带人体图部位声明 parts）"] --> S1["POST /api/chat/message (SSE)<br/>会话解析（ONGOING 续聊 / CLOSED 开新会话）+ 消息落库"]
-    S1 --> G1{"① 敏感词入口校验<br/>（滑动窗口累计处置）"}
-    G1 -->|"禁止词 / 禁言期"| B1["返回固定引导话术 + done（不调模型）"]
-    G1 -->|"通过 / 观察词留痕"| G2{"② 规则硬门槛 ruleGate<br/>noSignal / 首轮 tooVague"}
-    G2 -->|"命中（明确挂号意愿除外）"| B2["毫秒级返回模板追问 + done<br/>（0 模型 / 0 检索）"]
-    G2 -->|"放行"| AG{"③ 编排开关<br/>agent.enabled"}
+    U["患者输入主诉（首轮可携带人体图部位声明 parts）"] --> S1["POST /api/chat/message SSE<br>会话解析（ONGOING 续聊 / CLOSED 开新会话）+ 消息落库"]
+    S1 --> G1{"① 敏感词入口校验<br>滑动窗口累计处置"}
+    G1 -->|禁止词或禁言期| B1["返回固定引导话术 + done（不调模型）"]
+    G1 -->|通过或观察词留痕| G2{"② 规则硬门槛 ruleGate<br>noSignal / 首轮 tooVague"}
+    G2 -->|命中且非挂号意愿| B2["毫秒级返回模板追问 + done<br>0 模型 / 0 检索"]
+    G2 -->|放行| AG{"③ 编排开关<br>agent.enabled"}
 
-    AG -->|"false（回滚 / 基线）"| LEG["旧 RAG 直通链路<br/>改写 → 双路召回 → RRF → 重排 → 流式生成"]
-    AG -->|"true（默认）"| LOOP["Agent 有界工具循环<br/>静态 System（高缓存命中）+ 全量历史 + 动态背景（含最新结论卡摘要）"]
+    AG -->|false 回滚基线| LEG["旧 RAG 直通链路<br>改写 → 双路召回 → RRF → 重排 → 流式生成"]
+    AG -->|true 默认开启| LOOP["Agent 有界工具循环<br>静态 System 前缀缓存 + 全量历史 + 动态背景含最新结论卡摘要"]
 
-    LOOP -->|"只读检索"| T1["rag_search<br/>pgvector + ES 双路 → RRF → Rerank<br/>（当前轮 7k 证据预算 + 未截断硬警报扫描）"]
-    LOOP -->|"只读复诊"| T2["recent_visits<br/>查询本人未归档挂号记录<br/>→ tool_result 速览卡"]
-    LOOP -->|"明确委托代挂"| T3["register_dept（受控写工具 · 五层安全防线）<br/>1. 硬超时余量预检（>=2s）<br/>2. 服务端锚定最新卡：非低置信度 + 限 Top3 + 科室启用<br/>3. 单库 ACID 关会话(closed) + 写 guide_record(agent)<br/>4. CAS 冲突 LOCK IN SHARE MODE 幂等/防覆盖回查<br/>5. 已提交副作用锁：撤写工具 / 禁降级 / 含硬警报确定性兜底"]
+    LOOP -->|只读检索| T1["rag_search<br>pgvector + ES 双路 → RRF → Rerank<br>当前轮 7k 预算 + 未截断硬警报扫描"]
+    LOOP -->|只读复诊| T2["recent_visits<br>查询本人未归档挂号记录<br>输出 tool_result 速览卡"]
+    LOOP -->|明确委托代挂| T3["register_dept 受控写工具 · 五层安全防线<br>① 硬超时余量预检 ≥2s<br>② 服务端锚定最新卡：非低置信度、限 Top3、科室启用<br>③ 单库 ACID 关会话 closed + 写 guide_record agent<br>④ CAS 冲突 LOCK IN SHARE MODE 幂等与防覆盖回查<br>⑤ 已提交副作用锁：撤写工具 / 禁降级 / 含硬警报兜底"]
 
-    T1 & T2 & T3 --> LOOP
-    T3 -.->|"afterCommit 旁路"| EV["RegisterSuccessEvent → feedback 补记埋点"]
+    T1 --> LOOP
+    T2 --> LOOP
+    T3 --> LOOP
+    T3 -.->|afterCommit 旁路| EV["RegisterSuccessEvent → feedback 补记埋点"]
 
-    LOOP --> TERM["三分强 Schema 终态输出（首字段 reply 实时流式 delta）<br/>ask_followup / answer_info / submit_recommendation<br/>（含零检索出口硬闸与 JSON Mode 补判防线）"]
-    TERM --> OUT["SSE 事件流推送前端<br/>结论卡 / 代挂成功卡（原地切只读收尾）+ SSE 断连自动对账"]
+    LOOP --> TERM["三分强 Schema 终态输出（首字段 reply 实时流式 delta）<br>ask_followup / answer_info / submit_recommendation<br>含零检索出口硬闸与 JSON Mode 补判防线"]
+    TERM --> OUT["SSE 事件流推送前端<br>结论卡 / 代挂成功卡原地切只读收尾 + SSE 断连自动对账"]
 
-    OUT -->|"代挂记录可改 1 次（允许 closed 会话）"| MOD["挂号页 SimRegister · PUT /api/chat/register<br/>单条 CAS：agent → agent_modified 永久锁定并重算命中位"]
-    MOD -.->|"改至 Top3 外（top3_hit=0）"| C["自动进入链路 C 下次离线聚合归桶"]
+    OUT -->|代挂记录可改 1 次| MOD["挂号页 SimRegister · PUT /api/chat/register<br>放行 closed 会话 · 单条 CAS：agent → agent_modified 锁定并重算命中位"]
+    MOD -.->|改至 Top3 外| C["top3_hit 置 0 · 自动进入链路 C 下次离线聚合归桶"]
 ```
 
 ---
@@ -152,19 +172,22 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    UP["管理端上传文档<br/>POST /api/admin/kb/docs"] --> MIO[("MinIO 存原文件")]
-    MIO --> TASK["创建 kb_doc + ingest_task<br/>提交离线异步线程池"]
+    UP["管理端上传文档<br>POST /api/admin/kb/docs"] --> MIO[("MinIO 存原文件")]
+    MIO --> TASK["创建 kb_doc 与 ingest_task<br>提交离线异步线程池"]
     TASK --> PARSE{"格式分流解析"}
-    PARSE -->|"pdf / docx / png"| DM["阿里云 DocumentMind<br/>（唯一路径，不降级）"]
-    PARSE -->|"html"| TIKA["Apache Tika<br/>（仅解析 HTML）"]
-    PARSE -->|"txt / md"| NATIVE["原生解析<br/>（去 Front Matter / 识别标题与表格）"]
+    PARSE -->|pdf docx png| DM["阿里云 DocumentMind<br>唯一路径 · 不降级"]
+    PARSE -->|html| TIKA["Apache Tika<br>仅解析 HTML"]
+    PARSE -->|txt md| NATIVE["原生解析<br>去 Front Matter · 识别标题与表格"]
 
-    DM & TIKA & NATIVE --> SPLIT["三层递进切分<br/>结构切（标题边界）→ 模型切（含逐字产出校验）→ 递归切（兜底）"]
-    SPLIT --> TERM["入库即术语抽取（旁路 · 20 片/批 · 连续 3 批熔断）<br/>→ ES medical_terms 加分 + 术语白名单候选"]
-    TERM --> WRITE["三写入库（MySQL 事务 + 写时补偿回删向量）"]
-    WRITE --> DB1[("MySQL<br/>kb_chunk 事实源")]
-    WRITE --> DB2[("pgvector<br/>kb_chunk_vec HNSW")]
-    WRITE --> DB3[("Elasticsearch<br/>guide_chunk 全文索引")]
+    DM --> SPLIT["三层递进切分<br>结构切 → 模型切含产出校验 → 递归切兜底"]
+    TIKA --> SPLIT
+    NATIVE --> SPLIT
+
+    SPLIT --> KTERM["入库即术语抽取（旁路 · 20 片/批 · 连续 3 批熔断）<br>写入 ES medical_terms 加分与术语白名单候选"]
+    KTERM --> WRITE["三写入库<br>MySQL 事务 + 写时补偿回删向量"]
+    WRITE --> DB1[("MySQL<br>kb_chunk 事实源")]
+    WRITE --> DB2[("pgvector<br>kb_chunk_vec HNSW")]
+    WRITE --> DB3[("Elasticsearch<br>guide_chunk 全文索引")]
 ```
 
 ---
@@ -173,13 +196,14 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    REC["guide_record<br/>实际挂号结果（manual / agent / agent_modified）<br/>筛选：top3_hit=0 & low_confidence=0 & aggregated=0"] --> AGG["离线聚合归桶（定时 / 手动触发）"]
+    REC["guide_record 实际挂号结果<br>manual / agent / agent_modified<br>条件：top3_hit=0 且 low_confidence=0 且 aggregated=0"] --> AGG["离线聚合归桶<br>定时任务 / 手动触发"]
     AGG --> L1["一级：症状归一化精确归桶"]
-    AGG --> L2["二级：同方向锚点向量语义归桶<br/>（cluster_bucket_vec 余弦 >= 0.85）"]
-    L1 & L2 --> BKT["cluster_bucket<br/>monitoring → 满阈值升级 pending"]
-    BKT --> REV["管理端审核队列<br/>证据链快照回放 + 根因归因 + 鉴别诊断预览"]
-    REV -->|"人工 approve（唯一写回路径）"| FLOW["前向回流（永不回改历史记录）<br/>1. 写 dept_mapping 映射台账<br/>2. 生成鉴别诊断合成 chunk 送入链路 B 入库"]
-    REV -->|"驳回 / 忽略 / 修正重审"| STATE["更新桶状态，根因进统计看板"]
+    AGG --> L2["二级：同方向锚点向量语义归桶<br>cluster_bucket_vec 余弦 ≥ 0.85"]
+    L1 --> BKT["cluster_bucket<br>monitoring → 满阈值升级 pending"]
+    L2 --> BKT
+    BKT --> REV["管理端审核队列<br>证据链快照回放 + 根因归因 + 鉴别诊断预览"]
+    REV -->|人工 approve| FLOW["前向回流（永不回改历史记录）<br>① 写 dept_mapping 映射台账<br>② 生成鉴别诊断合成 chunk 送入链路 B 入库"]
+    REV -->|驳回 忽略 修正重审| REND["更新桶状态，根因进统计看板"]
 ```
 
 ---
@@ -269,27 +293,6 @@ npm run dev
 - OpenAPI 文档：`http://localhost:8080/swagger-ui.html`
 
 > 演示快速装载科室蓝本与种子语料：启动后端时附加 `--guide.seed.enabled=true`（幂等按科室名补齐，正式通过知识库上传文档后关闭）。
-
----
-
-## 测试、评测与提交硬闸
-
-```bash
-# 后端全量单测（11 业务/启动模块，985 条单测）
-mvn -f backend/pom.xml -B test
-
-# 前端纯规则自检（9 组脚本）与生产构建
-npm --prefix frontend run check
-npm --prefix frontend run build
-
-# 链路 A 评测集校验（100 条金标离线 dry-run）
-node eval/run.mjs --dry-run
-
-# 启用本地 Git 提交/合并硬闸（推荐）
-git config core.hooksPath .githooks
-```
-
-完整评测对比（`--agent on` vs `--agent off`）用法见 [eval/README.md](eval/README.md)。
 
 ---
 
