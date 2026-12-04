@@ -18,6 +18,7 @@ import com.guide.chat.tool.AgentToolContext;
 import com.guide.chat.tool.RagSearchResult;
 import com.guide.chat.tool.RagSearchTool;
 import com.guide.chat.tool.RecentVisitsTool;
+import com.guide.chat.tool.RegisterDeptTool;
 import com.guide.chat.tool.TerminalTools;
 import com.guide.chat.tool.ToolExecution;
 import com.guide.chat.tool.ToolRegistry;
@@ -81,6 +82,10 @@ public class AgentLoopService {
 
     /** 重复调用的提示语（评测与测试按它识别复用） */
     private static final String DUPLICATE_NOTICE = "已调用过相同工具与参数，返回上次结果（未重复执行）";
+
+    /** 写工具执行前硬超时余量不足时的确定性提示文案（直接短路收尾，绝不降级旧链路） */
+    private static final String WRITE_TOOL_TIMEOUT_REPLY =
+            "本次响应超时，暂未为您完成挂号。您可以直接点击上方结论卡的『去挂号』自行确认科室，或重新发送『帮我挂号』再试一次。";
 
     private final AgentProperties properties;
     private final ChatModel chatModel;
@@ -240,8 +245,13 @@ public class AgentLoopService {
                 }
                 // 失败的往返也计入预算：重试不是白送的
                 state.llmCalls++;
-                log.warn("agent 模型调用失败：{}｜已向用户输出={}｜本轮已执行工具={}",
-                        e.getMessage(), state.deltaSent, state.executedToolCalls);
+                log.warn("agent 模型调用失败：{}｜已向用户输出={}｜本轮已执行工具={}｜已提交代挂={}",
+                        e.getMessage(), state.deltaSent, state.executedToolCalls, state.committedBooking != null);
+                if (state.committedBooking != null) {
+                    finishCommittedWrapUp("代挂已提交但模型收尾调用异常：" + e.getMessage(),
+                            sessionId, state, emitter, null);
+                    return;
+                }
                 if (!state.deltaSent && state.executedToolCalls == 0) {
                     if (!callRetried) {
                         callRetried = true;
@@ -307,6 +317,11 @@ public class AgentLoopService {
             }
             if (!result.hasToolCalls()) {
                 if (isBlank(result.content())) {
+                    if (state.committedBooking != null) {
+                        invalidReason = "代挂已提交但模型收尾返回空内容";
+                        log.warn("代挂已提交且模型返回空内容：禁止重试，直接走确定性收尾兜底");
+                        break;
+                    }
                     if (!emptyRetried) {
                         emptyRetried = true;
                         messages.add(ChatMsg.system(EMPTY_OUTPUT_NUDGE));
@@ -331,9 +346,29 @@ public class AgentLoopService {
             messages.add(ChatMsg.assistantToolCalls(readCalls));
             for (ToolCall call : readCalls) {
                 boolean isRag = RagSearchTool.NAME.equals(call.name());
+                boolean isRegister = RegisterDeptTool.NAME.equals(call.name());
                 String signature = signature(call);
                 consecutiveIdentical = signature.equals(previousSignature) ? consecutiveIdentical + 1 : 1;
                 previousSignature = signature;
+
+                // 防线 2+3：本轮已提交代挂后若模型再次发出 register_dept（含同批多调用不同参数），
+                // 直接短路返回幂等成功结果，绝不二次写库，也不重复下发代挂卡 payload。
+                if (isRegister && state.committedBooking != null) {
+                    state.toolCalls++;
+                    state.seq++;
+                    String idempotentJson = idempotentBookingJson(state.committedBooking);
+                    ChatToolTrace trace = traceService.record(sessionId, userMessageId, state.seq, call.id(),
+                            call.name(), call.arguments(), idempotentJson, ToolTraceStatus.OK, null, 0);
+                    traces.add(traceNode(state.seq, call.name(), ToolTraceStatus.OK, 0, trace));
+                    messages.add(ChatMsg.tool(call.id(), idempotentJson));
+                    send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "tool", call.name()));
+                    send(emitter, SseEvents.TOOL_CALL,
+                            new SseEvents.ToolCallEvent(sessionId, call.id(), call.name()));
+                    send(emitter, SseEvents.TOOL_RESULT,
+                            new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(), true, 0));
+                    log.warn("[tool={}] 本轮已完成代挂，跳过重复执行并返回幂等结果（未重复写库）", call.name());
+                    continue;
+                }
 
                 // 证据预算已截断 / 收尾阶段 / 工具或检索次数用尽：不再执行
                 boolean canExecute = toolsAllowed
@@ -355,6 +390,28 @@ public class AgentLoopService {
                     log.info("[tool={}] 工具未执行：{}｜工具 {} 次｜检索 {} 次",
                             call.name(), reason, state.toolCalls, state.retrievals);
                     continue;
+                }
+
+                // 防线 4：写工具执行前硬超时余量预检（剩余 < writeToolMinRemainingMs 直接拒绝写库并短路收尾，不降级旧链路）
+                if (isRegister) {
+                    long remainingMs = properties.getTimeHardMs() - state.elapsed();
+                    if (remainingMs < properties.getWriteToolMinRemainingMs()) {
+                        state.seq++;
+                        String reason = "硬超时余量不足（剩余 " + remainingMs + " ms < "
+                                + properties.getWriteToolMinRemainingMs() + " ms），拒绝执行写工具";
+                        String budgetJson = errorJson(reason);
+                        ChatToolTrace trace = traceService.record(sessionId, userMessageId, state.seq, call.id(),
+                                call.name(), call.arguments(), budgetJson, ToolTraceStatus.BUDGET, reason, 0);
+                        traces.add(traceNode(state.seq, call.name(), ToolTraceStatus.BUDGET, 0, trace));
+                        send(emitter, SseEvents.TOOL_RESULT,
+                                new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(), false, 0));
+                        log.warn("[tool={}] {}，直接短路下发超时提示（不写库、不降级旧链路）", call.name(), reason);
+                        emitVisible(emitter, sessionId, WRITE_TOOL_TIMEOUT_REPLY, state);
+                        sendMeta(emitter, sessionId, state, false, false);
+                        turnSupport.saveMessage(sessionId, MessageRole.AI, WRITE_TOOL_TIMEOUT_REPLY);
+                        send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
+                        return;
+                    }
                 }
 
                 String previousResult = resultsBySignature.get(signature);
@@ -407,10 +464,18 @@ public class AgentLoopService {
                     fullResultJson = execution.result().resultJson();
                     toolMessageJson = fullResultJson;
                 } else {
-                    fullResultJson = errorJson(execution.result().errorMessage());
+                    String structuredError = execution.result().resultJson();
+                    fullResultJson = (structuredError != null && !structuredError.isBlank())
+                            ? structuredError : errorJson(execution.result().errorMessage());
                     toolMessageJson = fullResultJson;
                 }
                 resultsBySignature.put(signature, toolMessageJson);
+                if (isRegister && execution.result().ok()) {
+                    CommittedBooking parsedBooking = parseCommittedBooking(fullResultJson);
+                    if (parsedBooking != null) {
+                        state.committedBooking = parsedBooking;
+                    }
+                }
 
                 state.seq++;
                 ToolTraceStatus status = execution.result().ok() ? ToolTraceStatus.OK : ToolTraceStatus.ERROR;
@@ -451,6 +516,11 @@ public class AgentLoopService {
 
         // —— 循环出口 ——
         if (!validAnswer) {
+            if (state.committedBooking != null) {
+                finishCommittedWrapUp(invalidReason == null ? "代挂已提交但模型未产出有效收尾回复" : invalidReason,
+                        sessionId, state, emitter, null);
+                return;
+            }
             // 预算/时间耗尽、空输出重试仍空、收尾轮仍要工具：用户没看到内容且未过硬超时才兜底
             if (!state.deltaSent && !hardTimedOut) {
                 fallbackToLegacy(invalidReason == null ? "本轮未产生有效回答" : invalidReason,
@@ -488,6 +558,10 @@ public class AgentLoopService {
         }
         if (answer.verdict() == RagAnswer.Verdict.UNKNOWN) {
             String reply = answer.reply() == null ? "" : answer.reply();
+            if (state.committedBooking != null) {
+                finishCommittedWrapUp("代挂已提交但模型收尾输出不可解析", sessionId, state, emitter, reply);
+                return;
+            }
             // 有可见正文才值得补判：模型已经对患者说完一段话，只是漏了协议尾巴。
             // 硬超时已触发的轮次不再补判——正文照常交付，但绝不为此再起一次阻塞调用。
             if (!reply.isBlank()) {
@@ -521,6 +595,32 @@ public class AgentLoopService {
                         "[repair] 补判失败/跳过，已降级为普通助手消息（不占追问轮次、不出结论卡、不发 error）");
                 return;
             }
+        }
+
+        // 防线 3：代挂已提交后豁免全部零检索出口硬闸（RECOMMEND / forceConclusion / mustRetrieve），
+        // 严禁降级旧链路；不论模型终答声明何种 verdict，一律按普通助手消息（MessageRole.AI）收尾：
+        // ① 避免把代挂确认气泡标成面向知识库复述的「导诊助手 · 资料」（MessageRole.INFO）；
+        // ② 绝不在已关闭会话上再创建第二条 GuideRecord。
+        if (state.committedBooking != null) {
+            if (isBlank(answer.reply())) {
+                finishCommittedWrapUp("代挂已提交但模型终答正文为空", sessionId, state, emitter, null);
+                return;
+            }
+            if (!state.deltaSent) {
+                emitVisible(emitter, sessionId, answer.reply(), state);
+            }
+            boolean abnormalVerdict = answer.verdict() != RagAnswer.Verdict.INFO;
+            if (!abnormalVerdict) {
+                log.info("agent 循环结束（代挂收尾）：往返 {}｜工具 {}｜检索 {}｜token {}/{}（缓存命中 {}）｜总耗时 {} ms｜判定=AI",
+                        state.llmCalls, state.toolCalls, state.retrievals,
+                        state.promptTokens, state.completionTokens, state.promptCacheHitTokens, state.elapsed());
+            }
+            String reason = abnormalVerdict
+                    ? "[booking] 代挂已提交，忽略终答判定 " + answer.verdict()
+                            + " 并按普通回复收尾（不再生成第二条导诊记录）"
+                    : "[booking] 代挂已提交，按普通助手消息收尾";
+            plainAssistantAndDone(sessionId, answer.reply(), state, emitter, true, reason, abnormalVerdict);
+            return;
         }
 
         // 出口硬闸（工单 03）：检索是结论卡的地基，不能只看入口术语白名单。
@@ -764,6 +864,11 @@ public class AgentLoopService {
     /** 普通 AI 消息落库 + meta + done 的唯一出口；正文为空时才走不可降级的失败出口。 */
     private void plainAssistantAndDone(String sessionId, String reply, TurnState state,
                                        SseEmitter emitter, boolean parseOk, String reason) {
+        plainAssistantAndDone(sessionId, reply, state, emitter, parseOk, reason, true);
+    }
+
+    private void plainAssistantAndDone(String sessionId, String reply, TurnState state,
+                                       SseEmitter emitter, boolean parseOk, String reason, boolean warn) {
         if (reply == null || reply.isBlank()) {
             failAndFinish("本轮未能生成可用的导诊结果，请稍后重试；您也可以重新描述一次症状。",
                     sessionId, state, emitter, parseOk);
@@ -772,7 +877,11 @@ public class AgentLoopService {
         sendMeta(emitter, sessionId, state, false, parseOk);
         turnSupport.saveMessage(sessionId, MessageRole.AI, reply);
         send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
-        log.warn("{}：{} 字", reason, reply.length());
+        if (warn) {
+            log.warn("{}：{} 字", reason, reply.length());
+        } else {
+            log.info("{}：{} 字", reason, reply.length());
+        }
     }
 
     /**
@@ -794,6 +903,48 @@ public class AgentLoopService {
         sendMeta(emitter, sessionId, state, false, parseOk);
         send(emitter, SseEvents.ERROR, new SseEvents.ErrorEvent(sessionId, message));
         send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
+    }
+
+    /**
+     * 防线 3 确定性收尾兜底：代挂已提交后若模型超时、报错或返回空/不可解析输出，
+     * 严禁重试、严禁降级旧链路、绝不发 {@code error}，直接由已落库的代挂事实拼装确定性收尾文案
+     * （含已挂科室、位置、支持修改 1 次提示及原卡全部硬警报原文），发 {@code delta + meta(fallback=false) + done(false)} 并落库。
+     */
+    private void finishCommittedWrapUp(String reason, String sessionId, TurnState state,
+                                       SseEmitter emitter, String partialReply) {
+        String wrapUp = buildCommittedWrapUp(state.committedBooking);
+        String persisted;
+        if (state.deltaSent) {
+            emitVisible(emitter, sessionId, "\n\n" + wrapUp, state);
+            persisted = isBlank(partialReply) ? wrapUp : partialReply.stripTrailing() + "\n\n" + wrapUp;
+        } else {
+            emitVisible(emitter, sessionId, wrapUp, state);
+            persisted = wrapUp;
+        }
+        sendMeta(emitter, sessionId, state, false, false);
+        turnSupport.saveMessage(sessionId, MessageRole.AI, persisted);
+        send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
+        log.warn("[booking-wrapup] {}：已下发确定性收尾文案（{} 字，不重试、不降级旧链路、不发 error）",
+                reason, wrapUp.length());
+    }
+
+    /** 根据已提交代挂事实拼装确定性收尾文案（科室、位置、可改 1 次提示与硬警报原文） */
+    private String buildCommittedWrapUp(CommittedBooking booking) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("已为您完成挂号：").append(booking.deptName());
+        if (!isBlank(booking.location())) {
+            sb.append("（").append(booking.location()).append("）");
+        }
+        sb.append("。本次为对话内代挂，如需调整，可在『修改科室』中自行修改 1 次科室。");
+        if (booking.alerts() != null && !booking.alerts().isEmpty()) {
+            sb.append("\n重要安全提醒（请就诊时务必告知医生）：");
+            for (String alert : booking.alerts()) {
+                if (!isBlank(alert)) {
+                    sb.append("\n- ").append(alert.trim());
+                }
+            }
+        }
+        return sb.toString();
     }
 
     /** 本轮 meta：所有出口都走它，保证恰好一次 */
@@ -821,17 +972,19 @@ public class AgentLoopService {
                 : null;
         List<ToolDefinition> requestTools;
         String toolChoice;
+        List<ToolDefinition> baseTools = !allowTools ? List.of()
+                : (state.committedBooking != null
+                        ? toolRegistry.definitionsExcluding(RegisterDeptTool.NAME)
+                        : toolRegistry.definitions());
         if (terminalToolMode) {
-            List<ToolDefinition> combined = new ArrayList<>();
-            if (allowTools) {
-                combined.addAll(toolRegistry.definitions());
-            }
+            List<ToolDefinition> combined = new ArrayList<>(baseTools.size() + TerminalTools.definitions().size());
+            combined.addAll(baseTools);
             combined.addAll(TerminalTools.definitions());
             requestTools = combined;
             toolChoice = "auto";
         } else {
-            requestTools = allowTools ? toolRegistry.definitions() : List.of();
-            toolChoice = allowTools ? "auto" : null;
+            requestTools = baseTools;
+            toolChoice = baseTools.isEmpty() ? null : "auto";
         }
         ChatTurnResult result = replyStreamer == null
                 ? chatModel.chatTurnStream(messages, requestTools, toolChoice, buffer::accept)
@@ -919,11 +1072,21 @@ public class AgentLoopService {
 
     /**
      * 抽取需要实时展示给患者的轻量工具卡片载荷：
-     * 仅对 {@code recent_visits} 且命中记录非空时返回 {@code {"visits":[...]}}；
-     * 其余工具（如 {@code rag_search}）一律返回 {@code null}，不向 SSE 灌入大块内部片段。
+     * <ul>
+     *   <li>{@code recent_visits}：命中记录非空时返回 {@code {"visits":[...]}}；</li>
+     *   <li>{@code register_dept}：代挂成功（{@code ok == true}）时返回轻量代挂卡结构
+     *       {@code {recordId, deptId, deptName, location, registerSource, modifiable, isTop1, alerts}}；</li>
+     *   <li>其余工具（如 {@code rag_search}）一律返回 {@code null}，不向 SSE 灌入大块内部片段。</li>
+     * </ul>
      */
     private Object extractToolPayload(String toolName, String fullResultJson) {
-        if (!RecentVisitsTool.NAME.equals(toolName) || fullResultJson == null || fullResultJson.isBlank()) {
+        if (fullResultJson == null || fullResultJson.isBlank()) {
+            return null;
+        }
+        if (RegisterDeptTool.NAME.equals(toolName)) {
+            return extractRegisterPayload(fullResultJson);
+        }
+        if (!RecentVisitsTool.NAME.equals(toolName)) {
             return null;
         }
         try {
@@ -954,6 +1117,70 @@ public class AgentLoopService {
             log.debug("[tool={}] 解析卡片载荷失败，降级为纯文本展示：{}", toolName, e.getMessage());
             return null;
         }
+    }
+
+    /** 抽取 {@code register_dept} 成功结果的轻量代挂成功卡载荷 */
+    private Object extractRegisterPayload(String fullResultJson) {
+        CommittedBooking booking = parseCommittedBooking(fullResultJson);
+        if (booking == null) {
+            return null;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("recordId", booking.recordId());
+        payload.put("deptId", booking.deptId());
+        payload.put("deptName", booking.deptName());
+        payload.put("location", booking.location());
+        payload.put("registerSource", booking.registerSource());
+        payload.put("modifiable", booking.modifiable());
+        payload.put("isTop1", booking.isTop1());
+        payload.put("alerts", booking.alerts());
+        return payload;
+    }
+
+    /** 解析 {@code register_dept} 成功结果为结构化已提交记录（驱动副作用锁、幂等回包与确定性收尾兜底） */
+    private CommittedBooking parseCommittedBooking(String fullResultJson) {
+        if (fullResultJson == null || fullResultJson.isBlank()) {
+            return null;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(fullResultJson);
+            if (!root.path("ok").asBoolean(false)) {
+                return null;
+            }
+            String recordId = root.path("recordId").isTextual() ? root.path("recordId").asText() : null;
+            String deptId = root.path("deptId").isTextual() ? root.path("deptId").asText() : null;
+            String deptName = root.path("deptName").isTextual() ? root.path("deptName").asText() : null;
+            if (recordId == null || deptId == null || deptName == null) {
+                return null;
+            }
+            String location = root.path("location").isTextual() ? root.path("location").asText() : null;
+            String registerSource = root.path("registerSource").isTextual()
+                    ? root.path("registerSource").asText() : null;
+            boolean modifiable = root.path("modifiable").asBoolean(false);
+            boolean isTop1 = root.path("isTop1").asBoolean(false);
+            List<String> alerts = new ArrayList<>();
+            com.fasterxml.jackson.databind.JsonNode alertsNode = root.path("alerts");
+            if (alertsNode.isArray()) {
+                for (com.fasterxml.jackson.databind.JsonNode item : alertsNode) {
+                    if (item.isTextual() && !item.asText().isBlank()) {
+                        alerts.add(item.asText());
+                    }
+                }
+            }
+            return new CommittedBooking(recordId, deptId, deptName, location, registerSource,
+                    modifiable, isTop1, List.copyOf(alerts));
+        } catch (Exception e) {
+            log.debug("[tool={}] 解析代挂载荷失败：{}", RegisterDeptTool.NAME, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 同轮重复调 {@code register_dept} 的幂等结果 JSON（未二次写库，提示模型直接收尾） */
+    private String idempotentBookingJson(CommittedBooking booking) {
+        return RegisterDeptTool.toBookingResultJson(objectMapper, true,
+                "本次会话已完成代挂，请勿重复挂号，直接向患者确认结果并收尾。",
+                booking.recordId(), booking.deptId(), booking.deptName(), booking.location(),
+                booking.registerSource(), booking.modifiable(), booking.isTop1(), booking.alerts());
     }
 
     /** 错误结果 JSON：带上可用工具名，模型可以自行换路 */
@@ -1059,7 +1286,7 @@ public class AgentLoopService {
     private record RepairOutcome(RagAnswer answer, String rawOutput) {
     }
 
-    /** 本轮循环状态：预算计数、是否已向用户输出、meta 是否已发 */
+    /** 本轮循环状态：预算计数、是否已向用户输出、meta 是否已发、已提交的写副作用锁 */
     private static final class TurnState {
         private final long start;
         private final LongSupplier clock;
@@ -1073,6 +1300,7 @@ public class AgentLoopService {
         private Integer promptCacheHitTokens;
         private boolean deltaSent;
         private boolean metaSent;
+        private CommittedBooking committedBooking;
 
         private TurnState(long start, LongSupplier clock) {
             this.start = start;
@@ -1082,6 +1310,18 @@ public class AgentLoopService {
         private long elapsed() {
             return Math.max(0, clock.getAsLong() - start);
         }
+    }
+
+    /** 已落库的对话代挂事实（防线 3 副作用锁与确定性收尾兜底的数据源） */
+    private record CommittedBooking(
+            String recordId,
+            String deptId,
+            String deptName,
+            String location,
+            String registerSource,
+            boolean modifiable,
+            boolean isTop1,
+            List<String> alerts) {
     }
 
     /** 正文短缓冲：首 80 字内不立即下发，避免工具调用轮泄露过程文字 */

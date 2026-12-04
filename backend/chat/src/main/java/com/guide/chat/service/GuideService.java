@@ -11,9 +11,12 @@ import com.guide.auth.support.SurgeryEntry;
 import com.guide.chat.dto.ChatDTO;
 import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.GuideRecord;
+import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
+import com.guide.chat.event.RegisterSuccessEvent;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
+import com.guide.chat.support.EvidenceAlertExtractor;
 import com.guide.chat.support.ProfileAlertDetector;
 import com.guide.chat.support.RecommendableDepts;
 import com.guide.common.api.ErrorCode;
@@ -25,8 +28,9 @@ import com.guide.kb.entity.Dept;
 import com.guide.kb.service.DeptService;
 import com.guide.rag.dto.RagAnswer;
 import com.guide.rag.dto.RagContext;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,7 +52,6 @@ import java.util.stream.IntStream;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class GuideService {
 
     /** 证据快照中 prompt 摘要的最大长度 */
@@ -66,6 +69,36 @@ public class GuideService {
     private final RecommendableDepts recommendableDepts;
     private final SysConfigService sysConfigService;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
+
+    @Autowired
+    public GuideService(GuideRecordMapper guideRecordMapper,
+                        ChatSessionMapper sessionMapper,
+                        DeptService deptService,
+                        RecommendableDepts recommendableDepts,
+                        SysConfigService sysConfigService,
+                        ObjectMapper objectMapper,
+                        ApplicationEventPublisher eventPublisher) {
+        this.guideRecordMapper = guideRecordMapper;
+        this.sessionMapper = sessionMapper;
+        this.deptService = deptService;
+        this.recommendableDepts = recommendableDepts;
+        this.sysConfigService = sysConfigService;
+        this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
+    }
+
+    /** 兼容不涉及挂号事件发布的旧单测夹具 */
+    GuideService(GuideRecordMapper guideRecordMapper,
+                 ChatSessionMapper sessionMapper,
+                 DeptService deptService,
+                 RecommendableDepts recommendableDepts,
+                 SysConfigService sysConfigService,
+                 ObjectMapper objectMapper) {
+        this(guideRecordMapper, sessionMapper, deptService, recommendableDepts,
+                sysConfigService, objectMapper, event -> {
+                });
+    }
 
     /**
      * 结论落库 + 组装 result 事件载荷。
@@ -322,18 +355,266 @@ public class GuideService {
 
         int top1Hit = dept.getId().equals(record.getRecDeptId()) ? 1 : 0;
         int top3Hit = top3Contains(record.getRecTop3(), dept.getId()) ? 1 : 0;
-        int updated = guideRecordMapper.tryConfirmRegister(record.getId(), dept.getId(), top1Hit, top3Hit);
+        int updated = guideRecordMapper.tryConfirmRegister(record.getId(), dept.getId(), top1Hit, top3Hit,
+                RegisterSource.MANUAL.getCode());
         if (updated == 0) {
             throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED);
         }
         record.setActualDeptId(dept.getId());
+        record.setRegisterSource(RegisterSource.MANUAL);
         record.setTop1Hit(top1Hit);
         record.setTop3Hit(top3Hit);
         session.setStatus(SessionStatus.CLOSED);
-        log.info("挂号确认：recordId={} 实际科室={}｜命中 top1={} top3={}（top1 未中 top3 中=排序精度问题，不进回流）",
-                record.getId(), dept.getName(), top1Hit, top3Hit);
+        eventPublisher.publishEvent(new RegisterSuccessEvent(record.getId(), userId, dept.getId()));
+        log.info("挂号确认：recordId={} 实际科室={} 来源={}｜命中 top1={} top3={}（top1 未中 top3 中=排序精度问题，不进回流）",
+                record.getId(), dept.getName(), RegisterSource.MANUAL.getCode(), top1Hit, top3Hit);
 
-        return new ChatDTO.RegisterVO(session.getId(), dept.getId(), dept.getName(), dept.getLocation());
+        return new ChatDTO.RegisterVO(session.getId(), dept.getId(), dept.getName(), dept.getLocation(),
+                RegisterSource.MANUAL.getCode(), false);
+    }
+
+    /**
+     * 代挂记录单次自主改科：仅允许 {@code register_source = agent} 的已挂号记录修改 1 次为其他启用科室。
+     *
+     * <p>显式放行 {@code chat_session.status == CLOSED} 且不设过期时间：代挂成功后会话即已收尾，
+     * 改科不产生新对话消息、也不新挂第二张卡；同语句 CAS 更新 {@code actual_dept_id}、重算
+     * {@code top1_hit / top3_hit} 并将来源永久锁定为 {@code agent_modified}，此后与手动挂号同权不可再改。
+     * 若新科室落到 Top3 之外（{@code top3_hit = 0}），记录保持 {@code aggregated = 0}，由下次链路 C 离线聚合自动拾取归桶。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ChatDTO.RegisterVO modifyRegister(String userId, ChatDTO.RegisterReq request) {
+        GuideRecord record = guideRecordMapper.selectById(request.getRecordId());
+        if (record == null) {
+            throw new BizException(ErrorCode.RECORD_NOT_FOUND);
+        }
+        ChatSession session = sessionMapper.selectById(record.getSessionId());
+        if (session == null || !userId.equals(session.getUserId())) {
+            throw new BizException(ErrorCode.RECORD_NOT_FOUND);
+        }
+
+        RegisterSource source = record.getRegisterSource();
+        if (source == null) {
+            if (record.getActualDeptId() == null) {
+                throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "该导诊记录尚未完成挂号，无法修改科室");
+            }
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED.getCode(), "手动挂号不可修改");
+        }
+        if (source == RegisterSource.MANUAL) {
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED.getCode(), "手动挂号不可修改");
+        }
+        if (source == RegisterSource.AGENT_MODIFIED) {
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED.getCode(), "代挂科室仅支持修改 1 次，已修改并锁定");
+        }
+        if (record.getActualDeptId() == null) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "该导诊记录尚未完成挂号，无法修改科室");
+        }
+        if (request.getDeptId().equals(record.getActualDeptId())) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "当前已挂该科室，请选择其他科室");
+        }
+
+        Dept dept = deptService.getById(request.getDeptId());
+        if (dept == null) {
+            throw new BizException(ErrorCode.DEPT_NOT_FOUND);
+        }
+        if (dept.getEnabled() == null || dept.getEnabled() != 1) {
+            throw new BizException(ErrorCode.DEPT_DISABLED);
+        }
+
+        int top1Hit = dept.getId().equals(record.getRecDeptId()) ? 1 : 0;
+        int top3Hit = top3Contains(record.getRecTop3(), dept.getId()) ? 1 : 0;
+        int updated = guideRecordMapper.tryModifyAgentRegister(record.getId(), dept.getId(), top1Hit, top3Hit);
+        if (updated == 0) {
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED.getCode(), "代挂科室已修改并锁定，请勿重复提交");
+        }
+
+        record.setActualDeptId(dept.getId());
+        record.setRegisterSource(RegisterSource.AGENT_MODIFIED);
+        record.setTop1Hit(top1Hit);
+        record.setTop3Hit(top3Hit);
+        log.info("代挂改科：recordId={} 新科室={} 来源={}｜重算命中 top1={} top3={}",
+                record.getId(), dept.getName(), RegisterSource.AGENT_MODIFIED.getCode(), top1Hit, top3Hit);
+
+        return new ChatDTO.RegisterVO(session.getId(), dept.getId(), dept.getName(), dept.getLocation(),
+                RegisterSource.AGENT_MODIFIED.getCode(), false);
+    }
+
+    /**
+     * 对话内代挂（Agent 工具 {@code register_dept} 的服务端唯一写入口）。
+     *
+     * <p>服务端完全忽略模型可能虚构的 {@code recordId} 或 {@code deptId}，严格按序校验：
+     * <ol>
+     *   <li>会话存在、归属 {@code userId} 且 {@code status == ONGOING}；</li>
+     *   <li>存在本会话最新导诊记录（{@code ORDER BY created_at DESC, id DESC LIMIT 1}）；</li>
+     *   <li>{@code low_confidence != 1}（低置信度硬拒绝）；</li>
+     *   <li>解析 {@code rec_top3}：未传科室名默认取 Top1，传了则必须在 Top3 科室名中精确匹配；</li>
+     *   <li>目标科室存在且 {@code enabled == 1}；</li>
+     *   <li>同一 MySQL 事务内原子执行 {@code tryCloseOngoing} + {@code tryConfirmRegister(..., "agent")}；</li>
+     *   <li>发布 {@link RegisterSuccessEvent}（由 feedback 监听器在事务提交后旁路补记埋点）；</li>
+     *   <li>抽取原结论卡证据快照中的全部硬警报（{@code level == "hard"}）随结果透出。</li>
+     * </ol>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public AgentRegisterResult confirmAgentRegister(String userId, String sessionId, String requestedDeptName) {
+        if (isBlank(userId) || isBlank(sessionId)) {
+            return AgentRegisterResult.rejected("SESSION_NOT_FOUND", "无法确定当前患者或会话，暂不能办理代挂");
+        }
+        ChatSession session = sessionMapper.selectById(sessionId);
+        if (session == null || !userId.equals(session.getUserId())) {
+            return AgentRegisterResult.rejected("SESSION_NOT_FOUND", "当前会话不存在或无权操作，暂不能办理代挂");
+        }
+        if (session.getStatus() != SessionStatus.ONGOING) {
+            return resolveAlreadyBooked(sessionId, "本次会话已完成挂号或已关闭，无法重复代挂");
+        }
+
+        GuideRecord latest = guideRecordMapper.findLatestBySessionId(sessionId);
+        if (latest == null) {
+            return AgentRegisterResult.rejected("NO_CONCLUSION_CARD",
+                    "当前会话尚未生成导诊结论卡，请先描述症状完成导诊后再办理挂号");
+        }
+        if (latest.getActualDeptId() != null) {
+            return resolveAlreadyBooked(sessionId, "本次导诊记录已完成挂号，请勿重复代挂");
+        }
+        if (Integer.valueOf(1).equals(latest.getLowConfidence())) {
+            return AgentRegisterResult.rejected("LOW_CONFIDENCE",
+                    "当前导诊结论置信度较低，为保障就诊安全，暂不支持代挂；请点击上方结论卡的「去挂号」自行确认科室");
+        }
+
+        List<Top3Entry> top3 = parseTop3Entries(latest.getRecTop3());
+        List<String> top3Names = top3.stream().map(Top3Entry::deptName).toList();
+        String targetDeptId;
+        boolean isTop1;
+        if (isBlank(requestedDeptName)) {
+            if (!isBlank(latest.getRecDeptId())) {
+                targetDeptId = latest.getRecDeptId();
+            } else if (!top3.isEmpty()) {
+                targetDeptId = top3.get(0).deptId();
+            } else {
+                targetDeptId = null;
+            }
+            isTop1 = true;
+        } else {
+            String trimmed = requestedDeptName.trim();
+            Top3Entry matched = null;
+            for (Top3Entry entry : top3) {
+                if (trimmed.equals(entry.deptName())) {
+                    matched = entry;
+                    break;
+                }
+            }
+            if (matched == null) {
+                String listText = top3Names.isEmpty() ? "（无可用候选）" : String.join("、", top3Names);
+                return AgentRegisterResult.rejected("OUT_OF_TOP3",
+                        "代挂仅支持本次结论卡推荐的 Top3 科室（" + listText + "），不支持代挂「"
+                                + trimmed + "」；请点击上方结论卡「去挂号」自行选择科室",
+                        top3Names);
+            }
+            targetDeptId = matched.deptId();
+            isTop1 = !isBlank(latest.getRecDeptId())
+                    ? latest.getRecDeptId().equals(targetDeptId)
+                    : !top3.isEmpty() && matched == top3.get(0);
+        }
+
+        Dept dept = isBlank(targetDeptId) ? null : deptService.getById(targetDeptId);
+        if (dept == null || dept.getEnabled() == null || dept.getEnabled() != 1) {
+            return AgentRegisterResult.rejected("DEPT_DISABLED",
+                    "目标科室暂不可挂号或已停用，请点击上方结论卡「去挂号」选择其他启用科室",
+                    top3Names);
+        }
+
+        int closed = sessionMapper.tryCloseOngoing(sessionId);
+        if (closed == 0) {
+            return resolveAlreadyBooked(sessionId, "本次会话已完成挂号或已关闭，请勿重复代挂");
+        }
+
+        int top1Hit = isTop1 ? 1 : 0;
+        int top3Hit = 1;
+        int updated = guideRecordMapper.tryConfirmRegister(latest.getId(), dept.getId(), top1Hit, top3Hit,
+                RegisterSource.AGENT.getCode());
+        if (updated == 0) {
+            throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED);
+        }
+
+        latest.setActualDeptId(dept.getId());
+        latest.setRegisterSource(RegisterSource.AGENT);
+        latest.setTop1Hit(top1Hit);
+        latest.setTop3Hit(top3Hit);
+        session.setStatus(SessionStatus.CLOSED);
+        eventPublisher.publishEvent(new RegisterSuccessEvent(latest.getId(), userId, dept.getId()));
+
+        List<String> hardAlerts = EvidenceAlertExtractor.extractHardAlerts(objectMapper, latest.getEvidence());
+        log.info("对话代挂成功：sessionId={} recordId={} 实际科室={} 来源={}｜命中 top1={} top3={}｜硬警报 {} 条",
+                sessionId, latest.getId(), dept.getName(), RegisterSource.AGENT.getCode(),
+                top1Hit, top3Hit, hardAlerts.size());
+
+        return AgentRegisterResult.success(latest.getId(), dept.getId(), dept.getName(), dept.getLocation(),
+                RegisterSource.AGENT.getCode(), true, isTop1, hardAlerts, top3Names);
+    }
+
+    /**
+     * 会话已关闭或并发关会话 CAS 返回 0 后的回查裁决：
+     * <ul>
+     *   <li>若已存在 {@code register_source == AGENT} 的挂号记录：返回幂等成功结果，提醒模型直接收尾；</li>
+     *   <li>若已存在 {@code MANUAL} / {@code AGENT_MODIFIED}（或存量无来源）记录：返回明确错误码
+     *       {@code ALREADY_REGISTERED_MANUALLY} 及已挂科室名与位置，让模型如实告知患者、绝不覆盖；</li>
+     *   <li>若查不到已挂记录（例如异常关闭的无挂号会话）：回落 {@code SESSION_CLOSED}。</li>
+     * </ul>
+     */
+    private AgentRegisterResult resolveAlreadyBooked(String sessionId, String fallbackMessage) {
+        GuideRecord booked = guideRecordMapper.findBookedBySessionId(sessionId);
+        if (booked == null || isBlank(booked.getActualDeptId())) {
+            return AgentRegisterResult.rejected("SESSION_CLOSED", fallbackMessage);
+        }
+        Dept bookedDept = deptService.getById(booked.getActualDeptId());
+        String deptName = bookedDept != null && !isBlank(bookedDept.getName())
+                ? bookedDept.getName() : booked.getActualDeptId();
+        String location = bookedDept != null ? bookedDept.getLocation() : null;
+        if (booked.getRegisterSource() == RegisterSource.AGENT) {
+            boolean isTop1 = !isBlank(booked.getRecDeptId())
+                    ? booked.getRecDeptId().equals(booked.getActualDeptId())
+                    : Integer.valueOf(1).equals(booked.getTop1Hit());
+            List<String> hardAlerts = EvidenceAlertExtractor.extractHardAlerts(objectMapper, booked.getEvidence());
+            List<String> top3Names = parseTop3Entries(booked.getRecTop3()).stream()
+                    .map(Top3Entry::deptName).toList();
+            log.info("对话代挂幂等命中：sessionId={} recordId={} 实际科室={}（已由代挂完成，未重复写库）",
+                    sessionId, booked.getId(), deptName);
+            return AgentRegisterResult.alreadyBooked(booked.getId(), booked.getActualDeptId(), deptName, location,
+                    RegisterSource.AGENT.getCode(), true, isTop1, hardAlerts, top3Names,
+                    "本次会话已通过代挂完成挂号，请勿重复挂号，直接向患者确认结果并收尾。");
+        }
+        String sourceCode = booked.getRegisterSource() == null
+                ? RegisterSource.MANUAL.getCode() : booked.getRegisterSource().getCode();
+        String locationText = isBlank(location) ? "" : "（" + location + "）";
+        String msg = "本次会话已由您完成手动挂号（已挂科室：" + deptName + locationText
+                + "），系统未覆盖您的选择，请如实告知患者。";
+        log.info("对话代挂并发冲突（输给手动挂号/已锁定记录）：sessionId={} recordId={} 实际科室={} 来源={}",
+                sessionId, booked.getId(), deptName, sourceCode);
+        return AgentRegisterResult.alreadyRegisteredManually(booked.getId(), booked.getActualDeptId(),
+                deptName, location, sourceCode, msg);
+    }
+
+    /** 解析 rec_top3 快照为有序候选清单（供代挂 Top3 校验复用） */
+    private List<Top3Entry> parseTop3Entries(String recTop3) {
+        if (isBlank(recTop3)) {
+            return List.of();
+        }
+        try {
+            JsonNode array = objectMapper.readTree(recTop3);
+            if (!array.isArray()) {
+                return List.of();
+            }
+            List<Top3Entry> entries = new ArrayList<>();
+            for (JsonNode node : array) {
+                String deptId = node.path("deptId").asText("").trim();
+                String deptName = node.path("dept").asText("").trim();
+                if (!deptId.isEmpty() && !deptName.isEmpty()) {
+                    entries.add(new Top3Entry(deptId, deptName));
+                }
+            }
+            return entries;
+        } catch (Exception e) {
+            log.warn("Top3 快照解析失败：{}", e.getMessage());
+            return List.of();
+        }
     }
 
     /** 检索片段所属科室兜底（取第一个启用科室；片段科室可能已停用） */
@@ -676,5 +957,68 @@ public class GuideService {
 
     /** 通过校验的候选科室 */
     private record Candidate(Dept dept, Double confidence) {
+    }
+
+    /** Top3 快照条目（代挂解析用） */
+    private record Top3Entry(String deptId, String deptName) {
+    }
+
+    /**
+     * 对话内代挂的结构化结果：供 {@code RegisterDeptTool} 序列化回模型，并在成功时作为
+     * {@code tool_result} SSE 载荷与确定性兜底文案的数据源。
+     */
+    public record AgentRegisterResult(
+            boolean ok,
+            boolean alreadyBooked,
+            String errorCode,
+            String message,
+            String recordId,
+            String deptId,
+            String deptName,
+            String location,
+            String registerSource,
+            boolean modifiable,
+            boolean isTop1,
+            List<String> alerts,
+            List<String> top3) {
+
+        public static AgentRegisterResult success(String recordId, String deptId, String deptName,
+                                                  String location, String registerSource,
+                                                  boolean modifiable, boolean isTop1,
+                                                  List<String> alerts, List<String> top3) {
+            return new AgentRegisterResult(true, false, null, null, recordId, deptId, deptName, location,
+                    registerSource, modifiable, isTop1,
+                    alerts == null ? List.of() : List.copyOf(alerts),
+                    top3 == null ? List.of() : List.copyOf(top3));
+        }
+
+        public static AgentRegisterResult alreadyBooked(String recordId, String deptId, String deptName,
+                                                        String location, String registerSource,
+                                                        boolean modifiable, boolean isTop1,
+                                                        List<String> alerts, List<String> top3,
+                                                        String message) {
+            return new AgentRegisterResult(true, true, null, message, recordId, deptId, deptName, location,
+                    registerSource, modifiable, isTop1,
+                    alerts == null ? List.of() : List.copyOf(alerts),
+                    top3 == null ? List.of() : List.copyOf(top3));
+        }
+
+        public static AgentRegisterResult alreadyRegisteredManually(String recordId, String deptId,
+                                                                    String deptName, String location,
+                                                                    String registerSource, String message) {
+            return new AgentRegisterResult(false, false, "ALREADY_REGISTERED_MANUALLY", message,
+                    recordId, deptId, deptName, location, registerSource, false, false,
+                    List.of(), List.of());
+        }
+
+        public static AgentRegisterResult rejected(String errorCode, String message) {
+            return rejected(errorCode, message, List.of());
+        }
+
+        public static AgentRegisterResult rejected(String errorCode, String message, List<String> top3) {
+            return new AgentRegisterResult(false, false, errorCode, message, null, null, null, null,
+                    null, false, false, List.of(),
+                    top3 == null ? List.of() : List.copyOf(top3));
+        }
     }
 }

@@ -81,6 +81,8 @@ public final class DashboardDTO {
         /** 置信度百分比（整数）；null = 模型未给合法值/兜底科室 */
         private Integer confidence;
         private String actualDept;
+        /** 挂号方式/来源编码（manual / agent / agent_modified）；未挂号为 null */
+        private String registerSource;
         /** 结果文案 */
         private String result;
         /** 结果色调：ok / plain / warn */

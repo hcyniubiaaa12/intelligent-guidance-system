@@ -86,6 +86,7 @@ agent:
   evidence-token-budget: ${AGENT_EVIDENCE_TOKEN_BUDGET:7000}
   time-soft-ms: ${AGENT_TIME_SOFT_MS:20000}
   time-hard-ms: ${AGENT_TIME_HARD_MS:30000}
+  write-tool-min-remaining-ms: ${AGENT_WRITE_TOOL_MIN_REMAINING_MS:2000}
 
 mybatis-plus:
   # 枚举包：@EnumValue 标注的编码字段自动装载（见《数据库设计.md》§0）

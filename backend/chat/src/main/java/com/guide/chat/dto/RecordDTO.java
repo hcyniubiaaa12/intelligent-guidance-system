@@ -135,7 +135,11 @@ public class RecordDTO {
              * （含 memoryId 与 memory: 锚点）。**不回查当前记忆/档案**——历史回放要看到
              * 患者当时看到的那几条；老记录缺节点 = 空列表。
              */
-            List<ChatDTO.AlertVO> alerts) {
+            List<ChatDTO.AlertVO> alerts,
+            /** 挂号方式/来源编码（manual / agent / agent_modified）；未挂号为 null */
+            String registerSource,
+            /** 是否可由患者自主修改 1 次科室：仅 {@code registerSource == "agent"} 时为 true */
+            boolean modifiable) {
     }
 
     /** 近期就诊速览卡里的单条既往挂号记录（来自 {@code recent_visits} 工具结果快照） */
@@ -156,10 +160,35 @@ public class RecordDTO {
     }
 
     /**
-     * 一条会话的完整回放（右页正文 + 书签 + 结论卡 + 近期就诊速览卡）。
+     * 回放中的代挂成功卡（唯一事实源为 {@code guide_record}，{@code chat_tool_trace} 仅用于定位
+     * {@code afterMessageIndex}）。
+     *
+     * <p>只有原始由代挂工具完成的记录（{@code register_source} 为 {@code agent} 或 {@code agent_modified}）
+     * 才会生成此卡片；患者手动挂号（{@code manual}）不渲染代挂成功卡。患者改科后，
+     * 卡片直接反映最新科室与锁定态（{@code modifiable = false}）。
+     */
+    public record BookingCardVO(
+            String recordId,
+            int afterMessageIndex,
+            String deptId,
+            String deptName,
+            String location,
+            /** 挂号来源编码：agent 或 agent_modified */
+            String registerSource,
+            /** 仅 registerSource == "agent" 时为 true */
+            boolean modifiable,
+            /** 当前实际挂号科室是否为该结论卡 Top1 推荐科室 */
+            boolean isTop1,
+            /** 原结论卡证据快照中的硬警报（level == "hard"） */
+            List<ChatDTO.AlertVO> alerts) {
+    }
+
+    /**
+     * 一条会话的完整回放（右页正文 + 书签 + 结论卡 + 近期就诊速览卡 + 代挂成功卡）。
      *
      * <p>{@code cards} 按产生顺序给出**这条会话出过的每一张结论卡**（可能多张，见 {@link CardVO}）；
      * {@code visitCards} 给出本会话里通过 {@code recent_visits} 查出的既往就诊卡片；
+     * {@code bookingCards} 给出本会话里通过代挂工具完成的代挂成功卡；
      * 前端按各自的 {@code afterMessageIndex} 把它们插回消息流的对应位置。
      */
     public record SessionDetailVO(
@@ -167,12 +196,20 @@ public class RecordDTO {
             List<MessageItem> messages,
             List<QuestionAnchor> questions,
             List<CardVO> cards,
-            List<VisitCardVO> visitCards) {
+            List<VisitCardVO> visitCards,
+            List<BookingCardVO> bookingCards) {
 
-        /** 兼容不带 visitCards 的既有构造 */
+        /** 兼容不带 visitCards / bookingCards 的既有构造 */
         public SessionDetailVO(SessionItem session, List<MessageItem> messages,
                                List<QuestionAnchor> questions, List<CardVO> cards) {
-            this(session, messages, questions, cards, List.of());
+            this(session, messages, questions, cards, List.of(), List.of());
+        }
+
+        /** 兼容不带 bookingCards 的既有构造 */
+        public SessionDetailVO(SessionItem session, List<MessageItem> messages,
+                               List<QuestionAnchor> questions, List<CardVO> cards,
+                               List<VisitCardVO> visitCards) {
+            this(session, messages, questions, cards, visitCards, List.of());
         }
     }
 
@@ -189,9 +226,21 @@ public class RecordDTO {
      */
     public record RegisterStatusVO(
             boolean booked,
+            /** 挂到的实际科室 id；未挂号为 null */
+            String actualDeptId,
             /** 挂到哪个科；未挂号为 null */
             String actualDept,
             /** 该科位置；未挂号（或科室已删）为 null */
-            String actualDeptLocation) {
+            String actualDeptLocation,
+            /** 挂号方式/来源编码（manual / agent / agent_modified）；未挂号为 null */
+            String registerSource,
+            /** 当前请求的这条记录本身是否可改科（仅当该记录 register_source == agent 时为 true） */
+            boolean modifiable,
+            /** 该结论卡的 Top1 推荐科室 id（供挂号页/改科页定位推荐科室） */
+            String recDeptId,
+            /** 该结论卡的 Top3 推荐科室快照（供挂号页/改科页标示推荐排序） */
+            List<ChatDTO.Top3Item> recTop3,
+            /** 所属会话 id（改科完成返回回放定位用） */
+            String sessionId) {
     }
 }

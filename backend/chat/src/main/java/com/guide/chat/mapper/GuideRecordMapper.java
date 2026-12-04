@@ -22,12 +22,31 @@ public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
      * @return 影响行数：1 = 写入成功；0 = 已被挂号或记录不存在
      */
     @Update("UPDATE guide_record SET actual_dept_id = #{actualDeptId}, top1_hit = #{top1Hit}, "
-            + "top3_hit = #{top3Hit}, updated_at = NOW() "
+            + "top3_hit = #{top3Hit}, register_source = #{registerSource}, updated_at = NOW() "
             + "WHERE id = #{recordId} AND deleted = 0 AND actual_dept_id IS NULL")
     int tryConfirmRegister(@Param("recordId") String recordId,
                            @Param("actualDeptId") String actualDeptId,
                            @Param("top1Hit") int top1Hit,
-                           @Param("top3Hit") int top3Hit);
+                           @Param("top3Hit") int top3Hit,
+                           @Param("registerSource") String registerSource);
+
+    /**
+     * 代挂记录单次自主改科的原子 CAS 更新：仅当记录未删、来源为 {@code agent} 且目标科室不同于原科室时生效，
+     * 同语句重算命中位并永久锁定为 {@code agent_modified}。
+     *
+     * <p>为什么必须用单条 CAS SQL：兜住并发双击改科或已锁定记录的二次提交；
+     * 自定义 {@code @Update} 不受 {@code @TableLogic} 影响，{@code deleted = 0} 显式写。
+     *
+     * @return 影响行数：1 = 修改成功并锁定；0 = 已锁定、同科室或记录不存在
+     */
+    @Update("UPDATE guide_record SET actual_dept_id = #{actualDeptId}, top1_hit = #{top1Hit}, "
+            + "top3_hit = #{top3Hit}, register_source = 'agent_modified', updated_at = NOW() "
+            + "WHERE id = #{recordId} AND deleted = 0 AND register_source = 'agent' "
+            + "AND actual_dept_id <> #{actualDeptId}")
+    int tryModifyAgentRegister(@Param("recordId") String recordId,
+                               @Param("actualDeptId") String actualDeptId,
+                               @Param("top1Hit") int top1Hit,
+                               @Param("top3Hit") int top3Hit);
 
     /**
      * 当前用户已挂号（实际科室非空）且所属会话未归档的最近导诊记录（recent_visits 工具）。
@@ -49,4 +68,33 @@ public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
             + "AND gr.actual_dept_id IS NOT NULL "
             + "ORDER BY gr.created_at DESC, gr.id DESC LIMIT #{limit}")
     List<GuideRecord> findRecentVisits(@Param("userId") String userId, @Param("limit") int limit);
+
+    /**
+     * 查询指定会话最新一条未逻辑删除的导诊结论卡（供对话代挂锚定与动态背景摘要使用）。
+     *
+     * <p>自定义 {@code @Select} 不受 {@code @TableLogic} 影响，{@code deleted = 0} 显式写；
+     * 按 {@code created_at DESC, id DESC} 倒序取 1 条，与同一秒雪花 id 单调序一致。
+     */
+    @Select("SELECT id, session_id, rec_dept_id, confidence, rec_top3, low_confidence, "
+            + "actual_dept_id, register_source, top1_hit, top3_hit, aggregated, bucket_id, "
+            + "evidence, deleted, created_at, updated_at "
+            + "FROM guide_record "
+            + "WHERE session_id = #{sessionId} AND deleted = 0 "
+            + "ORDER BY created_at DESC, id DESC LIMIT 1")
+    GuideRecord findLatestBySessionId(@Param("sessionId") String sessionId);
+
+    /**
+     * 查询指定会话中已完成挂号（{@code actual_dept_id IS NOT NULL}）的导诊记录，供并发关会话 CAS 返回 0
+     * 或会话已关闭时回查：区分「已代挂（幂等回包）」与「并发输给手动挂号（明确告知已挂科室）」。
+     *
+     * <p>使用 {@code LOCK IN SHARE MODE} 走 InnoDB 当前读，避免同事务先读过快照导致 REPEATABLE READ 下
+     * 看不到刚刚提交的并发挂号结果；自定义 SQL 不受 {@code @TableLogic} 影响，{@code deleted = 0} 显式写。
+     */
+    @Select("SELECT id, session_id, rec_dept_id, confidence, rec_top3, low_confidence, "
+            + "actual_dept_id, register_source, top1_hit, top3_hit, aggregated, bucket_id, "
+            + "evidence, deleted, created_at, updated_at "
+            + "FROM guide_record "
+            + "WHERE session_id = #{sessionId} AND deleted = 0 AND actual_dept_id IS NOT NULL "
+            + "ORDER BY updated_at DESC, id DESC LIMIT 1 LOCK IN SHARE MODE")
+    GuideRecord findBookedBySessionId(@Param("sessionId") String sessionId);
 }

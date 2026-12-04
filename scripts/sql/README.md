@@ -80,6 +80,16 @@ mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/agent_tool_trace_m
 可重复执行（`CREATE TABLE IF NOT EXISTS`），只建表、不改数据。**不建这张表时，agent 第一轮就会
 `BadSqlGrammarException: Table 'guide.chat_tool_trace' doesn't exist`，用户侧只看到 `error + done`。**
 
+### 导诊记录挂号方式/来源 `guide_record.register_source`（2026-12-04）
+
+`guide_record` 新增可空 `register_source` 列（`manual` / `agent` / `agent_modified`）后，存量库要单独执行一次：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/guide_record_register_source_migration.sql
+```
+
+可重复执行：先查 `information_schema` 补列，再将所有存量已挂号记录（`actual_dept_id IS NOT NULL AND register_source IS NULL`）幂等回填为 `manual`（保持既有自挂永久锁定语义），不触碰后续已标明来源的记录。
+
 ## PostgreSQL + pgvector（后执行）
 
 ```bash

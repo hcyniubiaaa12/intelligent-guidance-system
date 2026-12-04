@@ -10,18 +10,27 @@ export function listDepts() {
 
 /**
  * 一条结论卡的挂号状态（挂号页加载时按 recordId 查一次）。
- * resolve = { booked, actualDept, actualDeptLocation }；
- * 已挂号 ⇒ 页面直接渲染成功态，不再出现可点的「确认挂号」
+ * resolve = { booked, actualDeptId, actualDept, actualDeptLocation,
+ *             registerSource, modifiable, recDeptId, recTop3, sessionId }；
+ * 未挂号走首次确认；代挂且 modifiable=true 可修改 1 次；已锁定直接渲染只读成功态
  */
 export function getRegisterStatus(recordId) {
   return http.get('/chat/register-status', { params: { recordId } })
 }
 
 /**
- * 挂号确认：写 actual_dept / 命中标记 / 会话置 closed。
- * resolve = { sessionId, deptId, deptName, location }；
- * register_success 埋点由后端接口补记，前端不上报
+ * 挂号确认：写 actual_dept / register_source=manual / 命中标记 / 会话置 closed。
+ * resolve = { sessionId, deptId, deptName, location, registerSource, modifiable }；
+ * register_success 埋点由后端事务提交事件旁路补记，前端不上报
  */
 export function confirmRegister(data) {
   return http.post('/chat/register', data)
+}
+
+/**
+ * 代挂记录单次自主改科：仅 register_source=agent 可修改 1 次，改后锁定为 agent_modified。
+ * resolve = { sessionId, deptId, deptName, location, registerSource, modifiable }
+ */
+export function modifyRegister(data) {
+  return http.put('/chat/register', data)
 }

@@ -1,16 +1,22 @@
 package com.guide.chat.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.ChatToolTrace;
+import com.guide.chat.entity.GuideRecord;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatToolTraceMapper;
+import com.guide.chat.mapper.GuideRecordMapper;
+import com.guide.chat.support.EvidenceAlertExtractor;
 import com.guide.chat.support.SessionReplay;
 import com.guide.common.config.PromptProperties;
 import com.guide.llm.client.ChatMsg;
 import com.guide.rag.dto.RagRequest;
 import com.guide.rag.support.PromptBuilder;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -28,21 +34,41 @@ import java.util.List;
  * <p>当前用户消息与当前轮工具消息由循环负责追加，本类按 {@code currentUserMessageId} 排除，
  * 保证不重复。首轮（会话只有当前消息）回放为空，模型只看到 system + 当前原文。
  */
+@Slf4j
 @Component
-@RequiredArgsConstructor
 public class AgentContextBuilder {
 
     private final PromptBuilder promptBuilder;
     private final PromptProperties prompts;
     private final ChatMessageMapper messageMapper;
     private final ChatToolTraceMapper traceMapper;
+    private final GuideRecordMapper guideRecordMapper;
+    private final ObjectMapper objectMapper;
+
+    @Autowired
+    public AgentContextBuilder(PromptBuilder promptBuilder, PromptProperties prompts,
+                               ChatMessageMapper messageMapper, ChatToolTraceMapper traceMapper,
+                               GuideRecordMapper guideRecordMapper, ObjectMapper objectMapper) {
+        this.promptBuilder = promptBuilder;
+        this.prompts = prompts;
+        this.messageMapper = messageMapper;
+        this.traceMapper = traceMapper;
+        this.guideRecordMapper = guideRecordMapper;
+        this.objectMapper = objectMapper == null ? new ObjectMapper() : objectMapper;
+    }
+
+    /** 兼容不涉及最新结论卡摘要的旧单测夹具 */
+    public AgentContextBuilder(PromptBuilder promptBuilder, PromptProperties prompts,
+                               ChatMessageMapper messageMapper, ChatToolTraceMapper traceMapper) {
+        this(promptBuilder, prompts, messageMapper, traceMapper, null, new ObjectMapper());
+    }
 
     /**
      * 基础消息：静态 system + 本会话全量回放 + 本轮背景（可选）+ 当前用户消息。
      *
      * <p>顺序刻意如此（工单 09）：静态 system 在最前、逐字节稳定，历史紧随其后，
      * 让 DeepSeek 的自动前缀缓存能命中「system + 历史」；所有按请求变化的内容
-     * （候选科室 / 档案 / 记忆 / 部位 / 必须检索提示 / 强制结论）只出现在历史之后、
+     * （候选科室 / 档案 / 记忆 / 部位 / 最新结论卡摘要 / 必须检索提示 / 强制结论）只出现在历史之后、
      * 当前用户消息之前的一条背景消息里。
      *
      * @param sessionId            当前会话 id
@@ -70,9 +96,10 @@ public class AgentContextBuilder {
             messages.add(promptBuilder.agentSystem(prompts.getAgent().getToolRules()));
         }
         messages.addAll(replay(sessionId, currentUserMessageId));
+        String latestCardSummary = buildLatestCardSummary(sessionId);
         ChatMsg context = terminalToolMode
-                ? promptBuilder.agentToolContext(request, mustRetrieve, request.forceConclusion())
-                : promptBuilder.agentContext(request, mustRetrieve, request.forceConclusion());
+                ? promptBuilder.agentToolContext(request, mustRetrieve, request.forceConclusion(), latestCardSummary)
+                : promptBuilder.agentContext(request, mustRetrieve, request.forceConclusion(), latestCardSummary);
         if (context != null) {
             messages.add(context);
         }
@@ -96,5 +123,67 @@ public class AgentContextBuilder {
                 .orderByAsc(ChatToolTrace::getCreatedAt)
                 .orderByAsc(ChatToolTrace::getId));
         return SessionReplay.rebuild(messages, traces, currentUserMessageId);
+    }
+
+    /**
+     * 拼装本会话最新导诊结论卡的可代挂摘要（供模型在调用 {@code register_dept} 前准确掌握卡态）。
+     * 注入动态背景消息，不污染静态 system。
+     */
+    private String buildLatestCardSummary(String sessionId) {
+        if (guideRecordMapper == null || sessionId == null || sessionId.isBlank()) {
+            return null;
+        }
+        GuideRecord latest = guideRecordMapper.findLatestBySessionId(sessionId);
+        if (latest == null) {
+            return "尚无导诊结论卡（不可代挂）。";
+        }
+        StringBuilder sb = new StringBuilder();
+        if (latest.getActualDeptId() != null) {
+            sb.append("状态：已完成挂号（不可重复代挂）");
+        } else if (Integer.valueOf(1).equals(latest.getLowConfidence())) {
+            sb.append("状态：低置信度（禁止代挂，请引导患者点击结论卡「去挂号」自行确认）");
+        } else {
+            sb.append("状态：可代挂（仅限下方 Top3 科室；未指定科室默认挂 Top1）");
+        }
+
+        String top3Text = formatTop3(latest.getRecTop3());
+        if (!top3Text.isEmpty()) {
+            sb.append("\nTop3 推荐：").append(top3Text);
+        }
+
+        List<String> hardAlerts = EvidenceAlertExtractor.extractHardAlerts(objectMapper, latest.getEvidence());
+        if (!hardAlerts.isEmpty()) {
+            sb.append("\n硬警报（代挂成功回复中必须逐条复述）：").append(String.join("；", hardAlerts));
+        }
+        return sb.toString();
+    }
+
+    private String formatTop3(String recTop3) {
+        if (recTop3 == null || recTop3.isBlank()) {
+            return "";
+        }
+        try {
+            JsonNode array = objectMapper.readTree(recTop3);
+            if (!array.isArray() || array.isEmpty()) {
+                return "";
+            }
+            List<String> items = new ArrayList<>();
+            int rank = 1;
+            for (JsonNode node : array) {
+                String dept = node.path("dept").asText("").trim();
+                if (dept.isEmpty()) {
+                    continue;
+                }
+                JsonNode conf = node.get("confidence");
+                String pct = (conf != null && conf.isNumber())
+                        ? Math.round(conf.asDouble() * 100) + "%"
+                        : "—";
+                items.add(rank++ + ". " + dept + "（" + pct + "）");
+            }
+            return String.join("、", items);
+        } catch (Exception e) {
+            log.debug("最新结论卡 Top3 摘要解析失败：{}", e.getMessage());
+            return "";
+        }
     }
 }

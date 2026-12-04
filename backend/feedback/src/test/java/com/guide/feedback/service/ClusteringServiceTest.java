@@ -7,6 +7,7 @@ import com.guide.auth.service.SysConfigService;
 import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.GuideRecord;
 import com.guide.chat.enums.MessageRole;
+import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
 import com.guide.common.util.PgVectorUtil;
@@ -226,6 +227,57 @@ class ClusteringServiceTest {
         when(guideRecordMapper.selectCount(any())).thenReturn(null);
 
         assertThat(clusteringService.countPending()).isZero();
+    }
+
+    @Test
+    @DisplayName("代挂改科兼容：agent_modified 且改为 Top3 外（top3_hit=0）的记录自然被扫描并按新方向归桶")
+    @SuppressWarnings("unchecked")
+    void agentModifiedOutOfTop3RecordIsScannedAndClustered() {
+        GuideRecord modified = new GuideRecord();
+        modified.setId("rec-agent-mod");
+        modified.setSessionId("session-agent-mod");
+        modified.setRecDeptId("dept-cardio");
+        modified.setActualDeptId("dept-gi");
+        modified.setRegisterSource(RegisterSource.AGENT_MODIFIED);
+        modified.setTop1Hit(0);
+        modified.setTop3Hit(0);
+        modified.setLowConfidence(0);
+        modified.setAggregated(0);
+
+        when(guideRecordMapper.selectList(any())).thenReturn(List.of(modified));
+        List<GuideRecord> pending = clusteringService.scanPending();
+        assertThat(pending).containsExactly(modified);
+
+        ArgumentCaptor<Wrapper<GuideRecord>> scanned = ArgumentCaptor.forClass(Wrapper.class);
+        verify(guideRecordMapper).selectList(scanned.capture());
+        // 扫描条件不排除 agent_modified，只要 aggregated=0 & actual_dept_id 非空 & top3_hit=0 & low_confidence=0 即自然拾取
+        assertThat(scanned.getValue().getTargetSql())
+                .contains("aggregated", "actual_dept_id", "top3_hit", "low_confidence")
+                .doesNotContain("register_source");
+
+        when(chatMessageMapper.selectOne(any())).thenReturn(message("饭后胸口烧灼感"));
+        when(clusterBucketMapper.selectOne(any())).thenReturn(null);
+        when(embeddingModel.embed("饭后胸口烧灼感")).thenReturn(VECTOR);
+        when(pgVectorUtil.searchBucketByDirection("dept-cardio", "dept-gi", VECTOR)).thenReturn(null);
+        when(sysConfigService.getInt(eq(ClusteringService.KEY_UPGRADE_COUNT),
+                eq(ClusteringService.DEFAULT_UPGRADE_COUNT))).thenReturn(3);
+        when(clusterBucketMapper.insert(any(ClusterBucket.class))).thenAnswer(invocation -> {
+            invocation.getArgument(0, ClusterBucket.class).setId("bucket-mod");
+            return 1;
+        });
+
+        assertThat(clusteringService.clusterOne(modified)).isTrue();
+
+        ArgumentCaptor<ClusterBucket> created = ArgumentCaptor.forClass(ClusterBucket.class);
+        verify(clusterBucketMapper).insert(created.capture());
+        assertThat(created.getValue().getRecDeptId()).isEqualTo("dept-cardio");
+        assertThat(created.getValue().getActualDeptId()).isEqualTo("dept-gi");
+        verify(pgVectorUtil).upsertBucketVector("bucket-mod", "dept-cardio", "dept-gi", VECTOR);
+        ArgumentCaptor<GuideRecord> marked = ArgumentCaptor.forClass(GuideRecord.class);
+        verify(guideRecordMapper).updateById(marked.capture());
+        assertThat(marked.getValue().getId()).isEqualTo("rec-agent-mod");
+        assertThat(marked.getValue().getAggregated()).isEqualTo(1);
+        assertThat(marked.getValue().getBucketId()).isEqualTo("bucket-mod");
     }
 
     private ClusterBucket bucket(int count, BucketStatus status) {

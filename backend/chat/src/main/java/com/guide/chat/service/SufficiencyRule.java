@@ -59,6 +59,12 @@ public class SufficiencyRule {
     /** 连续空白折叠："hi   there" 与 "hi there" 应当同判（英文短语有空格，中文没有） */
     private static final Pattern INNER_SPACES = Pattern.compile("\\s+");
 
+    /**
+     * 明确挂号 / 代挂意愿（如「帮我挂号」「挂号」「预约挂号」「帮我挂个号」「帮我挂骨科」）：
+     * 首轮直接放行交给 Agent 说明尚无结论卡，不落入「首条主诉过于笼统」模板追问，也不消耗追问轮次。
+     */
+    private static final Pattern BOOKING_INTENT = Pattern.compile("挂个?号|代挂|约个?号|挂个?\\p{IsHan}{1,4}科");
+
     private final MedicalTermService medicalTermService;
     private final PromptProperties prompts;
 
@@ -88,12 +94,23 @@ public class SufficiencyRule {
         return INNER_SPACES.matcher(text).replaceAll(" ").toLowerCase(Locale.ROOT);
     }
 
-    /** 是否为过于笼统的首条主诉：过短且未命中术语 */
+    /** 是否为明确挂号 / 代挂意愿 */
+    public boolean isBookingIntent(String content) {
+        if (content == null) {
+            return false;
+        }
+        return BOOKING_INTENT.matcher(content.trim()).find();
+    }
+
+    /** 是否为过于笼统的首条主诉：过短且未命中术语（明确挂号意愿除外） */
     public boolean tooVague(String content) {
         if (content == null) {
             return true;
         }
         String text = content.trim();
+        if (isBookingIntent(text)) {
+            return false;
+        }
         return text.length() < MIN_CHARS && !medicalTermService.matches(text);
     }
 

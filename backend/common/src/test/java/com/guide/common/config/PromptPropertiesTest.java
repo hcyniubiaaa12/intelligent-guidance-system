@@ -49,7 +49,7 @@ class PromptPropertiesTest {
     void contextTemplateMissingMustRetrieveFails() {
         PromptProperties properties = valid();
         properties.getDiagnosis().setAgentContextTemplate(
-                "CTX[{depts}]{profile}{memory}{parts}{extra}");
+                "CTX[{depts}]{profile}{memory}{parts}{latest_card}{extra}");
 
         assertThatThrownBy(properties::validate)
                 .isInstanceOf(IllegalStateException.class)
@@ -81,14 +81,40 @@ class PromptPropertiesTest {
                 .hasMessageContaining("{depts}");
     }
 
+    @Test
+    @DisplayName("静态模板混入 {latest_card} 或动态背景模板缺 {latest_card}：均启动失败")
+    void latestCardPlaceholderIsForbiddenInStaticAndRequiredInDynamic() {
+        PromptProperties staticMarker = valid();
+        staticMarker.getDiagnosis().setAgentSystemTemplate("A[{marker}][{tool_rules}]{latest_card}");
+        assertThatThrownBy(staticMarker::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("agent-system-template")
+                .hasMessageContaining("{latest_card}");
+
+        PromptProperties staticTool = valid();
+        staticTool.getDiagnosis().setAgentToolSystemTemplate("AT[{tool_rules}]{latest_card}");
+        assertThatThrownBy(staticTool::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("agent-tool-system-template")
+                .hasMessageContaining("{latest_card}");
+
+        PromptProperties missingInDynamic = valid();
+        missingInDynamic.getDiagnosis().setAgentToolContextTemplate(
+                "ATC[{depts}]{profile}{memory}{parts}{must_retrieve}{extra}");
+        assertThatThrownBy(missingInDynamic::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("agent-tool-context-template")
+                .hasMessageContaining("{latest_card}");
+    }
+
     private static PromptProperties valid() {
         PromptProperties p = new PromptProperties();
         p.getDiagnosis().setSystemTemplate(
                 "S[{knowledge}][{profile}][{memory}][{parts}][{depts}][{marker}][{extra}][{tool_rules}]");
         p.getDiagnosis().setAgentSystemTemplate("A[{marker}][{tool_rules}]");
-        p.getDiagnosis().setAgentContextTemplate("C[{depts}]{profile}{memory}{parts}{must_retrieve}{extra}");
+        p.getDiagnosis().setAgentContextTemplate("C[{depts}]{profile}{memory}{parts}{latest_card}{must_retrieve}{extra}");
         p.getDiagnosis().setAgentToolSystemTemplate("AT[{tool_rules}]");
-        p.getDiagnosis().setAgentToolContextTemplate("ATC[{depts}]{profile}{memory}{parts}{must_retrieve}{extra}");
+        p.getDiagnosis().setAgentToolContextTemplate("ATC[{depts}]{profile}{memory}{parts}{latest_card}{must_retrieve}{extra}");
         p.getAgent().setToolRules("T");
         p.getAgent().setTerminalToolRules("TT");
         p.getAgent().setRepairInstruction("只输出一个含 verdict 的 JSON 对象");

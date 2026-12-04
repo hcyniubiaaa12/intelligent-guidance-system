@@ -67,14 +67,32 @@
       @copy="copy"
     />
 
-    <!-- 回放时已挂号的，补一行就诊信息；没有的什么都不加 -->
-    <div v-if="replay && card.booked" class="p-card__visit">
-      就诊　{{ card.actualDept }}<template v-if="card.actualDeptLocation"> · {{ card.actualDeptLocation }}</template>
+    <!-- 已挂号信息（实时与回放统一展示）：代挂且未改科可点「修改科室」，自挂或已改科一律只读锁定 -->
+    <div v-if="card.booked" class="p-card__visit">
+      <div class="p-card__visitmain">
+        <span class="p-card__visittxt">
+          就诊　{{ card.actualDept }}<template v-if="card.actualDeptLocation"> · {{ card.actualDeptLocation }}</template>
+        </span>
+        <span
+          class="p-source-pill"
+          :class="card.modifiable ? 'p-source-pill--agent' : 'p-source-pill--locked'"
+        >
+          {{ bookedBadgeText }}
+        </span>
+      </div>
+      <button
+        v-if="card.modifiable"
+        type="button"
+        class="p-btn-outline"
+        @click="emit('modify')"
+      >
+        修改科室
+      </button>
     </div>
 
-    <!-- 签名部件：三步陪伴带。**只在实时对话里出现**——回放是历史记录，
-         "接下来我陪您走这三步"在那时是句假话 -->
-    <div v-if="!replay" class="p-band">
+    <!-- 签名部件：三步陪伴带。**只在实时对话且尚未挂号时出现**——回放或已挂号时，
+         "接下来我陪您走这三步"已成为过去式 -->
+    <div v-if="!replay && !card.booked" class="p-band">
       <div class="p-band__hd">接下来我陪您走这三步</div>
       <div class="p-band__row">
         <span class="p-band__n p-band__n--now">
@@ -92,7 +110,7 @@
     </div>
 
     <button
-      v-if="!replay"
+      v-if="!replay && !card.booked"
       class="p-btn p-card__go"
       :disabled="!canRegister"
       @click="emit('register')"
@@ -129,9 +147,15 @@ const props = defineProps({
   /** 是否是最新一张卡（决定去挂号按钮可用） */
   canRegister: { type: Boolean, default: false }
 })
-const emit = defineEmits(['register'])
+const emit = defineEmits(['register', 'modify'])
 
 const card = computed(() => props.entry.card)
+
+const bookedBadgeText = computed(() => {
+  if (card.value.modifiable) return '已代挂 · 可改 1 次'
+  if (card.value.registerSource === 'agent_modified') return '代挂·已改 · 已锁定'
+  return '已挂号 · 已锁定'
+})
 
 /** 复制态自己管：这张卡的复制与对话流里那些气泡的复制互不相干，1.5s 后复位 */
 const copied = ref(false)
@@ -149,15 +173,28 @@ onBeforeUnmount(() => clearTimeout(timer))
 <style scoped>
 /* 结论卡的复制**常显**：卡是"交代"，hover 才出现会让人找不到 */
 .p-card__copy { margin-top: 12px; opacity: 1; }
-/* 回放态补的一行就诊信息（1px 实线与上方内容分开——它是"这次真的去了"的事实） */
+/* 已挂号就诊信息行（实时与回放统一：1px 实线与上方内容分开——它是"这次真的挂了号"的事实） */
 .p-card__visit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
   font-family: var(--sans);
-  font-size: 12px;
-  letter-spacing: .06em;
+  font-size: 12.5px;
   color: var(--ink-2);
+}
+.p-card__visitmain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.p-card__visittxt {
+  letter-spacing: .04em;
 }
 /* 卡里最后那个主操作（陪伴带之后），与陪伴带保持一个档位的间距 */
 .p-card__go { margin-top: 16px; }
