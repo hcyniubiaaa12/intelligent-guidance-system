@@ -135,7 +135,11 @@ public class RecordDTO {
              * （含 memoryId 与 memory: 锚点）。**不回查当前记忆/档案**——历史回放要看到
              * 患者当时看到的那几条；老记录缺节点 = 空列表。
              */
-            List<ChatDTO.AlertVO> alerts) {
+            List<ChatDTO.AlertVO> alerts,
+            /** 挂号方式/来源编码（manual / agent / agent_modified）；未挂号为 null */
+            String registerSource,
+            /** 是否可由患者自主修改 1 次科室：仅 {@code registerSource == "agent"} 时为 true */
+            boolean modifiable) {
     }
 
     /** 近期就诊速览卡里的单条既往挂号记录（来自 {@code recent_visits} 工具结果快照） */
@@ -189,9 +193,21 @@ public class RecordDTO {
      */
     public record RegisterStatusVO(
             boolean booked,
+            /** 挂到的实际科室 id；未挂号为 null */
+            String actualDeptId,
             /** 挂到哪个科；未挂号为 null */
             String actualDept,
             /** 该科位置；未挂号（或科室已删）为 null */
-            String actualDeptLocation) {
+            String actualDeptLocation,
+            /** 挂号方式/来源编码（manual / agent / agent_modified）；未挂号为 null */
+            String registerSource,
+            /** 当前请求的这条记录本身是否可改科（仅当该记录 register_source == agent 时为 true） */
+            boolean modifiable,
+            /** 该结论卡的 Top1 推荐科室 id（供挂号页/改科页定位推荐科室） */
+            String recDeptId,
+            /** 该结论卡的 Top3 推荐科室快照（供挂号页/改科页标示推荐排序） */
+            List<ChatDTO.Top3Item> recTop3,
+            /** 所属会话 id（改科完成返回回放定位用） */
+            String sessionId) {
     }
 }

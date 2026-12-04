@@ -358,6 +358,8 @@ public class DashboardService {
         vo.setRecDept(deptNames.getOrDefault(record.getRecDeptId(), "—"));
         vo.setActualDept(record.getActualDeptId() == null ? null
                 : deptNames.getOrDefault(record.getActualDeptId(), "—"));
+        vo.setRegisterSource(record.getRegisterSource() == null ? null
+                : record.getRegisterSource().getCode());
         vo.setConfidence(record.getConfidence() == null ? null
                 : (int) Math.round(record.getConfidence() * 100));
 

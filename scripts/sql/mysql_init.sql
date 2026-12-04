@@ -151,6 +151,7 @@ CREATE TABLE IF NOT EXISTS `guide_record` (
     `rec_top3`        JSON          NULL COMMENT 'Top3 候选快照（只写）',
     `low_confidence`  TINYINT       NOT NULL DEFAULT 0 COMMENT '0/1 布尔语义，不枚举化',
     `actual_dept_id`  VARCHAR(32)   NULL COMMENT '实际科室：挂号确认接口在 register_success 时同事务写入（非 feedback 回写）',
+    `register_source` VARCHAR(32)   NULL COMMENT '挂号方式/来源枚举：manual/agent/agent_modified；NULL=未挂号',
     `top1_hit`        TINYINT       NULL COMMENT '0/1',
     `top3_hit`        TINYINT       NULL COMMENT '0/1',
     `aggregated`      TINYINT       NOT NULL DEFAULT 0 COMMENT '增量标记 0/1',

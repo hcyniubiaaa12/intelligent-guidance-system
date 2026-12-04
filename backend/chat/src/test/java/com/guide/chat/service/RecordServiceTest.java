@@ -7,6 +7,7 @@ import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.GuideRecord;
 import com.guide.chat.enums.MessageRole;
+import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatSessionMapper;
@@ -581,8 +582,117 @@ class RecordServiceTest {
         RecordDTO.RegisterStatusVO vo = service.registerStatus(ME, "2001");
 
         assertTrue(vo.booked());
+        assertEquals("d-neuro", vo.actualDeptId());
         assertEquals("神经内科", vo.actualDept());
         assertEquals("门诊楼 4 层 A 区", vo.actualDeptLocation());
+        assertFalse(vo.modifiable(), "旧卡自身不是代挂记录，不可从旧卡链接直接触发改科");
+        assertEquals("d-digest", vo.recDeptId());
+        assertEquals("s1", vo.sessionId());
+    }
+
+    @Test
+    @DisplayName("结论卡回放：registerSource 透出小写编码，modifiable 仅在 AGENT 时为 true")
+    void cardExposesRegisterSourceAndModifiable() {
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(20, 9, 0), SessionStatus.CLOSED, 0));
+        when(messageMapper.selectList(any())).thenReturn(List.of());
+
+        GuideRecord unbooked = record("3001", "d-neuro", null);
+        GuideRecord manual = record("3002", "d-neuro", "d-neuro");
+        manual.setRegisterSource(RegisterSource.MANUAL);
+        GuideRecord agent = record("3003", "d-neuro", "d-neuro");
+        agent.setRegisterSource(RegisterSource.AGENT);
+        GuideRecord agentModified = record("3004", "d-neuro", "d-digest");
+        agentModified.setRegisterSource(RegisterSource.AGENT_MODIFIED);
+        when(recordMapper.selectList(any())).thenReturn(List.of(unbooked, manual, agent, agentModified));
+
+        List<RecordDTO.CardVO> cards = service.sessionDetail(ME, "s1").cards();
+
+        assertNull(cards.get(0).registerSource());
+        assertFalse(cards.get(0).modifiable());
+
+        assertEquals("manual", cards.get(1).registerSource());
+        assertFalse(cards.get(1).modifiable());
+
+        assertEquals("agent", cards.get(2).registerSource());
+        assertTrue(cards.get(2).modifiable());
+
+        assertEquals("agent_modified", cards.get(3).registerSource());
+        assertFalse(cards.get(3).modifiable());
+    }
+
+    @Test
+    @DisplayName("查挂号状态：透出 actualDeptId / registerSource / modifiable / recDeptId / recTop3 / sessionId")
+    void registerStatusExposesSourceModifiableAndRecTop3() {
+        String top3Json = "[{\"deptId\":\"d-neuro\",\"dept\":\"神经内科\",\"confidence\":0.84},"
+                + "{\"deptId\":\"d-digest\",\"dept\":\"消化内科\",\"confidence\":0.12}]";
+
+        GuideRecord agentRecord = record("4001", "d-neuro", "d-neuro");
+        agentRecord.setRegisterSource(RegisterSource.AGENT);
+        agentRecord.setRecTop3(top3Json);
+        when(recordMapper.selectById("4001")).thenReturn(agentRecord);
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(20, 9, 0), SessionStatus.CLOSED, 0));
+
+        RecordDTO.RegisterStatusVO agentVo = service.registerStatus(ME, "4001");
+        assertTrue(agentVo.booked());
+        assertEquals("d-neuro", agentVo.actualDeptId());
+        assertEquals("agent", agentVo.registerSource());
+        assertTrue(agentVo.modifiable());
+        assertEquals("d-neuro", agentVo.recDeptId());
+        assertEquals("s1", agentVo.sessionId());
+        assertEquals(2, agentVo.recTop3().size());
+        assertEquals("d-neuro", agentVo.recTop3().get(0).deptId());
+        assertEquals(84, agentVo.recTop3().get(0).pct());
+
+        GuideRecord manualRecord = record("4002", "d-neuro", "d-neuro");
+        manualRecord.setRegisterSource(RegisterSource.MANUAL);
+        manualRecord.setRecTop3(top3Json);
+        when(recordMapper.selectById("4002")).thenReturn(manualRecord);
+
+        RecordDTO.RegisterStatusVO manualVo = service.registerStatus(ME, "4002");
+        assertEquals("manual", manualVo.registerSource());
+        assertFalse(manualVo.modifiable());
+
+        GuideRecord modifiedRecord = record("4003", "d-neuro", "d-digest");
+        modifiedRecord.setRegisterSource(RegisterSource.AGENT_MODIFIED);
+        modifiedRecord.setRecTop3(top3Json);
+        when(recordMapper.selectById("4003")).thenReturn(modifiedRecord);
+
+        RecordDTO.RegisterStatusVO modifiedVo = service.registerStatus(ME, "4003");
+        assertEquals("d-digest", modifiedVo.actualDeptId());
+        assertEquals("agent_modified", modifiedVo.registerSource());
+        assertFalse(modifiedVo.modifiable());
+
+        GuideRecord unbookedRecord = record("4004", "d-neuro", null);
+        unbookedRecord.setRecTop3(top3Json);
+        when(recordMapper.selectById("4004")).thenReturn(unbookedRecord);
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(20, 9, 0), SessionStatus.ONGOING, 0));
+
+        RecordDTO.RegisterStatusVO unbookedVo = service.registerStatus(ME, "4004");
+        assertFalse(unbookedVo.booked());
+        assertNull(unbookedVo.actualDeptId());
+        assertNull(unbookedVo.registerSource());
+        assertFalse(unbookedVo.modifiable());
+        assertEquals("d-neuro", unbookedVo.recDeptId());
+        assertEquals(2, unbookedVo.recTop3().size());
+        assertEquals("s1", unbookedVo.sessionId());
+    }
+
+    @Test
+    @DisplayName("同一会话由另一张卡代挂（AGENT）后，查旧卡挂号状态仍不可修改（仅原代挂记录可改）")
+    void registerStatusForUnbookedSiblingOfAgentCardIsNotModifiable() {
+        GuideRecord oldCard = record("5001", "d-digest", null);
+        GuideRecord agentBooked = record("5002", "d-neuro", "d-neuro");
+        agentBooked.setRegisterSource(RegisterSource.AGENT);
+        when(recordMapper.selectById("5001")).thenReturn(oldCard);
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(20, 9, 0), SessionStatus.CLOSED, 1));
+        when(recordMapper.selectList(any())).thenReturn(List.of(oldCard, agentBooked));
+
+        RecordDTO.RegisterStatusVO vo = service.registerStatus(ME, "5001");
+
+        assertTrue(vo.booked());
+        assertEquals("d-neuro", vo.actualDeptId());
+        assertEquals("agent", vo.registerSource());
+        assertFalse(vo.modifiable(), "请求的是未挂号的旧卡 5001，不是代挂卡 5002，modifiable 必须为 false");
     }
 
     @Test
