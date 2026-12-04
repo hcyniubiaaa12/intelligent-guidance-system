@@ -38,6 +38,8 @@ public class PromptProperties {
     public static final String PLACEHOLDER_TOOL_RULES = "{tool_rules}";
     /** agent 动态背景里的「必须检索」安全下限提示（仅医疗/症状类轮次出现） */
     public static final String PLACEHOLDER_MUST_RETRIEVE = "{must_retrieve}";
+    /** agent 动态背景里的「当前会话最新结论卡」可代挂摘要（可选；为空时整段消失） */
+    public static final String PLACEHOLDER_LATEST_CARD = "{latest_card}";
     public static final String PLACEHOLDER_DIALOGUE = "{dialogue}";
     /** 禁言话术里的剩余分钟数 */
     public static final String PLACEHOLDER_MINUTES = "{minutes}";
@@ -279,18 +281,18 @@ public class PromptProperties {
                 List.of(PLACEHOLDER_MARKER, PLACEHOLDER_TOOL_RULES));
         forbid(diagnosis.getAgentSystemTemplate(), "prompts.diagnosis.agent-system-template",
                 List.of(PLACEHOLDER_KNOWLEDGE, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
-                        PLACEHOLDER_DEPTS, PLACEHOLDER_EXTRA, PLACEHOLDER_MUST_RETRIEVE));
+                        PLACEHOLDER_DEPTS, PLACEHOLDER_EXTRA, PLACEHOLDER_MUST_RETRIEVE, PLACEHOLDER_LATEST_CARD));
         require(diagnosis.getAgentContextTemplate(), "prompts.diagnosis.agent-context-template",
                 List.of(PLACEHOLDER_DEPTS, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
-                        PLACEHOLDER_MUST_RETRIEVE, PLACEHOLDER_EXTRA));
+                        PLACEHOLDER_LATEST_CARD, PLACEHOLDER_MUST_RETRIEVE, PLACEHOLDER_EXTRA));
         require(diagnosis.getAgentToolSystemTemplate(), "prompts.diagnosis.agent-tool-system-template",
                 List.of(PLACEHOLDER_TOOL_RULES));
         forbid(diagnosis.getAgentToolSystemTemplate(), "prompts.diagnosis.agent-tool-system-template",
                 List.of(PLACEHOLDER_KNOWLEDGE, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
-                        PLACEHOLDER_DEPTS, PLACEHOLDER_EXTRA, PLACEHOLDER_MUST_RETRIEVE));
+                        PLACEHOLDER_DEPTS, PLACEHOLDER_EXTRA, PLACEHOLDER_MUST_RETRIEVE, PLACEHOLDER_LATEST_CARD));
         require(diagnosis.getAgentToolContextTemplate(), "prompts.diagnosis.agent-tool-context-template",
                 List.of(PLACEHOLDER_DEPTS, PLACEHOLDER_PROFILE, PLACEHOLDER_MEMORY, PLACEHOLDER_PARTS,
-                        PLACEHOLDER_MUST_RETRIEVE, PLACEHOLDER_EXTRA));
+                        PLACEHOLDER_LATEST_CARD, PLACEHOLDER_MUST_RETRIEVE, PLACEHOLDER_EXTRA));
         require(agent.getToolRules(), "prompts.agent.tool-rules", List.of());
         require(agent.getTerminalToolRules(), "prompts.agent.terminal-tool-rules", List.of());
         require(agent.getRepairInstruction(), "prompts.agent.repair-instruction", List.of());

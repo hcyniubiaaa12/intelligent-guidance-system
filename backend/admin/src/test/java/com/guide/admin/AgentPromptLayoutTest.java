@@ -33,8 +33,10 @@ class AgentPromptLayoutTest {
 
     private PromptBuilder builder;
     private String agentSystemTemplate;
+    private String agentToolSystemTemplate;
     private String legacySystemTemplate;
     private String toolRules;
+    private String terminalToolRules;
     private String repairInstruction;
 
     @BeforeEach
@@ -57,8 +59,10 @@ class AgentPromptLayoutTest {
         properties.getAgent().setRepairInstruction((String) agent.get("repair-instruction"));
         builder = new PromptBuilder(properties);
         agentSystemTemplate = properties.getDiagnosis().getAgentSystemTemplate();
+        agentToolSystemTemplate = properties.getDiagnosis().getAgentToolSystemTemplate();
         legacySystemTemplate = properties.getDiagnosis().getSystemTemplate();
         toolRules = properties.getAgent().getToolRules();
+        terminalToolRules = properties.getAgent().getTerminalToolRules();
         repairInstruction = properties.getAgent().getRepairInstruction();
     }
 
@@ -242,6 +246,37 @@ class AgentPromptLayoutTest {
                 .contains("ask_followup")
                 .contains("answer_info")
                 .contains("submit_recommendation");
+    }
+
+    @Test
+    @DisplayName("双模式工具规则包含 register_dept 代挂边界；静态模板禁止 {latest_card}；动态背景承载最新结论卡摘要")
+    void registerDeptRulesPresentInBothModesAndLatestCardStaysDynamic() {
+        assertThat(agentSystemTemplate).doesNotContain(PromptProperties.PLACEHOLDER_LATEST_CARD);
+        assertThat(agentToolSystemTemplate).doesNotContain(PromptProperties.PLACEHOLDER_LATEST_CARD);
+
+        assertThat(toolRules)
+                .contains("register_dept")
+                .contains("Top3")
+                .contains("硬警报")
+                .contains("verdict=INFO")
+                .doesNotContain("工具是只读的");
+        assertThat(terminalToolRules)
+                .contains("register_dept")
+                .contains("Top3")
+                .contains("硬警报")
+                .contains("answer_info");
+
+        RagRequest req = request(null, List.of(), List.of(),
+                List.of(new DeptOption("d1", "心血管内科", "诊治冠心病。")), false);
+        String cardSummary = "状态：可代挂\nTop3 推荐：1. 心血管内科（82%）";
+        String markerCtx = builder.agentContext(req, false, false, cardSummary).content();
+        String toolCtx = builder.agentToolContext(req, false, false, cardSummary).content();
+        assertThat(markerCtx).contains("【当前会话最新结论卡】").contains("心血管内科（82%）");
+        assertThat(toolCtx).contains("【当前会话最新结论卡】").contains("心血管内科（82%）");
+
+        // 无结论卡摘要时块整体消失，不留三连换行
+        String emptyToolCtx = builder.agentToolContext(req, false, false, null).content();
+        assertThat(emptyToolCtx).doesNotContain("【当前会话最新结论卡】").doesNotContain("\n\n\n");
     }
 
     // —— 夹具 ——
