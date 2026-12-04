@@ -18,6 +18,7 @@ import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.ChatToolTraceMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
 import com.guide.chat.tool.RecentVisitsTool;
+import com.guide.chat.tool.RegisterDeptTool;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
 import com.guide.common.util.TextUtil;
@@ -184,7 +185,126 @@ public class RecordService {
         return new RecordDTO.SessionDetailVO(
                 toItem(session, messages, records, deptCache),
                 replay, questions, buildCards(records, messages, deptCache),
-                buildVisitCards(sessionId, messages));
+                buildVisitCards(sessionId, messages),
+                buildBookingCards(sessionId, records, messages, deptCache));
+    }
+
+    /**
+     * 重建回放中的代挂成功卡：唯一事实源是 {@code guide_record}，{@code chat_tool_trace} 仅用于定位
+     * {@code afterMessageIndex}。
+     *
+     * <ul>
+     *   <li>仅原始由代挂工具完成的记录（{@code agent} / {@code agent_modified}）产出卡片；
+     *       患者手动挂号（{@code manual}）不渲染代挂卡；</li>
+     *   <li>科室名称、位置、来源、{@code modifiable} 与 {@code isTop1} 全部取自最新 {@code guide_record}
+     *       + {@code DeptService}，确保患者事后改科后回放实时反映新科室与锁定态；</li>
+     *   <li>若 {@code register_dept} 轨迹缺失（如轨迹落库失败），优雅回落至会话末条消息下标。</li>
+     * </ul>
+     */
+    private List<RecordDTO.BookingCardVO> buildBookingCards(String sessionId, List<GuideRecord> records,
+                                                            List<ChatMessage> messages, Map<String, Dept> deptCache) {
+        List<GuideRecord> agentBooked = records.stream()
+                .filter(r -> r.getActualDeptId() != null
+                        && (r.getRegisterSource() == RegisterSource.AGENT
+                        || r.getRegisterSource() == RegisterSource.AGENT_MODIFIED))
+                .toList();
+        if (agentBooked.isEmpty()) {
+            return List.of();
+        }
+
+        Map<String, ChatToolTrace> traceByRecordId = new LinkedHashMap<>();
+        ChatToolTrace fallbackTrace = null;
+        if (toolTraceMapper != null && !messages.isEmpty()) {
+            List<ChatToolTrace> traces = toolTraceMapper.selectList(Wrappers.<ChatToolTrace>lambdaQuery()
+                    .eq(ChatToolTrace::getSessionId, sessionId)
+                    .eq(ChatToolTrace::getToolName, RegisterDeptTool.NAME)
+                    .eq(ChatToolTrace::getStatus, ToolTraceStatus.OK)
+                    .orderByAsc(ChatToolTrace::getCreatedAt)
+                    .orderByAsc(ChatToolTrace::getId));
+            if (traces != null) {
+                for (ChatToolTrace trace : traces) {
+                    if (!RegisterDeptTool.NAME.equals(trace.getToolName())
+                            || trace.getStatus() != ToolTraceStatus.OK) {
+                        continue;
+                    }
+                    String matchedRecordId = extractBookedRecordId(trace.getResult());
+                    if (matchedRecordId != null) {
+                        traceByRecordId.put(matchedRecordId, trace);
+                    }
+                    fallbackTrace = trace;
+                }
+            }
+        }
+
+        List<RecordDTO.BookingCardVO> out = new ArrayList<>(agentBooked.size());
+        int defaultAnchor = Math.max(0, messages.size() - 1);
+        for (GuideRecord record : agentBooked) {
+            ChatToolTrace trace = traceByRecordId.getOrDefault(record.getId(), fallbackTrace);
+            int anchor = (trace != null && !messages.isEmpty())
+                    ? afterTurnMessageIndex(messages, trace.getMessageId(), trace.getId())
+                    : defaultAnchor;
+            Dept actual = dept(record.getActualDeptId(), deptCache);
+            boolean modifiable = record.getRegisterSource() == RegisterSource.AGENT;
+            boolean isTop1 = record.getActualDeptId().equals(record.getRecDeptId());
+            List<ChatDTO.AlertVO> hardAlerts = parseHardAlerts(record.getEvidence(), record.getId());
+            out.add(new RecordDTO.BookingCardVO(
+                    record.getId(),
+                    anchor,
+                    record.getActualDeptId(),
+                    actual == null ? null : actual.getName(),
+                    actual == null ? null : actual.getLocation(),
+                    sourceCode(record.getRegisterSource()),
+                    modifiable,
+                    isTop1,
+                    hardAlerts));
+        }
+        return out;
+    }
+
+    private String extractBookedRecordId(String resultJson) {
+        if (resultJson == null || resultJson.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(resultJson);
+            if (!root.path("ok").asBoolean(false)) {
+                return null;
+            }
+            return textOrNull(root.path("recordId"));
+        } catch (Exception e) {
+            log.debug("register_dept 轨迹解析失败，忽略锚点匹配：{}", e.getMessage());
+            return null;
+        }
+    }
+
+    private List<ChatDTO.AlertVO> parseHardAlerts(String evidenceJson, String recordId) {
+        if (evidenceJson == null || evidenceJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode evidence = objectMapper.readTree(evidenceJson);
+            List<ChatDTO.AlertVO> alerts = new ArrayList<>();
+            for (JsonNode node : evidence.path("alerts")) {
+                String level = node.path("level").asText(null);
+                if (!"hard".equalsIgnoreCase(level)) {
+                    continue;
+                }
+                String text = node.path("text").asText("");
+                if (text.isBlank()) {
+                    continue;
+                }
+                alerts.add(new ChatDTO.AlertVO(
+                        level,
+                        text,
+                        node.path("anchor").asText(null),
+                        node.path("source").asText(null),
+                        node.path("memoryId").asText(null)));
+            }
+            return alerts;
+        } catch (Exception e) {
+            log.warn("代挂成功卡硬警报解析失败（记录 {}）：{}", recordId, e.getMessage());
+            return List.of();
+        }
     }
 
     /**
