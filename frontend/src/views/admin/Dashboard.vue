@@ -87,6 +87,7 @@
               <th>推荐科室</th>
               <th>置信度</th>
               <th>实际科室</th>
+              <th>挂号方式</th>
               <th>结果</th>
             </tr>
           </thead>
@@ -97,6 +98,14 @@
               <td>{{ r.recDept }}</td>
               <td>{{ r.confidence === null ? '—' : r.confidence + '%' }}</td>
               <td>{{ r.actualDept || '—' }}</td>
+              <td>
+                <span
+                  v-if="sourceTag(r.registerSource)"
+                  class="a-tag"
+                  :class="sourceTag(r.registerSource).cls"
+                >{{ sourceTag(r.registerSource).label }}</span>
+                <template v-else>—</template>
+              </td>
               <td>
                 <span class="a-tag" :class="tagClass(r.tone)">{{ r.result }}</span>
               </td>
@@ -151,6 +160,13 @@ function tagClass(tone) {
   if (tone === 'ok') return 'a-tag--ok'
   if (tone === 'warn') return 'a-tag--warn'
   return 'a-tag--plain'
+}
+
+function sourceTag(source) {
+  if (source === 'manual') return { label: '自挂', cls: 'a-tag--plain' }
+  if (source === 'agent') return { label: '代挂', cls: '' }
+  if (source === 'agent_modified') return { label: '代挂·已改', cls: 'a-tag--warn' }
+  return null
 }
 
 // 后端返 ISO 串（与 UserManage 的 fmtDate 同源约定），截成 MM-DD HH:mm

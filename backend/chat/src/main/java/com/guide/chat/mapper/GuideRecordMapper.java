@@ -22,12 +22,13 @@ public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
      * @return 影响行数：1 = 写入成功；0 = 已被挂号或记录不存在
      */
     @Update("UPDATE guide_record SET actual_dept_id = #{actualDeptId}, top1_hit = #{top1Hit}, "
-            + "top3_hit = #{top3Hit}, updated_at = NOW() "
+            + "top3_hit = #{top3Hit}, register_source = #{registerSource}, updated_at = NOW() "
             + "WHERE id = #{recordId} AND deleted = 0 AND actual_dept_id IS NULL")
     int tryConfirmRegister(@Param("recordId") String recordId,
                            @Param("actualDeptId") String actualDeptId,
                            @Param("top1Hit") int top1Hit,
-                           @Param("top3Hit") int top3Hit);
+                           @Param("top3Hit") int top3Hit,
+                           @Param("registerSource") String registerSource);
 
     /**
      * 当前用户已挂号（实际科室非空）且所属会话未归档的最近导诊记录（recent_visits 工具）。

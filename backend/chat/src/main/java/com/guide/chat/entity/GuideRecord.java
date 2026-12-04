@@ -1,6 +1,7 @@
 package com.guide.chat.entity;
 
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.guide.chat.enums.RegisterSource;
 import com.guide.common.entity.BaseEntity;
 import lombok.Getter;
 import lombok.Setter;
@@ -30,6 +31,9 @@ public class GuideRecord extends BaseEntity {
 
     /** 挂号确认时同事务写入 */
     private String actualDeptId;
+
+    /** 挂号方式/来源枚举（manual / agent / agent_modified；未挂号为 null） */
+    private RegisterSource registerSource;
 
     /** 0/1 */
     private Integer top1Hit;

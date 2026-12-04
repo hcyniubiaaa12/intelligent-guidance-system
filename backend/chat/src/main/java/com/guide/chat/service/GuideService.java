@@ -11,7 +11,9 @@ import com.guide.auth.support.SurgeryEntry;
 import com.guide.chat.dto.ChatDTO;
 import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.GuideRecord;
+import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
+import com.guide.chat.event.RegisterSuccessEvent;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
 import com.guide.chat.support.ProfileAlertDetector;
@@ -25,8 +27,9 @@ import com.guide.kb.entity.Dept;
 import com.guide.kb.service.DeptService;
 import com.guide.rag.dto.RagAnswer;
 import com.guide.rag.dto.RagContext;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,7 +51,6 @@ import java.util.stream.IntStream;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class GuideService {
 
     /** 证据快照中 prompt 摘要的最大长度 */
@@ -66,6 +68,36 @@ public class GuideService {
     private final RecommendableDepts recommendableDepts;
     private final SysConfigService sysConfigService;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
+
+    @Autowired
+    public GuideService(GuideRecordMapper guideRecordMapper,
+                        ChatSessionMapper sessionMapper,
+                        DeptService deptService,
+                        RecommendableDepts recommendableDepts,
+                        SysConfigService sysConfigService,
+                        ObjectMapper objectMapper,
+                        ApplicationEventPublisher eventPublisher) {
+        this.guideRecordMapper = guideRecordMapper;
+        this.sessionMapper = sessionMapper;
+        this.deptService = deptService;
+        this.recommendableDepts = recommendableDepts;
+        this.sysConfigService = sysConfigService;
+        this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
+    }
+
+    /** 兼容不涉及挂号事件发布的旧单测夹具 */
+    GuideService(GuideRecordMapper guideRecordMapper,
+                 ChatSessionMapper sessionMapper,
+                 DeptService deptService,
+                 RecommendableDepts recommendableDepts,
+                 SysConfigService sysConfigService,
+                 ObjectMapper objectMapper) {
+        this(guideRecordMapper, sessionMapper, deptService, recommendableDepts,
+                sysConfigService, objectMapper, event -> {
+                });
+    }
 
     /**
      * 结论落库 + 组装 result 事件载荷。
@@ -322,16 +354,19 @@ public class GuideService {
 
         int top1Hit = dept.getId().equals(record.getRecDeptId()) ? 1 : 0;
         int top3Hit = top3Contains(record.getRecTop3(), dept.getId()) ? 1 : 0;
-        int updated = guideRecordMapper.tryConfirmRegister(record.getId(), dept.getId(), top1Hit, top3Hit);
+        int updated = guideRecordMapper.tryConfirmRegister(record.getId(), dept.getId(), top1Hit, top3Hit,
+                RegisterSource.MANUAL.getCode());
         if (updated == 0) {
             throw new BizException(ErrorCode.RECORD_ALREADY_REGISTERED);
         }
         record.setActualDeptId(dept.getId());
+        record.setRegisterSource(RegisterSource.MANUAL);
         record.setTop1Hit(top1Hit);
         record.setTop3Hit(top3Hit);
         session.setStatus(SessionStatus.CLOSED);
-        log.info("挂号确认：recordId={} 实际科室={}｜命中 top1={} top3={}（top1 未中 top3 中=排序精度问题，不进回流）",
-                record.getId(), dept.getName(), top1Hit, top3Hit);
+        eventPublisher.publishEvent(new RegisterSuccessEvent(record.getId(), userId, dept.getId()));
+        log.info("挂号确认：recordId={} 实际科室={} 来源={}｜命中 top1={} top3={}（top1 未中 top3 中=排序精度问题，不进回流）",
+                record.getId(), dept.getName(), RegisterSource.MANUAL.getCode(), top1Hit, top3Hit);
 
         return new ChatDTO.RegisterVO(session.getId(), dept.getId(), dept.getName(), dept.getLocation());
     }

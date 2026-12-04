@@ -10,6 +10,7 @@ import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.ChatToolTrace;
 import com.guide.chat.entity.GuideRecord;
 import com.guide.chat.enums.MessageRole;
+import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.enums.ToolTraceStatus;
 import com.guide.chat.mapper.ChatMessageMapper;
@@ -348,24 +349,32 @@ public class RecordService {
         if (session == null || !userId.equals(session.getUserId())) {
             throw new BizException(ErrorCode.RECORD_NOT_FOUND);
         }
-        String bookedDeptId = record.getActualDeptId();
-        if (bookedDeptId == null && session.getStatus() == SessionStatus.CLOSED) {
+        GuideRecord bookedRecord = record.getActualDeptId() != null ? record : null;
+        if (bookedRecord == null && session.getStatus() == SessionStatus.CLOSED) {
             // 同一会话可出多张卡：若患者已给另一张卡挂过号并结束了本次就诊，
             // 旧卡的挂号链接打开时也直接回显本次就诊已挂的科室，避免提供必然失败的确认按钮。
             List<GuideRecord> sessionRecords = loadRecordsBySession(List.of(session.getId()))
                     .getOrDefault(session.getId(), List.of());
-            GuideRecord bookedRecord = bookedOf(sessionRecords);
-            if (bookedRecord != null) {
-                bookedDeptId = bookedRecord.getActualDeptId();
-            }
+            bookedRecord = bookedOf(sessionRecords);
         }
-        if (bookedDeptId == null) {
-            return new RecordDTO.RegisterStatusVO(false, null, null);
+        List<ChatDTO.Top3Item> recTop3 = parseTop3(record.getRecTop3(), record.getId());
+        if (bookedRecord == null) {
+            return new RecordDTO.RegisterStatusVO(false, null, null, null, null, false,
+                    record.getRecDeptId(), recTop3, record.getSessionId());
         }
-        Dept actual = dept(bookedDeptId, new LinkedHashMap<>());
+        Dept actual = dept(bookedRecord.getActualDeptId(), new LinkedHashMap<>());
+        // modifiable 严格以「当前请求的这条记录本身是否为 AGENT 代挂」为准：
+        // 若患者从同会话另一张未挂号旧卡点进挂号页，该旧卡不是代挂记录，不可从旧卡 recordId 触发改科。
+        boolean modifiable = record.getRegisterSource() == RegisterSource.AGENT;
         return new RecordDTO.RegisterStatusVO(true,
+                bookedRecord.getActualDeptId(),
                 actual == null ? null : actual.getName(),
-                actual == null ? null : actual.getLocation());
+                actual == null ? null : actual.getLocation(),
+                sourceCode(bookedRecord.getRegisterSource()),
+                modifiable,
+                record.getRecDeptId(),
+                recTop3,
+                record.getSessionId());
     }
 
     // ---------------------------------------------------------------- 组装
@@ -432,23 +441,12 @@ public class RecordService {
         boolean booked = record.getActualDeptId() != null;
         Dept actual = booked ? dept(record.getActualDeptId(), deptCache) : null;
 
-        List<ChatDTO.Top3Item> top3 = new ArrayList<>();
+        List<ChatDTO.Top3Item> top3 = parseTop3(record.getRecTop3(), record.getId());
         List<ChatDTO.Cite> cites = new ArrayList<>();
         List<ChatDTO.AlertVO> alerts = new ArrayList<>();
         String note = null;
         String profileText = null;
         try {
-            JsonNode array = record.getRecTop3() == null ? null : objectMapper.readTree(record.getRecTop3());
-            if (array != null) {
-                for (JsonNode node : array) {
-                    JsonNode conf = node.get("confidence");
-                    // deptId 是 2026-10-02 起才写进快照的，老记录这一项为 null：
-                    // 前端按「无名次」处理（不参与挂号页提序），不影响其余字段的回放
-                    top3.add(new ChatDTO.Top3Item(node.path("deptId").asText(null),
-                            node.path("dept").asText(),
-                            conf == null || conf.isNull() ? null : (int) Math.round(conf.asDouble() * 100)));
-                }
-            }
             JsonNode evidence = record.getEvidence() == null ? null : objectMapper.readTree(record.getEvidence());
             if (evidence != null) {
                 // 判断依据的口径与实时结论卡一致：**只列模型引用的注**（快照里的 model_cited），
@@ -508,7 +506,32 @@ public class RecordService {
                 rec == null ? null : rec.getName(), record.getConfidence(), top3, note, cites,
                 record.getLowConfidence() != null && record.getLowConfidence() == 1,
                 booked, actual == null ? null : actual.getName(),
-                actual == null ? null : actual.getLocation(), profileText, alerts);
+                actual == null ? null : actual.getLocation(), profileText, alerts,
+                sourceCode(record.getRegisterSource()),
+                record.getRegisterSource() == RegisterSource.AGENT);
+    }
+
+    private List<ChatDTO.Top3Item> parseTop3(String recTop3Json, String recordId) {
+        if (recTop3Json == null || recTop3Json.isBlank()) {
+            return List.of();
+        }
+        List<ChatDTO.Top3Item> top3 = new ArrayList<>();
+        try {
+            JsonNode array = objectMapper.readTree(recTop3Json);
+            if (array != null && array.isArray()) {
+                for (JsonNode node : array) {
+                    JsonNode conf = node.get("confidence");
+                    // deptId 是 2026-10-02 起才写进快照的，老记录这一项为 null：
+                    // 前端按「无名次」处理（不参与挂号页提序），不影响其余字段的回放
+                    top3.add(new ChatDTO.Top3Item(node.path("deptId").asText(null),
+                            node.path("dept").asText(),
+                            conf == null || conf.isNull() ? null : (int) Math.round(conf.asDouble() * 100)));
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Top3 快照解析失败（记录 {}）：{}", recordId, e.getMessage());
+        }
+        return top3;
     }
 
     /**
@@ -601,5 +624,9 @@ public class RecordService {
 
     private String roleCode(MessageRole role) {
         return role == null ? MessageRole.AI.getCode() : role.getCode();
+    }
+
+    private String sourceCode(RegisterSource source) {
+        return source == null ? null : source.getCode();
     }
 }

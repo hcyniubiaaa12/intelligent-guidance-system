@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.GuideRecord;
+import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
 import com.guide.common.util.PageUtil;
@@ -264,10 +265,33 @@ class DashboardServiceTest {
         registered.setSessionId("s1");
         registered.setRecDeptId("d1");
         registered.setActualDeptId("d2");
+        registered.setRegisterSource(RegisterSource.MANUAL);
         registered.setConfidence(0.876);
         registered.setTop1Hit(0);
         registered.setTop3Hit(1);
         registered.setCreatedAt(LocalDateTime.now());
+
+        GuideRecord agentBooked = new GuideRecord();
+        agentBooked.setId("g3");
+        agentBooked.setSessionId("s3");
+        agentBooked.setRecDeptId("d1");
+        agentBooked.setActualDeptId("d1");
+        agentBooked.setRegisterSource(RegisterSource.AGENT);
+        agentBooked.setConfidence(0.91);
+        agentBooked.setTop1Hit(1);
+        agentBooked.setTop3Hit(1);
+        agentBooked.setCreatedAt(LocalDateTime.now());
+
+        GuideRecord agentModified = new GuideRecord();
+        agentModified.setId("g4");
+        agentModified.setSessionId("s4");
+        agentModified.setRecDeptId("d1");
+        agentModified.setActualDeptId("d2");
+        agentModified.setRegisterSource(RegisterSource.AGENT_MODIFIED);
+        agentModified.setConfidence(0.75);
+        agentModified.setTop1Hit(0);
+        agentModified.setTop3Hit(0);
+        agentModified.setCreatedAt(LocalDateTime.now());
 
         GuideRecord notRegistered = new GuideRecord();
         notRegistered.setId("g2");
@@ -278,8 +302,8 @@ class DashboardServiceTest {
         notRegistered.setCreatedAt(LocalDateTime.now());
 
         Page<GuideRecord> page = new Page<>(1, 10);
-        page.setRecords(List.of(registered, notRegistered));
-        page.setTotal(2);
+        page.setRecords(List.of(registered, notRegistered, agentBooked, agentModified));
+        page.setTotal(4);
 
         // 故意超过看板主诉摘要的截断长度，验证截断本身
         String longComplaint = "胸口闷，爬楼梯的时候更明显，休息一会儿能缓过来，最近这几天都是这样，"
@@ -310,22 +334,27 @@ class DashboardServiceTest {
 
         @SuppressWarnings("unchecked")
         List<DashboardDTO.RecordVO> records = (List<DashboardDTO.RecordVO>) result.getRecords();
-        assertThat(records).hasSize(2);
+        assertThat(records).hasSize(4);
 
         DashboardDTO.RecordVO vo = records.get(0);
         assertThat(vo.getComplaint()).startsWith("胸口闷，爬楼梯的时候更明显").endsWith("…")
                 .hasSizeLessThan(longComplaint.length());
         assertThat(vo.getRecDept()).isEqualTo("心血管内科");
         assertThat(vo.getActualDept()).isEqualTo("呼吸内科");
+        assertThat(vo.getRegisterSource()).isEqualTo("manual");
         assertThat(vo.getConfidence()).isEqualTo(88);
         assertThat(vo.getResult()).isEqualTo("top-3 命中");
         assertThat(vo.getTone()).isEqualTo("plain");
 
         DashboardDTO.RecordVO unregistered = records.get(1);
         assertThat(unregistered.getActualDept()).isNull();
+        assertThat(unregistered.getRegisterSource()).isNull();
         assertThat(unregistered.getConfidence()).isNull();
         assertThat(unregistered.getResult()).isEqualTo("未反馈");
         assertThat(unregistered.getComplaint()).isEqualTo("胳膊起疹子");
+
+        assertThat(records.get(2).getRegisterSource()).isEqualTo("agent");
+        assertThat(records.get(3).getRegisterSource()).isEqualTo("agent_modified");
     }
 
     @Test
