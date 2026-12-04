@@ -153,26 +153,38 @@ public class HealthProfileService {
     }
 
     /**
-     * 注册时采集性别与出生年（选填，同一事务内随用户创建写入档案）。
-     *
-     * <p>两个都不填时**不建档**——空档案行没有意义，且会让「未建档」与「填了但全空」变得无法区分。
-     * 用户是新建的，正常情况下不存在旧档案；判存在仍按物理行判（唯一键口径，见《数据库设计.md》§0.1）。
-     *
-     * <p>只写 {@code gender} / {@code birth_year}：档案其余字段留空，患者之后自己补。
-     * 非法性别 / 出生年直接抛 {@code PARAM_INVALID}，让注册整体回滚。
+     * 注册时采集性别与出生年（兼容旧 3 参入口）。
      */
     @Transactional
     public void createOnRegister(String userId, String genderCode, Integer birthYear) {
+        createOnRegister(userId, genderCode, birthYear, null, null);
+    }
+
+    /**
+     * 注册时采集性别与出生日期（选填，同一事务内随用户创建写入档案）。
+     *
+     * <p>都为空时**不建档**——空档案行没有意义，且会让「未建档」与「填了但全空」变得无法区分。
+     * 用户是新建的，正常情况下不存在旧档案；判存在仍按物理行判（唯一键口径，见《数据库设计.md》§0.1）。
+     *
+     * <p>出生日期复用与档案保存相同的 {@link #parseBirthParts} 校验（年必填、月日可空、闰年与不晚于今天）；
+     * 非法性别或出生日期直接抛 {@code PARAM_INVALID}，让注册整体回滚。月/日只用于表单回填与年龄精度，
+     * 档案提示词仍只按出生年表述。
+     */
+    @Transactional
+    public void createOnRegister(String userId, String genderCode, Integer birthYear,
+                                 Integer birthMonth, Integer birthDay) {
         Gender gender = parseGender(genderCode);
-        Integer year = parseBirthYear(birthYear);
-        if (gender == null && year == null) {
+        BirthParts birth = parseBirthParts(birthYear, birthMonth, birthDay);
+        if (gender == null && birth.birthYear() == null) {
             return;
         }
         if (profileMapper.countIncludingDeleted(userId) == 0) {
             UserHealthProfile row = new UserHealthProfile();
             row.setUserId(userId);
             row.setGender(gender);
-            row.setBirthYear(year);
+            row.setBirthYear(birth.birthYear());
+            row.setBirthMonth(birth.birthMonth());
+            row.setBirthDay(birth.birthDay());
             row.setMedicationTags(toJson(List.of()));
             row.setAllergyTags(toJson(List.of()));
             row.setSurgeryTags(toJson(List.of()));
@@ -182,7 +194,9 @@ public class HealthProfileService {
         profileMapper.revive(userId);
         profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
                 .set(UserHealthProfile::getGender, gender)
-                .set(UserHealthProfile::getBirthYear, year)
+                .set(UserHealthProfile::getBirthYear, birth.birthYear())
+                .set(UserHealthProfile::getBirthMonth, birth.birthMonth())
+                .set(UserHealthProfile::getBirthDay, birth.birthDay())
                 .eq(UserHealthProfile::getUserId, userId));
     }
 

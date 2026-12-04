@@ -58,7 +58,7 @@
             </button>
           </nav>
 
-          <p class="p-hp__navnote">这些内容只用来帮您分诊。</p>
+          <p class="p-hp__navnote">这些内容只用来帮您导诊。</p>
         </aside>
 
         <button type="button" class="p-overlay__close p-hp__close" aria-label="关闭健康档案" @click="requestClose">

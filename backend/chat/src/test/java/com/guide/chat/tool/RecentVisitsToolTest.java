@@ -74,8 +74,8 @@ class RecentVisitsToolTest {
     @Test
     @DisplayName("省略 limit 默认取 2 条，只查当前用户；返回时间、推荐科室、实际科室、是否采纳")
     void defaultsToTwoAndMapsCurrentUserVisits() {
-        GuideRecord followed = record("d-cardio", "d-cardio", 1, LocalDateTime.of(2026, 11, 20, 9, 30));
-        GuideRecord switched = record("d-resp", "d-cardio", 0, LocalDateTime.of(2026, 11, 12, 14, 5));
+        GuideRecord followed = record("s-hist-1", "d-cardio", "d-cardio", 1, LocalDateTime.of(2026, 11, 20, 9, 30));
+        GuideRecord switched = record("s-hist-2", "d-resp", "d-cardio", 0, LocalDateTime.of(2026, 11, 12, 14, 5));
         when(recordMapper.findRecentVisits("u1", 2)).thenReturn(List.of(followed, switched));
         when(deptService.getById("d-cardio")).thenReturn(dept("d-cardio", "心血管内科"));
         when(deptService.getById("d-resp")).thenReturn(dept("d-resp", "呼吸内科"));
@@ -88,12 +88,14 @@ class RecentVisitsToolTest {
         JsonNode json = read(execution.resultJson());
         assertThat(json.path("count").asInt()).isEqualTo(2);
         JsonNode first = json.path("visits").get(0);
+        assertThat(first.path("sessionId").asText()).isEqualTo("s-hist-1");
         assertThat(first.path("time").asText()).isEqualTo("2026-11-20 09:30");
         assertThat(first.path("recommendedDept").asText()).isEqualTo("心血管内科");
         assertThat(first.path("actualDept").asText()).isEqualTo("心血管内科");
         assertTrue(first.path("followedRecommendation").asBoolean());
 
         JsonNode second = json.path("visits").get(1);
+        assertThat(second.path("sessionId").asText()).isEqualTo("s-hist-2");
         assertThat(second.path("time").asText()).isEqualTo("2026-11-12 14:05");
         assertThat(second.path("recommendedDept").asText()).isEqualTo("呼吸内科");
         assertThat(second.path("actualDept").asText()).isEqualTo("心血管内科");
@@ -201,7 +203,13 @@ class RecentVisitsToolTest {
     }
 
     private GuideRecord record(String recDeptId, String actualDeptId, int top1Hit, LocalDateTime createdAt) {
+        return record(null, recDeptId, actualDeptId, top1Hit, createdAt);
+    }
+
+    private GuideRecord record(String sessionId, String recDeptId, String actualDeptId, int top1Hit,
+                               LocalDateTime createdAt) {
         GuideRecord record = new GuideRecord();
+        record.setSessionId(sessionId);
         record.setRecDeptId(recDeptId);
         record.setActualDeptId(actualDeptId);
         record.setTop1Hit(top1Hit);

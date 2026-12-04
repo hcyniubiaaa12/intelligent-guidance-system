@@ -569,6 +569,61 @@ class RecordServiceTest {
         assertThrows(BizException.class, () -> service.registerStatus(ME, "2002"));
     }
 
+    @Test
+    @DisplayName("同一会话已由另一张卡挂号关闭时，查旧卡挂号状态直接回显已挂科室")
+    void registerStatusReturnsBookedDeptWhenSiblingCardBooked() {
+        GuideRecord oldCard = record("2001", "d-digest", null);
+        GuideRecord bookedCard = record("2002", "d-neuro", "d-neuro");
+        when(recordMapper.selectById("2001")).thenReturn(oldCard);
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(20, 9, 0), SessionStatus.CLOSED, 1));
+        when(recordMapper.selectList(any())).thenReturn(List.of(oldCard, bookedCard));
+
+        RecordDTO.RegisterStatusVO vo = service.registerStatus(ME, "2001");
+
+        assertTrue(vo.booked());
+        assertEquals("神经内科", vo.actualDept());
+        assertEquals("门诊楼 4 层 A 区", vo.actualDeptLocation());
+    }
+
+    @Test
+    @DisplayName("会话回放从 chat_tool_trace 重建近期就诊速览卡，同轮去重并落在对应助手消息之后")
+    void sessionDetailRebuildsVisitCardsFromRecentVisitsTraces() {
+        com.guide.chat.mapper.ChatToolTraceMapper traceMapper = mock(com.guide.chat.mapper.ChatToolTraceMapper.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        RecordService withTraces = new RecordService(sessionMapper, messageMapper, recordMapper, deptService,
+                new AnswerParser(objectMapper), chunkTextProvider, objectMapper, traceMapper);
+
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(10, 9, 0), SessionStatus.ONGOING, 0));
+        ChatMessage u1 = message("s1", MessageRole.USER, "我之前挂过什么科", at(10, 9, 0));
+        u1.setId("100");
+        ChatMessage a1 = message("s1", MessageRole.INFO, "您最近在消化内科挂过号。", at(10, 9, 1));
+        a1.setId("101");
+        ChatMessage u2 = message("s1", MessageRole.USER, "这次还是胃胀", at(10, 9, 2));
+        u2.setId("102");
+        when(messageMapper.selectList(any())).thenReturn(List.of(u1, a1, u2));
+        when(recordMapper.selectList(any())).thenReturn(List.of());
+
+        com.guide.chat.entity.ChatToolTrace t1 = new com.guide.chat.entity.ChatToolTrace();
+        t1.setId("200");
+        t1.setSessionId("s1");
+        t1.setMessageId("100");
+        t1.setToolName("recent_visits");
+        t1.setStatus(com.guide.chat.enums.ToolTraceStatus.OK);
+        t1.setResult("{\"count\":1,\"visits\":[{\"sessionId\":\"s-old\",\"time\":\"2026-09-01 08:30\","
+                + "\"recommendedDept\":\"消化内科\",\"actualDept\":\"消化内科\",\"followedRecommendation\":true}]}");
+        when(traceMapper.selectList(any())).thenReturn(List.of(t1));
+
+        RecordDTO.SessionDetailVO detail = withTraces.sessionDetail(ME, "s1");
+
+        assertEquals(1, detail.visitCards().size());
+        RecordDTO.VisitCardVO card = detail.visitCards().get(0);
+        assertEquals(1, card.afterMessageIndex(), "卡片应落在第 1 轮助手消息（下标 1）之后、第 2 轮用户消息之前");
+        assertEquals(1, card.visits().size());
+        assertEquals("s-old", card.visits().get(0).sessionId());
+        assertEquals("消化内科", card.visits().get(0).actualDept());
+        assertTrue(card.visits().get(0).followedRecommendation());
+    }
+
     // ---------------------------------------------------------------- 夹具
 
     private Dept dept(String id, String name, String location) {

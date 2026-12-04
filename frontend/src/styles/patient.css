@@ -10,37 +10,40 @@
    ============================================================ */
 
 .patient-root {
-  /* ---------- §2.1 色板（只用这些值；每项一个值）---------- */
-  --bg: #FAF5EF;              /* 页面底（暖沙）——最外层 */
-  --stage: #FDFAF6;           /* 对话舞台底：比 bg 亮一档 */
-  --rail: #F4EDE4;            /* 左侧栏底：比 bg 暗一档 */
-  --body-skin: #EFE6DC;       /* 人体图未选区域：暖中性肤色，比 rail 略暖 */
-  --body-skin-hover: #E2EEE9; /* 人体图悬停：肤色向主色浅底过渡 */
-  --body-gap: var(--stage);  /* 人体分块之间的缝，与画布底色相同 */
+  /* ---------- §2.1 色板 · 清瓷暖玉「导诊伙伴」（每项一个值，零硬编码散落）---------- */
+  --bg: #F6F8F7;              /* 页面底（清瓷柔灰绿）——最外层 */
+  --stage: #FCFDFC;           /* 对话舞台底：比 bg 亮一档的日光瓷白 */
+  --stage-aura: radial-gradient(ellipse 72% 42% at 50% 0%, rgba(15, 123, 108, .065), transparent 72%);
+  --rail: #EFF3F1;            /* 左侧栏底：柔和青玉浅灰，与纯白选中卡自然拉出明度差 */
+  --rail-pill: rgba(15, 123, 108, .065); /* 分段切换器凹槽底 */
+  --body-skin: #E7EEEB;       /* 人体图未选区域：清透浅青灰，在瓷白底上轮廓分明 */
+  --body-skin-hover: #D4ECE6; /* 人体图悬停：向主色浅底过渡 */
+  --body-gap: var(--stage);   /* 人体分块之间的缝，与画布底色相同 */
   --surface: #FFFFFF;         /* 卡片 / 结论卡 / 输入区 / 浮层 */
-  --ink: #2E2620;             /* 主文字（暖墨）*/
-  --ink-2: #7A6A5E;           /* 次要文字、标签、说明 */
-  --ink-3: #AB9C8D;           /* 三级文字：时间、占位、极弱标注 */
-  --line: #EDE2D7;            /* 分隔线、卡片描边（浅）*/
-  --line-2: #E0D2C4;          /* 强调描边：悬停/选中边界、浮动件轮廓 */
-  --leaf: #1F8A70;            /* 主色（柔和青绿）：主按钮、用户气泡、当前态、Top1 */
-  --leaf-deep: #176B57;       /* 主色深一档：hover、选中与强调文字 */
-  --leaf-soft: #E6F3EF;       /* 主色浅底：陪伴带底、引用竖线、注号底、助手头像底 */
-  --leaf-line: #CFDED8;       /* 派生：浅青，用在 rail 底上的条形填充与连接线 */
-  --leaf-glow: rgba(31, 138, 112, .16); /* 派生：主色光晕（当前节点、聚焦）*/
-  --apricot: #E8974A;         /* 辅色（杏色）：读数、推荐标记 */
-  --apricot-deep: #B8702A;    /* 派生：杏色文字的深一档（在 apricot-soft 上可读）*/
-  --apricot-soft: #FDF0DF;    /* 杏色浅底：置信度读数块、健康档案行、推荐标签 */
-  --alert: #BE5238;           /* 危险色：错误、低置信度、"退出"hover */
-  --alert-soft: #FBEBE5;      /* 危险浅底 */
-  --mask: rgba(46, 38, 32, .42); /* 浮层遮罩：暖色（不是管理端的冷灰 --mask）*/
-  --on-accent: #FFFFFF;       /* 派生：主色实心底上的文字/图标（用户气泡、主按钮、Top1 圆点）*/
-  --scroll-thumb: rgba(46, 38, 32, .16);       /* 派生：滚动条滑块 */
-  --scroll-thumb-hover: rgba(46, 38, 32, .32); /* 派生：滚动条滑块 hover */
-  --hover-rail: rgba(255, 255, 255, .72);      /* 派生：深色底上的悬停（侧栏条目）*/
-  --hover-soft: rgba(46, 38, 32, .045);        /* 派生：浅色底上的悬停（导航条目）*/
-  --accent-wash: rgba(255, 255, 255, .18);    /* 主色按钮上的图标浅底 */
-  --on-accent-muted: rgba(255, 255, 255, .82); /* 主色按钮上的次要说明 */
+  --ink: #1B2622;             /* 主文字（深松墨，比暖褐对比度更高、更清晰易读）*/
+  --ink-2: #52635D;           /* 次要文字、标签、说明 */
+  --ink-3: #83948E;           /* 三级文字：时间、占位、极弱标注 */
+  --line: #E2EAE6;            /* 分隔线、卡片描边（浅青瓷细线）*/
+  --line-2: #CBD8D2;          /* 强调描边：悬停/选中边界、浮动件轮廓 */
+  --leaf: #0F7B6C;            /* 主色（松石青绿）：主按钮、用户气泡、当前态、Top1 */
+  --leaf-deep: #0B5E52;       /* 主色深一档：hover、选中与强调文字 */
+  --leaf-grad: linear-gradient(135deg, #0F7B6C 0%, #159483 100%); /* 主行动卡柔和斜光 */
+  --leaf-soft: #E5F4F1;       /* 主色浅底：陪伴带底、引用竖线、注号底、助手头像底 */
+  --leaf-line: #BFDCD5;       /* 派生：浅青，用在条形填充与连接线 */
+  --leaf-glow: rgba(15, 123, 108, .15); /* 派生：主色光晕（当前节点、聚焦）*/
+  --apricot: #D97D32;         /* 辅色（暖琥珀杏）：读数、推荐标记 */
+  --apricot-deep: #9E5216;    /* 派生：杏色文字深一档（在 apricot-soft 上高对比可读）*/
+  --apricot-soft: #FEF2E6;    /* 杏色浅底：置信度读数块、健康档案行、推荐标签 */
+  --alert: #C44536;           /* 危险色（临床朱砂红）：错误、硬警报、低置信度、"退出"hover */
+  --alert-soft: #FDF0EE;      /* 危险浅底 */
+  --mask: rgba(18, 30, 26, .44); /* 浮层遮罩 */
+  --on-accent: #FFFFFF;       /* 派生：主色实心底上的文字/图标 */
+  --scroll-thumb: rgba(15, 123, 108, .26);       /* 派生：滚动条滑块（与清瓷玉绿配色协调） */
+  --scroll-thumb-hover: rgba(15, 123, 108, .46); /* 派生：滚动条滑块悬停/拖拽态 */
+  --hover-rail: rgba(255, 255, 255, .78);      /* 派生：侧栏条目悬停 */
+  --hover-soft: rgba(15, 123, 108, .055);      /* 派生：浅底条目悬停 */
+  --accent-wash: rgba(255, 255, 255, .18);     /* 主色按钮上的图标浅底 */
+  --on-accent-muted: rgba(255, 255, 255, .86); /* 主色按钮上的次要说明 */
 
   /* ---------- §2.2 字体（全局无衬线；字阶 26/19/14.5/13.5/12.5/11.5/10.5/10）---------- */
   --sans: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
@@ -52,11 +55,11 @@
   --r-lg: 18px;
   --r-full: 999px;
 
-  /* ---------- §2.5 阴影（暖色投影，三档）---------- */
-  --sh-rest: 0 3px 12px rgba(70, 50, 34, .06);
-  --sh-raised: 0 1px 5px rgba(70, 50, 34, .07);
-  --sh-primary: 0 4px 14px rgba(31, 138, 112, .24);
-  --sh-overlay: 0 16px 44px rgba(70, 50, 34, .14);
+  /* ---------- §2.5 阴影（细腻多层青墨柔影）---------- */
+  --sh-rest: 0 2px 10px rgba(17, 38, 32, .05), 0 1px 2px rgba(17, 38, 32, .03);
+  --sh-raised: 0 2px 8px rgba(17, 38, 32, .08);
+  --sh-primary: 0 6px 18px rgba(15, 123, 108, .22);
+  --sh-overlay: 0 20px 50px rgba(17, 38, 32, .16);
 
   min-height: 100vh;
   min-height: 100dvh; /* 地址栏变化时仍保留可见的输入区，旧浏览器回落到 vh */
@@ -72,6 +75,52 @@
 .patient-root *:focus-visible {
   outline: 2px solid var(--leaf);
   outline-offset: 2px;
+}
+
+/* 患者端统一滚动条：未滑动时完全隐藏，仅在滚动（.is-scrolling）或悬停/拖拽滑块时
+   显示清瓷玉绿圆角细滑块，彻底消除各页原生灰轨道滚动条。
+   注意：Chromium 121+ 识别 scrollbar-width 会禁用 ::-webkit-scrollbar，因此仅用
+   @supports not selector(::-webkit-scrollbar) 为 Firefox 单独兜底。 */
+.patient-root::-webkit-scrollbar,
+.patient-root *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.patient-root::-webkit-scrollbar-track,
+.patient-root *::-webkit-scrollbar-track,
+.patient-root::-webkit-scrollbar-corner,
+.patient-root *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.patient-root::-webkit-scrollbar-thumb,
+.patient-root *::-webkit-scrollbar-thumb {
+  border-radius: var(--r-full);
+  border: 2px solid transparent;
+  background: transparent;
+  background-clip: content-box;
+}
+.patient-root.is-scrolling::-webkit-scrollbar-thumb,
+.patient-root .is-scrolling::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  background-clip: content-box;
+}
+.patient-root::-webkit-scrollbar-thumb:hover,
+.patient-root *::-webkit-scrollbar-thumb:hover,
+.patient-root::-webkit-scrollbar-thumb:active,
+.patient-root *::-webkit-scrollbar-thumb:active {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .patient-root,
+  .patient-root * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  .patient-root.is-scrolling,
+  .patient-root .is-scrolling {
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
 }
 
 /* ============================================================
@@ -282,6 +331,7 @@
 .p-card {
   background: var(--surface);
   border: 1px solid var(--line);
+  border-top: 3px solid var(--leaf);
   border-radius: var(--r-lg);
   padding: 20px 22px;
   box-shadow: var(--sh-rest);
@@ -369,6 +419,7 @@
   height: 100%;
   background: var(--leaf-line);
   border-radius: var(--r-full);
+  transition: width .36s ease;
 }
 .p-bar__pct {
   flex: none;
@@ -840,11 +891,33 @@
   border-bottom: 2px solid var(--on-accent);
   transform: rotate(-45deg) translate(1px, -1px);
 }
+/* 科室主体信息：名称 + 位置 + 简介，纵向排布、超出自动换行不挤压右侧推荐标签 */
+.p-dept__info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.p-dept__name {
+  font-weight: 600;
+  color: var(--ink);
+}
 /* 科室位置：块级小字，跟在科室名后面。选中态是浅底，文字色与常态一致即可 */
 .p-dept__loc {
   display: block;
   font-size: 12px;
   color: var(--ink-2);
+}
+/* 科室简介：帮助患者判断该科看什么，弱于位置一档、最多两行 */
+.p-dept__intro {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink-3);
 }
 .p-dept__hint {
   flex: none;
@@ -886,6 +959,8 @@
   justify-content: center;
   padding: 20px;
   background: var(--mask);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 .p-overlay__box {
   width: 100%;

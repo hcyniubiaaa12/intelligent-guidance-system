@@ -1,6 +1,7 @@
 package com.guide.llm.client;
 
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -33,6 +34,19 @@ public interface ChatModel {
      */
     ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice,
                                   Consumer<String> onDelta);
+
+    /**
+     * 流式工具轮（带工具参数增量回调）：除正文增量外，每收到一段 {@code delta.tool_calls[].function.arguments}
+     * 分片时同步回调 {@code onToolArgDelta.accept(toolName, argFragment)}，供终态 Function Calling
+     * 模式从首个字段 {@code reply} 实时向前端推送流式正文。
+     *
+     * <p>默认实现委托给 4 参方法，保持所有既有调用方与测试桩向后兼容。
+     */
+    default ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice,
+                                          Consumer<String> onDelta,
+                                          BiConsumer<String, String> onToolArgDelta) {
+        return chatTurnStream(messages, tools, toolChoice, onDelta);
+    }
 
     /**
      * 非流式 JSON Mode 调用（结构化补判专用）：请求体显式携带

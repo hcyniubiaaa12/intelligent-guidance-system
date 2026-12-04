@@ -10,7 +10,7 @@
           maxlength="4"
           aria-label="出生年"
           :value="parts.year"
-          :aria-invalid="error ? 'true' : 'false'"
+          :aria-invalid="showError ? 'true' : 'false'"
           :disabled="disabled"
           @input="onInput('year', $event)"
           @blur="touched = true"
@@ -26,7 +26,7 @@
           maxlength="2"
           aria-label="出生月"
           :value="parts.month"
-          :aria-invalid="error ? 'true' : 'false'"
+          :aria-invalid="showError ? 'true' : 'false'"
           :disabled="disabled"
           @input="onInput('month', $event)"
           @blur="touched = true"
@@ -42,7 +42,7 @@
           maxlength="2"
           aria-label="出生日"
           :value="parts.day"
-          :aria-invalid="error ? 'true' : 'false'"
+          :aria-invalid="showError ? 'true' : 'false'"
           :disabled="disabled"
           @input="onInput('day', $event)"
           @blur="touched = true"
@@ -115,7 +115,9 @@ function onInput(field, event) {
 }
 .p-birth__in::placeholder { color: var(--ink-3); }
 .p-birth__in:hover { border-color: var(--line-2); }
-.p-birth__in:focus {
+.p-birth__in:focus,
+.p-birth__in:focus-visible {
+  outline: none;
   border-color: var(--leaf);
   box-shadow: 0 0 0 4px var(--leaf-glow);
 }

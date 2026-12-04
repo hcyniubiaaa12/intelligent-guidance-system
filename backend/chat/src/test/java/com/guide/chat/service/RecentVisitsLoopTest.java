@@ -117,6 +117,7 @@ class RecentVisitsLoopTest {
 
     private AgentLoopService loop(ChatModel model, RecentVisitsTool tool) {
         AgentProperties props = new AgentProperties();
+        props.setTerminalMode("marker");
         AgentContextBuilder contextBuilder = mock(AgentContextBuilder.class);
         when(contextBuilder.baseMessages(any(), any(), any())).thenReturn(List.of());
         PromptBuilder promptBuilder = mock(PromptBuilder.class);

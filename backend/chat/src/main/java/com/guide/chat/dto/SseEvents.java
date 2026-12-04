@@ -90,17 +90,35 @@ public final class SseEvents {
     public record ToolCallEvent(String sessionId, String callId, String tool) {
     }
 
-    /** 工具调用结束 */
-    public record ToolResultEvent(String sessionId, String callId, String tool, boolean ok, long latencyMs) {
+    /**
+     * 工具调用结束（ok=false 表示工具错误或预算拒绝）。
+     * {@code payload} 仅对需要面向患者做结构化卡片展示的轻量只读工具（如 {@code recent_visits}）填值；
+     * {@code rag_search} 等内部大结果一律为 {@code null}，不把召回片段灌进 SSE。
+     */
+    public record ToolResultEvent(String sessionId, String callId, String tool, boolean ok,
+                                  long latencyMs, Object payload) {
+
+        /** 兼容不带结构化载荷的既有构造 */
+        public ToolResultEvent(String sessionId, String callId, String tool, boolean ok, long latencyMs) {
+            this(sessionId, callId, tool, ok, latencyMs, null);
+        }
     }
 
     /**
      * 本轮元信息（agent）。{@code fallback=true} 表示本轮已降级旧链路（矩阵见
-     * {@link com.guide.chat.service.AgentLoopService}）；token 缺失时为 null（服务端未返回 usage），
-     * 不编造。每轮恰好发一次。
+     * {@link com.guide.chat.service.AgentLoopService}）；token 与缓存命中数缺失时为 null
+     * （服务端未返回 usage 字段），不编造。每轮恰好发一次。
      */
     public record MetaEvent(String sessionId, int llmCalls, int toolCalls, int retrievals,
-                            Integer promptTokens, Integer completionTokens, long latencyMs,
-                            boolean fallback, boolean parseOk) {
+                            Integer promptTokens, Integer completionTokens, Integer promptCacheHitTokens,
+                            long latencyMs, boolean fallback, boolean parseOk) {
+
+        /** 兼容不带缓存命中数的既有构造 */
+        public MetaEvent(String sessionId, int llmCalls, int toolCalls, int retrievals,
+                         Integer promptTokens, Integer completionTokens, long latencyMs,
+                         boolean fallback, boolean parseOk) {
+            this(sessionId, llmCalls, toolCalls, retrievals, promptTokens, completionTokens, null,
+                    latencyMs, fallback, parseOk);
+        }
     }
 }

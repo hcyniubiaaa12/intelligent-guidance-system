@@ -14,7 +14,7 @@
 
     <div class="p-card__head">
       <div>
-        <div class="p-eyebrow">给您的分诊结论</div>
+        <div class="p-eyebrow">给您的导诊结论</div>
         <div class="p-card__dept">{{ card.dept }}</div>
       </div>
       <div class="p-card__conf" :class="{ 'p-card__conf--low': isLow(card) }">
@@ -39,8 +39,8 @@
 
     <p class="p-card__note">{{ card.note }}</p>
 
-    <!-- 脚注区：判断依据（1px dashed 上边框，注号对应证据顺序） -->
-    <div class="p-card__foot">
+    <!-- 脚注区：判断依据（无引用片段时不渲染空标题） -->
+    <div v-if="card.cites && card.cites.length" class="p-card__foot">
       <span class="p-eyebrow">判断依据</span>
       <p v-for="c in card.cites" :key="c.no" class="p-cite">
         <span class="p-cite__no">注{{ c.no }}</span>
@@ -62,7 +62,7 @@
     <CopyButton
       class="p-card__copy"
       :copied="copied"
-      aria-label="复制这条分诊结论"
+      aria-label="复制这条导诊结论"
       text="复制结论"
       @copy="copy"
     />
@@ -97,7 +97,7 @@
       :disabled="!canRegister"
       @click="emit('register')"
     >
-      我陪您 · 去模拟挂号
+      我陪您 · 去挂号
     </button>
   </section>
 </template>

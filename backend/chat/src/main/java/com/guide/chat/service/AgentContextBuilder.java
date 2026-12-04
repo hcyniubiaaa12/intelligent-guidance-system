@@ -52,10 +52,27 @@ public class AgentContextBuilder {
      */
     public List<ChatMsg> baseMessages(String sessionId, RagRequest request, String currentUserMessageId,
                                       boolean mustRetrieve) {
+        return baseMessages(sessionId, request, currentUserMessageId, mustRetrieve, false);
+    }
+
+    /**
+     * 基础消息（支持按终态模式切换静态 system 与动态背景协议提醒）：
+     * {@code terminalToolMode=true} 时使用三分终态 Function Calling 模板；{@code false} 时使用传统分隔符模板。
+     */
+    public List<ChatMsg> baseMessages(String sessionId, RagRequest request, String currentUserMessageId,
+                                      boolean mustRetrieve, boolean terminalToolMode) {
         List<ChatMsg> messages = new ArrayList<>();
-        messages.add(promptBuilder.agentSystem(prompts.getAgent().getToolRules()));
+        if (terminalToolMode) {
+            String rules = prompts.getAgent().getTerminalToolRules();
+            messages.add(promptBuilder.agentToolSystem(
+                    rules != null && !rules.isBlank() ? rules : prompts.getAgent().getToolRules()));
+        } else {
+            messages.add(promptBuilder.agentSystem(prompts.getAgent().getToolRules()));
+        }
         messages.addAll(replay(sessionId, currentUserMessageId));
-        ChatMsg context = promptBuilder.agentContext(request, mustRetrieve, request.forceConclusion());
+        ChatMsg context = terminalToolMode
+                ? promptBuilder.agentToolContext(request, mustRetrieve, request.forceConclusion())
+                : promptBuilder.agentContext(request, mustRetrieve, request.forceConclusion());
         if (context != null) {
             messages.add(context);
         }

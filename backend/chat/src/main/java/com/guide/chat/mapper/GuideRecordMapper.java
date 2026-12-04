@@ -5,11 +5,29 @@ import com.guide.chat.entity.GuideRecord;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 
 @Mapper
 public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
+
+    /**
+     * 原子写入挂号结果（仅当该记录尚未挂号）。
+     *
+     * <p>为什么必须用自定义 SQL：与 {@link ChatSessionMapper#tryCloseOngoing} 配合兜住并发双击，
+     * 避免后到的请求覆盖先落库的 {@code actual_dept_id} 并重复上报 {@code register_success} 埋点。
+     * 自定义 {@code @Update} 不受 {@code @TableLogic} 影响，{@code deleted = 0} 显式写。
+     *
+     * @return 影响行数：1 = 写入成功；0 = 已被挂号或记录不存在
+     */
+    @Update("UPDATE guide_record SET actual_dept_id = #{actualDeptId}, top1_hit = #{top1Hit}, "
+            + "top3_hit = #{top3Hit}, updated_at = NOW() "
+            + "WHERE id = #{recordId} AND deleted = 0 AND actual_dept_id IS NULL")
+    int tryConfirmRegister(@Param("recordId") String recordId,
+                           @Param("actualDeptId") String actualDeptId,
+                           @Param("top1Hit") int top1Hit,
+                           @Param("top3Hit") int top3Hit);
 
     /**
      * 当前用户已挂号（实际科室非空）且所属会话未归档的最近导诊记录（recent_visits 工具）。

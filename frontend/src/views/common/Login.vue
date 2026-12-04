@@ -12,8 +12,31 @@
         </span>
         <div>
           <h1 class="p-login__title">智能导诊</h1>
-          <p class="p-login__hint">登录后就能开始分诊 · 管理员进控制台</p>
+          <p class="p-login__hint">登录后就能开始导诊 · 管理员进控制台</p>
         </div>
+      </div>
+
+      <div class="p-login__tabs" role="tablist" aria-label="登录或注册">
+        <button
+          type="button"
+          role="tab"
+          class="p-login__tab"
+          :class="{ 'is-on': mode === 'login' }"
+          :aria-selected="mode === 'login' ? 'true' : 'false'"
+          @click="setMode('login')"
+        >
+          账号登录
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="p-login__tab"
+          :class="{ 'is-on': mode === 'register' }"
+          :aria-selected="mode === 'register' ? 'true' : 'false'"
+          @click="setMode('register')"
+        >
+          注册患者账号
+        </button>
       </div>
 
       <div class="p-login__field">
@@ -55,24 +78,27 @@
       </div>
 
       <div v-if="mode === 'register'" class="p-login__field">
-        <label id="p-login-l-birth" class="p-eyebrow">出生日期（选填）</label>
-        <PatientDatePicker
-          id="p-login-birth"
+        <div class="p-login__fieldhd">
+          <label id="p-login-l-birth" class="p-eyebrow">出生日期（选填）</label>
+          <span v-if="birthAgeHint" class="p-login__age">{{ birthAgeHint }}</span>
+        </div>
+        <PatientBirthInput
           label-id="p-login-l-birth"
-          v-model="form.birthDate"
-          placeholder="选择出生日期（选填）"
+          v-model="form.birthParts"
         />
       </div>
 
       <p v-if="error" class="p-login__err">{{ error }}</p>
 
       <button class="p-btn p-login__submit" :disabled="loading" @click="submit">
-        {{ loading ? '请稍候…' : mode === 'login' ? '登录' : '注册' }}
+        {{ loading ? '请稍候…' : mode === 'login' ? '登录' : '完成注册并开始' }}
       </button>
 
-      <p class="p-login__switch" @click="switchMode">
-        {{ mode === 'login' ? '还没有账号？注册一个（患者身份）' : '已有账号？返回登录' }}
-      </p>
+      <div class="p-login__foot">
+        <button type="button" class="p-login__guest" @click="router.push('/')">
+          ← 先以游客身份浏览
+        </button>
+      </div>
 
       <p class="p-login__tip">演示：admin / 123456 进管理端，患者账号可注册后登录</p>
     </div>
@@ -80,12 +106,12 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useUserStore } from '../../stores/user'
 import { login, register } from '../../api/auth'
-import { toBirthYear } from '../../utils/datePicker'
-import PatientDatePicker from '../../components/patient/PatientDatePicker.vue'
+import { ageFromBirthParts, parseBirthParts } from '../../utils/datePicker'
+import PatientBirthInput from '../../components/patient/PatientBirthInput.vue'
 import PatientSelect from '../../components/patient/PatientSelect.vue'
 import '../../styles/patient.css'
 
@@ -95,7 +121,20 @@ const user = useUserStore()
 
 const mode = ref('login') // login / register（注册默认患者角色，链路 D）
 const loading = ref(false)
-const form = ref({ username: '', password: '', nickname: '', gender: '', birthDate: '' })
+const form = ref({
+  username: '',
+  password: '',
+  nickname: '',
+  gender: '',
+  birthParts: { year: '', month: '', day: '' }
+})
+
+const birthAgeHint = computed(() => {
+  const age = ageFromBirthParts(form.value.birthParts)
+  if (age == null) return ''
+  const hasFullDate = Boolean(form.value.birthParts.month && form.value.birthParts.day)
+  return hasFullDate ? `${age} 岁` : `约 ${age} 岁`
+})
 
 // 注册页未登录，取不到 `/api/profile` 的 options；性别只有两个固定值，就地列出。
 // 档案浮层（已登录）仍从后端读回体拿，不在前端重复定义。
@@ -124,8 +163,8 @@ function landingPath(role) {
 }
 const error = ref('')
 
-function switchMode() {
-  mode.value = mode.value === 'login' ? 'register' : 'login'
+function setMode(next) {
+  mode.value = next
   error.value = ''
 }
 
@@ -142,14 +181,15 @@ async function submit() {
     error.value = '密码长度需在 6-64 位之间'
     return
   }
-  // 日历选的是完整日期；服务端只保存年份（`birth_year`），这里换算后再提交
-  let birthYear = null
-  if (mode.value === 'register' && form.value.birthDate) {
-    birthYear = toBirthYear(form.value.birthDate)
-    if (birthYear == null) {
-      error.value = '请选择 1900 年到今天的出生日期'
+  // 与健康档案同一套三格手填校验（年必填、月日可空）；服务端落 birth_year / birth_month / birth_day
+  let birth = { year: null, month: null, day: null }
+  if (mode.value === 'register') {
+    const parsed = parseBirthParts(form.value.birthParts)
+    if (!parsed.ok) {
+      error.value = parsed.error || '请填写有效的出生日期'
       return
     }
+    birth = parsed
   }
   loading.value = true
   error.value = ''
@@ -163,7 +203,9 @@ async function submit() {
           nickname: form.value.nickname || undefined,
           // 选填：填了就随注册在同一事务里写进健康档案
           gender: form.value.gender || undefined,
-          birthYear: birthYear ?? undefined
+          birthYear: birth.year ?? undefined,
+          birthMonth: birth.month ?? undefined,
+          birthDay: birth.day ?? undefined
         })
     user.setLogin(vo)
     router.push(landingPath(vo.role))
@@ -183,21 +225,53 @@ async function submit() {
 
 .p-login {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  min-height: 100dvh; /* 避免手机地址栏变化时把表单底部挡住 */
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh; /* 避免手机地址栏变化时把表单底部挡住，且由患者端容器接管滑动显隐滚动条 */
+  overflow-y: auto;
   padding: 20px;
-  background: var(--bg);
+  background: var(--stage-aura), var(--bg);
 }
 .p-login__box {
   width: 100%;
-  max-width: 380px;
+  max-width: 412px;
+  margin: auto;
   padding: 28px 22px 22px;
   background: var(--surface);
   border: 1px solid var(--line);
+  border-top: 3px solid var(--leaf);
   border-radius: var(--r-lg);
   box-shadow: var(--sh-rest);
+}
+.p-login__tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 20px;
+  padding: 4px;
+  border-radius: var(--r-full);
+  background: var(--rail-pill);
+}
+.p-login__tab {
+  flex: 1;
+  min-height: 36px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: none;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background .18s ease, color .18s ease, box-shadow .18s ease;
+}
+.p-login__tab:hover { color: var(--leaf-deep); }
+.p-login__tab.is-on {
+  background: var(--surface);
+  color: var(--leaf-deep);
+  font-weight: 600;
+  box-shadow: var(--sh-raised);
+}
+@media (hover: none) {
+  .p-login__tab { min-height: 44px; }
 }
 .p-login__hd { display: flex; align-items: center; gap: 12px; }
 .p-login__mark {
@@ -225,6 +299,18 @@ async function submit() {
 }
 .p-login__field { margin-top: 16px; }
 .p-login__field label { display: block; margin-bottom: 8px; }
+.p-login__fieldhd {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.p-login__fieldhd label { margin-bottom: 0; }
+.p-login__age {
+  font-size: 12px;
+  color: var(--leaf-deep);
+}
 .p-login__input {
   width: 100%;
   min-height: 44px; /* 触控目标 ≥ 44px */
@@ -238,7 +324,8 @@ async function submit() {
   transition: border-color .18s ease, box-shadow .18s ease;
 }
 .p-login__input::placeholder { color: var(--ink-3); }
-.p-login__input:focus {
+.p-login__input:focus,
+.p-login__input:focus-visible {
   outline: none;
   border-color: var(--leaf);
   box-shadow: 0 0 0 3px var(--leaf-glow);
@@ -255,17 +342,26 @@ async function submit() {
   color: var(--alert);
 }
 .p-login__submit { margin-top: 20px; }
-.p-login__switch {
-  margin-top: 16px;
+.p-login__foot {
+  margin-top: 12px;
   text-align: center;
-  font-size: 12.5px;
-  color: var(--leaf-deep);
-  cursor: pointer;
 }
-.p-login__switch:hover { text-decoration: underline; }
+.p-login__guest {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: color .18s ease;
+}
+.p-login__guest:hover { color: var(--leaf-deep); }
 .p-login__tip {
-  margin-top: 16px;
+  margin-top: 8px;
   text-align: center;
+  text-wrap: balance;
   font-size: 12px;
   color: var(--ink-3);
 }

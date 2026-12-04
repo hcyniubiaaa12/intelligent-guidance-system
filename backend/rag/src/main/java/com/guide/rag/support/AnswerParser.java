@@ -73,6 +73,51 @@ public class AnswerParser {
     }
 
     /**
+     * 解析终态 Function Calling 工具（工单 D8：`ask_followup` / `answer_info` / `submit_recommendation`）
+     * 返回的结构化参数 JSON。与文本分隔符路径共用同一套 Top3 归一化、置信度校验、引用与警报锚点解析，
+     * 避免两处口径漂移。
+     *
+     * @param verdict       由工具名确定的终态判定（ASK / INFO / RECOMMEND）
+     * @param argumentsJson 工具调用的参数 JSON（包含 {@code reply} 字段）
+     */
+    public RagAnswer parseTerminalTool(RagAnswer.Verdict verdict, String argumentsJson) {
+        if (verdict == null || verdict == RagAnswer.Verdict.UNKNOWN || !StringUtils.hasText(argumentsJson)) {
+            return RagAnswer.unknown("");
+        }
+        String json = extractJsonObject(argumentsJson);
+        if (json == null) {
+            log.warn("终态工具参数不是合法 JSON（verdict={}）：{}", verdict, abbreviate(argumentsJson));
+            return RagAnswer.unknown("");
+        }
+        RawResult raw;
+        try {
+            raw = objectMapper.readValue(json, RawResult.class);
+        } catch (Exception e) {
+            log.warn("终态工具参数 JSON 解析失败（verdict={}）：{}", verdict, abbreviate(json));
+            return RagAnswer.unknown("");
+        }
+        if (raw == null) {
+            return RagAnswer.unknown("");
+        }
+        String reply = raw.reply() == null ? "" : raw.reply().trim();
+        if (verdict == RagAnswer.Verdict.ASK) {
+            return reply.isEmpty() ? RagAnswer.unknown("") : RagAnswer.ask(reply);
+        }
+        if (verdict == RagAnswer.Verdict.INFO) {
+            return reply.isEmpty() ? RagAnswer.unknown("") : RagAnswer.info(reply);
+        }
+        if (!StringUtils.hasText(raw.dept())) {
+            log.warn("终态推荐工具缺少可用科室：{}", abbreviate(json));
+            return RagAnswer.unknown(reply);
+        }
+        List<RagAnswer.DeptCandidate> top3 = normalizeTop3(raw.dept().trim(), raw.confidence(), raw.top3());
+        String note = raw.note() == null ? "" : raw.note().trim();
+        return new RagAnswer(RagAnswer.Verdict.RECOMMEND, reply, top3, note,
+                parseCites(raw.cites()), firstConfidence(top3), confidenceValid(top3),
+                parseAlerts(raw.alerts()));
+    }
+
+    /**
      * @param reply         可见的自然语言回复（分隔符/JSON 之前的部分）
      * @param fallbackReply JSON 不可用时的兜底回复（降级为未声明，至少让患者看到内容而不是空白气泡）
      */
@@ -338,9 +383,9 @@ public class AnswerParser {
         return text.length() > 200 ? text.substring(0, 200) + "..." : text;
     }
 
-    /** 模型结论原始结构（宽松映射：多余字段忽略、缺失字段置 null） */
+    /** 模型结论原始结构（宽松映射：多余字段忽略、缺失字段置 null；终态工具参数附带 reply 字段） */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record RawResult(String verdict, String dept, Double confidence, List<RawDept> top3,
+    private record RawResult(String reply, String verdict, String dept, Double confidence, List<RawDept> top3,
                              String note, JsonNode cites, List<RawAlert> alerts) {
     }
 

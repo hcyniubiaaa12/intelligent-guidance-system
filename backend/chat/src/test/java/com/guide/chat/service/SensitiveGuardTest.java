@@ -207,4 +207,25 @@ class SensitiveGuardTest {
         assertEquals(SensitiveGuard.GuardResult.Action.PASS, result.action());
         verify(hitCounter, never()).countSince(any(), any());
     }
+
+    @Test
+    @DisplayName("变形词归一：大小写、全角、零宽字符与中文插符号均能拦截，正常主诉不误伤")
+    void catchesNormalizedVariantsWithoutFalsePositives() {
+        when(wordMapper.selectList(any())).thenReturn(List.of(
+                word("w1", "骂人的话", SensitiveWordType.BANNED),
+                word("w2", "fuck", SensitiveWordType.BANNED),
+                word("w3", "ass", SensitiveWordType.BANNED)));
+
+        assertEquals(SensitiveGuard.GuardResult.Action.BLOCKED,
+                guard.check(USER, SESSION, "FUCK you").action(), "大小写绕过应拦截");
+        assertEquals(SensitiveGuard.GuardResult.Action.BLOCKED,
+                guard.check(USER, SESSION, "ｆｕｃｋ").action(), "全角绕过应拦截");
+        assertEquals(SensitiveGuard.GuardResult.Action.BLOCKED,
+                guard.check(USER, SESSION, "骂\u200B人的话").action(), "零宽字符绕过应拦截");
+        assertEquals(SensitiveGuard.GuardResult.Action.BLOCKED,
+                guard.check(USER, SESSION, "骂.人 的*话").action(), "中文插空格与标点绕过应拦截");
+        assertEquals(SensitiveGuard.GuardResult.Action.PASS,
+                guard.check(USER, SESSION, "我胸口有点疼，as soon as possible 想看医生").action(),
+                "正常英文空格不因紧凑串误拼成敏感词");
+    }
 }

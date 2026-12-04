@@ -45,9 +45,17 @@ export function rankedTop3(card) {
   return list
 }
 
-/** 结论卡复制成纯文本：科室＋置信度＋Top3＋说明＋依据，方便贴给医生/家人看 */
+/** 结论卡复制成纯文本：警报＋科室＋置信度＋Top3＋说明＋依据，方便贴给医生/家人看 */
 export function cardText(card) {
-  const lines = [`分诊结论：${card.dept}（参考置信度 ${confText(card.confidence)}）`]
+  const lines = []
+  if (card.alerts?.length) {
+    card.alerts.slice(0, 3).forEach((a) => {
+      if (!a?.text) return
+      const label = a.level === 'advisory' ? '相关提示' : '重要提醒'
+      lines.push(`${label}：${a.text}`)
+    })
+  }
+  lines.push(`导诊结论：${card.dept}（参考置信度 ${confText(card.confidence)}）`)
   if (card.top3?.length) {
     lines.push('候选科室：' + rankedTop3(card).map((c, k) => `${k + 1}. ${c.name}${c.pct == null ? '' : ' ' + c.pct + '%'}`).join('，'))
   }
@@ -57,6 +65,6 @@ export function cardText(card) {
     card.cites.forEach((c) => lines.push(`  注${c.no}　${c.title}\n    ${c.content}`))
   }
   if (card.profileText) lines.push(`已参考您的健康档案：${card.profileText}`)
-  lines.push('（分诊建议，不能替代医生诊断）')
+  lines.push('（导诊建议，不能替代医生诊断）')
   return lines.join('\n')
 }

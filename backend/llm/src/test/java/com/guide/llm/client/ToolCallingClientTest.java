@@ -111,6 +111,29 @@ class ToolCallingClientTest {
     }
 
     @Test
+    @DisplayName("流式工具轮 5 参重载：实时回调工具名与参数分片（供终态工具 reply 流式提取）")
+    void streamToolTurnFiresOnToolArgDeltaCallback() {
+        stubSse("""
+                data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"ask_followup","arguments":"{\\"reply\\":\\"请"}}]}}]}
+
+                data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"问持续多久？\\"}"}}]},"finish_reason":"tool_calls"}]}
+
+                data: [DONE]
+
+                """);
+        List<String> toolChunks = new ArrayList<>();
+
+        ChatTurnResult result = new DeepSeekChatModel(properties, httpJson).chatTurnStream(
+                List.of(ChatMsg.user("腰疼")),
+                List.of(ToolDefinition.function("ask_followup", "追问", Map.of("type", "object"))),
+                "auto", s -> {}, (name, chunk) -> toolChunks.add(name + ":" + chunk));
+
+        assertThat(toolChunks).containsExactly("ask_followup:{\"reply\":\"请", "ask_followup:问持续多久？\"}");
+        assertThat(result.toolCalls()).containsExactly(
+                new ToolCall("c1", "ask_followup", "{\"reply\":\"请问持续多久？\"}"));
+    }
+
+    @Test
     @DisplayName("usage 缺失：降级为 null，正文与结束原因照常返回，不抛异常")
     void missingUsageDegradesToNull() {
         stub("""
@@ -192,6 +215,20 @@ class ToolCallingClientTest {
                 .chatJson(List.of(ChatMsg.user("你好"))))
                 .isInstanceOfSatisfying(BizException.class,
                         e -> assertThat(e.getCode()).isEqualTo(ErrorCode.LLM_CALL_FAILED.getCode()));
+    }
+
+    @Test
+    @DisplayName("usage 缓存命中解析：读取 DeepSeek prompt_cache_hit_tokens 并兼容 cached_tokens")
+    void parsesPromptCacheHitTokens() {
+        stubSse("data: {\"choices\":[{\"delta\":{\"content\":\"好的\"},\"finish_reason\":\"stop\"}],"
+                + "\"usage\":{\"prompt_tokens\":1612,\"completion_tokens\":20,\"total_tokens\":1632,"
+                + "\"prompt_cache_hit_tokens\":1408}}\n\n"
+                + "data: [DONE]\n\n");
+
+        ChatTurnResult streamResult = new DeepSeekChatModel(properties, httpJson)
+                .chatTurnStream(List.of(ChatMsg.user("你好")), List.of(), null, d -> {});
+
+        assertThat(streamResult.usage()).isEqualTo(new Usage(1612, 20, 1632, 1408));
     }
 
     private void stub(String responseBody) {

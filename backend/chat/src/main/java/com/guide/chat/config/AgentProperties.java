@@ -22,6 +22,22 @@ public class AgentProperties {
     /** 总开关：false 时完全走旧链路（LegacyGuidePipeline），行为与今天一致 */
     private boolean enabled = true;
 
+    /**
+     * 终态结构化输出模式：
+     * <ul>
+     *   <li>{@code tool}（默认，工单 D8）：三分终态 Function Calling（{@code ask_followup} /
+     *       {@code answer_info} / {@code submit_recommendation}）+ 首字段 {@code reply} 实时流式提取，
+     *       偶发未调终态工具或参数异常时无缝回落既有 JSON Mode 补判与无错降级；</li>
+     *   <li>{@code marker}：传统 {@code ---RESULT---} 文本分隔符模式，用于回滚与基线对比评测。</li>
+     * </ul>
+     */
+    private String terminalMode = "tool";
+
+    /** 是否启用终态 Function Calling 工具模式 */
+    public boolean isTerminalToolMode() {
+        return !"marker".equalsIgnoreCase(terminalMode);
+    }
+
     /** 单轮最多工具调用次数（含未知工具/参数非法等错误调用） */
     private int maxToolCalls = 5;
 

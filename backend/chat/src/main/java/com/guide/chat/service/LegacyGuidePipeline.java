@@ -12,6 +12,7 @@ import com.guide.chat.support.RecommendableDepts;
 import com.guide.chat.support.StreamGate;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
+import com.guide.common.model.ChunkHit;
 import com.guide.kb.entity.Dept;
 import com.guide.memory.service.MemoryInjectionService;
 import com.guide.rag.RagService;
@@ -171,6 +172,17 @@ public class LegacyGuidePipeline {
                        GuideService.ProfileSnapshot profile, boolean forceConclusion,
                        boolean unknownAsError, List<GuideService.AgentTraceNode> traces,
                        SseEmitter emitter) {
+        finish(session, context, rawOutput, answer, profile, forceConclusion, unknownAsError,
+                traces, null, emitter);
+    }
+
+    /**
+     * 解析后的 verdict 分流（带未截断硬警报片段重载，供 agent 链路在 7k 预算裁剪时兜住尾部过敏/用药冲突）。
+     */
+    public void finish(ChatSession session, RagContext context, String rawOutput, RagAnswer answer,
+                       GuideService.ProfileSnapshot profile, boolean forceConclusion,
+                       boolean unknownAsError, List<GuideService.AgentTraceNode> traces,
+                       List<ChunkHit> alertChunks, SseEmitter emitter) {
         String sessionId = session.getId();
         logAnswer(answer, forceConclusion);
         if (forceConclusion) {
@@ -210,11 +222,17 @@ public class LegacyGuidePipeline {
 
         // 结论：科室校验 + 导诊记录落库 + result/done。
         // agent 路径（unknownAsError=true）即使没调工具也走带轨迹的重载——证据快照要有 agent_trace 节点；
-        // 旧链路仍走 5 参方法，快照与今天逐字节一致。
-        GuideService.Conclusion conclusion = unknownAsError || (traces != null && !traces.isEmpty())
-                ? guideService.saveConclusion(session, answer, context, rawOutput, profile,
-                        traces == null ? List.of() : traces)
-                : guideService.saveConclusion(session, answer, context, rawOutput, profile);
+        // 仅在 7k 预算发生裁剪时走 7 参重载传入未截断片段供硬警报兜底；旧链路仍走 5 参方法，快照与今天逐字节一致。
+        GuideService.Conclusion conclusion;
+        if (alertChunks != null && !alertChunks.isEmpty()) {
+            conclusion = guideService.saveConclusion(session, answer, context, rawOutput, profile,
+                    traces == null ? List.of() : traces, alertChunks);
+        } else if (unknownAsError || (traces != null && !traces.isEmpty())) {
+            conclusion = guideService.saveConclusion(session, answer, context, rawOutput, profile,
+                    traces == null ? List.of() : traces);
+        } else {
+            conclusion = guideService.saveConclusion(session, answer, context, rawOutput, profile);
+        }
         turnSupport.saveMessage(sessionId, MessageRole.AI, answer.reply());
         turnSupport.send(emitter, SseEvents.RESULT, conclusion.payload());
         turnSupport.send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, true));

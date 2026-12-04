@@ -50,7 +50,10 @@ class AgentPromptLayoutTest {
         properties.getDiagnosis().setSystemTemplate((String) diagnosis.get("system-template"));
         properties.getDiagnosis().setAgentSystemTemplate((String) diagnosis.get("agent-system-template"));
         properties.getDiagnosis().setAgentContextTemplate((String) diagnosis.get("agent-context-template"));
+        properties.getDiagnosis().setAgentToolSystemTemplate((String) diagnosis.get("agent-tool-system-template"));
+        properties.getDiagnosis().setAgentToolContextTemplate((String) diagnosis.get("agent-tool-context-template"));
         properties.getAgent().setToolRules((String) agent.get("tool-rules"));
+        properties.getAgent().setTerminalToolRules((String) agent.get("terminal-tool-rules"));
         properties.getAgent().setRepairInstruction((String) agent.get("repair-instruction"));
         builder = new PromptBuilder(properties);
         agentSystemTemplate = properties.getDiagnosis().getAgentSystemTemplate();
@@ -215,6 +218,30 @@ class AgentPromptLayoutTest {
                 .contains("不要重复");
         // 补判只补结构化尾巴：正文已经展示给患者，不能再要求输出分隔符
         assertThat(repairInstruction).doesNotContain(AnswerParser.MARKER);
+    }
+
+    @Test
+    @DisplayName("终态工具模式静态 system 逐字节稳定且不含动态值；动态背景提醒调用三个终态工具之一")
+    void terminalToolPromptsStayByteStableAndGuideTerminalTools() {
+        RagRequest req = request("男，58岁，青霉素过敏。",
+                List.of("回答简短"), List.of("胸口"),
+                List.of(new DeptOption("d1", "心血管内科", "诊治冠心病。")), false);
+
+        String sys1 = builder.agentToolSystem("TERMINAL_RULES").content();
+        String sys2 = builder.agentToolSystem("TERMINAL_RULES").content();
+        String ctx = builder.agentToolContext(req, true, false).content();
+
+        assertThat(sys1).isEqualTo(sys2)
+                .contains("TERMINAL_RULES")
+                .doesNotContain("青霉素过敏")
+                .doesNotContain("心血管内科")
+                .doesNotContain(AnswerParser.MARKER);
+        assertThat(ctx)
+                .contains("心血管内科")
+                .contains("青霉素过敏")
+                .contains("ask_followup")
+                .contains("answer_info")
+                .contains("submit_recommendation");
     }
 
     // —— 夹具 ——

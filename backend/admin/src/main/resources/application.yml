@@ -77,6 +77,9 @@ guide:
 # 回滚/基线评测：启动参数 --agent.enabled=false 或改 application-local.yml 后重启。
 agent:
   enabled: ${AGENT_ENABLED:true}
+  # 终态结构化输出模式：tool（默认，三分终态 Function Calling + 首字段 reply 实时流式提取 + 补判兜底）
+  # 或 marker（传统 ---RESULT--- 文本分隔符，用于回滚与基线对比评测）
+  terminal-mode: ${AGENT_TERMINAL_MODE:tool}
   max-tool-calls: ${AGENT_MAX_TOOL_CALLS:5}
   max-retrievals: ${AGENT_MAX_RETRIEVALS:3}
   max-llm-rounds: ${AGENT_MAX_LLM_ROUNDS:6}

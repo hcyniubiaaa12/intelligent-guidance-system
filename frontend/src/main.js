@@ -3,7 +3,10 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import { ensureElement } from './plugins/element'
+import { installPatientScrollbar } from './utils/scrollbar'
 import './styles/base.css'
+
+installPatientScrollbar()
 
 const app = createApp(App)
 app.use(createPinia())

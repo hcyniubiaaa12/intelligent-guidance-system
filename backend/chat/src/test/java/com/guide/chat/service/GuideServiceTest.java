@@ -13,6 +13,8 @@ import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
 import com.guide.chat.support.RecommendableDepts;
+import com.guide.common.api.ErrorCode;
+import com.guide.common.exception.BizException;
 import com.guide.common.model.ChunkHit;
 import com.guide.common.model.MemoryHit;
 import com.guide.kb.entity.Dept;
@@ -27,9 +29,12 @@ import org.mockito.ArgumentCaptor;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -437,6 +442,106 @@ class GuideServiceTest {
 
         JsonNode memoryNode = capturedEvidence(1).path("memory");
         assertThat(memoryNode.isNull()).as("空节点是 null，不是一个 {} 占位").isTrue();
+    }
+
+    @Test
+    @DisplayName("agent 截断证据硬警报兜底：被 7k 预算裁掉的尾部片段含过敏药时仍触发硬警报，且 retrieved 不变")
+    void alertChunksCoversTruncatedTailWithoutChangingEvidenceRetrieved() {
+        GuideService.ProfileSnapshot snapshot = new GuideService.ProfileSnapshot(
+                "过敏：青霉素类", profileWithAllergy("青霉素类"));
+        RagContext truncatedContext = contextWith("活动后胸闷建议优先排查心血管来源……（后续证据因上下文预算已裁剪）");
+        List<ChunkHit> untrimmedChunks = List.of(
+                new ChunkHit("c1", "d-cardio", "胸痛鉴别", "活动后胸闷建议优先排查心血管来源。", 0.9),
+                new ChunkHit("c2", "d-cardio", "用药提示", "合并感染时注意青霉素过敏史。", 0.8));
+
+        GuideService.Conclusion conclusion = service.saveConclusion(session("s1"), answer(),
+                truncatedContext, "raw-output", snapshot, List.of(), untrimmedChunks);
+
+        assertThat(conclusion.payload().alerts()).hasSize(1);
+        assertThat(conclusion.payload().alerts().get(0).text()).contains("青霉素");
+        JsonNode evidence = capturedEvidence(1);
+        assertThat(evidence.path("retrieved")).hasSize(1);
+        assertThat(evidence.path("alerts")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("挂号确认：原子关会话 + 原子写记录，返回就诊科室与位置")
+    void confirmRegisterUsesAtomicUpdates() {
+        GuideRecord record = new GuideRecord();
+        record.setId("r1");
+        record.setSessionId("s1");
+        record.setRecDeptId("d-cardio");
+        record.setRecTop3("[{\"deptId\":\"d-cardio\",\"dept\":\"心血管内科\",\"confidence\":0.82}]");
+        ChatSession ongoing = session("s1");
+        Dept dept = dept("d-cardio", "心血管内科");
+        dept.setLocation("门诊楼 2 层");
+
+        when(guideRecordMapper.selectById("r1")).thenReturn(record);
+        when(sessionMapper.selectById("s1")).thenReturn(ongoing);
+        when(deptService.getById("d-cardio")).thenReturn(dept);
+        when(sessionMapper.tryCloseOngoing("s1")).thenReturn(1);
+        when(guideRecordMapper.tryConfirmRegister("r1", "d-cardio", 1, 1)).thenReturn(1);
+
+        ChatDTO.RegisterReq req = new ChatDTO.RegisterReq();
+        req.setRecordId("r1");
+        req.setDeptId("d-cardio");
+        ChatDTO.RegisterVO vo = service.confirmRegister("u1", req);
+
+        assertThat(vo.sessionId()).isEqualTo("s1");
+        assertThat(vo.deptName()).isEqualTo("心血管内科");
+        assertThat(vo.location()).isEqualTo("门诊楼 2 层");
+        verify(sessionMapper).tryCloseOngoing("s1");
+        verify(guideRecordMapper).tryConfirmRegister("r1", "d-cardio", 1, 1);
+    }
+
+    @Test
+    @DisplayName("挂号确认：同一会话已由另一张卡挂号关闭时，拒绝为旧卡重复挂号")
+    void confirmRegisterRejectsClosedSession() {
+        GuideRecord oldCard = new GuideRecord();
+        oldCard.setId("r-old");
+        oldCard.setSessionId("s1");
+        oldCard.setRecDeptId("d-cardio");
+        ChatSession closed = session("s1");
+        closed.setStatus(SessionStatus.CLOSED);
+
+        when(guideRecordMapper.selectById("r-old")).thenReturn(oldCard);
+        when(sessionMapper.selectById("s1")).thenReturn(closed);
+
+        ChatDTO.RegisterReq req = new ChatDTO.RegisterReq();
+        req.setRecordId("r-old");
+        req.setDeptId("d-cardio");
+
+        assertThatThrownBy(() -> service.confirmRegister("u1", req))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode())
+                .isEqualTo(ErrorCode.RECORD_ALREADY_REGISTERED.getCode());
+        verify(sessionMapper, never()).tryCloseOngoing(anyString());
+        verify(guideRecordMapper, never()).tryConfirmRegister(anyString(), anyString(), anyInt(), anyInt());
+    }
+
+    @Test
+    @DisplayName("挂号确认：并发双击导致原子关会话返回 0 时，拒绝重复挂号且不写记录")
+    void confirmRegisterRejectsConcurrentDoubleSubmit() {
+        GuideRecord record = new GuideRecord();
+        record.setId("r1");
+        record.setSessionId("s1");
+        record.setRecDeptId("d-cardio");
+        ChatSession ongoing = session("s1");
+
+        when(guideRecordMapper.selectById("r1")).thenReturn(record);
+        when(sessionMapper.selectById("s1")).thenReturn(ongoing);
+        when(deptService.getById("d-cardio")).thenReturn(dept("d-cardio", "心血管内科"));
+        when(sessionMapper.tryCloseOngoing("s1")).thenReturn(0);
+
+        ChatDTO.RegisterReq req = new ChatDTO.RegisterReq();
+        req.setRecordId("r1");
+        req.setDeptId("d-cardio");
+
+        assertThatThrownBy(() -> service.confirmRegister("u1", req))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode())
+                .isEqualTo(ErrorCode.RECORD_ALREADY_REGISTERED.getCode());
+        verify(guideRecordMapper, never()).tryConfirmRegister(anyString(), anyString(), anyInt(), anyInt());
     }
 
     // ---------------------------------------------------------------- 夹具

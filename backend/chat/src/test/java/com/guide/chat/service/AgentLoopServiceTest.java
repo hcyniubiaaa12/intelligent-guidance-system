@@ -153,8 +153,11 @@ class AgentLoopServiceTest {
                 .thenReturn(new MemoryInjectionService.Injection(List.of(), null));
         when(guideService.saveConclusion(any(), any(), any(), any(), any())).thenReturn(conclusion());
         when(guideService.saveConclusion(any(), any(), any(), any(), any(), any())).thenReturn(conclusion());
+        when(guideService.saveConclusion(any(), any(), any(), any(), any(), any(), any())).thenReturn(conclusion());
 
         props = new AgentProperties();
+        // 本测试类覆盖 marker 模式（传统分隔符 + 补判/降级全矩阵）；默认 tool 模式由 TerminalToolLoopTest 专门覆盖
+        props.setTerminalMode("marker");
         now = new AtomicLong(1_000L);
         clock = now::get;
     }
@@ -304,14 +307,14 @@ class AgentLoopServiceTest {
     }
 
     @Test
-    @DisplayName("meta 汇总 token：多轮 usage 累加，缺失不编造")
+    @DisplayName("meta 汇总 token 与缓存命中：多轮 usage 累加，缺失不编造")
     void metaSumsUsage() {
         FakeChatModel model = new FakeChatModel();
         model.responses.add(new ChatTurnResult(null,
                 List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}")),
-                "tool_calls", new com.guide.llm.client.Usage(100, 20, 120)));
+                "tool_calls", new com.guide.llm.client.Usage(100, 20, 120, 80)));
         model.responses.add(new ChatTurnResult(RAW_RECOMMEND, List.of(), "stop",
-                new com.guide.llm.client.Usage(50, 10, 60)));
+                new com.guide.llm.client.Usage(50, 10, 60, 40)));
         StubRagTool tool = stubRagTool();
         tool.results.add(ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文"))));
         RecordingEmitter emitter = new RecordingEmitter();
@@ -321,6 +324,7 @@ class AgentLoopServiceTest {
         JsonNode meta = emitter.payloadOf("meta");
         assertEquals(150, meta.path("promptTokens").asInt());
         assertEquals(30, meta.path("completionTokens").asInt());
+        assertEquals(120, meta.path("promptCacheHitTokens").asInt());
         assertTrue(meta.path("latencyMs").asLong() >= 0);
     }
 

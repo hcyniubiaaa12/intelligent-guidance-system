@@ -27,6 +27,20 @@ public interface ChatSessionMapper extends BaseMapper<ChatSession> {
     int tryIncrementMemoryExtractCount(@Param("sessionId") String sessionId, @Param("max") int max);
 
     /**
+     * 原子关闭进行中的会话（挂号确认唯一结束信号）。
+     *
+     * <p>为什么必须用自定义 SQL 而不是先查后 updateById：同一会话可有多张结论卡，
+     * 并发提交不同卡片或重复点击时，先 select 再 updateById 会让两条记录同时挂号成功，
+     * 打破「一个会话最多一条已挂号记录」的不变式。自定义 {@code @Update} 不受 {@code @TableLogic}
+     * 影响，{@code deleted = 0} 显式写。
+     *
+     * @return 影响行数：1 = 关闭成功；0 = 会话已关闭或不存在
+     */
+    @Update("UPDATE chat_session SET status = 'closed', updated_at = NOW() "
+            + "WHERE id = #{sessionId} AND deleted = 0 AND status = 'ongoing'")
+    int tryCloseOngoing(@Param("sessionId") String sessionId);
+
+    /**
      * 空闲会话扫描（记忆抽取兜底）：最后一条消息早于 {@code idleBefore} 且配额未用尽。
      *
      * <p>自定义 SQL 不受 {@code @TableLogic} 影响，{@code cs.deleted = 0} / {@code cm.deleted = 0}

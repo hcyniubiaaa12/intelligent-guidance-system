@@ -7,6 +7,7 @@ import com.guide.auth.mapper.SensitiveWordMapper;
 import com.guide.auth.service.UserViolationService;
 import com.guide.chat.event.SensitiveHitEvent;
 import com.guide.chat.port.SensitiveHitCounter;
+import com.guide.chat.support.SensitiveTextNormalizer;
 import com.guide.common.config.PromptProperties;
 import com.guide.kb.service.MedicalTermService;
 import lombok.RequiredArgsConstructor;
@@ -71,11 +72,13 @@ public class SensitiveGuard {
                 words.stream().filter(w -> w.getType() == SensitiveWordType.WATCH).count());
 
         // ① 匹配：**收集全部命中**，不遇到第一个禁止词就返回——
-        // 累计口径是「词次」，只记第一个会让次数明显偏低、阈值永远够不到
+        // 累计口径是「词次」，只记第一个会让次数明显偏低、阈值永远够不到。
+        // 先做一次 NFKC + 小写 + 去零宽 + 紧凑串归一，挡住大小写/全角/插符号绕过。
+        SensitiveTextNormalizer.Prepared prepared = SensitiveTextNormalizer.prepare(content);
         List<SensitiveWord> bannedHits = new ArrayList<>();
         List<SensitiveWord> watchHits = new ArrayList<>();
         for (SensitiveWord word : words) {
-            if (word.getWord() == null || !content.contains(word.getWord())) {
+            if (word.getWord() == null || !SensitiveTextNormalizer.matches(prepared, word.getWord())) {
                 continue;
             }
             if (word.getType() == SensitiveWordType.WATCH) {
