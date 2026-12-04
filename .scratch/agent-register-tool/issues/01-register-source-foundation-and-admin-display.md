@@ -4,12 +4,16 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 领域词汇表补充「代挂」「挂号方式（挂号来源）」词条，口径与规格文档完全一致
-- [ ] `guide_record` 新增可空 `register_source` 列（`MANUAL` / `AGENT` / `AGENT_MODIFIED`），同步更新初始化建表脚本并提供面向存量库的幂等迁移脚本（将所有存量已挂号记录回填为 `MANUAL`）
-- [ ] 首次手工挂号同事务写入 `register_source = MANUAL`，并发 CAS 语义保持不变
-- [ ] `register_success` 埋点改为在挂号事务提交后经应用事件由 `feedback` 模块旁路消费，保持 `chat` 不反向依赖 `feedback`，且埋点失败不回滚挂号事实
-- [ ] 患者端 `CardVO` 与 `RegisterStatusVO` 透出 `registerSource`、`modifiable`（仅 `AGENT` 为 `true`）及修改页所需的 `actualDeptId` / 推荐科室信息
-- [ ] 管理端数据看板 `DashboardDTO.RecordVO` 透出 `registerSource`，管理端「最近导诊记录」表格新增「挂号方式」展示（未挂号显示 `—`、自挂、代挂、代挂·已改），KPI 环、每日趋势与错误根因分布不受影响
-- [ ] 通过 `GuideService`、`RecordService` 与 `stats` 看板单测，验证手工挂号写 `MANUAL`、读侧 `modifiable` 判定与管理端来源透出正确
+- [x] 领域词汇表补充「代挂」「挂号方式（挂号来源）」词条，口径与规格文档完全一致
+- [x] `guide_record` 新增可空 `register_source` 列（`MANUAL` / `AGENT` / `AGENT_MODIFIED`），同步更新初始化建表脚本并提供面向存量库的幂等迁移脚本（将所有存量已挂号记录回填为 `MANUAL`）
+- [x] 首次手工挂号同事务写入 `register_source = MANUAL`，并发 CAS 语义保持不变
+- [x] `register_success` 埋点改为在挂号事务提交后经应用事件由 `feedback` 模块旁路消费，保持 `chat` 不反向依赖 `feedback`，且埋点失败不回滚挂号事实
+- [x] 患者端 `CardVO` 与 `RegisterStatusVO` 透出 `registerSource`、`modifiable`（仅 `AGENT` 为 `true`）及修改页所需的 `actualDeptId` / 推荐科室信息
+- [x] 管理端数据看板 `DashboardDTO.RecordVO` 透出 `registerSource`，管理端「最近导诊记录」表格新增「挂号方式」展示（未挂号显示 `—`、自挂、代挂、代挂·已改），KPI 环、每日趋势与错误根因分布不受影响
+- [x] 通过 `GuideService`、`RecordService` 与 `stats` 看板单测，验证手工挂号写 `MANUAL`、读侧 `modifiable` 判定与管理端来源透出正确
+
+## Comments
+
+- 2026-12-04: Implemented and merged into `feat/agent-register-tool` (`2699370`, merge `eb61d9f`). DB/JSON codes follow repo lowercase enum convention (`manual` / `agent` / `agent_modified`, registered in `EnumConventionTest`). All unit tests & frontend build passed.

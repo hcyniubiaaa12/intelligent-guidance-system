@@ -4,12 +4,16 @@
 
 **Blocked by:** 01: 挂号来源基座与管理端挂号方式展示
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 新增 `register_dept` 工具并常驻注册至 `ToolRegistry`（接收可选科室名参数），不按请求动态增删工具定义，确保静态前缀缓存命中不受破坏
-- [ ] 服务端硬锚定当前登录用户与当前会话最新一条 `guide_record`（忽略模型可能虚构的记录或科室标识），严格按顺序校验：会话进行中且归属本人 → 存在结论卡 → 非低置信度（`low_confidence != 1`） → 目标科室落在最新卡 `rec_top3` 内（缺省取 Top1） → 目标科室存在且启用
-- [ ] 校验通过后在单库 MySQL 事务内原子执行关会话与写入 `actual_dept_id` / `top1_hit` / `top3_hit`（Top1 为 `1/1`，备选 2/3 为 `0/1`） / `register_source = AGENT`，事务提交后通过应用事件旁路补记 `register_success` 埋点
-- [ ] 静态 system 模板保持逐字节稳定，仅在 `{tool_rules}` 补充代挂调用边界（区分咨询与委托、夹带新症状先重评出卡、说清 Top3 与症状符合情况、代挂成功复述硬警报），动态背景消息注入最新结论卡的可代挂摘要（Top3 列表、低置信度标记与硬警报摘要）
-- [ ] 代挂成功时通过 `tool_result` SSE 事件的 `payload` 下发轻量结构化代挂卡片数据（含 `recordId`、`deptId`、`deptName`、`location`、`registerSource`、`modifiable`、`isTop1`、`alerts`）
-- [ ] 旧链路（`agent.enabled = false`）不暴露代挂工具，原有模板与行为保持逐字不变
-- [ ] 通过 `AgentLoopService` 接缝单测覆盖：默认 Top1 代挂、指定备选 Top2/Top3 代挂、无卡/低置信度/Top3 之外/科室停用硬拒绝、正常置信度 + 硬警报代挂并复述、以及 `tool_result` 载荷下发
+- [x] 新增 `register_dept` 工具并常驻注册至 `ToolRegistry`（接收可选科室名参数），不按请求动态增删工具定义，确保静态前缀缓存命中不受破坏
+- [x] 服务端硬锚定当前登录用户与当前会话最新一条 `guide_record`（忽略模型可能虚构的记录或科室标识），严格按顺序校验：会话进行中且归属本人 → 存在结论卡 → 非低置信度（`low_confidence != 1`） → 目标科室落在最新卡 `rec_top3` 内（缺省取 Top1） → 目标科室存在且启用
+- [x] 校验通过后在单库 MySQL 事务内原子执行关会话与写入 `actual_dept_id` / `top1_hit` / `top3_hit`（Top1 为 `1/1`，备选 2/3 为 `0/1`） / `register_source = AGENT`，事务提交后通过应用事件旁路补记 `register_success` 埋点
+- [x] 静态 system 模板保持逐字节稳定，仅在 `{tool_rules}` 补充代挂调用边界（区分咨询与委托、夹带新症状先重评出卡、说清 Top3 与症状符合情况、代挂成功复述硬警报），动态背景消息注入最新结论卡的可代挂摘要（Top3 列表、低置信度标记与硬警报摘要）
+- [x] 代挂成功时通过 `tool_result` SSE 事件的 `payload` 下发轻量结构化代挂卡片数据（含 `recordId`、`deptId`、`deptName`、`location`、`registerSource`、`modifiable`、`isTop1`、`alerts`）
+- [x] 旧链路（`agent.enabled = false`）不暴露代挂工具，原有模板与行为保持逐字不变
+- [x] 通过 `AgentLoopService` 接缝单测覆盖：默认 Top1 代挂、指定备选 Top2/Top3 代挂、无卡/低置信度/Top3 之外/科室停用硬拒绝、正常置信度 + 硬警报代挂并复述、以及 `tool_result` 载荷下发
+
+## Comments
+
+- 2026-12-04: Implemented and merged into `feat/agent-register-tool` (`73848dd`, merge `88579af`), plus code-review polish (`ca35e37`: first-turn booking intent bypasses `ruleGate`, post-booking reply unified to `MessageRole.AI`, shared `EvidenceAlertExtractor`). Covers both `terminal-mode: tool` and `marker`.

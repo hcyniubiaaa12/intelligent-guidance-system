@@ -4,10 +4,14 @@
 
 **Blocked by:** 02: 对话内代挂核心链路（Top3 工具、安全红线与提示词布局）
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 对话页消费 `tool_result` 事件中 `register_dept` 的结构化载荷，在当前消息流渲染「代挂成功卡」（展示已挂科室、位置、可修改 1 次提示及「修改科室」按钮），并同步更新对应结论卡的已代挂/可修改状态
-- [ ] 代挂成功的 SSE 流结束后，对话页保持停留在当前页面以便患者完整阅读回复与硬警报复述，原地切为只读收尾态（展示「开始新咨询」出口）并刷新左侧栏会话列表
-- [ ] 会话回放接口与前端回放视图准确重建代挂成功卡位置锚点及结论卡可修改状态：仅 `register_source = AGENT` 显示「修改科室」，`MANUAL` 与 `AGENT_MODIFIED` 一律显示只读锁定态
-- [ ] 前端 SSE 在 `sessionId` 非空的情况下发生异常断连或超时时，自动静默请求会话详情对账；若服务端已关闭且存在代挂记录，直接呈现已落库回复与代挂成功卡并切只读，不诱导盲目重发
-- [ ] 将 SSE 断连对账收敛判定逻辑抽成无框架依赖纯函数并接入前端自检脚本（`npm run check`），同时补齐 `RecordService` 回放单测并保证前端构建通过
+- [x] 对话页消费 `tool_result` 事件中 `register_dept` 的结构化载荷，在当前消息流渲染「代挂成功卡」（展示已挂科室、位置、可修改 1 次提示及「修改科室」按钮），并同步更新对应结论卡的已代挂/可修改状态
+- [x] 代挂成功的 SSE 流结束后，对话页保持停留在当前页面以便患者完整阅读回复与硬警报复述，原地切为只读收尾态（展示「开始新咨询」出口）并刷新左侧栏会话列表
+- [x] 会话回放接口与前端回放视图准确重建代挂成功卡位置锚点及结论卡可修改状态：仅 `register_source = AGENT` 显示「修改科室」，`MANUAL` 与 `AGENT_MODIFIED` 一律显示只读锁定态
+- [x] 前端 SSE 在 `sessionId` 非空的情况下发生异常断连或超时时，自动静默请求会话详情对账；若服务端已关闭且存在代挂记录，直接呈现已落库回复与代挂成功卡并切只读，不诱导盲目重发
+- [x] 将 SSE 断连对账收敛判定逻辑抽成无框架依赖纯函数并接入前端自检脚本（`npm run check`），同时补齐 `RecordService` 回放单测并保证前端构建通过
+
+## Comments
+
+- 2026-12-04: Implemented and merged into `feat/agent-register-tool` (`1013f22`, merge `6ec58d6`), plus code-review polish (`ca35e37`: extracted shared `.p-btn-outline` / `.p-source-pill` to `patient.css` and restored `:focus-visible` 2px `--leaf` outline).

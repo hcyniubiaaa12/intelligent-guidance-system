@@ -1,6 +1,6 @@
 # Spec: 对话内代挂工具（Agent Register Tool）
 
-Status: ready-for-agent
+Status: ready-for-human
 
 ## Problem Statement
 
