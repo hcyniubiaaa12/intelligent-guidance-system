@@ -14,7 +14,6 @@ import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.enums.ToolTraceStatus;
-import com.guide.chat.event.RegisterSuccessEvent;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.ChatToolTraceMapper;
@@ -41,7 +40,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -88,7 +86,6 @@ class RegisterDeptLoopTest {
     private HealthProfileService healthProfileService;
     private MemoryInjectionService memoryInjectionService;
     private RagService ragService;
-    private ApplicationEventPublisher eventPublisher;
     private GuideService guideService;
     private RegisterDeptTool registerDeptTool;
     private final AtomicInteger seq = new AtomicInteger();
@@ -109,7 +106,6 @@ class RegisterDeptLoopTest {
         healthProfileService = mock(HealthProfileService.class);
         memoryInjectionService = mock(MemoryInjectionService.class);
         ragService = mock(RagService.class);
-        eventPublisher = mock(ApplicationEventPublisher.class);
 
         when(messageMapper.insert(any(ChatMessage.class))).thenAnswer(inv -> {
             ChatMessage m = inv.getArgument(0);
@@ -131,7 +127,7 @@ class RegisterDeptLoopTest {
                 .thenReturn(new MemoryInjectionService.Injection(List.of(), null));
 
         guideService = new GuideService(guideRecordMapper, sessionMapper, deptService,
-                recommendableDepts, sysConfigService, JSON, eventPublisher);
+                recommendableDepts, sysConfigService, JSON);
         registerDeptTool = new RegisterDeptTool(guideService, JSON);
     }
 
@@ -151,7 +147,7 @@ class RegisterDeptLoopTest {
     }
 
     @Test
-    @DisplayName("tool 模式默认代挂 Top1：落库 agent/1/1 + 发事件 + tool_result 下发代挂卡载荷 + answer_info 收尾不重出结论卡")
+    @DisplayName("tool 模式默认代挂 Top1：落库 agent/1/1 + tool_result 下发代挂卡载荷 + answer_info 收尾不重出结论卡")
     void toolModeDefaultTop1BookingEmitsPayloadAndWrapsUpWithAnswerInfo() {
         ChatSession session = session();
         GuideRecord latest = latestRecord("r-1", 0, null);
@@ -185,7 +181,6 @@ class RegisterDeptLoopTest {
                 .contains(RegisterDeptTool.NAME, TerminalTools.ANSWER_INFO);
         verify(sessionMapper).tryCloseOngoing(SESSION_ID);
         verify(guideRecordMapper).tryConfirmRegister("r-1", "d-cardio", 1, 1, RegisterSource.AGENT.getCode());
-        verify(eventPublisher).publishEvent(new RegisterSuccessEvent("r-1", USER_ID, "d-cardio"));
 
         ArgumentCaptor<ChatToolTrace> traceCaptor = ArgumentCaptor.forClass(ChatToolTrace.class);
         verify(traceMapper).insert(traceCaptor.capture());
@@ -326,7 +321,6 @@ class RegisterDeptLoopTest {
         GuideRecordMapper localRecordMapper = mock(GuideRecordMapper.class);
         DeptService localDeptService = mock(DeptService.class);
         ChatToolTraceMapper localTraceMapper = mock(ChatToolTraceMapper.class);
-        ApplicationEventPublisher localPublisher = mock(ApplicationEventPublisher.class);
 
         ChatSession session = session();
         when(localSessionMapper.selectById(SESSION_ID)).thenReturn(session);
@@ -336,7 +330,7 @@ class RegisterDeptLoopTest {
         }
 
         GuideService localGuideService = new GuideService(localRecordMapper, localSessionMapper, localDeptService,
-                recommendableDepts, sysConfigService, JSON, localPublisher);
+                recommendableDepts, sysConfigService, JSON);
         RegisterDeptTool localTool = new RegisterDeptTool(localGuideService, JSON);
 
         FakeModel model = new FakeModel();
@@ -361,7 +355,6 @@ class RegisterDeptLoopTest {
         verify(localSessionMapper, never()).tryCloseOngoing(anyString());
         verify(localRecordMapper, never()).tryConfirmRegister(
                 anyString(), anyString(), anyInt(), anyInt(), anyString());
-        verify(localPublisher, never()).publishEvent(any());
 
         ArgumentCaptor<ChatToolTrace> traceCaptor = ArgumentCaptor.forClass(ChatToolTrace.class);
         verify(localTraceMapper).insert(traceCaptor.capture());
@@ -412,7 +405,6 @@ class RegisterDeptLoopTest {
         verify(sessionMapper, never()).tryCloseOngoing(anyString());
         verify(guideRecordMapper, never()).tryConfirmRegister(
                 anyString(), anyString(), anyInt(), anyInt(), anyString());
-        verify(eventPublisher, never()).publishEvent(any());
         verify(ragService, never()).retrieve(any());
         assertThat(model.seenTools).hasSize(1);
 
@@ -475,7 +467,6 @@ class RegisterDeptLoopTest {
 
         verify(sessionMapper, times(1)).tryCloseOngoing(SESSION_ID);
         verify(guideRecordMapper, times(1)).tryConfirmRegister("r-dup", "d-cardio", 1, 1, "agent");
-        verify(eventPublisher, times(1)).publishEvent(new RegisterSuccessEvent("r-dup", USER_ID, "d-cardio"));
 
         // 两次 tool_result 中，仅首次携带代挂成功卡 payload，第二次幂等回包不重复发卡
         assertThat(emitter.toolResultEvents).hasSize(2);
@@ -886,7 +877,6 @@ class RegisterDeptLoopTest {
 
         verify(sessionMapper).tryCloseOngoing(SESSION_ID);
         verify(guideRecordMapper).tryConfirmRegister("r-trace-fail", "d-cardio", 1, 1, "agent");
-        verify(eventPublisher).publishEvent(new RegisterSuccessEvent("r-trace-fail", USER_ID, "d-cardio"));
         verify(traceMapper).insert(any(ChatToolTrace.class));
 
         assertThat(emitter.toolResultEvents).hasSize(1);

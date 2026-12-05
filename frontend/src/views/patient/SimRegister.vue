@@ -146,7 +146,6 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listDepts, confirmRegister, modifyRegister, getRegisterStatus } from '../../api/chat'
 import { useChatStore } from '../../stores/chat'
-import { track } from '../../utils/track'
 import {
   resolveRegisterMode,
   resolveRecMeta,
@@ -234,9 +233,6 @@ const sectionEyebrow = computed(() =>
   recMeta.value.recOrder.length ? '系统推荐在前 · 其余科室在下' : '科室列表 · 全部启用'
 )
 
-// sim_register 触点：同一次访问里每个科室只上报一次，反复切换不刷量
-const trackedDeptIds = new Set()
-
 async function loadDepts() {
   loading.value = true
   error.value = null
@@ -258,10 +254,6 @@ async function loadDepts() {
 
 function pick(dept) {
   selected.value = dept
-  if (mode.value === 'create' && recordId && !trackedDeptIds.has(dept.id)) {
-    trackedDeptIds.add(dept.id)
-    track('sim_register', { recordId, deptId: dept.id })
-  }
 }
 
 async function submit() {

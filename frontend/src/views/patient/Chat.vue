@@ -304,7 +304,6 @@ import { useChatStore } from '../../stores/chat'
 import { logout as apiLogout } from '../../api/auth'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
-import { track } from '../../utils/track'
 import { copyToClipboard } from '../../utils/clipboard'
 import { pickedLabel } from '../../utils/bodyMap'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
@@ -979,8 +978,6 @@ async function runTurn(content) {
               alerts: data.alerts || []
             }
           })
-          // 推荐卡渲染完成 = result_view 触点（旁路上报，失败静默）
-          if (data.recordId) track('result_view', { recordId: data.recordId })
           scrollToBottom(true)
           endTurn(`已给出导诊结论：建议就诊 ${data.dept || '所推荐科室'}`)
         },

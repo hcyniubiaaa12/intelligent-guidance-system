@@ -92,10 +92,18 @@ mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/guide_record_regis
 
 ### 管理端瘦身：移除审核队列与映射台账表（2026-12-05）
 
-下线审核队列、聚合归桶、根因归因与映射台账后，存量库执行一次幂等清理脚本（同步删 `guide_record.aggregated`/`bucket_id` 与 `sys_config` 里的 `cluster.bucket.threshold`，完整保留 `track_event` 与 `filter_log`）：
+下线审核队列、聚合归桶、根因归因与映射台账后，存量库执行一次幂等清理脚本（同步删 `guide_record.aggregated`/`bucket_id` 与 `sys_config` 里的 `cluster.bucket.threshold`，保留 `filter_log`）：
 
 ```bash
 mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/drop_review_tables_migration.sql
+```
+
+### 下线三触点埋点表 `track_event`（2026-12-05）
+
+存量库执行一次幂等清理脚本（仅删 `track_event`，完整保留 `filter_log`）：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/drop_track_event_migration.sql
 ```
 
 ## PostgreSQL + pgvector（后执行）

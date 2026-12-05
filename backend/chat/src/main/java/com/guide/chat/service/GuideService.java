@@ -13,7 +13,6 @@ import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.GuideRecord;
 import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
-import com.guide.chat.event.RegisterSuccessEvent;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
 import com.guide.chat.support.EvidenceAlertExtractor;
@@ -29,8 +28,6 @@ import com.guide.kb.service.DeptService;
 import com.guide.rag.dto.RagAnswer;
 import com.guide.rag.dto.RagContext;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -69,35 +66,19 @@ public class GuideService {
     private final RecommendableDepts recommendableDepts;
     private final SysConfigService sysConfigService;
     private final ObjectMapper objectMapper;
-    private final ApplicationEventPublisher eventPublisher;
 
-    @Autowired
     public GuideService(GuideRecordMapper guideRecordMapper,
                         ChatSessionMapper sessionMapper,
                         DeptService deptService,
                         RecommendableDepts recommendableDepts,
                         SysConfigService sysConfigService,
-                        ObjectMapper objectMapper,
-                        ApplicationEventPublisher eventPublisher) {
+                        ObjectMapper objectMapper) {
         this.guideRecordMapper = guideRecordMapper;
         this.sessionMapper = sessionMapper;
         this.deptService = deptService;
         this.recommendableDepts = recommendableDepts;
         this.sysConfigService = sysConfigService;
         this.objectMapper = objectMapper;
-        this.eventPublisher = eventPublisher;
-    }
-
-    /** 兼容不涉及挂号事件发布的旧单测夹具 */
-    GuideService(GuideRecordMapper guideRecordMapper,
-                 ChatSessionMapper sessionMapper,
-                 DeptService deptService,
-                 RecommendableDepts recommendableDepts,
-                 SysConfigService sysConfigService,
-                 ObjectMapper objectMapper) {
-        this(guideRecordMapper, sessionMapper, deptService, recommendableDepts,
-                sysConfigService, objectMapper, event -> {
-                });
     }
 
     /**
@@ -364,7 +345,6 @@ public class GuideService {
         record.setTop1Hit(top1Hit);
         record.setTop3Hit(top3Hit);
         session.setStatus(SessionStatus.CLOSED);
-        eventPublisher.publishEvent(new RegisterSuccessEvent(record.getId(), userId, dept.getId()));
         log.info("挂号确认：recordId={} 实际科室={} 来源={}｜命中 top1={} top3={}（top1 未中 top3 中=排序精度问题，不进回流）",
                 record.getId(), dept.getName(), RegisterSource.MANUAL.getCode(), top1Hit, top3Hit);
 
@@ -448,7 +428,6 @@ public class GuideService {
      *   <li>解析 {@code rec_top3}：未传科室名默认取 Top1，传了则必须在 Top3 科室名中精确匹配；</li>
      *   <li>目标科室存在且 {@code enabled == 1}；</li>
      *   <li>同一 MySQL 事务内原子执行 {@code tryCloseOngoing} + {@code tryConfirmRegister(..., "agent")}；</li>
-     *   <li>发布 {@link RegisterSuccessEvent}（由 feedback 监听器在事务提交后旁路补记埋点）；</li>
      *   <li>抽取原结论卡证据快照中的全部硬警报（{@code level == "hard"}）随结果透出。</li>
      * </ol>
      */
@@ -538,7 +517,6 @@ public class GuideService {
         latest.setTop1Hit(top1Hit);
         latest.setTop3Hit(top3Hit);
         session.setStatus(SessionStatus.CLOSED);
-        eventPublisher.publishEvent(new RegisterSuccessEvent(latest.getId(), userId, dept.getId()));
 
         List<String> hardAlerts = EvidenceAlertExtractor.extractHardAlerts(objectMapper, latest.getEvidence());
         log.info("对话代挂成功：sessionId={} recordId={} 实际科室={} 来源={}｜命中 top1={} top3={}｜硬警报 {} 条",

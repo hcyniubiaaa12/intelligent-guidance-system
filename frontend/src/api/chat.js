@@ -20,8 +20,7 @@ export function getRegisterStatus(recordId) {
 
 /**
  * 挂号确认：写 actual_dept / register_source=manual / 命中标记 / 会话置 closed。
- * resolve = { sessionId, deptId, deptName, location, registerSource, modifiable }；
- * register_success 埋点由后端事务提交事件旁路补记，前端不上报
+ * resolve = { sessionId, deptId, deptName, location, registerSource, modifiable }
  */
 export function confirmRegister(data) {
   return http.post('/chat/register', data)

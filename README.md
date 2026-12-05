@@ -29,8 +29,8 @@
    - **长期记忆**（表达偏好全量注入 + 稳定背景 pgvector/词面双路按需召回 + 档案候选确认制）独立异步抽取与两阶段判重（P1 抽取 + P2 判重），支持患者可见、可改、可删与自动记忆一键开关。
 3. **多格式知识库三写一致入库（链路 B）**：
    - 文档按格式分流（`pdf/docx/png` 走阿里云 DocumentMind、`html` 走 Tika、`txt/md` 原生解析）→ 三层递进切分（结构切 → 模型切 + 逐字产出校验 → 递归切）→ 入库即术语抽取 → 两段式异步编排落库 MySQL / pgvector / Elasticsearch，辅以写时补偿与删除补偿顺序保证多存储收敛。
-4. **旁路观测与实时导诊运行看板（链路 C & `stats`）**：
-   - `feedback` 模块专注三触点埋点（`track_event`）与敏感词过滤留痕（`filter_log`），通过 Spring 事件异步旁路落库，绝不阻断导诊主流程；
+4. **旁路留痕与实时导诊运行看板（链路 C & `stats`）**：
+   - `feedback` 模块专注敏感词过滤留痕（`filter_log`）与按用户滑动窗口累计处置计数，通过 Spring 事件异步旁路落库，绝不阻断导诊主流程；
    - `stats` 实时聚合导诊转化、推荐采纳率（Top-1 含代挂与改科计数）、低置信度盲区、知识库待处理积压与热门科室分布，并在最近导诊记录中支持**按需证据链回放**（不可变历史快照）。
 
 ---
@@ -40,7 +40,7 @@
 | 维度 | 核心能力 |
 |------|----------|
 | **患者端体验** | 手写原生 CSS（零组件库，方向 04「导诊伙伴」设计系统）、支持游客预览与草稿暂存、正反面 13 区人体图部位声明、实时 SSE 阶段提示、多轮对话与结论卡溯源引用、对话内代挂成功卡与原地只读收尾、SSE 断连静默对账、挂号页三态（首次确认 / 代挂单次改科 / 锁定态）、会话归档与历史回放 |
-| **管理端控制台** | Element Plus（方案 B3「冷靛控制台」）、四页全接通：数据看板（导诊转化 / 推荐采纳率含代挂·改科计数 / 低置信度盲区 / 知识库待处理直达 / 每日挂号转化趋势 / 热门科室分布 Top-8 附切片数 / 最近导诊记录筛选与按需证据回放）、知识库管理（科室蓝本 / 文档入库与切片 / 术语白名单）、用户与敏感词治理（封禁 / 滑动窗口警告与禁言）、LLM 与运行时参数配置 |
+| **管理端控制台** | Element Plus（「曜石清瓷」配色与交互方案）、四页全接通：数据看板（导诊转化 / 推荐采纳率含代挂·改科计数 / 低置信度盲区 / 知识库待处理直达 / 每日挂号转化趋势 / 热门科室分布 Top-8 附切片数 / 最近导诊记录筛选与按需证据回放抽屉）、知识库管理（科室蓝本 / 文档入库与切片 / 术语白名单）、用户与敏感词治理（封禁 / 滑动窗口警告与禁言）、LLM 与运行时参数配置 |
 | **工程与可靠性** | Maven 11 模块严格单向依赖、静态 system 前缀缓存优化（实测缓存命中率 87%+）、写工具五层安全防线（ACID 事务 + `LOCK IN SHARE MODE` 并发回查 + 已提交副作用锁与确定性兜底 + 硬超时余量预检 + 前端断连对账）、945 条后端单测 + 9 组前端纯规则自检 + Git pre-commit/pre-merge 硬闸 + 100 条金标评测集（`eval/`） |
 
 ---
@@ -85,7 +85,7 @@ flowchart TB
         RAG["rag<br>查询改写 / 双路召回 / RRF / 重排 / Prompt"]
         KB["kb 链路 B<br>文档解析分流 / 三层切分 / 术语抽取 / 切片三写"]
         ASYNC["async<br>离线入库线程池 + ingest_task 编排"]
-        FB["feedback 旁路观测<br>三触点埋点 / 敏感词过滤日志"]
+        FB["feedback 旁路观测<br>敏感词过滤日志与计数"]
         STATS["stats<br>看板纯读实时聚合与证据回放"]
         LLM["llm 唯一外部模型出口<br>DeepSeek · DashScope · DocumentMind"]
     end
@@ -155,7 +155,6 @@ flowchart TD
     T1 --> LOOP
     T2 --> LOOP
     T3 --> LOOP
-    T3 -.->|afterCommit 旁路| EV["RegisterSuccessEvent → feedback 补记埋点"]
 
     LOOP --> TERM["三分强 Schema 终态输出（首字段 reply 实时流式 delta）<br>ask_followup / answer_info / submit_recommendation<br>含零检索出口硬闸与 JSON Mode 补判防线"]
     TERM --> OUT["SSE 事件流推送前端<br>结论卡 / 代挂成功卡原地切只读收尾 + SSE 断连自动对账"]
@@ -190,11 +189,10 @@ flowchart LR
 
 ---
 
-### 4. 旁路观测与实时看板聚合
+### 4. 旁路留痕与实时看板聚合
 
 ```mermaid
 flowchart LR
-    ACT["患者导诊与挂号<br>推荐展示 / 挂号页 / 确认挂号"] -->|旁路埋点| TE["track_event<br>result_view / sim_register / register_success"]
     GUARD["敏感词入口校验<br>禁止词拦截 / 观察词命中"] -->|旁路留痕| FL["filter_log<br>滑动窗口累计警告与禁言"]
     REC["guide_record<br>置信度 / Top3 / 实际科室 / 挂号方式 / 证据快照"] --> STATS_AGG["stats 实时只读聚合"]
     KB_META["kb 元数据<br>待确认术语 / 失败文档 / 科室切片数"] --> STATS_AGG
@@ -215,7 +213,7 @@ flowchart LR
 │   ├── llm/                     # LLM 适配层（唯一外部模型出口）：DeepSeek / DashScope / DocumentMind
 │   ├── kb/                      # 链路 B：科室/文档/术语维护、格式分流解析、三层切分、唯一切片三写入口
 │   ├── async/                   # 离线侧：入库流水线独立线程池与 ingest_task 阶段编排
-│   ├── feedback/                # 旁路观测：三触点埋点（track_event）与敏感词过滤日志（filter_log）
+│   ├── feedback/                # 旁路观测：敏感词过滤日志（filter_log）与窗口累计计数
 │   ├── stats/                   # 统计看板纯读实时聚合（转化/采纳/盲区/热门科室/按需证据回放）
 │   ├── memory/                  # 长期记忆：偏好/背景抽取、两阶段判重、富增强扩写、按需召回、档案候选
 │   └── admin/                   # 启动器、Controller 聚合、application.yml、prompts.yml
@@ -297,6 +295,6 @@ npm run dev
 - [CONTEXT.md](CONTEXT.md) — 全系统领域词汇表与术语边界
 - [docs/architecture/链路A-导诊对话.md](docs/architecture/链路A-导诊对话.md) — 导诊状态机、Agent 工具循环、写工具五层防线、健康档案与长期记忆、敏感词治理
 - [docs/architecture/链路B-知识库入库.md](docs/architecture/链路B-知识库入库.md) — 文档解析、三层切分、术语抽取与多存储一致性
-- [docs/architecture/链路C-反馈闭环.md](docs/architecture/链路C-反馈闭环.md) — 旁路三触点埋点、敏感词日志与不可变证据快照说明
+- [docs/architecture/链路C-反馈闭环.md](docs/architecture/链路C-反馈闭环.md) — 挂号事实来源、敏感词留痕与不可变证据快照说明
 - [docs/architecture/链路D-鉴权.md](docs/architecture/链路D-鉴权.md) — 登录鉴权、JWT 与封禁/禁言分工
 - [docs/architecture/管理端控制台.md](docs/architecture/管理端控制台.md) — 管理端四页接口、新版看板口径与配置白名单
