@@ -28,8 +28,8 @@
        │ ◄── SSE: result 结构化结果 ─ │ ⑥ 解析 JSON→校验科室名   │
        │ 渲染推荐卡片(科室+置信度+    │ ⑦ 导诊记录落库            │
        │   溯源引用)                 │ ◄── SSE: done ─────────── │
-  ⑧ result_view 埋点（自动上报）      │                          │
-       │ ─────────────────────────→ │ ⑨ 埋点落库（旁路，不阻塞）│
+  ⑧ 导诊记录与不可变证据快照落库  │                          │
+───────┴───────────────────────────┴──────────────────────────┴────────
 ```
 
 **对齐点**：
@@ -50,7 +50,7 @@
   - 一条都没引用时**退回列出全部召回**——模型没标「（注N）」不代表没有依据，而这一块空着比多列几条更糟
   - 注号仍等于证据快照 `retrieved` 顺序（与 Prompt 里的「注N」同一套编号）；原文随证据快照一并落库（`retrieved[].content`），就诊记录回放据此重建，老快照缺原文时从 MySQL 回填
   - **注号的处置按分支分开（2026-10-03 提示词修正）**：RECOMMEND 轮产出推荐卡、卡片按注号列切片，故正文照旧标注「注1」「注2」，且 `cites` **必须包含相关度最高的那条注（注1）**（实测模型漏掉注1、只引尾部低相关注，推荐卡列出的"依据"不是最相关那条）；**ASK 轮不产出推荐卡/判断依据**，正文里的「注4」患者无处可查——故提示词**禁止 ASK 分支出现「注N」字样**（无判断依据卡时，注号是悬空引用）
-- 埋点分工：`result_view` / `sim_register` 由前端上报 `/api/track`；**`register_success` 由挂号确认接口在后端补记**（事实与埋点同源，避免前端漏报）
+- 挂号事实归口：挂号确认接口（手动挂号或对话代挂）在同一本地事务内原子关闭会话并写入 `guide_record.actual_dept_id` / `register_source` / `top1_hit` / `top3_hit`，作为看板统计与回放的唯一事实源（2026-12-05 已下线 `track_event` 三触点埋点）
 - 置信度口径：**模型自报**——LLM 输出 JSON 里给出 Top3 各自的置信度，后端校验合法性（0–1 区间、单调递减），异常时置 null 并按低置信度分流处理（进盲区榜）。链路位置：精排之后拼 Prompt 时 **rerank 分数随 Top5 片段透传入上下文**，作为模型自报置信度的客观锚点（精排产出顺序与分数，置信度在生成阶段自报，不单独产生）
 - **Top3 顺序归一化（2026-10-02，链路 A 第 ⑥ 步解析时）**：模型给的候选数组顺序与归属都**不可信**，解析层一律归一化成「首位 = 顶层声明的 `dept`，其后按置信度降序、null 垫底、稳定排序、同名去重、收全再截断到 3 条」；顶层 `confidence` 落在首位那条（顶层 `dept` 才是结论主体、`rec_dept` 的来源），顶层没给时回落用候选里自带的值。**为什么必须做**：① 模型不遵守提示词的「按置信度递减」时，top1 会落到列表末尾，推荐卡第一根条显示的是备选科室；② 顶层 `dept` 与候选第 0 条不一致时，顶层 confidence 会被安到错误科室上，卡片科室名与百分比对不上。**下游不再按下标直取 top1**；前端另有一层同口径的防御性渲染（`rankedTop3()`），因为 `rec_top3` 是只写快照、2026-10-02 之前落库的记录顺序确实是乱的。附带好处：归一化后「Top3 单调递减」从惩罚项变成兜底项，原先因乱序被判不可信、整条进盲区榜的记录现在能正常出置信度
 - **提示词外置**（prompts.yml，经 `spring.config.import` 引入）：导诊主提示词、查询改写、模板追问、拦截话术、长期记忆抽取/判重/合并/扩写提示词都在配置里，改提示词不改代码；模板占位符 `{knowledge}/{profile}/{memory}/{parts}/{depts}/{marker}/{extra}/{tool_rules}/{dialogue}` 由代码填充（`{tool_rules}` 旧链路传空串、agent 链路传 `prompts.agent.tool-rules`），**结论分隔符是代码侧协议常量**（提示词用 `{marker}` 引用，避免两边不一致）；启动时校验必填项与占位符，配错直接启动失败。**旧链路 `diagnosis.system-template` 保持逐字不变**（回滚与基线评测锚点）。**agent 链路（2026-12-02 工单 09）拆成两份模板**：`diagnosis.agent-system-template` 只含身份 + 硬约束 + 输出格式，占位符**只允许** `{marker}` 与 `{tool_rules}`（逐字节稳定）；`diagnosis.agent-context-template` 承载 `{depts}/{profile}/{memory}/{parts}/{must_retrieve}/{extra}` 以及末尾的一句协议收尾提醒（引用 `{marker}`），作为历史之后、当前用户之前的一条**普通背景消息**。静态模板混入任一动态占位符会**启动失败**（否则前缀缓存静默整段 miss）。
@@ -65,8 +65,7 @@
   > ⚠️ **`chunk.dept_id` 不参与这道校验**。它在在线链路上**只被读一次**：`GuideService` 的兜底选科（模型给不出可用科室时，取召回片段里第一个**启用**科室）。召回是**全库、不按科室过滤** ⇒ **停用科室的切片照样能被召回、也能被引用为判断依据（注号）**；"停用科室绝不入推荐"的实现方式是**它不在候选清单里 + 兜底跳过它**，而不是"它的切片进不来"。
   > 反过来讲：**文档的科室标签不约束模型能推荐谁** —— 一篇跨科室的文档挂在任一科室名下，它的切片照样能被任意主诉召回，模型也照样可以推荐别的科室。所以「一份文档 = 一个科室」是**归口与可维护性**上的约束（见 `docs/architecture/链路B-知识库入库.md`），不是推荐质量上的约束。历史记录引用不受影响。
 - 一条主诉只产出一条导诊记录（追问轮只补信息，不重复出结论）；信息不足时先发 `question` 追问、不发 `result`；问资料内容时发 `info` 资料回答，既不追问也不出结论（见上文对齐点）
-- 前端埋点时机 = 推荐卡片渲染完成瞬间（result_view）
-- 后端返回 recordId 是后续埋点/挂号的唯一凭证
+- 后端返回 recordId 是后续挂号与改科的唯一凭证
 
 #### agent 工具循环（2026-12-01，工单 03）
 
@@ -83,7 +82,7 @@
 - **`register_dept` 受控写工具与五层安全防线（2026-12-04）**：
   - **服务端强裁决与医疗安全红线**：`RegisterDeptTool`（`NAME="register_dept"`）常驻 `ToolRegistry`，仅接收可选字符串 `dept_name`（缺省默认 Top1），完全忽略模型可能虚构的 `recordId`/`deptId`/`userId`/`sessionId`，由 `GuideService.confirmAgentRegister` 按服务端上下文严格裁决：① 会话归属本人且处于 `ongoing`；② 锚定本会话最新 `guide_record`（无结论卡拒挂 `NO_CONCLUSION_CARD`）；③ `low_confidence == 1` 硬拒绝（`LOW_CONFIDENCE`，引导患者点击结论卡自选）；④ 解析 `rec_top3` 快照精确匹配（未传取 Top1，传了非 Top3 科室名硬拒绝 `OUT_OF_TOP3` 并返回 Top3 清单）；⑤ 目标科室存在且 `enabled == 1`（否则 `DEPT_DISABLED`）。**正常置信度且存在健康档案硬警报时允许代挂**，同时抽取原结论卡证据快照中的全部硬警报（`level == "hard"`）随工具结果与 SSE `tool_result.payload` 透出，由模型回复与后端兜底文案逐条复述。旧链路（`agent.enabled=false`）不提供代挂工具，模板与逻辑逐字不动。
   - **五层写工具安全防线**：
-    1. **单库 ACID 事务 + 提交后旁路埋点**：`ChatSessionMapper.tryCloseOngoing` 与 `GuideRecordMapper.tryConfirmRegister(..., "agent")` 在同一 MySQL 事务内原子提交（同时计算 `top1_hit` 与 `top3_hit=1`），会话立即置 `closed`（守住「挂号是会话唯一结束信号」）；事务提交后发布 `RegisterSuccessEvent`，由 `feedback` 的 `RegisterSuccessListener`（`@TransactionalEventListener(AFTER_COMMIT)`）旁路补记 `track_event(stage=register_success)`，不阻塞且不破坏 `chat` 不依赖 `feedback` 的单向依赖。
+    1. **单库 ACID 事务**：`ChatSessionMapper.tryCloseOngoing` 与 `GuideRecordMapper.tryConfirmRegister(..., "agent")` 在同一 MySQL 事务内原子提交（同时计算 `top1_hit` 与 `top3_hit=1`），会话立即置 `closed`（守住「挂号是会话唯一结束信号」）。
     2. **CAS 锁 + 并发/幂等当前读回查**：遇到会话已关闭或 `tryCloseOngoing == 0` 时，通过 `GuideRecordMapper.findBookedBySessionId`（带 `LOCK IN SHARE MODE` 走 InnoDB 当前读，避开 REPEATABLE READ 快照读滞后）回查本会话已挂记录——若来源为 `agent` 返回幂等成功结构提醒模型直接收尾；若并发输给手动挂号（`manual` / `agent_modified`）返回 `ALREADY_REGISTERED_MANUALLY` 及已挂科室与位置，绝不覆盖。
     3. **已提交副作用锁（`TurnState.committedBooking`）**：一旦代挂提交成功，① 本轮后续模型调用从 `tools` 剥离 `register_dept`（同批多调用重复发出的 `register_dept` 亦直接短路幂等）；② 严禁重试模型调用、严禁降级 `LegacyGuidePipeline`；③ 豁免 `mustRetrieve` / 零检索出口硬闸，且不再生成第二张结论卡；④ 若后续模型生成终答超时、异常或为空，后端直接组装确定性收尾文案（含已挂科室、位置、「可自行修改 1 次科室」提示及原卡全部硬警报原文），落库 `AI` 消息并推送 `delta + meta + done`，绝不弹 `error`。
     4. **硬超时余量预检与轨迹隔离**：执行 `register_dept` 前检查 `timeHardMs - elapsed < writeToolMinRemainingMs`（配置项 `agent.write-tool-min-remaining-ms`，默认 `2000ms`），余量不足则拒绝写库、记 `budget` 轨迹并直接短路下发超时提示（不降级旧链路）；`chat_tool_trace` 写库在挂号事务之外且异常只记 WARN，绝不回滚已提交挂号。

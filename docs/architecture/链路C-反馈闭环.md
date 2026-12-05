@@ -2,30 +2,26 @@
 
 > 本文是《总体架构与链路设计.md》（仓库根，**总册**）的分册之一。全局约定——分层视图与设计原则、模块职责边界与依赖方向、部署形态、已定参数汇总——都在总册；动本册前先读总册 §1 / §3 / §5。
 >
-> **状态变更（2026-12-05）**：管理端已下线「审核队列」与「映射台账」，同步移除离线聚合归桶定时任务（`AggregationScheduler` / `ClusteringService`）、桶状态机与根因归因及对应 6 张库表（`cluster_bucket` / `review_task` / `root_cause` / `root_cause_log` / `dept_mapping` / `cluster_bucket_vec`）。`feedback` 模块现仅负责**旁路三触点埋点**（`track_event`）与**敏感词过滤日志**（`filter_log`）；导诊记录的证据快照回放迁移至管理端「数据看板」。
+> **状态变更（2026-12-05）**：管理端已下线「审核队列」与「映射台账」，同步移除离线聚合归桶定时任务、根因归因对应 6 张库表以及三触点埋点表 `track_event`（对话内代挂跳过挂号页直落 `guide_record`，挂号与采纳事实完全由 `guide_record` 承载）。`feedback` 模块现专注**敏感词过滤日志**（`filter_log`）旁路留痕与按用户滑动窗口计数；导诊记录的证据快照回放迁移至管理端「数据看板」。
 
-### 链路 C：旁路埋点与反馈记录（精简后）
+### 链路 C：挂号事实记录与不可变证据快照
 
 ```
-患者端三阶段                         后端（chat 挂号 + feedback 旁路）   管理端
+患者端行为                           后端（chat 挂号 + stats 只读）    管理端
 ───────┬───────────────────────────┬─────────────────────────────────┬──────
-  ① 推荐卡片渲染 ── result_view ──→ │ track_event 埋点旁路落库        │
-  ② 模拟挂号页选科室 ─ sim_register→│ track_event 埋点旁路落库        │
-  ③ 挂号成功确认 ── register_success│ ④ actual_dept / register_source │
-       │            (deptId)      →│   由 chat 挂号事务写入          │
-       │                            │ ⑤ 比对 top1_hit / top3_hit      │
-       │                            │ ⑥ RegisterSuccessEvent 旁路落库 │
-       │                            │ ⑦ 数据看板实时聚合 + 按需证据回放│ ◄── 数据看板
+  ① 推荐卡片渲染 / 对话内代挂或        │                                 │
+  ② 模拟挂号页确认 ───────────────→ │ ③ actual_dept / register_source │
+       │           (deptId)        │    由 chat 挂号事务写入          │
+       │                            │ ④ 比对 top1_hit / top3_hit      │
+       │                            │ ⑤ 数据看板实时聚合 + 按需证据回放│ ◄── 数据看板
 ```
 
 **对齐点**：
 - **模拟挂号 = 产品引导、非数据保证**：出结果后引导患者完成挂号确认，但患者可以不挂（流失）——会话保持 ongoing、actual_dept 为空；采纳率口径 = **已确认记录**（actual_dept 非空 且 low_confidence=0）的命中率，不做 100% 完整性假设
 - **新主诉判定（2026-10-14 改口径：由"双信号"收成"单信号"）**：**只有 `closed`（挂号成功）之后**，患者的下一条输入才 = 开新会话、新主诉；`has_result=1`（已出结论）**不再是**边界——出结论之后患者仍可在同一会话里补充症状、继续追问，判定信号仍是状态机字段，不做模型语义判断。配套三条：出卡后 `ask_round` 归零（语义改为"距最近一张卡已追问几轮"）、`forceConclusion` 加 `!hasResult`（结论后不再强制造卡，否则补充后兜底出的低置信度卡会挡住患者要挂的那张——前端只有最后一张卡能挂号）、一条会话可多张卡 ⇒ 回放改多卡、统计按**患者实际挂号的那张**。
-- 三个埋点阶段的页面归属：推荐卡片页 / 模拟挂号页 / 挂号成功页——缺一不可，前端流程必须串通
-- `actual_dept` 与 `register_source` 只认挂号确认事实（手动挂号 `POST /api/chat/register` 或对话内代挂工具 `register_dept`），均由 **`chat` 模块挂号服务同事务写入** `guide_record`（与 `top1_hit`/`top3_hit` 同事务，会话原子置 `closed`）；事务提交后由 `chat` 发布 `RegisterSuccessEvent`，`feedback` 的 `RegisterSuccessListener`（`@TransactionalEventListener(AFTER_COMMIT)`）旁路补记 `track_event(stage=register_success)`，保持 `chat` 不反向依赖 `feedback` 的单向约束且埋点异常绝不回滚挂号。未挂号记录 `actual_dept` 与 `register_source` 为空、不参与采纳率计算；前面阶段（`result_view` / `sim_register`）与 `track_event` 全部触点只作时间过程信号（漏斗/耗时分析），非准确率事实来源
+- `actual_dept` 与 `register_source` 只认挂号确认事实（手动挂号 `POST /api/chat/register` 或对话内代挂工具 `register_dept`），均由 **`chat` 模块挂号服务同事务写入** `guide_record`（与 `top1_hit`/`top3_hit` 同事务，会话原子置 `closed`）。未挂号记录 `actual_dept` 与 `register_source` 为空、不参与采纳率计算
 - **挂号来源与「代挂可改 1 次，自挂不可改」权限模型（2026-12-04）**：`guide_record.register_source` 取值 `manual`（患者自挂，永久锁定）/ `agent`（模型经 `register_dept` 代挂，患者可在任意时间通过挂号页 `PUT /api/chat/register` 自主修改 1 次，放行已 `closed` 会话）/ `agent_modified`（代挂后经患者改科的最终态，永久锁定，与 `manual` 同权）。改科走单条 CAS 条件更新（仅放行 `register_source='agent' AND actual_dept_id <> newDeptId`），同语句重算 `top1_hit` / `top3_hit` 并锁为 `agent_modified`；存量已挂号记录经 `scripts/sql/guide_record_register_source_migration.sql` 幂等回填为 `manual`。
-- track_event 埋点保留旁路落库，仅作过程信号，不参与准确率计算
-- **主从关系**：采纳率唯一依据 = actual_dept（行为比意见可信）；**不做卡片 👍/👎 主观评价**
+- **主从关系**：采纳率唯一依据 = actual_dept（行为比意见可信）；**不做卡片 👍/👎 主观评价**，不再维护额外的前端埋点流水表
 
 #### 证据快照（看板按需回放能力）
 

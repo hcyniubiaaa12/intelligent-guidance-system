@@ -16,7 +16,7 @@ frontend/
 │   ├── views/common/    # 双端共用（新增）：登录/注册页
 │   ├── api/             # HTTP 统一封装
 │   ├── stores/          # Pinia：登录态、会话状态
-│   ├── utils/           # 埋点上报、SSE 客户端
+│   ├── utils/           # SSE 客户端、纯规则模块（人体图/请求体/代挂对账等）
 │   └── router/          # 路由守卫：admin 路由校验 ROLE_ADMIN
 └── vite.config.js       # /api 代理到后端
 ```
@@ -35,7 +35,7 @@ backend/
 ├── llm/        # LLM 适配层：DeepSeek 对话 / 阿里 embedding / 阿里 rerank / 阿里 DocumentMind 文档解析；唯一外部模型出口
 ├── kb/         # 链路 B：知识库管理、科室/文档/术语维护；唯一写向量库入口；文档解析（格式分流）与切分（三层策略）
 ├── async/      # 离线侧：入库流水线线程池 + 任务表编排（阶段推进；解析与切分在 kb）
-├── feedback/   # 旁路观测：三触点埋点（track_event）与敏感词过滤日志（filter_log）
+├── feedback/   # 旁路观测：敏感词过滤日志（filter_log）与滑动窗口计数端口实现
 ├── stats/      # 统计看板：转化/采纳/盲区/热门科室/按需证据回放（纯读 chat + kb）
 ├── memory/     # 长期记忆：偏好/稳定背景的存储、抽取、按需召回、档案候选与控制面
 └── admin/      # 启动器：聚合全部模块、controller 层、application.yml
@@ -54,7 +54,7 @@ backend/
 - kb 是唯一写向量库与 ES chunk 索引入口（上传流水线 + 种子语料）；**双写不是同一事务**——MySQL 在事务内，pgvector 走独立连接、ES 走 HTTP，都吃不到事务，故写入失败必须走写时补偿回删已写入的向量；**`user_memory_vec` 是唯一的写入例外**，归 memory 模块直写（记忆的事实源在 MySQL `user_memory`，向量只服务稳定背景的按需召回；不建 HNSW，写失败靠回填任务收敛）
 - 健康档案（`user_health_profile`）**已退出检索层**：只注入生成提示词与证据快照，是硬警报的唯一来源；**别把档案重新塞回召回**。**档案候选未确认永远不进 prompt、不产生预警**——候选接受后才写档案
 - 文档解析：`pdf`/`docx`/`png` 只经 `llm` 适配层调 DocumentMind（**唯一路径，不降级**）；`html` 走 Tika、`txt`/`md` 原生读；**Tika 不得接 pdf/docx**——降级路径会顺着依赖爬回来
-- feedback 只读导诊记录校验归属、只写埋点与敏感词日志；埋点与留痕旁路，不阻塞主流程
+- feedback 只做敏感词过滤日志旁路留痕与按用户滑动窗口计数实现；留痕旁路执行，不阻塞主流程
 - async 线程池与在线导诊线程隔离，不共用
 - 历史导诊记录只读不改（`actual_dept_id` 与 `register_source` 只由挂号确认/单次改科写入）
 - JWT 登录态存 Redis，登出/过期即时失效；其余业务状态一律落库，不经 Redis
@@ -105,7 +105,7 @@ scope：common / chat / kb / feedback / auth / admin / patient / rag / llm / asy
 ### agent 工具循环（链路 A 新增校验项）
 
 - 工具轨迹与存量迁移：`chat_tool_trace` append-only、无逻辑删除、不存 token；**存量库须跑 `scripts/sql/agent_tool_trace_migration.sql`**（缺表时 agent 第一轮直接 BadSqlGrammarException）与 **`scripts/sql/guide_record_register_source_migration.sql`**（幂等补 `guide_record.register_source` 列并将存量已挂号记录回填为 `manual`）
-- 写工具（`register_dept`）五层安全防线：① 单库 ACID 事务原子关会话+写记录，事务提交后经 `RegisterSuccessEvent` 旁路补记 `register_success` 埋点（`feedback → chat` 单向解耦）；② 并发关会话 CAS 返回 0 时经 `LOCK IN SHARE MODE` 当前读回查，区分同轮/代挂幂等回包与并发输给手动挂号（绝不覆盖）；③ 已提交副作用锁（`committedBooking`）：撤下写工具、严禁重试、严禁降级旧链路、豁免 `mustRetrieve`/零检索出口硬闸、模型终答失败走确定性收尾文案（必含原卡硬警报原文，绝不弹 `error`）；④ 写工具执行前硬超时余量预检（`agent.write-tool-min-remaining-ms`，默认 `2000ms`），余量不足直接拒绝写库并短路提示（不降级旧链路），轨迹写失败只 WARN 不回滚挂号；⑤ 前端 SSE 断连自动静默对账，已代挂则原地只读收尾
+- 写工具（`register_dept`）五层安全防线：① 单库 ACID 事务原子关会话+写记录（`actual_dept_id`/`register_source`/`top1_hit`/`top3_hit` 同事务收口）；② 并发关会话 CAS 返回 0 时经 `LOCK IN SHARE MODE` 当前读回查，区分同轮/代挂幂等回包与并发输给手动挂号（绝不覆盖）；③ 已提交副作用锁（`committedBooking`）：撤下写工具、严禁重试、严禁降级旧链路、豁免 `mustRetrieve`/零检索出口硬闸、模型终答失败走确定性收尾文案（必含原卡硬警报原文，绝不弹 `error`）；④ 写工具执行前硬超时余量预检（`agent.write-tool-min-remaining-ms`，默认 `2000ms`），余量不足直接拒绝写库并短路提示（不降级旧链路），轨迹写失败只 WARN 不回滚挂号；⑤ 前端 SSE 断连自动静默对账，已代挂则原地只读收尾
 - 证据预算：7k 只约束**当前轮**新检索（5 条/次、chunkId 去重、尾部截断）；历史工具结果原样回放、不计入
 - 降级纪律：只在用户**尚未看到任何 delta** 且本轮**未提交写工具副作用**时降级旧链路；`meta` 单点守卫恰好一次，降级时 agent 不补 `done`
 - mustRetrieve 口径：`retrievals` 计**检索尝试**（失败/零命中都算），保证"症状类必须尝试检索"，不保证"有证据"

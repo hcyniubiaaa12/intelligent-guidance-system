@@ -11,7 +11,6 @@ import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.GuideRecord;
 import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
-import com.guide.chat.event.RegisterSuccessEvent;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
 import com.guide.chat.support.RecommendableDepts;
@@ -27,7 +26,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.List;
 
@@ -59,7 +57,6 @@ class GuideServiceTest {
     private ChatSessionMapper sessionMapper;
     private DeptService deptService;
     private RecommendableDepts recommendableDepts;
-    private ApplicationEventPublisher eventPublisher;
     private GuideService service;
 
     @BeforeEach
@@ -68,7 +65,6 @@ class GuideServiceTest {
         sessionMapper = mock(ChatSessionMapper.class);
         deptService = mock(DeptService.class);
         recommendableDepts = mock(RecommendableDepts.class);
-        eventPublisher = mock(ApplicationEventPublisher.class);
         SysConfigService sysConfigService = mock(SysConfigService.class);
 
         Dept dept = dept("d-cardio", "心血管内科");
@@ -77,7 +73,7 @@ class GuideServiceTest {
         when(sysConfigService.getDouble(anyString(), anyDouble())).thenReturn(0.5);
 
         service = new GuideService(guideRecordMapper, sessionMapper, deptService,
-                recommendableDepts, sysConfigService, new ObjectMapper(), eventPublisher);
+                recommendableDepts, sysConfigService, new ObjectMapper());
     }
 
     @Test
@@ -499,11 +495,10 @@ class GuideServiceTest {
         assertThat(record.getRegisterSource()).isEqualTo(RegisterSource.MANUAL);
         verify(sessionMapper).tryCloseOngoing("s1");
         verify(guideRecordMapper).tryConfirmRegister("r1", "d-cardio", 1, 1, "manual");
-        verify(eventPublisher).publishEvent(new RegisterSuccessEvent("r1", "u1", "d-cardio"));
     }
 
     @Test
-    @DisplayName("挂号确认：同一会话已由另一张卡挂号关闭时，拒绝为旧卡重复挂号且不发事件")
+    @DisplayName("挂号确认：同一会话已由另一张卡挂号关闭时，拒绝为旧卡重复挂号")
     void confirmRegisterRejectsClosedSession() {
         GuideRecord oldCard = new GuideRecord();
         oldCard.setId("r-old");
@@ -526,11 +521,10 @@ class GuideServiceTest {
         verify(sessionMapper, never()).tryCloseOngoing(anyString());
         verify(guideRecordMapper, never()).tryConfirmRegister(
                 anyString(), anyString(), anyInt(), anyInt(), anyString());
-        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test
-    @DisplayName("挂号确认：并发双击导致原子关会话返回 0 时，拒绝重复挂号且不写记录、不发事件")
+    @DisplayName("挂号确认：并发双击导致原子关会话返回 0 时，拒绝重复挂号且不写记录")
     void confirmRegisterRejectsConcurrentDoubleSubmit() {
         GuideRecord record = new GuideRecord();
         record.setId("r1");
@@ -553,7 +547,6 @@ class GuideServiceTest {
                 .isEqualTo(ErrorCode.RECORD_ALREADY_REGISTERED.getCode());
         verify(guideRecordMapper, never()).tryConfirmRegister(
                 anyString(), anyString(), anyInt(), anyInt(), anyString());
-        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test
@@ -610,7 +603,6 @@ class GuideServiceTest {
         assertThat(record.getTop3Hit()).isEqualTo(1);
         verify(guideRecordMapper).tryModifyAgentRegister("r1", "d-resp", 0, 1);
         verify(sessionMapper, never()).tryCloseOngoing(anyString());
-        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test
@@ -775,7 +767,6 @@ class GuideServiceTest {
                 .isInstanceOf(BizException.class)
                 .extracting(e -> ((BizException) e).getCode())
                 .isEqualTo(ErrorCode.RECORD_ALREADY_REGISTERED.getCode());
-        verify(eventPublisher, never()).publishEvent(any());
     }
 
     private GuideRecord agentBookedRecord(String actualDeptId, int top1Hit, int top3Hit) {
@@ -836,7 +827,6 @@ class GuideServiceTest {
         assertThat(result.alerts()).containsExactly("青霉素过敏冲突");
         verify(sessionMapper).tryCloseOngoing("s1");
         verify(guideRecordMapper).tryConfirmRegister("r-latest", "d-cardio", 1, 1, "agent");
-        verify(eventPublisher).publishEvent(new RegisterSuccessEvent("r-latest", "u1", "d-cardio"));
     }
 
     @Test
@@ -862,7 +852,6 @@ class GuideServiceTest {
         assertThat(result.registerSource()).isEqualTo("agent");
         assertThat(result.modifiable()).isTrue();
         verify(guideRecordMapper).tryConfirmRegister("r-latest", "d-resp", 0, 1, "agent");
-        verify(eventPublisher).publishEvent(new RegisterSuccessEvent("r-latest", "u1", "d-resp"));
     }
 
     @Test
@@ -913,11 +902,10 @@ class GuideServiceTest {
         verify(sessionMapper, never()).tryCloseOngoing(anyString());
         verify(guideRecordMapper, never()).tryConfirmRegister(
                 anyString(), anyString(), anyInt(), anyInt(), anyString());
-        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test
-    @DisplayName("对话代挂并发幂等：关会话 CAS 返回 0 且回查为 agent 代挂时，返回幂等成功结果且不重复写库/发事件")
+    @DisplayName("对话代挂并发幂等：关会话 CAS 返回 0 且回查为 agent 代挂时，返回幂等成功结果且不重复写库")
     void confirmAgentRegisterReturnsIdempotentSuccessWhenAlreadyBookedByAgent() {
         ChatSession ongoing = session("s1");
         GuideRecord latest = top3Record("r-latest", "s1", 0);
@@ -952,7 +940,6 @@ class GuideServiceTest {
         assertThat(result.alerts()).containsExactly("青霉素过敏冲突");
         verify(guideRecordMapper, never()).tryConfirmRegister(
                 anyString(), anyString(), anyInt(), anyInt(), anyString());
-        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test
@@ -984,7 +971,6 @@ class GuideServiceTest {
         assertThat(result.message()).contains("呼吸内科");
         verify(guideRecordMapper, never()).tryConfirmRegister(
                 anyString(), anyString(), anyInt(), anyInt(), anyString());
-        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test

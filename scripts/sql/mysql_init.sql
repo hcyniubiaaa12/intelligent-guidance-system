@@ -243,23 +243,8 @@ CREATE TABLE IF NOT EXISTS `medical_term` (
 ) ENGINE=InnoDB COMMENT='医疗术语白名单：chat 入口加载内存 Set 一律取自此表；管理端增删/停用即时影响线上校验';
 
 -- ------------------------------------------------------------
--- 5. 反馈闭环（feedback，链路 C）
+-- 5. 反馈观测（feedback，链路 C）
 -- ------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS `track_event` (
-    `id`          VARCHAR(32) NOT NULL,
-    `record_id`   VARCHAR(32) NOT NULL COMMENT '导诊记录 id',
-    `user_id`     VARCHAR(32) NOT NULL COMMENT '用户 id',
-    `stage`       VARCHAR(32) NOT NULL COMMENT '枚举：result_view/sim_register/register_success',
-    `dept_id`     VARCHAR(32) NULL COMMENT '科室 id',
-    `occurred_at` DATETIME    NOT NULL COMMENT '触发时间',
-    `deleted`     TINYINT     NOT NULL DEFAULT 0,
-    `created_at`  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at`  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`),
-    KEY `idx_te_record` (`record_id`),
-    KEY `idx_te_stage` (`stage`)
-) ENGINE=InnoDB COMMENT='埋点三触点，旁路落库；只作漏斗/耗时过程信号，非准确率事实来源';
 
 CREATE TABLE IF NOT EXISTS `filter_log` (
     `id`         VARCHAR(32) NOT NULL,

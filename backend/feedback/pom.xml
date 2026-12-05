@@ -12,7 +12,7 @@
 
     <artifactId>feedback</artifactId>
     <name>feedback</name>
-    <description>旁路观测：三触点埋点与敏感词过滤日志</description>
+    <description>旁路观测：敏感词过滤日志</description>
 
     <dependencies>
         <dependency>
@@ -23,7 +23,7 @@
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
         </dependency>
-        <!-- 只读导诊记录校验归属（chat.guide_record） -->
+        <!-- 实现 chat 声明的 SensitiveHitCounter 端口并监听 SensitiveHitEvent -->
         <dependency>
             <groupId>com.guide</groupId>
             <artifactId>chat</artifactId>
