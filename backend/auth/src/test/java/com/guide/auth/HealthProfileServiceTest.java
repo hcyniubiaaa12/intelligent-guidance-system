@@ -696,6 +696,86 @@ class HealthProfileServiceTest {
     }
 
     @Test
+    @DisplayName("接受同名已停药用药（保留原开始月份）：清除 endedOn 恢复为至今")
+    void reopensStoppedMedicationPreservingExistingStartMonth() {
+        UserHealthProfile row = existingRow();
+        row.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":\"2023-01\",\"endedOn\":\"2024-06\"}]");
+        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
+        when(profileMapper.selectOne(any())).thenReturn(row);
+
+        service.appendProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍", "2024-09");
+
+        LambdaUpdateWrapper<UserHealthProfile> wrapper = capturedProfileUpdate();
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .contains("[{\"value\":\"二甲双胍\",\"startedOn\":\"2023-01\",\"endedOn\":null}]");
+    }
+
+    @Test
+    @DisplayName("接受同名已停药用药（原缺开始月份）：清除 endedOn 并补填候选月份")
+    void reopensStoppedMedicationAndBackfillsStartMonth() {
+        UserHealthProfile row = existingRow();
+        row.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":null,\"endedOn\":\"2024-06\"}]");
+        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
+        when(profileMapper.selectOne(any())).thenReturn(row);
+
+        service.appendProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍", "2024-09");
+
+        LambdaUpdateWrapper<UserHealthProfile> wrapper = capturedProfileUpdate();
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .contains("[{\"value\":\"二甲双胍\",\"startedOn\":\"2024-09\",\"endedOn\":null}]");
+    }
+
+    @Test
+    @DisplayName("接受同名在用用药且原缺开始月份：回填 startedOn；已有开始月份则不覆盖")
+    void backfillsMissingMedicationStartMonthOnlyWhenEmpty() {
+        UserHealthProfile missingStart = existingRow();
+        missingStart.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":null,\"endedOn\":null}]");
+        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
+        when(profileMapper.selectOne(any())).thenReturn(missingStart);
+
+        service.appendProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍", "2024-03");
+
+        LambdaUpdateWrapper<UserHealthProfile> wrapper = capturedProfileUpdate();
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .contains("[{\"value\":\"二甲双胍\",\"startedOn\":\"2024-03\",\"endedOn\":null}]");
+
+        org.mockito.Mockito.reset(profileMapper);
+        UserHealthProfile hasStart = existingRow();
+        hasStart.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":\"2023-01\",\"endedOn\":null}]");
+        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
+        when(profileMapper.selectOne(any())).thenReturn(hasStart);
+
+        service.appendProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍", "2024-03");
+
+        verify(profileMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("接受同名手术且原缺发生月份：回填 occurredOn；已有发生月份则不覆盖")
+    void backfillsMissingSurgeryOccurredOnOnlyWhenEmpty() {
+        UserHealthProfile missingMonth = existingRow();
+        missingMonth.setSurgeryTags("[{\"value\":\"阑尾切除术\",\"occurredOn\":null}]");
+        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
+        when(profileMapper.selectOne(any())).thenReturn(missingMonth);
+
+        service.appendProfileFact("u1", HealthTagType.SURGERY, "阑尾切除术", "2023-10");
+
+        LambdaUpdateWrapper<UserHealthProfile> wrapper = capturedProfileUpdate();
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .contains("[{\"value\":\"阑尾切除术\",\"occurredOn\":\"2023-10\"}]");
+
+        org.mockito.Mockito.reset(profileMapper);
+        UserHealthProfile hasMonth = existingRow();
+        hasMonth.setSurgeryTags("[{\"value\":\"阑尾切除术\",\"occurredOn\":\"2022-05\"}]");
+        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
+        when(profileMapper.selectOne(any())).thenReturn(hasMonth);
+
+        service.appendProfileFact("u1", HealthTagType.SURGERY, "阑尾切除术", "2023-10");
+
+        verify(profileMapper, never()).update(any(), any());
+    }
+
+    @Test
     @DisplayName("非法字段 / 空值 / 非法月份：拒绝写入（候选值再干净也不放松校验）")
     void rejectsInvalidAppendInput() {
         assertThrows(BizException.class,
@@ -706,6 +786,91 @@ class HealthProfileServiceTest {
                 () -> service.appendProfileFact("u1", HealthTagType.SURGERY, "阑尾切除术", "2024-13"));
         verify(profileMapper, never()).insert(any(UserHealthProfile.class));
         verify(profileMapper, never()).update(any(), any());
+    }
+
+    // ---------- 候选移除：removeProfileFact ----------
+
+    @Test
+    @DisplayName("精确移除过敏标签与自由文本：多项摘除保留其余项，其它列不动")
+    void removesAllergyTagAndFreeTextItem() {
+        UserHealthProfile row = existingRow();
+        row.setAllergyTags("[\"海鲜\",\"青霉素\"]");
+        row.setAllergyOther("芒果、花生");
+        row.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":\"2024-01\",\"endedOn\":null}]");
+        when(profileMapper.selectOne(any())).thenReturn(row);
+
+        service.removeProfileFact("u1", HealthTagType.ALLERGY, "海鲜");
+
+        LambdaUpdateWrapper<UserHealthProfile> first = capturedProfileUpdate();
+        assertThat(first.getSqlSet()).contains("allergy_tags")
+                .doesNotContain("allergy_other", "medication_tags", "surgery_tags");
+        assertThat(first.getParamNameValuePairs().values()).contains("[\"青霉素\"]");
+
+        org.mockito.Mockito.reset(profileMapper);
+        when(profileMapper.selectOne(any())).thenReturn(row);
+
+        service.removeProfileFact("u1", HealthTagType.ALLERGY, "芒果");
+
+        LambdaUpdateWrapper<UserHealthProfile> second = capturedProfileUpdate();
+        assertThat(second.getSqlSet()).contains("allergy_other").doesNotContain("allergy_tags");
+        assertThat(second.getParamNameValuePairs().values()).contains("花生");
+    }
+
+    @Test
+    @DisplayName("精确移除自由文本单项删空：显式写回 NULL")
+    void removesLastFreeTextItemSetsNull() {
+        UserHealthProfile row = existingRow();
+        row.setAllergyOther("芒果");
+        when(profileMapper.selectOne(any())).thenReturn(row);
+
+        service.removeProfileFact("u1", HealthTagType.ALLERGY, "芒果");
+
+        LambdaUpdateWrapper<UserHealthProfile> wrapper = capturedProfileUpdate();
+        assertThat(wrapper.getSqlSet()).contains("allergy_other");
+        assertThat(wrapper.getParamNameValuePairs().values()).contains((Object) null);
+    }
+
+    @Test
+    @DisplayName("精确移除结构化用药与手术条目：只更新命中列，保留其它条目")
+    void removesMedicationAndSurgeryEntries() {
+        UserHealthProfile row = existingRow();
+        row.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":\"2024-01\",\"endedOn\":null},"
+                + "{\"value\":\"阿司匹林\",\"startedOn\":\"2023-05\",\"endedOn\":null}]");
+        row.setSurgeryTags("[{\"value\":\"心脏手术\",\"occurredOn\":\"2020-04\"},"
+                + "{\"value\":\"阑尾切除术\",\"occurredOn\":\"2018-01\"}]");
+        when(profileMapper.selectOne(any())).thenReturn(row);
+
+        service.removeProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍");
+
+        LambdaUpdateWrapper<UserHealthProfile> medUpdate = capturedProfileUpdate();
+        assertThat(medUpdate.getSqlSet()).contains("medication_tags").doesNotContain("surgery_tags", "allergy_tags");
+        assertThat(medUpdate.getParamNameValuePairs().values())
+                .contains("[{\"value\":\"阿司匹林\",\"startedOn\":\"2023-05\",\"endedOn\":null}]");
+
+        org.mockito.Mockito.reset(profileMapper);
+        when(profileMapper.selectOne(any())).thenReturn(row);
+
+        service.removeProfileFact("u1", HealthTagType.SURGERY, "心脏手术");
+
+        LambdaUpdateWrapper<UserHealthProfile> surgUpdate = capturedProfileUpdate();
+        assertThat(surgUpdate.getSqlSet()).contains("surgery_tags").doesNotContain("medication_tags", "allergy_tags");
+        assertThat(surgUpdate.getParamNameValuePairs().values())
+                .contains("[{\"value\":\"阑尾切除术\",\"occurredOn\":\"2018-01\"}]");
+    }
+
+    @Test
+    @DisplayName("精确移除无档案或待删项不存在：幂等返回、不写库")
+    void removeProfileFactIsIdempotentWhenMissing() {
+        when(profileMapper.selectOne(any())).thenReturn(null);
+        service.removeProfileFact("u1", HealthTagType.ALLERGY, "海鲜");
+
+        UserHealthProfile row = existingRow();
+        row.setAllergyTags("[\"青霉素\"]");
+        when(profileMapper.selectOne(any())).thenReturn(row);
+        service.removeProfileFact("u1", HealthTagType.ALLERGY, "海鲜");
+
+        verify(profileMapper, never()).update(any(), any());
+        verify(profileMapper, never()).insert(any(UserHealthProfile.class));
     }
 
     private UserHealthProfile existingRow() {

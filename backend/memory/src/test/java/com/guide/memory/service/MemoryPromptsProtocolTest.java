@@ -15,43 +15,53 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * {@code prompts.yml} 里判重协议与合并占位符的**真文件**断言（不调模型、零 mock）。
- *
- * <p>为什么不用 {@code PromptProperties.validate()} 覆盖：那只校验占位符存在。
- * 这里钉的是「提示词里真的写了 action / target 与四条判重口径」——
- * 协议写在代码里、提示词却漏写，模型不会回这两个字段，落库层就永远只走 new。
+ * {@code prompts.yml} 里单次状态对账协议、扩写与合并占位符的**真文件**断言（不调模型、零 mock）。
  */
 class MemoryPromptsProtocolTest {
 
     @Test
-    @DisplayName("memory-extract：user 模板只有 {dialogue}，system 不再含任何判重字段")
-    void extractPromptIsDialogueOnly() throws Exception {
-        Map<String, Object> extract = section("memory-extract");
-        String system = string(extract.get("system"));
-        String user = string(extract.get("user-template"));
+    @DisplayName("memory-reconcile：替代旧 memory-extract / memory-dedup，三占位符与双数组输出协议齐全")
+    void reconcilePromptCarriesUnifiedProtocol() throws Exception {
+        Map<String, Object> prompts = promptsSection();
+        assertThat(prompts).doesNotContainKeys("memory-extract", "memory-dedup");
+
+        Map<String, Object> reconcile = map(prompts.get("memory-reconcile"));
+        String system = string(reconcile.get("system"));
+        String user = string(reconcile.get("user-template"));
 
         assertThat(user).contains(PromptProperties.PLACEHOLDER_DIALOGUE)
-                .doesNotContain("{remembered}", "已记住");
-        assertThat(system).doesNotContain("\"action\"", "\"target\"", "action=new", "target=null",
-                "拿不准就 new", "[偏好]", "[背景]");
-        // 抽取协议本身仍在：三条输出齐备
-        assertThat(system).contains("\"preferences\"", "\"background\"", "\"profile_candidates\"");
+                .contains(PromptProperties.PLACEHOLDER_MEMORIES)
+                .contains(PromptProperties.PLACEHOLDER_PROFILE);
+
+        assertThat(system)
+                .contains("\"memory_ops\"")
+                .contains("\"profile_ops\"")
+                .contains("add").contains("update").contains("expire").contains("remove")
+                .contains("new").contains("supplement").contains("conflict");
     }
 
     @Test
-    @DisplayName("memory-extract 不再要求 retrievalText（抽取只负责抽什么，扩写走独立调用）")
-    void extractPromptDoesNotCarryEnrichmentProtocol() throws Exception {
-        Map<String, Object> extract = section("memory-extract");
-        String system = string(extract.get("system"));
+    @DisplayName("memory-reconcile：防回抄、原话溯源、跨组禁止、医疗安全与禁止自动改档口径齐全")
+    void reconcilePromptCarriesSafetyRules() throws Exception {
+        Map<String, Object> reconcile = map(promptsSection().get("memory-reconcile"));
+        String system = string(reconcile.get("system"));
 
-        assertThat(system).doesNotContain("retrievalText")
-                .doesNotContain("检索扩展文本");
+        assertThat(system)
+                .contains("严禁回抄")
+                .contains("患者本人发言")
+                .contains("严禁跨组")
+                .contains("严禁输出 op=\"update\"")
+                .contains("不同药物或不同过敏源")
+                .contains("拿不准")
+                .contains("已停药")
+                .contains("明确否认")
+                .contains("只读");
     }
 
     @Test
     @DisplayName("memory-enrich：占位符与输出协议齐全（值 + 原话 + 对话上下文）")
     void enrichPromptCarriesEnrichmentProtocol() throws Exception {
-        Map<String, Object> enrich = section("memory-enrich");
+        Map<String, Object> enrich = map(promptsSection().get("memory-enrich"));
         String system = string(enrich.get("system"));
         String user = string(enrich.get("user-template"));
 
@@ -69,7 +79,7 @@ class MemoryPromptsProtocolTest {
     @Test
     @DisplayName("memory-merge：两个占位符仍在，并要求 key 取自输入、不许自己编")
     void mergePromptRequiresKeyFromInput() throws Exception {
-        Map<String, Object> merge = section("memory-merge");
+        Map<String, Object> merge = map(promptsSection().get("memory-merge"));
         String system = string(merge.get("system"));
         String user = string(merge.get("user-template"));
 
@@ -79,57 +89,26 @@ class MemoryPromptsProtocolTest {
         assertThat(system).contains("不要自己编新键");
     }
 
-    @Test
-    @DisplayName("memory-dedup：两份分开编号的清单各一个占位符，输出只认 item / action / target")
-    void dedupPromptCarriesSplitProtocol() throws Exception {
-        Map<String, Object> dedup = section("memory-dedup");
-        String system = string(dedup.get("system"));
-        String user = string(dedup.get("user-template"));
-
-        assertThat(user).contains(PromptProperties.PLACEHOLDER_DEDUP_ITEMS)
-                .contains(PromptProperties.PLACEHOLDER_DEDUP_MEMORIES);
-        assertThat(system).contains("\"item\"").contains("\"action\"").contains("\"target\"")
-                .contains("action=new").contains("action=update").contains("action=skip");
-    }
-
-    @Test
-    @DisplayName("memory-dedup：四条口径齐全（同一件事 / 信息量更大或改口 / 等价 skip / 拿不准 new）")
-    void dedupPromptCarriesFourRules() throws Exception {
-        Map<String, Object> dedup = section("memory-dedup");
-        String system = string(dedup.get("system"));
-
-        assertThat(system).contains("同一件事");
-        assertThat(system).contains("信息量更大").contains("改口").contains("相反");
-        assertThat(system).contains("旧值").contains("等价").contains("skip");
-        assertThat(system).contains("拿不准就 new");
-    }
-
-    @Test
-    @DisplayName("memory-dedup：target 同组限制，且明确禁止回写 value / 新增条目 / 复述对话")
-    void dedupPromptRestrictsTargetGroupAndForbidsContent() throws Exception {
-        Map<String, Object> dedup = section("memory-dedup");
-        String system = string(dedup.get("system"));
-
-        assertThat(system).contains("同一组").contains("跨组");
-        assertThat(system).contains("不要回写").contains("不要新增").contains("不要复述");
-    }
-
     @SuppressWarnings("unchecked")
-    private Map<String, Object> section(String name) throws Exception {
+    private Map<String, Object> promptsSection() throws Exception {
         Path file = repoRoot().resolve("backend/admin/src/main/resources/prompts.yml");
         assertThat(Files.exists(file)).as("prompts.yml 不存在：%s", file).isTrue();
         Map<String, Object> yaml;
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             yaml = new Yaml().load(reader);
         }
-        return (Map<String, Object>) ((Map<String, Object>) yaml.get("prompts")).get(name);
+        return (Map<String, Object>) yaml.get("prompts");
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> map(Object value) {
+        return value instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
     }
 
     private String string(Object value) {
         return value == null ? "" : value.toString();
     }
 
-    /** 从当前目录往上找仓库根（含 backend 与 prompts.yml 的那一层） */
     private Path repoRoot() {
         Path current = Paths.get("").toAbsolutePath();
         while (current != null) {

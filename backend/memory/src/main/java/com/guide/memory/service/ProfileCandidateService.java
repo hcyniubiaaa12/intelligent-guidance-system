@@ -10,9 +10,12 @@ import com.guide.auth.support.SurgeryEntry;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
 import com.guide.memory.dto.MemoryDTO;
-import com.guide.memory.dto.MemoryExtractionResult.ProfileCandidateDraft;
+import com.guide.memory.dto.MemoryReconcileResult.ProfileAdd;
+import com.guide.memory.dto.MemoryReconcileResult.ProfileRemove;
 import com.guide.memory.entity.ProfileCandidate;
 import com.guide.memory.enums.CandidateField;
+import com.guide.memory.enums.CandidateOp;
+import com.guide.memory.enums.CandidateRelation;
 import com.guide.memory.enums.CandidateStatus;
 import com.guide.memory.enums.MemoryActor;
 import com.guide.memory.enums.MemoryOp;
@@ -27,24 +30,17 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
- * 档案候选的确认流（工单 09）：落候选 → 患者接受/拒绝 → 写档案或标记 → 过期清理。
+ * 档案候选的确认流：建快照 → 落候选（add / remove）→ 患者接受/拒绝 → 写回/移除档案 → 过期清理。
  *
  * <p><b>它不属于记忆</b>：候选成功落库也不会进 {@code user_memory}、不产生向量、不进 prompt、
  * 不产生预警。它是「二手信息」，只有患者接受后才由
- * {@link HealthProfileService#appendProfileFact} 写进正式档案——这是链路唯一的安全阀。
- *
- * <p>四条口径：
- * <ul>
- *   <li><b>同一事实只存一处</b>：同值已在档案里不产生候选；已拒绝的值不再提议；
- *       已有 pending 的不重复插入；已过期的不挡（30 天后允许重新提议）。</li>
- *   <li><b>接受前可改值</b>：用患者改后的值写档案，审计同时记录原值与新值。</li>
- *   <li><b>冲突只算不存</b>：档案同类别自由文本出现明确否定、且没正面提到候选值时，
- *       列表下发 conflict=true 并置顶；档案随时可改，存下来的冲突位会立刻过时。</li>
- *   <li><b>越权按不存在</b>：别人的候选与不存在的候选给同一个错误码，不泄露存在性。</li>
- * </ul>
+ * {@link HealthProfileService#appendProfileFact} 或 {@link HealthProfileService#removeProfileFact}
+ * 改写正式档案——这是链路唯一的安全阀。
  */
 @Slf4j
 @Service
@@ -54,79 +50,271 @@ public class ProfileCandidateService {
     /** 与 user_memory 值列宽、候选值输入框上限一致 */
     static final int VALUE_MAX_CHARS = 60;
 
+    /** 自由文本拆段进入可编号移除清单的最大长度；超长复杂长句仅作只读备注 */
+    static final int MAX_SHORT_OTHER_LENGTH = 20;
+
     private final ProfileCandidateMapper candidateMapper;
     private final HealthProfileService healthProfileService;
     private final MemoryLogService memoryLogService;
     private final SysConfigService sysConfigService;
 
+    // ---------------- 档案编号快照 ----------------
+
+    /**
+     * 构建当前健康档案编号快照，供单次状态对账提示词与 {@code remove} 目标回填使用。
+     *
+     * <p>收集顺序固定：过敏标签 → 过敏自由文本 → 用药条目 → 用药自由文本 → 手术条目 → 手术自由文本；
+     * 自由文本按顿号/逗号/分号拆段，单段 ≤ 20 字进入可编号移除清单（按 {@code (field, value)} 去重），
+     * 超过 20 字的复杂长句仅进不可编号的只读备注。
+     */
+    public ProfileSnapshot buildProfileSnapshot(String userId) {
+        HealthProfileDTO.ProfileVO profile = healthProfileService.getProfile(userId);
+        if (profile == null) {
+            return ProfileSnapshot.empty();
+        }
+        List<ProfileFactItem> items = new ArrayList<>();
+        List<String> readonlyNotes = new ArrayList<>();
+        Set<String> seenKeys = new LinkedHashSet<>();
+
+        if (profile.getAllergyTags() != null) {
+            for (String tag : profile.getAllergyTags()) {
+                addFactItem(items, seenKeys, CandidateField.ALLERGY, tag, "[过敏] ");
+            }
+        }
+        collectOtherText(items, readonlyNotes, seenKeys, CandidateField.ALLERGY, "[过敏] ",
+                profile.getAllergyOther());
+
+        if (profile.getMedicationEntries() != null) {
+            for (MedicationEntry entry : profile.getMedicationEntries()) {
+                if (entry == null || entry.value() == null || entry.value().isBlank()) {
+                    continue;
+                }
+                String value = entry.value().trim();
+                addFactItem(items, seenKeys, CandidateField.MEDICATION, value,
+                        "[用药] " + formatMedicationEntry(entry), true);
+            }
+        }
+        collectOtherText(items, readonlyNotes, seenKeys, CandidateField.MEDICATION, "[用药] ",
+                profile.getMedicationOther());
+
+        if (profile.getSurgeryEntries() != null) {
+            for (SurgeryEntry entry : profile.getSurgeryEntries()) {
+                if (entry == null || entry.value() == null || entry.value().isBlank()) {
+                    continue;
+                }
+                String value = entry.value().trim();
+                addFactItem(items, seenKeys, CandidateField.SURGERY, value,
+                        "[手术] " + formatSurgeryEntry(entry), true);
+            }
+        }
+        collectOtherText(items, readonlyNotes, seenKeys, CandidateField.SURGERY, "[手术] ",
+                profile.getSurgeryOther());
+
+        return new ProfileSnapshot(List.copyOf(items), List.copyOf(readonlyNotes));
+    }
+
+    private void addFactItem(List<ProfileFactItem> items, Set<String> seenKeys,
+                             CandidateField field, String rawValue, String prefix) {
+        if (rawValue == null || rawValue.isBlank()) {
+            return;
+        }
+        String value = rawValue.trim();
+        addFactItem(items, seenKeys, field, value, prefix + value, true);
+    }
+
+    private void addFactItem(List<ProfileFactItem> items, Set<String> seenKeys,
+                             CandidateField field, String value, String displayText, boolean dedupe) {
+        if (dedupe && !seenKeys.add(field.getCode() + '\u0000' + value)) {
+            return;
+        }
+        items.add(new ProfileFactItem(field, value, displayText));
+    }
+
+    private void collectOtherText(List<ProfileFactItem> items, List<String> readonlyNotes,
+                                  Set<String> seenKeys, CandidateField field,
+                                  String prefix, String other) {
+        if (other == null || other.isBlank()) {
+            return;
+        }
+        for (String raw : other.split("[、,，;；]")) {
+            String part = raw == null ? "" : raw.trim();
+            if (part.isEmpty()) {
+                continue;
+            }
+            if (part.length() <= MAX_SHORT_OTHER_LENGTH) {
+                addFactItem(items, seenKeys, field, part, prefix + part, true);
+            } else {
+                readonlyNotes.add(prefix + part);
+            }
+        }
+    }
+
     // ---------------- 落候选 ----------------
 
     /**
-     * 把校验后的候选草稿写入「待确认」。逐条判定，任一条失败不连累其它条。
+     * 将单次状态对账产出的档案提案（{@code add} 与 {@code remove}）写入「待确认」。
      *
-     * <p>候选落库失败只记 WARN：抽取是旁路，不能影响对话；患者下次还可以再被提议。
+     * <p>失败只记 WARN：抽取与对账是旁路，绝不阻塞主流程。
      */
-    public void recordCandidates(String userId, List<ProfileCandidateDraft> drafts) {
-        if (drafts == null || drafts.isEmpty()) {
+    public void saveReconciledCandidates(String userId, List<ProfileAdd> adds, List<ProfileRemove> removes) {
+        boolean hasAdds = adds != null && !adds.isEmpty();
+        boolean hasRemoves = removes != null && !removes.isEmpty();
+        if (!hasAdds && !hasRemoves) {
             return;
         }
         try {
             HealthProfileDTO.ProfileVO profile = healthProfileService.getProfile(userId);
-            for (ProfileCandidateDraft draft : drafts) {
-                CandidateField field = CandidateField.fromCode(draft.field());
-                if (field == null) {
-                    continue;
+            if (hasAdds) {
+                for (ProfileAdd add : adds) {
+                    saveAdd(userId, profile, add);
                 }
-                if (alreadyInProfile(profile, field, draft.value())) {
-                    log.debug("候选同值已在档案里，跳过：userId={} field={} value={}",
-                            userId, field.getCode(), draft.value());
-                    continue;
+            }
+            if (hasRemoves) {
+                for (ProfileRemove remove : removes) {
+                    saveRemove(userId, profile, remove);
                 }
-                List<ProfileCandidate> prior = priorProposals(userId, field, draft.value());
-                if (prior.stream().anyMatch(row -> row.getStatus() == CandidateStatus.REJECTED)) {
-                    log.debug("候选同值曾被拒绝，不再提议：userId={} field={} value={}",
-                            userId, field.getCode(), draft.value());
-                    continue;
-                }
-                if (prior.stream().anyMatch(row -> row.getStatus() == CandidateStatus.PENDING)) {
-                    continue;
-                }
-                if (CandidateConflict.detect(field, draft.value(), otherText(profile, field))) {
-                    log.warn("档案候选与档案否定表述冲突，仍进待确认并标记：userId={} field={} value={}",
-                            userId, field.getCode(), draft.value());
-                }
-                insert(userId, field, draft);
             }
         } catch (RuntimeException e) {
             log.warn("档案候选落库失败（丢弃本批）：userId={}｜原因={}", userId, e.getMessage());
         }
     }
 
-    private void insert(String userId, CandidateField field, ProfileCandidateDraft draft) {
+    private void saveAdd(String userId, HealthProfileDTO.ProfileVO profile, ProfileAdd add) {
+        if (add == null || add.field() == null || add.value() == null || add.value().isBlank()) {
+            return;
+        }
+        CandidateField field = add.field();
+        String value = add.value().trim();
+        if (isFullyCoveredByProfile(profile, field, value, add.occurredOn())) {
+            log.debug("新增候选已被档案完整覆盖，跳过：userId={} field={} value={}",
+                    userId, field.getCode(), value);
+            return;
+        }
+        List<ProfileCandidate> prior = priorProposals(userId, field, value, CandidateOp.ADD);
+        if (hasPendingOrRejected(prior)) {
+            return;
+        }
+        if (CandidateConflict.detect(field, value, otherText(profile, field))) {
+            log.warn("档案候选与档案否定表述冲突，仍进待确认并标记：userId={} field={} value={}",
+                    userId, field.getCode(), value);
+        }
+        CandidateRelation relation = add.relation() == null ? CandidateRelation.NEW : add.relation();
+        insert(userId, field, CandidateOp.ADD, value, add.occurredOn(),
+                add.quote(), add.confidence(), relation, sanitizeNote(add.reason()));
+    }
+
+    private void saveRemove(String userId, HealthProfileDTO.ProfileVO profile, ProfileRemove remove) {
+        if (remove == null || remove.field() == null || remove.value() == null || remove.value().isBlank()) {
+            return;
+        }
+        CandidateField field = remove.field();
+        String value = remove.value().trim();
+        if (!existsInProfile(profile, field, value)) {
+            log.debug("建议移除的目标已不在最新档案中，跳过：userId={} field={} value={}",
+                    userId, field.getCode(), value);
+            return;
+        }
+        List<ProfileCandidate> prior = priorProposals(userId, field, value, CandidateOp.REMOVE);
+        if (hasPendingOrRejected(prior)) {
+            return;
+        }
+        insert(userId, field, CandidateOp.REMOVE, value, null,
+                remove.quote(), remove.confidence(), CandidateRelation.CONFLICT, sanitizeNote(remove.reason()));
+    }
+
+    private boolean hasPendingOrRejected(List<ProfileCandidate> prior) {
+        return prior.stream().anyMatch(row ->
+                row.getStatus() == CandidateStatus.REJECTED || row.getStatus() == CandidateStatus.PENDING);
+    }
+
+    private void insert(String userId, CandidateField field, CandidateOp op, String value,
+                        String occurredOn, String quote, BigDecimal confidence,
+                        CandidateRelation relation, String compareNote) {
         ProfileCandidate row = new ProfileCandidate();
         row.setUserId(userId);
         row.setField(field);
-        row.setValue(draft.value());
-        row.setOccurredOn(draft.occurredOn());
-        row.setSourceQuote(draft.quote());
-        row.setConfidence(draft.confidence());
+        row.setOp(op);
+        row.setValue(value);
+        row.setOccurredOn(occurredOn);
+        row.setSourceQuote(quote);
+        row.setConfidence(confidence);
         row.setStatus(CandidateStatus.PENDING);
+        row.setRelation(relation == null ? CandidateRelation.NEW : relation);
+        row.setCompareNote(compareNote);
         candidateMapper.insert(row);
     }
 
-    /** 「同值已在档案里」：标签 / 条目按值精确比对，自由文本按分词包含比对 */
-    private boolean alreadyInProfile(HealthProfileDTO.ProfileVO profile, CandidateField field, String value) {
-        if (profile == null || value == null || value.isBlank()) {
+    private String sanitizeNote(String note) {
+        if (note == null) {
+            return null;
+        }
+        String flat = note.replaceAll("\\s+", " ").trim();
+        if (flat.isEmpty()) {
+            return null;
+        }
+        return flat.length() > MemoryExtractor.MAX_COMPARE_NOTE_LENGTH
+                ? flat.substring(0, MemoryExtractor.MAX_COMPARE_NOTE_LENGTH) : flat;
+    }
+
+    /**
+     * 判断一条事实目前是否仍存在于最新健康档案中（标签 / 结构化条目 / 自由文本分词精确匹配）。
+     */
+    boolean existsInProfile(HealthProfileDTO.ProfileVO profile, CandidateField field, String value) {
+        if (profile == null || field == null || value == null || value.isBlank()) {
             return false;
         }
         String fact = value.trim();
         return switch (field) {
             case ALLERGY -> containsValue(profile.getAllergyTags(), fact)
                     || textContains(profile.getAllergyOther(), fact);
-            case MEDICATION -> entriesContain(profile.getMedicationEntries(), fact)
+            case MEDICATION -> hasMedicationValue(profile.getMedicationEntries(), fact)
                     || textContains(profile.getMedicationOther(), fact);
-            case SURGERY -> entriesContain(profile.getSurgeryEntries(), fact)
+            case SURGERY -> hasSurgeryValue(profile.getSurgeryEntries(), fact)
                     || textContains(profile.getSurgeryOther(), fact);
+        };
+    }
+
+    private boolean hasMedicationValue(List<MedicationEntry> entries, String fact) {
+        if (entries == null) {
+            return false;
+        }
+        for (MedicationEntry entry : entries) {
+            if (entry != null && fact.equals(entry.value())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasSurgeryValue(List<SurgeryEntry> entries, String fact) {
+        if (entries == null) {
+            return false;
+        }
+        for (SurgeryEntry entry : entries) {
+            if (entry != null && fact.equals(entry.value())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断一条候选是否已被当前档案**完整覆盖**（无停药冲突、无缺月份补全价值、无月份差异）。
+     */
+    boolean isFullyCoveredByProfile(HealthProfileDTO.ProfileVO profile, CandidateField field,
+                                    String value, String occurredOn) {
+        if (profile == null || field == null || value == null || value.isBlank()) {
+            return false;
+        }
+        String fact = value.trim();
+        String month = (occurredOn == null || occurredOn.isBlank()) ? null : occurredOn.trim();
+        return switch (field) {
+            case ALLERGY -> containsValue(profile.getAllergyTags(), fact)
+                    || textContains(profile.getAllergyOther(), fact);
+            case MEDICATION -> textContains(profile.getMedicationOther(), fact)
+                    || medicationCovered(profile.getMedicationEntries(), fact, month);
+            case SURGERY -> textContains(profile.getSurgeryOther(), fact)
+                    || surgeryCovered(profile.getSurgeryEntries(), fact, month);
         };
     }
 
@@ -134,19 +322,62 @@ public class ProfileCandidateService {
         return values != null && values.stream().anyMatch(value::equals);
     }
 
-    private boolean entriesContain(List<?> entries, String value) {
+    private boolean medicationCovered(List<MedicationEntry> entries, String fact, String candidateMonth) {
         if (entries == null) {
             return false;
         }
-        for (Object entry : entries) {
-            if (entry instanceof MedicationEntry medication && value.equals(medication.value())) {
-                return true;
+        for (MedicationEntry entry : entries) {
+            if (entry == null || !fact.equals(entry.value())) {
+                continue;
             }
-            if (entry instanceof SurgeryEntry surgery && value.equals(surgery.value())) {
+            if (entry.endedOn() != null) {
+                continue;
+            }
+            if (candidateMonth == null || candidateMonth.equals(entry.startedOn())) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean surgeryCovered(List<SurgeryEntry> entries, String fact, String candidateMonth) {
+        if (entries == null) {
+            return false;
+        }
+        for (SurgeryEntry entry : entries) {
+            if (entry == null || !fact.equals(entry.value())) {
+                continue;
+            }
+            if (candidateMonth == null || candidateMonth.equals(entry.occurredOn())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String formatMedicationEntry(MedicationEntry entry) {
+        String name = entry.value().trim();
+        String start = emptyToNull(entry.startedOn());
+        String end = emptyToNull(entry.endedOn());
+        if (end != null) {
+            return start != null
+                    ? name + "（" + start + "至" + end + "，已停药）"
+                    : name + "（至" + end + "，已停药）";
+        }
+        return start != null
+                ? name + "（" + start + "至今）"
+                : name + "（在用，时间未填）";
+    }
+
+    private String formatSurgeryEntry(SurgeryEntry entry) {
+        String month = emptyToNull(entry.occurredOn());
+        return month != null
+                ? entry.value().trim() + "（" + month + "）"
+                : entry.value().trim() + "（时间未填）";
+    }
+
+    private String emptyToNull(String raw) {
+        return (raw == null || raw.isBlank()) ? null : raw.trim();
     }
 
     private boolean textContains(String text, String value) {
@@ -162,15 +393,16 @@ public class ProfileCandidateService {
     }
 
     /**
-     * 同一用户 + 字段 + 值已有的「尚未失效」提议（pending / rejected）。
-     * 一次查询取回两种状态：拒绝过的不再提议、还挂着的也不重复插入；
-     * 已过的期不在过滤里——30 天后同一事实允许重新被提议。
+     * 同一用户 + 字段 + 值 + 操作类型已有的「尚未失效」提议（pending / rejected）。
+     * {@code add} 与 {@code remove} 相互独立，不互相误挡。
      */
-    private List<ProfileCandidate> priorProposals(String userId, CandidateField field, String value) {
+    private List<ProfileCandidate> priorProposals(String userId, CandidateField field,
+                                                  String value, CandidateOp op) {
         List<ProfileCandidate> rows = candidateMapper.selectList(Wrappers.<ProfileCandidate>lambdaQuery()
                 .eq(ProfileCandidate::getUserId, userId)
                 .eq(ProfileCandidate::getField, field)
                 .eq(ProfileCandidate::getValue, value)
+                .eq(ProfileCandidate::getOp, op)
                 .in(ProfileCandidate::getStatus,
                         List.of(CandidateStatus.PENDING, CandidateStatus.REJECTED)));
         return rows == null ? List.of() : rows;
@@ -179,9 +411,7 @@ public class ProfileCandidateService {
     // ---------------- 列表 ----------------
 
     /**
-     * 「待确认」列表：只含当前用户的 pending 项；冲突项置顶，其余按创建时间降序。
-     *
-     * <p>服务侧显式过滤用户与状态——SQL 是第一道闸，防止上层查询被改坏后把别人的候选下发出去。
+     * 「待确认」列表：只含当前用户的 pending 项，对照最新健康档案实时隐藏已过时项；冲突与移除项置顶。
      */
     public List<MemoryDTO.CandidateItemVO> list(String userId) {
         List<ProfileCandidate> rows = candidateMapper.selectList(Wrappers.<ProfileCandidate>lambdaQuery()
@@ -191,8 +421,6 @@ public class ProfileCandidateService {
         if (rows == null || rows.isEmpty()) {
             return List.of();
         }
-        // SQL 已按 createdAt 降序；服务侧再兜一次——纯单测与换实现时组内顺序仍成立。
-        // 复制一份再排序：mock / 上层可能返回不可变列表。
         List<ProfileCandidate> ordered = new ArrayList<>(rows);
         ordered.sort(Comparator.comparing(ProfileCandidate::getCreatedAt,
                 Comparator.nullsLast(Comparator.reverseOrder())));
@@ -202,19 +430,46 @@ public class ProfileCandidateService {
             if (!visible(row, userId)) {
                 continue;
             }
+            CandidateOp op = row.getOp() != null ? row.getOp() : CandidateOp.ADD;
+            boolean isConflict;
+            CandidateRelation effective;
+            if (op == CandidateOp.REMOVE) {
+                if (!existsInProfile(profile, row.getField(), row.getValue())) {
+                    log.debug("待确认移除候选已不在最新档案中，展示时隐藏：userId={} candidateId={} value={}",
+                            userId, row.getId(), row.getValue());
+                    continue;
+                }
+                isConflict = true;
+                effective = CandidateRelation.CONFLICT;
+            } else {
+                if (isFullyCoveredByProfile(profile, row.getField(), row.getValue(), row.getOccurredOn())) {
+                    log.debug("待确认候选已被最新档案完整覆盖，展示时隐藏：userId={} candidateId={} value={}",
+                            userId, row.getId(), row.getValue());
+                    continue;
+                }
+                CandidateRelation stored = row.getRelation() != null ? row.getRelation() : CandidateRelation.NEW;
+                boolean ruleConflict = CandidateConflict.detect(row.getField(), row.getValue(),
+                        otherText(profile, row.getField()));
+                isConflict = (stored == CandidateRelation.CONFLICT) || ruleConflict;
+                effective = isConflict ? CandidateRelation.CONFLICT : stored;
+            }
+
             MemoryDTO.CandidateItemVO item = new MemoryDTO.CandidateItemVO();
             item.setId(row.getId());
             item.setField(row.getField() == null ? null : row.getField().getCode());
             item.setFieldLabel(row.getField() == null ? null : row.getField().getLabel());
+            item.setOp(op.getCode());
+            item.setOpLabel(op.getLabel());
             item.setValue(row.getValue());
             item.setOccurredOn(row.getOccurredOn());
             item.setSourceQuote(row.getSourceQuote());
             item.setStatus(row.getStatus() == null ? null : row.getStatus().getCode());
-            item.setConflict(CandidateConflict.detect(row.getField(), row.getValue(),
-                    otherText(profile, row.getField())));
+            item.setConflict(isConflict);
+            item.setRelation(effective.getCode());
+            item.setRelationLabel(effective.getLabel());
+            item.setCompareNote(row.getCompareNote());
             items.add(item);
         }
-        // List.sort 是稳定排序：只按「是否冲突」分组，组内保持 SQL 的 createdAt 降序
         items.sort(Comparator.comparing(MemoryDTO.CandidateItemVO::isConflict).reversed());
         return items;
     }
@@ -230,28 +485,38 @@ public class ProfileCandidateService {
     // ---------------- 接受 / 拒绝 ----------------
 
     /**
-     * 接受一条候选：先按患者改后的值写档案，再标 accepted，最后写 promote 审计。
-     *
-     * <p>顺序是「先改值再收」：档案写入失败时候选仍是 pending，患者可以重试或拒绝，
-     * 不会出现「状态已接受、档案却没写进去」的假成功。
+     * 接受一条候选：
+     * <ul>
+     *   <li>{@code add}：按患者改后的值（或原值）追加/补全进档案，标 accepted，写 promote 审计；</li>
+     *   <li>{@code remove}：忽略传入改写文本，锁死库里记录的精确原值调用精确移除，标 accepted，写 delete 审计。</li>
+     * </ul>
      */
     @Transactional
     public void accept(String userId, String candidateId, String editedValue) {
         ProfileCandidate row = requirePending(userId, candidateId);
+        CandidateOp op = row.getOp() != null ? row.getOp() : CandidateOp.ADD;
+
+        if (op == CandidateOp.REMOVE) {
+            String value = normalizeValue(row.getValue());
+            healthProfileService.removeProfileFact(userId, toTagType(row.getField()), value);
+            if (updateStatus(userId, candidateId, CandidateStatus.ACCEPTED) == 0) {
+                throw new BizException(ErrorCode.MEMORY_CANDIDATE_NOT_FOUND);
+            }
+            memoryLogService.append(candidateId, userId, MemoryOp.DELETE,
+                    row.getValue(), null, MemoryActor.USER);
+            return;
+        }
+
         String value = normalizeValue(editedValue == null ? row.getValue() : editedValue);
-
         healthProfileService.appendProfileFact(userId, toTagType(row.getField()), value, row.getOccurredOn());
-
-        // 状态迁移必须真的发生（并发下可能已被另一处拒绝/接受）：没迁成要回滚档案写入
         if (updateStatus(userId, candidateId, CandidateStatus.ACCEPTED) == 0) {
             throw new BizException(ErrorCode.MEMORY_CANDIDATE_NOT_FOUND);
         }
-        // memory_id 列在这里存候选 id：审计的是「这条候选被提升成了档案事实」，不另开表
         memoryLogService.append(candidateId, userId, MemoryOp.PROMOTE,
                 row.getValue(), value, MemoryActor.USER);
     }
 
-    /** 拒绝：只标 rejected，不写档案；同一值以后不再提议（落候选时按 status 过滤） */
+    /** 拒绝：只标 rejected，不写档案；同一动作同值以后不再提议 */
     @Transactional
     public void reject(String userId, String candidateId) {
         requirePending(userId, candidateId);
@@ -307,11 +572,6 @@ public class ProfileCandidateService {
 
     /**
      * 把超过 {@code memory.candidate.expire.days} 天未处理的 pending 项标 expired。
-     *
-     * <p>「过期」不是删除：行还在，只是不再展示、不再挡住重新提议（同一事实下次还能被提出来）。
-     *
-     * @param now 可注入当前时间（测试用固定时刻，避免断言随运行日漂移）
-     * @return 本次标记的行数
      */
     @Transactional
     public int expireOverdue(LocalDateTime now) {
@@ -339,5 +599,44 @@ public class ProfileCandidateService {
             case MEDICATION -> profile.getMedicationOther();
             case SURGERY -> profile.getSurgeryOther();
         };
+    }
+
+    /** 可编号的档案条目：固定绑定系统侧精确 field 与 value，供 remove 直接锁死目标 */
+    public record ProfileFactItem(CandidateField field, String value, String displayText) {
+    }
+
+    /** 健康档案编号快照：可编号短词/结构化条目（1..K）+ 超 20 字只读长句备注 */
+    public record ProfileSnapshot(List<ProfileFactItem> items, List<String> readonlyNotes) {
+
+        public ProfileSnapshot {
+            items = items == null ? List.of() : List.copyOf(items);
+            readonlyNotes = readonlyNotes == null ? List.of() : List.copyOf(readonlyNotes);
+        }
+
+        public static ProfileSnapshot empty() {
+            return new ProfileSnapshot(List.of(), List.of());
+        }
+
+        public boolean isEmpty() {
+            return items.isEmpty() && readonlyNotes.isEmpty();
+        }
+
+        public String formatForPrompt() {
+            if (isEmpty()) {
+                return "（无）";
+            }
+            StringBuilder text = new StringBuilder();
+            int index = 1;
+            for (ProfileFactItem item : items) {
+                text.append(index++).append(". ").append(item.displayText()).append('\n');
+            }
+            if (!readonlyNotes.isEmpty()) {
+                text.append("补充备注（只读，不可编号移除）：\n");
+                for (String note : readonlyNotes) {
+                    text.append("- ").append(note).append('\n');
+                }
+            }
+            return text.toString().strip();
+        }
     }
 }

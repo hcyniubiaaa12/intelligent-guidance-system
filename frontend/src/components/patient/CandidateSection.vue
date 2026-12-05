@@ -32,17 +32,19 @@
           v-for="item in items"
           :key="item.id"
           class="p-cand__card"
-          :class="{ 'is-conflict': item.conflict }"
+          :class="{ 'is-conflict': isConflict(item) }"
         >
           <div class="p-cand__meta">
             <span class="p-cand__field">{{ item.fieldLabel || fieldLabel(item.field) }}</span>
-            <!-- 冲突是「档案与这句话对不上」，用危险色；杏色专属读数与推荐，这里不占 -->
-            <span v-if="item.conflict" class="p-cand__flag">待确认 · 冲突</span>
+            <!-- 比较标签：矛盾用危险色、补充详情用浅青主色、新增用中性浅灰（严禁占用杏色） -->
+            <span class="p-cand__flag" :class="`is-${relationOf(item)}`">
+              {{ item.relationLabel || relationLabel(item) }}
+            </span>
             <span v-if="item.occurredOn" class="p-cand__month">{{ item.occurredOn }}</span>
           </div>
 
-          <!-- 编辑态：先改再收。值可改，月份与原话是抽取事实，不改 -->
-          <div v-if="editingId === item.id" class="p-cand__edit">
+          <!-- 编辑态：先改再收（remove 卡片禁改）。值可改，月份与原话是抽取事实，不改 -->
+          <div v-if="!isRemove(item) && editingId === item.id" class="p-cand__edit">
             <label class="p-cand__sr" :for="`cand-edit-${item.id}`">修改候选内容</label>
             <input
               :id="`cand-edit-${item.id}`"
@@ -70,9 +72,16 @@
           </div>
 
           <template v-else>
-            <p class="p-cand__value">{{ item.value }}</p>
-            <p v-if="item.conflict" class="p-cand__conflictline">
-              档案里写着相反的表述，核对一下再决定。
+            <p class="p-cand__value">{{ isRemove(item) ? `建议移除 · ${item.value}` : item.value }}</p>
+            <p v-if="isConflict(item)" class="p-cand__conflictline">
+              {{ item.compareNote
+                ? `对比当时档案：${item.compareNote}`
+                : (isRemove(item)
+                  ? '对话中否认或停用了档案里已有的这一项，确认后将从档案移除。'
+                  : '档案里写着相反的表述，核对一下再决定。') }}
+            </p>
+            <p v-else-if="item.compareNote" class="p-cand__note">
+              对比当时档案：{{ item.compareNote }}
             </p>
             <p v-if="item.sourceQuote" class="p-cand__quote">「{{ item.sourceQuote }}」</p>
 
@@ -82,14 +91,20 @@
                 class="p-cand__act p-cand__act--primary"
                 :disabled="busy"
                 @click="accept(item)"
-              >{{ busy ? '处理中…' : '接受' }}</button>
-              <button type="button" class="p-cand__act" :disabled="busy" @click="startEdit(item)">改一下</button>
+              >{{ busy ? '处理中…' : (isRemove(item) ? '确认移除' : '接受') }}</button>
+              <button
+                v-if="!isRemove(item)"
+                type="button"
+                class="p-cand__act"
+                :disabled="busy"
+                @click="startEdit(item)"
+              >改一下</button>
               <button
                 type="button"
                 class="p-cand__act p-cand__act--danger"
                 :disabled="busy"
                 @click="reject(item)"
-              >拒绝</button>
+              >{{ isRemove(item) ? '保留档案' : '拒绝' }}</button>
             </div>
           </template>
         </article>
@@ -149,8 +164,29 @@ function fieldLabel(field) {
   return '健康信息'
 }
 
+function isRemove(item) {
+  return item?.op === 'remove'
+}
+
+function isConflict(item) {
+  return Boolean(isRemove(item) || item?.conflict || item?.relation === 'conflict')
+}
+
+function relationOf(item) {
+  if (isConflict(item)) return 'conflict'
+  if (item?.relation === 'supplement') return 'supplement'
+  return 'new'
+}
+
+function relationLabel(item) {
+  const rel = relationOf(item)
+  if (rel === 'conflict') return '与档案矛盾'
+  if (rel === 'supplement') return '补充详情'
+  return '新增'
+}
+
 function startEdit(item) {
-  if (busy.value) return
+  if (busy.value || isRemove(item)) return
   actionError.value = ''
   editingId.value = item.id
   editingValue.value = item.value || ''
@@ -172,7 +208,8 @@ function cancelEdit() {
  */
 async function accept(item, edited) {
   if (busy.value) return
-  const value = edited === undefined ? null : String(edited || '').trim()
+  const removing = isRemove(item)
+  const value = (removing || edited === undefined) ? null : String(edited || '').trim()
   if (value !== null && !value) return
   busy.value = true
   actionError.value = ''
@@ -181,6 +218,7 @@ async function accept(item, edited) {
     editingId.value = ''
     editingValue.value = ''
     emit('accepted', {
+      op: removing ? 'remove' : 'add',
       field: item.field,
       value: value === null ? item.value : value,
       occurredOn: item.occurredOn || ''
@@ -270,15 +308,25 @@ async function reject(item) {
   letter-spacing: .08em;
   color: var(--ink-2);
 }
-/* 冲突药丸用危险色：它是「对不上」，不是读数，不占杏色 */
+/* 比较标签胶囊：矛盾用危险色，补充详情用浅青主色，新增用中性浅灰；绝不占杏色 */
 .p-cand__flag {
   padding: 4px 8px;
   border-radius: var(--r-full);
-  background: var(--surface);
   font-family: var(--sans);
   font-size: 10.5px;
   line-height: 1.3;
+}
+.p-cand__flag.is-conflict {
+  background: var(--surface);
   color: var(--alert);
+}
+.p-cand__flag.is-supplement {
+  background: var(--leaf-soft);
+  color: var(--leaf-deep);
+}
+.p-cand__flag.is-new {
+  background: var(--bg);
+  color: var(--ink-2);
 }
 .p-cand__month {
   margin-left: auto;
@@ -302,6 +350,13 @@ async function reject(item) {
   font-size: 11.5px;
   line-height: 1.7;
   color: var(--alert);
+}
+.p-cand__note {
+  margin: 0 0 4px;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--ink-2);
 }
 /* 原话出处：与追问 / 依据 / 记忆同一条「引用」语言（左侧 2px 浅青竖线 + 缩进） */
 .p-cand__quote {
