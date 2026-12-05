@@ -16,9 +16,9 @@ import java.util.List;
 
 /**
  * pgvector 读写工具（管语义）。
- * 写入方：kb（chunk 向量，唯一 RAG 语料入口）、feedback（聚类锚点向量）；
- * 读取方：rag（向量召回）、feedback（语义归桶）。
- * 表结构见《数据库设计.md》4.1：kb_chunk_vec / cluster_bucket_vec，余弦距离 HNSW 索引。
+ * 写入方：kb（chunk 向量，唯一 RAG 语料入口）；
+ * 读取方：rag（向量召回）。
+ * 表结构见《数据库设计.md》4.1：kb_chunk_vec，余弦距离 HNSW 索引。
  */
 @Slf4j
 @Component
@@ -136,33 +136,6 @@ public class PgVectorUtil {
                 literal, literal, topK);
     }
 
-    /** 写入聚类锚点向量（feedback 直写，开新桶时调用） */
-    public void upsertBucketVector(String bucketId, String recDeptId, String actualDeptId, float[] embedding) {
-        jdbcTemplate.update("""
-                INSERT INTO cluster_bucket_vec (bucket_id, rec_dept_id, actual_dept_id, embedding)
-                VALUES (?, ?, ?, CAST(? AS vector))
-                ON CONFLICT (bucket_id) DO UPDATE SET embedding = EXCLUDED.embedding
-                """, bucketId, recDeptId, actualDeptId, toLiteral(embedding));
-    }
-
-    /**
-     * 语义归桶：在【同方向】候选桶内找余弦相似度最高者（方向精确字段先锁死，歧义空间小）。
-     *
-     * @return 命中的桶 id 与相似度；无候选桶返回 null
-     */
-    public BucketHit searchBucketByDirection(String recDeptId, String actualDeptId, float[] queryVector) {
-        List<BucketHit> hits = jdbcTemplate.query("""
-                        SELECT bucket_id, 1 - (embedding <=> CAST(? AS vector)) AS score
-                        FROM cluster_bucket_vec
-                        WHERE rec_dept_id = ? AND actual_dept_id = ?
-                        ORDER BY embedding <=> CAST(? AS vector)
-                        LIMIT 1
-                        """,
-                (rs, rowNum) -> new BucketHit(rs.getString("bucket_id"), rs.getDouble("score")),
-                toLiteral(queryVector), recDeptId, actualDeptId, toLiteral(queryVector));
-        return hits.isEmpty() ? null : hits.get(0);
-    }
-
     /** 向量字面量：pgvector 接受 '[0.1,0.2,...]' 文本形式 */
     private String toLiteral(float[] embedding) {
         if (embedding == null || embedding.length == 0) {
@@ -176,10 +149,6 @@ public class PgVectorUtil {
             sb.append(embedding[i]);
         }
         return sb.append(']').toString();
-    }
-
-    /** 归桶命中结果 */
-    public record BucketHit(String bucketId, double score) {
     }
 
     /**

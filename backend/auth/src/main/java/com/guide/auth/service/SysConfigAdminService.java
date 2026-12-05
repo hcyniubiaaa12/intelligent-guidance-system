@@ -44,7 +44,7 @@ public class SysConfigAdminService {
      * 分组只是呈现归属，写入校验一律走同一份白名单——分组不是权限边界。
      */
     public enum ParamGroup {
-        /** 链路参数：检索/追问/聚合/档案上限（LLM 配置页「检索与聚合参数」） */
+        /** 链路参数：检索/追问/档案上限（LLM 配置页「检索与对话参数」） */
         LINK,
         /** 敏感词处置：统计窗口与警告/禁言阈值（用户管理页「敏感词库 → 处置规则」） */
         SENSITIVE,
@@ -77,10 +77,8 @@ public class SysConfigAdminService {
                     "1–20", "送入 Prompt 的切片数", ParamGroup.LINK),
             new ParamSpec(SysConfigService.KEY_ASK_MAX_ROUNDS, "追问轮数上限", ParamType.INT, 1, 10, "3",
                     "1–10", "超限后强制出低置信度结论", ParamGroup.LINK),
-            new ParamSpec(SysConfigService.KEY_CLUSTER_BUCKET_THRESHOLD, "聚合归桶相似度阈值", ParamType.DECIMAL, 0, 1, "0.85",
-                    "0–1", "语义归桶余弦相似度下限", ParamGroup.LINK),
             new ParamSpec(SysConfigService.KEY_LOW_CONFIDENCE, "低置信度分流阈值", ParamType.DECIMAL, 0, 1, "0.5",
-                    "0–1", "低于此值不进聚合，进盲区榜", ParamGroup.LINK),
+                    "0–1", "低于此值标记为低置信度盲区，不参与采纳率统计", ParamGroup.LINK),
             new ParamSpec(SysConfigService.KEY_TERM_MANUAL_REVIEW, "术语人工审核开关", ParamType.BOOL, 0, 0, "true",
                     "", "开启后模型抽取的术语默认待确认，需在本页「全部启用」；关闭则抽取即生效", ParamGroup.KB),
             new ParamSpec(SysConfigService.KEY_PROFILE_TAG_MAX, "档案标签条数上限", ParamType.INT, 1, 50,

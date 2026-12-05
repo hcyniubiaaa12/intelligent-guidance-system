@@ -76,7 +76,7 @@ public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
      * 按 {@code created_at DESC, id DESC} 倒序取 1 条，与同一秒雪花 id 单调序一致。
      */
     @Select("SELECT id, session_id, rec_dept_id, confidence, rec_top3, low_confidence, "
-            + "actual_dept_id, register_source, top1_hit, top3_hit, aggregated, bucket_id, "
+            + "actual_dept_id, register_source, top1_hit, top3_hit, "
             + "evidence, deleted, created_at, updated_at "
             + "FROM guide_record "
             + "WHERE session_id = #{sessionId} AND deleted = 0 "
@@ -91,7 +91,7 @@ public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
      * 看不到刚刚提交的并发挂号结果；自定义 SQL 不受 {@code @TableLogic} 影响，{@code deleted = 0} 显式写。
      */
     @Select("SELECT id, session_id, rec_dept_id, confidence, rec_top3, low_confidence, "
-            + "actual_dept_id, register_source, top1_hit, top3_hit, aggregated, bucket_id, "
+            + "actual_dept_id, register_source, top1_hit, top3_hit, "
             + "evidence, deleted, created_at, updated_at "
             + "FROM guide_record "
             + "WHERE session_id = #{sessionId} AND deleted = 0 AND actual_dept_id IS NOT NULL "

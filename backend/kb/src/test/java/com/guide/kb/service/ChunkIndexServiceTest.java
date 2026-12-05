@@ -12,7 +12,6 @@ import org.mockito.ArgumentCaptor;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -49,19 +48,5 @@ class ChunkIndexServiceTest {
         assertThat(docs.getValue()).singleElement()
                 .satisfies(doc -> assertThat(doc.medicalTerms())
                         .containsExactly("心悸", "心慌", "黑矇"));
-    }
-
-    @Test
-    @DisplayName("回流合成 chunk 不做术语抽取：只有一片、文本由人定稿，术语在预览时由人决定")
-    void syntheticChunksCarryNoTerms() {
-        when(embeddingModel.embedBatch(anyList())).thenReturn(List.of(new float[]{0.1f}));
-        when(chunkMapper.selectList(any())).thenReturn(List.of());
-
-        service.indexSyntheticChunk("doc-1", "dept-1", "回流补充", "胸闷时应首先考虑心血管内科。");
-
-        ArgumentCaptor<List<EsChunkUtil.ChunkDoc>> docs = ArgumentCaptor.forClass(List.class);
-        verify(esChunkUtil).indexChunks(docs.capture());
-        assertThat(docs.getValue()).singleElement()
-                .satisfies(doc -> assertThat(doc.medicalTerms()).isEmpty());
     }
 }

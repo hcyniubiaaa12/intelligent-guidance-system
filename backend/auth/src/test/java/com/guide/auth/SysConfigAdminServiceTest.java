@@ -80,10 +80,10 @@ class SysConfigAdminServiceTest {
     }
 
     @Test
-    @DisplayName("术语审核开关归知识库页：链路参数由 9 项减为 8 项，开关出现在知识库分组")
+    @DisplayName("术语审核开关归知识库页：链路参数共 7 项，开关出现在知识库分组")
     void termReviewSwitchMovesToKnowledgeBaseGroup() {
         List<SysConfigAdminDTO.ParamVO> link = service.listParams(SysConfigAdminService.ParamGroup.LINK);
-        assertEquals(8, link.size(), "LLM 配置页搬走术语审核开关后应剩 8 项");
+        assertEquals(7, link.size(), "LLM 配置页搬走术语审核开关并移除聚合阈值后应剩 7 项");
         assertTrue(link.stream().noneMatch(p -> SysConfigService.KEY_TERM_MANUAL_REVIEW.equals(p.getKey())),
                 "审核开关不该再挂在 LLM 配置页的分组里");
 

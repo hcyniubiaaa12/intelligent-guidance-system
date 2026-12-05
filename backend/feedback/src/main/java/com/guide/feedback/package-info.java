@@ -1,5 +1,4 @@
 /**
- * 链路 C 模块占位。
- * 框架搭建阶段占位，具体功能待实现。
+ * 旁路观测模块：三触点埋点（track_event）与敏感词过滤日志（filter_log）。
  */
 package com.guide.feedback;

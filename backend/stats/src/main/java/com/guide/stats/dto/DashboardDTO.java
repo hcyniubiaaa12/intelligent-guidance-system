@@ -9,20 +9,19 @@ import java.util.List;
 /**
  * 数据看板 DTO（管理端 Dashboard 页）。
  *
- * <p>口径字段刻意放在后端算完再下发：准确率的分母怎么定（已挂号 + 非低置信度 + 排除患者挂错）
- * 是业务口径，不能散到前端去拼；前端只负责显示与把 tone 映射成样式类。
+ * <p>口径字段刻意放在后端算完再下发：前端只负责展示、样式映射与路由跳转。
  */
 public final class DashboardDTO {
 
     private DashboardDTO() {
     }
 
-    /** KPI 卡：环形 + 标签 + 数值 + 附注 */
+    /** KPI 卡：环形 + 标签 + 数值 + 附注 + 可选跳转路由 */
     @Getter
     @Setter
     public static class KpiVO {
         private String label;
-        /** 主数值（比率类带 %，计数类带「条」） */
+        /** 主数值（比率类带 %，计数类带「次 / 条 / 项」） */
         private String value;
         /** 环内文字 */
         private String ring;
@@ -33,9 +32,11 @@ public final class DashboardDTO {
         /** 附注文案（环比等），null 表示不显示 */
         private String note;
         private Boolean warn;
+        /** 点击卡片跳转的管理端路由（如 /admin/kb?tab=term），不可点击为 null */
+        private String link;
     }
 
-    /** 每日导诊量（已反馈口径）的命中构成 */
+    /** 每日导诊量（全部导诊记录）的挂号转化构成 */
     @Getter
     @Setter
     public static class TrendVO {
@@ -43,18 +44,23 @@ public final class DashboardDTO {
         private String date;
         /** 周一…周日 */
         private String label;
-        private Long hit;
-        private Long miss;
+        /** 已挂号（含自挂 / 代挂 / 代挂·已改） */
+        private Long registered;
+        /** 仅咨询未挂号 */
+        private Long unregistered;
     }
 
-    /** 错误根因分布：基于 root_cause 最新归因（一条记录可标多个根因） */
+    /** 热门科室分布：按窗口内推荐频次取 Top-N，并附当前知识库切片数 */
     @Getter
     @Setter
-    public static class CauseVO {
+    public static class DeptDistVO {
+        private String deptId;
         private String name;
         private Long count;
-        /** 占全部标注项的百分比 */
+        /** 占窗口内全部导诊推荐次数的百分比 */
         private Double pct;
+        /** 该科室当前在知识库中的有效切片数（用于识别资料缺口） */
+        private Long chunkCount;
     }
 
     /** 看板首屏聚合 */
@@ -64,8 +70,8 @@ public final class DashboardDTO {
         private Integer days;
         private List<KpiVO> kpis;
         private List<TrendVO> trend;
-        private List<CauseVO> rootCauses;
-        /** 准确率口径的有效反馈样本量；0 表示还没有已确认挂号的记录 */
+        private List<DeptDistVO> topDepts;
+        /** 推荐采纳率口径的有效已挂号样本量；0 表示还没有已确认挂号的记录 */
         private Long sampleSize;
     }
 
@@ -87,5 +93,24 @@ public final class DashboardDTO {
         private String result;
         /** 结果色调：ok / plain / warn */
         private String tone;
+        /** 是否存有可查看的证据快照 JSON */
+        private Boolean hasEvidence;
+    }
+
+    /** 单条导诊记录的证据回放详情（按需加载） */
+    @Getter
+    @Setter
+    public static class RecordEvidenceVO {
+        private String id;
+        private LocalDateTime time;
+        private String complaint;
+        private String recDept;
+        private Integer confidence;
+        private String actualDept;
+        private String registerSource;
+        private String result;
+        private String tone;
+        /** 原始证据快照 JSON */
+        private String evidence;
     }
 }

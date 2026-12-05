@@ -12,7 +12,7 @@
 frontend/
 ├── src/
 │   ├── views/patient/   # 患者端（**手写 CSS、无组件库**；样式：导诊伙伴 方向 04）：对话、推荐卡片、健康档案、模拟挂号
-│   ├── views/admin/     # 管理端（Element Plus，样式：冷靛控制台 方案 B3）：知识库、审核、看板、LLM 配置
+│   ├── views/admin/     # 管理端（Element Plus，样式：冷靛控制台 方案 B3）：看板、知识库、用户管理、LLM 配置
 │   ├── views/common/    # 双端共用（新增）：登录/注册页
 │   ├── api/             # HTTP 统一封装
 │   ├── stores/          # Pinia：登录态、会话状态
@@ -33,10 +33,10 @@ backend/
 ├── chat/       # 链路 A：问诊对话编排、agent 工具循环（rag_search/recent_visits/register_dept、工具轨迹、预算/写工具安全防线与降级）、SSE 事件流（旧八事件 + status/tool_call/tool_result/meta）、会话/消息与挂号/单次改科落库、信息充足性判定与追问、敏感词入口前置校验
 ├── rag/        # RAG 检索层：查询改写→召回→重排→Prompt→解析
 ├── llm/        # LLM 适配层：DeepSeek 对话 / 阿里 embedding / 阿里 rerank / 阿里 DocumentMind 文档解析；唯一外部模型出口
-├── kb/         # 链路 B：知识库管理、科室/文档/映射维护；唯一写向量库入口；文档解析（格式分流）与切分（三层策略）
+├── kb/         # 链路 B：知识库管理、科室/文档/术语维护；唯一写向量库入口；文档解析（格式分流）与切分（三层策略）
 ├── async/      # 离线侧：入库流水线线程池 + 任务表编排（阶段推进；解析与切分在 kb）
-├── feedback/   # 链路 C：埋点、比对、聚合、审核回流
-├── stats/      # 统计看板：准确率/分布/盲区
+├── feedback/   # 旁路观测：三触点埋点（track_event）与敏感词过滤日志（filter_log）
+├── stats/      # 统计看板：转化/采纳/盲区/热门科室/按需证据回放（纯读 chat + kb）
 ├── memory/     # 长期记忆：偏好/稳定背景的存储、抽取、按需召回、档案候选与控制面
 └── admin/      # 启动器：聚合全部模块、controller 层、application.yml
 ```
@@ -51,12 +51,12 @@ backend/
 - rag 不依赖业务模块，不感知业务状态（会话、用户）；稳定背景召回经 common 的 `MemoryRecallPort`，由 chat 按「用户 + 会话」构造闭包传入，rag 只把已算好的 query 向量交给它
 - **运行时参数一律经 `auth` 的 `SysConfigService` 读**（`sys_config` 表的属主是 auth）：chat 读检索/追问参数、kb 读切分参数、memory 读记忆参数，都是这一条边。它不是业务模块互相依赖——auth 只依赖 common，不成环；参数是全局配置，不是某个模块的领域能力。8 个 `memory.*` 键**不进管理端白名单**（没有管理端记忆配置页），改库即生效
 - chat 不直连向量库/ES；模型调用只经 llm 适配层（`ChatModel`）；检索只经 rag（agent 循环的 `rag_search` 工具包装 `RagService.retrieve`，不得绕过它自建召回）
-- kb 是唯一写向量库与 ES chunk 索引入口（上传流水线 + 回流同步）；**双写不是同一事务**——MySQL 在事务内，pgvector 走独立连接、ES 走 HTTP，都吃不到事务，故写入失败必须走写时补偿回删已写入的向量；聚类锚点向量除外，归 feedback 模块直写 pgvector（见数据库设计 cluster_bucket_vec）；**`user_memory_vec` 是第三处写入例外**，归 memory 模块直写（记忆的事实源在 MySQL `user_memory`，向量只服务稳定背景的按需召回；不建 HNSW，写失败靠回填任务收敛）
+- kb 是唯一写向量库与 ES chunk 索引入口（上传流水线 + 种子语料）；**双写不是同一事务**——MySQL 在事务内，pgvector 走独立连接、ES 走 HTTP，都吃不到事务，故写入失败必须走写时补偿回删已写入的向量；**`user_memory_vec` 是唯一的写入例外**，归 memory 模块直写（记忆的事实源在 MySQL `user_memory`，向量只服务稳定背景的按需召回；不建 HNSW，写失败靠回填任务收敛）
 - 健康档案（`user_health_profile`）**已退出检索层**：只注入生成提示词与证据快照，是硬警报的唯一来源；**别把档案重新塞回召回**。**档案候选未确认永远不进 prompt、不产生预警**——候选接受后才写档案
 - 文档解析：`pdf`/`docx`/`png` 只经 `llm` 适配层调 DocumentMind（**唯一路径，不降级**）；`html` 走 Tika、`txt`/`md` 原生读；**Tika 不得接 pdf/docx**——降级路径会顺着依赖爬回来
-- feedback 只读导诊记录、只写映射与知识片段；埋点旁路，不阻塞主流程
+- feedback 只读导诊记录校验归属、只写埋点与敏感词日志；埋点与留痕旁路，不阻塞主流程
 - async 线程池与在线导诊线程隔离，不共用
-- 回流只前向修正，不回改历史导诊记录；写知识库唯一路径是人工 approve
+- 历史导诊记录只读不改（`actual_dept_id` 与 `register_source` 只由挂号确认/单次改科写入）
 - JWT 登录态存 Redis，登出/过期即时失效；其余业务状态一律落库，不经 Redis
 
 ## 3. 中间件（只许用这些，不额外引入）

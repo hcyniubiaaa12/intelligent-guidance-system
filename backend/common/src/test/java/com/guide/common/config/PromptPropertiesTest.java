@@ -127,9 +127,6 @@ class PromptPropertiesTest {
         p.getChat().setMuteReply("{minutes}");
         p.getSplit().setSystem("{separator}{target}{max}");
         p.getSplit().setUserTemplate("{text}");
-        p.getFeedback().setSystem("f");
-        p.getFeedback().setUserTemplate("{symptom}{mainDept}{crossDepts}");
-        p.getFeedback().setFallbackTemplate("{symptom}{mainDept}{crossDepts}");
         p.getTermExtract().setSystem("t");
         p.getTermExtract().setUserTemplate("{text}");
         p.getMemoryExtract().setSystem("m");

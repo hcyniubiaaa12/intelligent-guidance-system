@@ -132,11 +132,6 @@ export function createKbDept(data) {
   return http.post('/admin/kb/depts', data)
 }
 
-// 映射台账（只读：台账是审核事实的留痕）
-export function pageKbMappings(params) {
-  return http.get('/admin/kb/mappings', { params })
-}
-
 // 术语白名单（含停用）：source = llm_extract / manual，与 keyword、enabled 组合。
 // 「待确认」= source=llm_extract + enabled=false，两个条件都要带——只用 enabled=false
 // 会把管理员故意停用的人工词也算进去，那个数字会骗人
@@ -180,86 +175,18 @@ export function saveKbParams(items) {
   return http.put('/admin/kb/params', { items })
 }
 
-// —— 审核队列（链路 C）——
-// 立即聚合：归桶是整点定时任务，演示与排查等不了那一小时。返回本次成功归桶的记录数。
-// 这里单独放宽超时：聚合是同步跑批（每条记录还可能调一次 embedding），比普通 CRUD 慢得多，
-// 全局的 15s 会让它在跑完之前被前端掐断——后端其实归桶成功了，用户却看到超时失败，
-// 于是再点一次，撞上 6004「聚合任务正在运行」，前后矛盾。
-export function aggregateBuckets() {
-  return http.post('/admin/review/aggregate', null, { timeout: 120000 })
-}
-
-// 待归桶记录数：审核页顶部那行提示。与「立即聚合」实际会扫到的集合同源（后端共用一份查询条件）。
-// 叫 records 不叫 samples——词表里「样本」是桶内代表样本，这里是还没归桶的导诊记录
-export function countPendingRecords() {
-  return http.get('/admin/review/pending-records/count')
-}
-
-// 待审桶按样本数降序；科室名由后端拼好，页面不拿科室 id 给人看
-export function pagePendingBuckets(params) {
-  return http.get('/admin/review/pending', { params })
-}
-
-// 终态桶：修正重审的入口
-export function pageTerminalBuckets(params) {
-  return http.get('/admin/review/terminal', { params })
-}
-
-// 侧栏徽标：没有待审就是 0，不写死数字
-export function countPendingBuckets() {
-  return http.get('/admin/review/pending/count')
-}
-
-// 桶详情：代表样本 + 证据快照 + 交叉科室预填
-export function getReviewBucket(id) {
-  return http.get(`/admin/review/buckets/${id}`)
-}
-
-// 根因字典：key 入库、label 显示，页面不本地镜像
-export function listRootCauses() {
-  return http.get('/admin/review/causes')
-}
-
-// 科室选择器：含停用科室（审核是知识层动作，与开不开诊无关）
-export function listReviewDepts() {
-  return http.get('/admin/review/depts')
-}
-
-// 逐条覆盖根因（归因只写到单条记录上，没有桶级一键套用）
-export function updateRecordCauses(recordId, causes) {
-  return http.post(`/admin/review/records/${recordId}/causes`, { causes })
-}
-
-// 预览合成 chunk：症状与科室名由后端按桶推导，这里只传科室 id
-export function previewSyntheticChunk(id, data) {
-  return http.post(`/admin/review/buckets/${id}/preview`, data)
-}
-
-// 确认 approve：syntheticText 是管理员定稿后的文本
-export function approveBucket(id, data) {
-  return http.post(`/admin/review/buckets/${id}/approve`, data)
-}
-
-export function rejectBucket(id) {
-  return http.post(`/admin/review/buckets/${id}/reject`)
-}
-
-export function dismissBucket(id) {
-  return http.post(`/admin/review/buckets/${id}/dismiss`)
-}
-
-// 修正重审：终态桶回到待审；已 approve 的会撤掉上次的台账与合成 chunk
-export function reReviewBucket(id) {
-  return http.post(`/admin/review/buckets/${id}/re-review`)
-}
-
 // —— 数据看板 ——
-// 首屏聚合：KPI + 每日趋势 + 根因分布（准确率口径由后端统一，见 DashboardService 注释）
+// 首屏聚合：4 张 KPI + 每日挂号转化趋势 + 热门科室分布 Top-8
 export function getDashboardOverview(days = 7) {
   return http.get('/admin/dashboard/overview', { params: { days } })
 }
 
-// 最近导诊记录分页
+// 最近导诊记录分页（支持 filter: all / blind / miss）
 export function pageGuideRecords(params) {
   return http.get('/admin/dashboard/records', { params })
+}
+
+// 单条导诊记录的证据快照（按需加载）
+export function getGuideRecordEvidence(id) {
+  return http.get(`/admin/dashboard/records/${id}/evidence`)
 }

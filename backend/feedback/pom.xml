@@ -12,7 +12,7 @@
 
     <artifactId>feedback</artifactId>
     <name>feedback</name>
-    <description>链路 C：埋点、比对、聚合、审核回流</description>
+    <description>旁路观测：三触点埋点与敏感词过滤日志</description>
 
     <dependencies>
         <dependency>
@@ -23,14 +23,10 @@
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
         </dependency>
-        <!-- 只读导诊记录（chat.guide_record）、只写映射与知识片段（kb.dept_mapping / kb.kb_chunk） -->
+        <!-- 只读导诊记录校验归属（chat.guide_record） -->
         <dependency>
             <groupId>com.guide</groupId>
             <artifactId>chat</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.guide</groupId>
-            <artifactId>kb</artifactId>
         </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>

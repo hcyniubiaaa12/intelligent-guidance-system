@@ -281,7 +281,11 @@ textarea.a-input { resize: vertical; line-height: 1.6; }
   background: var(--card);
   border-radius: 8px; /* 卡片 8px */
   padding: 16px;
+  border: 1px solid transparent;
+  transition: border-color .18s ease, box-shadow .18s ease;
 }
+.a-kpi--link { cursor: pointer; }
+.a-kpi--link:hover { border-color: var(--blue); box-shadow: 0 4px 14px rgba(27, 39, 64, .06); }
 .a-kpi__ring { flex: none; position: relative; width: 56px; height: 56px; }
 .a-kpi__ring svg { transform: rotate(-90deg); }
 .a-kpi__ring-num {
@@ -327,6 +331,7 @@ textarea.a-input { resize: vertical; line-height: 1.6; }
 .a-chart__stack { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; transition: opacity .18s ease; }
 .a-chart__hit { background: var(--blue); }
 .a-chart__miss { background: var(--coral); }
+.a-chart__unreg { background: #C7D4EC; }
 .a-chart__col:hover .a-chart__stack { opacity: .78; }
 .a-chart__col:hover .a-chart__label { font-weight: 700; color: var(--ink); }
 .a-chart__label { text-align: center; font-size: 10.5px; color: var(--ink-2); margin-top: 6px; }

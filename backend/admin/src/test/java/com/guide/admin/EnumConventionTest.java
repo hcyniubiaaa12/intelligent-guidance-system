@@ -13,13 +13,10 @@ import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
 import com.guide.common.model.LayoutBlock;
-import com.guide.feedback.enums.BucketStatus;
 import com.guide.feedback.enums.FilterAction;
-import com.guide.feedback.enums.ReviewStatus;
 import com.guide.feedback.enums.TrackStage;
 import com.guide.kb.enums.DocFailType;
 import com.guide.kb.enums.DocStatus;
-import com.guide.kb.enums.MappingSource;
 import com.guide.kb.enums.TermSource;
 import com.guide.kb.enums.TermType;
 import com.guide.memory.enums.CandidateField;
@@ -47,8 +44,8 @@ class EnumConventionTest {
     private static final List<Class<? extends Enum<?>>> ENUM_TYPES = List.of(
             UserRole.class, UserStatus.class, SensitiveWordType.class, ViolationLevel.class,
             SessionStatus.class, MessageRole.class, RegisterSource.class,
-            DocStatus.class, DocFailType.class, MappingSource.class, TermType.class, TermSource.class,
-            TrackStage.class, FilterAction.class, BucketStatus.class, ReviewStatus.class,
+            DocStatus.class, DocFailType.class, TermType.class, TermSource.class,
+            TrackStage.class, FilterAction.class,
             IngestStage.class, IngestStatus.class,
             // 健康档案：性别入库（male/female）、标签词表类别（chronic/medication/allergy/surgery）。
             // AgeRange 刻意不在列——年龄段编码天然含数字与连字符（0-3 / 60+），不满足本约定的

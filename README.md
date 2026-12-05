@@ -8,7 +8,7 @@
 [![pgvector](https://img.shields.io/badge/PostgreSQL-pgvector-336791?logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
 [![Elasticsearch](https://img.shields.io/badge/Elasticsearch-BM25%20%2B%20Term%20Boost-005571?logo=elasticsearch&logoColor=white)](https://www.elastic.co/)
 
-基于 **Spring Boot 3 + Vue 3 + Agentic RAG + 反馈回流闭环** 的智能医疗导诊系统。面向患者提供多轮症状问诊、可溯源科室推荐、健康档案硬警报与对话内受控代挂服务；面向运营与医学审核人员提供多格式知识库异步入库、错误模式聚合归桶、人工审核合成语料回流与实时统计看板。
+基于 **Spring Boot 3 + Vue 3 + Agentic RAG** 的智能医疗导诊系统。面向患者提供多轮症状问诊、可溯源科室推荐、健康档案硬警报与对话内受控代挂服务；面向运营与管理员提供多格式知识库异步入库、术语白名单维护、敏感词风控治理与实时导诊运行看板。
 
 > ⚠️ **医疗免责声明**：本系统仅提供就医科室导诊建议与流程演示，不构成临床诊断或处方依据；如遇急危重症请立即前往急诊或拨打急救电话。
 
@@ -18,7 +18,7 @@
 
 传统「大模型套壳问答」在医疗导诊场景下存在四个核心痛点：**依据不可溯源**、**缺信息就乱猜科室**、**无法从历史误判中持续进化**、**引入写操作工具后缺乏事务与一致性防线**。
 
-本系统围绕**四条主干链路（A 导诊对话 / B 知识库入库 / C 反馈闭环 / D 鉴权治理）**进行工程化落地：
+本系统围绕**四条主干链路（A 导诊对话 / B 知识库入库 / C 旁路观测 / D 鉴权治理）**进行工程化落地：
 
 1. **有界 Agentic RAG 导诊（链路 A）**：
    - 入口先经「敏感词滑动窗口累计处置 + 规则硬门槛（`ruleGate`）」零成本挡掉违规与无信号输入；
@@ -29,9 +29,9 @@
    - **长期记忆**（表达偏好全量注入 + 稳定背景 pgvector/词面双路按需召回 + 档案候选确认制）独立异步抽取与两阶段判重（P1 抽取 + P2 判重），支持患者可见、可改、可删与自动记忆一键开关。
 3. **多格式知识库三写一致入库（链路 B）**：
    - 文档按格式分流（`pdf/docx/png` 走阿里云 DocumentMind、`html` 走 Tika、`txt/md` 原生解析）→ 三层递进切分（结构切 → 模型切 + 逐字产出校验 → 递归切）→ 入库即术语抽取 → 两段式异步编排落库 MySQL / pgvector / Elasticsearch，辅以写时补偿与删除补偿顺序保证多存储收敛。
-4. **以人工审核为质量闸门的反馈闭环（链路 C）**：
-   - 对比「推荐科室」与「患者实际挂号科室（含代挂后单次改科结果）」，离线批处理将 Top3 未命中样本按方向进行两级归桶（症状归一化精确归桶 → 锚点向量余弦语义归桶），达到阈值自动升级待审；
-   - 管理员审核时可回放当时不可变的**证据快照**、标注错误根因并预览编辑**鉴别诊断合成 chunk**，经人工 `approve` 前向回流写入知识库，不回改历史导诊记录。
+4. **旁路观测与实时导诊运行看板（链路 C & `stats`）**：
+   - `feedback` 模块专注三触点埋点（`track_event`）与敏感词过滤留痕（`filter_log`），通过 Spring 事件异步旁路落库，绝不阻断导诊主流程；
+   - `stats` 实时聚合导诊转化、推荐采纳率（Top-1 含代挂与改科计数）、低置信度盲区、知识库待处理积压与热门科室分布，并在最近导诊记录中支持**按需证据链回放**（不可变历史快照）。
 
 ---
 
@@ -40,8 +40,8 @@
 | 维度 | 核心能力 |
 |------|----------|
 | **患者端体验** | 手写原生 CSS（零组件库，方向 04「导诊伙伴」设计系统）、支持游客预览与草稿暂存、正反面 13 区人体图部位声明、实时 SSE 阶段提示、多轮对话与结论卡溯源引用、对话内代挂成功卡与原地只读收尾、SSE 断连静默对账、挂号页三态（首次确认 / 代挂单次改科 / 锁定态）、会话归档与历史回放 |
-| **管理端控制台** | Element Plus（方案 B3「冷靛控制台」）、五页全接通：数据看板（准确率 KPI / 每日趋势 / 错误根因分布 / 最近导诊记录含挂号方式标签）、审核队列（待归桶计数 / 证据链回放 / 根因归因 / 合成语料预览与入库 / 修正重审）、知识库管理（科室蓝本 / 文档入库与切片 / 映射台账 / 术语白名单）、用户与敏感词治理（封禁 / 滑动窗口警告与禁言）、LLM 与运行时参数配置 |
-| **工程与可靠性** | Maven 11 模块严格单向依赖、静态 system 前缀缓存优化（实测缓存命中率 87%+）、写工具五层安全防线（ACID 事务 + `LOCK IN SHARE MODE` 并发回查 + 已提交副作用锁与确定性兜底 + 硬超时余量预检 + 前端断连对账）、985 条后端单测 + 9 组前端纯规则自检 + Git pre-commit/pre-merge 硬闸 + 100 条金标评测集（`eval/`） |
+| **管理端控制台** | Element Plus（方案 B3「冷靛控制台」）、四页全接通：数据看板（导诊转化 / 推荐采纳率含代挂·改科计数 / 低置信度盲区 / 知识库待处理直达 / 每日挂号转化趋势 / 热门科室分布 Top-8 附切片数 / 最近导诊记录筛选与按需证据回放）、知识库管理（科室蓝本 / 文档入库与切片 / 术语白名单）、用户与敏感词治理（封禁 / 滑动窗口警告与禁言）、LLM 与运行时参数配置 |
+| **工程与可靠性** | Maven 11 模块严格单向依赖、静态 system 前缀缓存优化（实测缓存命中率 87%+）、写工具五层安全防线（ACID 事务 + `LOCK IN SHARE MODE` 并发回查 + 已提交副作用锁与确定性兜底 + 硬超时余量预检 + 前端断连对账）、945 条后端单测 + 9 组前端纯规则自检 + Git pre-commit/pre-merge 硬闸 + 100 条金标评测集（`eval/`） |
 
 ---
 
@@ -54,7 +54,7 @@
 | 核心框架 | Spring Boot `3.2.5`、Spring Security、Spring MVC (SSE) | 统一单体多模块架构，在线流式响应基于 `SseEmitter` |
 | 持久层与鉴权 | MyBatis-Plus `3.5.5`、`jjwt 0.12.5`、Springdoc OpenAPI `2.5.0` | 逻辑删除 + 小写 `@EnumValue` 规范；JWT 登录态存 Redis 即时失效 |
 | 模型与文档解析 | DeepSeek Chat API（流式 Function Calling + JSON Mode）、阿里云 DashScope（`text-embedding-v3` 1024 维 + `qwen3-rerank`）、阿里云 DocumentMind、Apache Tika `2.9.4`（仅 HTML） | 全部外部模型调用收敛至 `llm` 唯一适配层，带四档 HTTP/流式静默超时 |
-| 数据存储与中间件 | **MySQL**（事实数据）、**PostgreSQL + pgvector**（HNSW 切片向量 / 聚类锚点 / 记忆背景向量）、**Elasticsearch**（chunk BM25 全文检索 + 医疗术语加分）、**Redis**（JWT 登录态）、**MinIO**（原始文档对象存储） | 严守轻量中间件边界，无额外 MQ / 注册中心，异步入库由独立线程池 + 任务表编排 |
+| 数据存储与中间件 | **MySQL**（事实数据）、**PostgreSQL + pgvector**（HNSW 切片向量 / 记忆背景向量）、**Elasticsearch**（chunk BM25 全文检索 + 医疗术语加分）、**Redis**（JWT 登录态）、**MinIO**（原始文档对象存储） | 严守轻量中间件边界，无额外 MQ / 注册中心，异步入库由独立线程池 + 任务表编排 |
 
 ### 前端（Vue 3 · 单工程双端物理隔离）
 
@@ -74,7 +74,7 @@
 flowchart TB
     subgraph FE["表现层（Vue 3 + Vite 单工程 · 双端物理隔离）"]
         P["患者端 · 手写 CSS 导诊伙伴<br>对话 / 人体图 / 结论卡 / 健康档案 / 挂号与改科"]
-        A["管理端 · Element Plus 冷靛控制台<br>知识库 / 审核队列 / 数据看板 / 用户治理 / LLM 配置"]
+        A["管理端 · Element Plus 冷靛控制台<br>数据看板 / 知识库管理 / 用户治理 / LLM 配置"]
     end
 
     subgraph BE["业务层（Spring Boot 3 · 11 个 Maven 模块单向依赖）"]
@@ -85,14 +85,14 @@ flowchart TB
         RAG["rag<br>查询改写 / 双路召回 / RRF / 重排 / Prompt"]
         KB["kb 链路 B<br>文档解析分流 / 三层切分 / 术语抽取 / 切片三写"]
         ASYNC["async<br>离线入库线程池 + ingest_task 编排"]
-        FB["feedback 链路 C<br>事件旁路埋点 / 两级归桶 / 审核与回流"]
-        STATS["stats<br>看板纯读实时聚合"]
+        FB["feedback 旁路观测<br>三触点埋点 / 敏感词过滤日志"]
+        STATS["stats<br>看板纯读实时聚合与证据回放"]
         LLM["llm 唯一外部模型出口<br>DeepSeek · DashScope · DocumentMind"]
     end
 
     subgraph STORE["数据与存储层"]
         MYSQL[("MySQL<br>业务事实源 / 轨迹 / 记忆")]
-        PG[("PostgreSQL + pgvector<br>切片向量 / 聚类锚点 / 记忆向量")]
+        PG[("PostgreSQL + pgvector<br>切片向量 / 记忆向量")]
         ES[("Elasticsearch<br>BM25 全文 + 术语加分")]
         REDIS[("Redis<br>JWT 登录态")]
         MINIO[("MinIO<br>原始文档存储")]
@@ -118,7 +118,6 @@ flowchart TB
     ASYNC --> KB
 
     FB -.->|Spring 事件单向监听| CHAT
-    FB -->|approve 合成语料回流| KB
     STATS -.->|纯读聚合| MYSQL
 
     AUTH --> REDIS
@@ -129,7 +128,6 @@ flowchart TB
     KB --> ES
     KB --> MINIO
     FB --> MYSQL
-    FB --> PG
     MEM --> MYSQL
     MEM --> PG
 ```
@@ -163,7 +161,7 @@ flowchart TD
     TERM --> OUT["SSE 事件流推送前端<br>结论卡 / 代挂成功卡原地切只读收尾 + SSE 断连自动对账"]
 
     OUT -->|代挂记录可改 1 次| MOD["挂号页 SimRegister · PUT /api/chat/register<br>放行 closed 会话 · 单条 CAS：agent → agent_modified 锁定并重算命中位"]
-    MOD -.->|改至 Top3 外| C["top3_hit 置 0 · 自动进入链路 C 下次离线聚合归桶"]
+    MOD -.->|实时反映| STATS_VIEW["数据看板实时聚合（采纳率 / 挂号方式 / 未命中或改科筛选）"]
 ```
 
 ---
@@ -192,18 +190,15 @@ flowchart LR
 
 ---
 
-### 4. 链路 C：反馈闭环与前向知识回流
+### 4. 旁路观测与实时看板聚合
 
 ```mermaid
 flowchart LR
-    REC["guide_record 实际挂号结果<br>manual / agent / agent_modified<br>条件：top3_hit=0 且 low_confidence=0 且 aggregated=0"] --> AGG["离线聚合归桶<br>定时任务 / 手动触发"]
-    AGG --> L1["一级：症状归一化精确归桶"]
-    AGG --> L2["二级：同方向锚点向量语义归桶<br>cluster_bucket_vec 余弦 ≥ 0.85"]
-    L1 --> BKT["cluster_bucket<br>monitoring → 满阈值升级 pending"]
-    L2 --> BKT
-    BKT --> REV["管理端审核队列<br>证据链快照回放 + 根因归因 + 鉴别诊断预览"]
-    REV -->|人工 approve| FLOW["前向回流（永不回改历史记录）<br>① 写 dept_mapping 映射台账<br>② 生成鉴别诊断合成 chunk 送入链路 B 入库"]
-    REV -->|驳回 忽略 修正重审| REND["更新桶状态，根因进统计看板"]
+    ACT["患者导诊与挂号<br>推荐展示 / 挂号页 / 确认挂号"] -->|旁路埋点| TE["track_event<br>result_view / sim_register / register_success"]
+    GUARD["敏感词入口校验<br>禁止词拦截 / 观察词命中"] -->|旁路留痕| FL["filter_log<br>滑动窗口累计警告与禁言"]
+    REC["guide_record<br>置信度 / Top3 / 实际科室 / 挂号方式 / 证据快照"] --> STATS_AGG["stats 实时只读聚合"]
+    KB_META["kb 元数据<br>待确认术语 / 失败文档 / 科室切片数"] --> STATS_AGG
+    STATS_AGG --> DASH["管理端数据看板<br>4 张 KPI / 转化趋势 / 热门科室 Top-8 / 按需证据回放"]
 ```
 
 ---
@@ -220,8 +215,8 @@ flowchart LR
 │   ├── llm/                     # LLM 适配层（唯一外部模型出口）：DeepSeek / DashScope / DocumentMind
 │   ├── kb/                      # 链路 B：科室/文档/术语维护、格式分流解析、三层切分、唯一切片三写入口
 │   ├── async/                   # 离线侧：入库流水线独立线程池与 ingest_task 阶段编排
-│   ├── feedback/                # 链路 C：事件监听埋点、聚合归桶、审核与合成语料回流
-│   ├── stats/                   # 统计看板纯读实时聚合
+│   ├── feedback/                # 旁路观测：三触点埋点（track_event）与敏感词过滤日志（filter_log）
+│   ├── stats/                   # 统计看板纯读实时聚合（转化/采纳/盲区/热门科室/按需证据回放）
 │   ├── memory/                  # 长期记忆：偏好/背景抽取、两阶段判重、富增强扩写、按需召回、档案候选
 │   └── admin/                   # 启动器、Controller 聚合、application.yml、prompts.yml
 ├── frontend/                    # Vue 3 + Vite 单工程前端
@@ -261,7 +256,7 @@ mysql -u root -p < scripts/sql/mysql_init.sql
 psql -U postgres -d guide_vec -f scripts/sql/pgvector_init.sql
 ```
 
-> 若从旧版本库升级，按需执行 `scripts/sql/` 下对应的幂等迁移脚本（如 `agent_tool_trace_migration.sql`、`guide_record_register_source_migration.sql`、`medical_term_seed_migration.sql` 等）。
+> 若从旧版本库升级，按需执行 `scripts/sql/` 下对应的幂等迁移脚本（如 `agent_tool_trace_migration.sql`、`guide_record_register_source_migration.sql`、`medical_term_seed_migration.sql`、`drop_review_tables_migration.sql` 等）。
 
 ### 3. 配置私密密钥（不入库）
 
@@ -302,6 +297,6 @@ npm run dev
 - [CONTEXT.md](CONTEXT.md) — 全系统领域词汇表与术语边界
 - [docs/architecture/链路A-导诊对话.md](docs/architecture/链路A-导诊对话.md) — 导诊状态机、Agent 工具循环、写工具五层防线、健康档案与长期记忆、敏感词治理
 - [docs/architecture/链路B-知识库入库.md](docs/architecture/链路B-知识库入库.md) — 文档解析、三层切分、术语抽取与多存储一致性
-- [docs/architecture/链路C-反馈闭环.md](docs/architecture/链路C-反馈闭环.md) — 埋点、两级归桶、审核与合成语料回流
+- [docs/architecture/链路C-反馈闭环.md](docs/architecture/链路C-反馈闭环.md) — 旁路三触点埋点、敏感词日志与不可变证据快照说明
 - [docs/architecture/链路D-鉴权.md](docs/architecture/链路D-鉴权.md) — 登录鉴权、JWT 与封禁/禁言分工
-- [docs/architecture/管理端控制台.md](docs/architecture/管理端控制台.md) — 管理端五页接口与配置白名单
+- [docs/architecture/管理端控制台.md](docs/architecture/管理端控制台.md) — 管理端四页接口、新版看板口径与配置白名单
