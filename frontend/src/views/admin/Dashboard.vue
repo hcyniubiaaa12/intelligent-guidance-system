@@ -2,27 +2,27 @@
   <div v-if="loading" class="a-empty">加载中…</div>
   <div v-else-if="loadError" class="a-empty">{{ loadError }}</div>
   <template v-else>
-    <!-- KPI 指标卡：环形 + 标签/数值/附注；带 link 的待办卡支持点击直达 -->
+    <!-- KPI 指标卡：环形 + 标签/数值/附注；盲区与知识库待处理均可点击联动 -->
     <section class="a-kpis">
       <div
         v-for="k in kpis"
         :key="k.label"
         class="a-kpi"
-        :class="{ 'a-kpi--link': !!k.link }"
-        :role="k.link ? 'button' : undefined"
-        :tabindex="k.link ? 0 : undefined"
+        :class="{ 'a-kpi--link': isInteractive(k) }"
+        :role="isInteractive(k) ? 'button' : undefined"
+        :tabindex="isInteractive(k) ? 0 : undefined"
         @click="onKpiClick(k)"
         @keydown.enter="onKpiClick(k)"
       >
         <div class="a-kpi__ring" :class="{ 'a-kpi__ring--warn': k.warn }">
           <svg width="56" height="56" viewBox="0 0 56 56">
-            <circle cx="28" cy="28" r="24" fill="none" stroke="#EDF1F9" stroke-width="5" />
+            <circle cx="28" cy="28" r="24" fill="none" stroke="#F1F5F9" stroke-width="5" />
             <circle
               cx="28"
               cy="28"
               r="24"
               fill="none"
-              :stroke="k.warn ? '#E06B4D' : '#4468B8'"
+              :stroke="k.warn ? '#D97706' : '#0E7490'"
               stroke-width="5"
               stroke-linecap="round"
               :stroke-dasharray="`${((k.pct || 0) * 150.8).toFixed(1)} 150.8`"
@@ -30,8 +30,11 @@
           </svg>
           <span class="a-kpi__ring-num">{{ k.ring }}</span>
         </div>
-        <div>
-          <div class="a-kpi__label">{{ k.label }}</div>
+        <div class="a-kpi__body">
+          <div class="a-kpi__head">
+            <span class="a-kpi__label">{{ k.label }}</span>
+            <span v-if="actionHint(k)" class="a-kpi__arrow">{{ actionHint(k) }}</span>
+          </div>
           <div class="a-kpi__value">{{ k.value }}</div>
           <div class="a-kpi__yoy" :class="toneClass(k.tone)">{{ k.note }}</div>
         </div>
@@ -40,24 +43,24 @@
 
     <!-- 双列图表面板 -->
     <section class="a-grid">
-      <!-- 柱状趋势：深蓝=已挂号 / 浅灰蓝=仅咨询 堆叠 -->
+      <!-- 柱状趋势：青靛=已挂号 / 浅灰=仅咨询 堆叠 + 悬停详情气泡 -->
       <div class="a-panel">
         <div class="a-panel__head">
           <span class="a-panel__title">每日导诊量 · 挂号转化</span>
           <span class="a-legend">
-            <span><i class="a-legend__dot" style="background: #4468B8" />已挂号</span>
-            <span><i class="a-legend__dot" style="background: #C7D4EC" />仅咨询</span>
+            <span><i class="a-legend__dot" style="background: #0E7490" />已挂号 {{ trendRegTotal }}</span>
+            <span><i class="a-legend__dot" style="background: #CBD5E1" />仅咨询 {{ trendUnregTotal }}</span>
           </span>
         </div>
         <div v-if="trendTotal === 0" class="a-empty">近 {{ days }} 天还没有导诊记录</div>
         <div v-else class="a-chart">
-          <div
-            v-for="d in trendBars"
-            :key="d.date"
-            class="a-chart__col"
-            :title="`${d.date}：已挂号 ${d.registered || 0}，仅咨询 ${d.unregistered || 0}`"
-          >
+          <div v-for="d in trendBars" :key="d.date" class="a-chart__col">
+            <div class="a-chart__tip">
+              <div><strong>{{ d.date }}</strong>（{{ d.label }}）</div>
+              <div>已挂号 {{ d.registered || 0 }} · 仅咨询 {{ d.unregistered || 0 }} · 转化 {{ d.convText }}</div>
+            </div>
             <div class="a-chart__stack">
+              <div v-if="showBarValues && d.total > 0" class="a-chart__top-val">{{ d.total }}</div>
               <div class="a-chart__unreg" :style="{ height: d.unregPct + '%' }" />
               <div class="a-chart__hit" :style="{ height: d.regPct + '%' }" />
             </div>
@@ -66,20 +69,31 @@
         </div>
       </div>
 
-      <!-- 横向分布：热门科室 Top-8（附当前知识库切片数） -->
+      <!-- 横向分布：热门科室 Top-8（点击直达对应科室知识库） -->
       <div class="a-panel">
         <div class="a-panel__head">
           <span class="a-panel__title">热门科室分布</span>
-          <span class="a-panel__hint">Top 8 · 附切片数</span>
+          <span class="a-panel__hint">Top 8 · 点击跳转补库</span>
         </div>
         <div v-if="!topDepts.length" class="a-empty">近 {{ days }} 天还没有导诊记录</div>
         <div v-else class="a-dist">
-          <div v-for="dept in topDepts" :key="dept.deptId" class="a-dist__row">
+          <div
+            v-for="dept in topDepts"
+            :key="dept.deptId"
+            class="a-dist__row a-dist__row--link"
+            role="button"
+            tabindex="0"
+            :title="`查看「${dept.name}」的知识库文档`"
+            @click="goToDeptDocs(dept.deptId)"
+            @keydown.enter="goToDeptDocs(dept.deptId)"
+          >
             <span class="a-dist__name" :title="dept.name">{{ dept.name }}</span>
             <span class="a-dist__track">
               <span class="a-dist__fill" :style="{ width: dept.pct + '%' }" />
             </span>
-            <span class="a-dist__pct" :title="`${dept.count} 次`">{{ dept.pct }}%</span>
+            <span class="a-dist__pct">
+              <strong>{{ dept.count }}</strong> · {{ dept.pct }}%
+            </span>
             <span
               class="a-tag"
               :class="dept.chunkCount < 5 ? 'a-tag--warn' : 'a-tag--plain'"
@@ -92,12 +106,16 @@
       </div>
     </section>
 
-    <!-- 全宽表格：最近导诊记录（支持筛选 + 证据弹窗回放） -->
-    <section class="a-panel">
+    <!-- 全宽表格：最近导诊记录（支持筛选 + 刷新 + 右侧抽屉证据回放） -->
+    <section ref="recordsSectionRef" class="a-panel">
       <div class="a-panel__head">
         <div class="a-panel__ops">
           <span class="a-panel__title">最近导诊记录</span>
           <span class="a-panel__hint">共 {{ page.total }} 条</span>
+          <button class="a-btn a-btn--ghost a-btn--sm" :disabled="refreshing" @click="refreshAll">
+            <el-icon><Refresh /></el-icon>
+            {{ refreshing ? '刷新中…' : '刷新' }}
+          </button>
         </div>
         <div class="a-chips" style="margin: 0">
           <button
@@ -126,13 +144,13 @@
               <th>实际科室</th>
               <th>挂号方式</th>
               <th>结果</th>
-              <th style="width: 88px">操作</th>
+              <th style="width: 92px">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="r in records" :key="r.id">
               <td>{{ fmtTime(r.time) }}</td>
-              <td>{{ r.complaint }}</td>
+              <td class="d-complaint" :title="r.complaint">{{ r.complaint }}</td>
               <td>{{ r.recDept }}</td>
               <td>{{ r.confidence === null ? '—' : r.confidence + '%' }}</td>
               <td>{{ r.actualDept || '—' }}</td>
@@ -175,8 +193,8 @@
       </template>
     </section>
 
-    <!-- 证据链回放弹窗（按需加载） -->
-    <el-dialog v-model="evidenceVisible" title="导诊证据回放" width="760px" destroy-on-close>
+    <!-- 证据链回放抽屉（按需加载，留出更宽裕的阅读上下文） -->
+    <el-drawer v-model="evidenceVisible" title="导诊证据回放" size="680px" destroy-on-close>
       <div v-if="evidenceLoading" class="a-empty">加载中…</div>
       <template v-else-if="evidenceDetail">
         <div class="d-ev-meta">
@@ -206,7 +224,7 @@
         </div>
         <EvidenceReplay :evidence="evidenceDetail.evidence || ''" />
       </template>
-    </el-dialog>
+    </el-drawer>
   </template>
 </template>
 
@@ -214,11 +232,11 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
 import { getDashboardOverview, getGuideRecordEvidence, pageGuideRecords } from '../../api/admin'
 import EvidenceReplay from './EvidenceReplay.vue'
 
-// 区间由顶栏的切换按钮决定，状态就在路由 query（`?days=30`）——刷新与分享链接都不丢
 const route = useRoute()
 const router = useRouter()
 const days = computed(() => Number(route.query.days) || 7)
@@ -229,6 +247,7 @@ const FILTERS = [
   { key: 'miss', label: '未命中或改科' }
 ]
 const activeFilter = ref('all')
+const recordsSectionRef = ref(null)
 
 const kpis = ref([])
 const trend = ref([])
@@ -236,6 +255,7 @@ const topDepts = ref([])
 const records = ref([])
 const page = reactive({ current: 1, size: 10, total: 0 })
 const loading = ref(true)
+const refreshing = ref(false)
 const loadError = ref('')
 
 const evidenceVisible = ref(false)
@@ -265,35 +285,68 @@ function sourceTag(source) {
   return null
 }
 
-// 后端返 ISO 串（与 UserManage 的 fmtDate 同源约定），截成 MM-DD HH:mm
 function fmtTime(value) {
   if (!value) return '—'
   const text = String(value)
   return text.length >= 16 ? text.slice(5, 16).replace('T', ' ') : text
 }
 
+function isInteractive(kpi) {
+  return !!kpi?.link || kpi?.label === '低置信度盲区'
+}
+
+function actionHint(kpi) {
+  if (kpi?.link) return '去处理 →'
+  if (kpi?.label === '低置信度盲区') return '排查 →'
+  return ''
+}
+
 function onKpiClick(kpi) {
   if (kpi?.link) {
     router.push(kpi.link)
+    return
+  }
+  if (kpi?.label === '低置信度盲区') {
+    activeFilter.value = 'blind'
+    loadRecords(1)
+    recordsSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 }
 
-const trendTotal = computed(() =>
-  trend.value.reduce((sum, d) => sum + (d.registered || 0) + (d.unregistered || 0), 0)
-)
+function goToDeptDocs(deptId) {
+  if (!deptId) return
+  router.push({ path: '/admin/kb', query: { tab: 'doc', deptId } })
+}
 
-// 柱高按当日总量归一化：留 20% 余量给下方的星期标签
+const trendRegTotal = computed(() =>
+  trend.value.reduce((sum, d) => sum + (d.registered || 0), 0)
+)
+const trendUnregTotal = computed(() =>
+  trend.value.reduce((sum, d) => sum + (d.unregistered || 0), 0)
+)
+const trendTotal = computed(() => trendRegTotal.value + trendUnregTotal.value)
+const showBarValues = computed(() => trend.value.length <= 14)
+
+// 柱高按当日总量归一化：留 24% 余量给顶部计数与底部星期标签
 const trendBars = computed(() => {
   const max = Math.max(...trend.value.map((d) => (d.registered || 0) + (d.unregistered || 0)), 1)
-  return trend.value.map((d) => ({
-    ...d,
-    regPct: (((d.registered || 0) / max) * 80).toFixed(1),
-    unregPct: (((d.unregistered || 0) / max) * 80).toFixed(1)
-  }))
+  return trend.value.map((d) => {
+    const reg = d.registered || 0
+    const unreg = d.unregistered || 0
+    const total = reg + unreg
+    const convText = total > 0 ? `${Math.round((reg / total) * 100)}%` : '—'
+    return {
+      ...d,
+      total,
+      convText,
+      regPct: ((reg / max) * 76).toFixed(1),
+      unregPct: ((unreg / max) * 76).toFixed(1)
+    }
+  })
 })
 
-async function loadOverview() {
-  loading.value = true
+async function loadOverview(showSpinner = true) {
+  if (showSpinner) loading.value = true
   loadError.value = ''
   try {
     const data = await getDashboardOverview(days.value)
@@ -303,7 +356,7 @@ async function loadOverview() {
   } catch (e) {
     loadError.value = errText(e)
   } finally {
-    loading.value = false
+    if (showSpinner) loading.value = false
   }
 }
 
@@ -322,6 +375,15 @@ async function loadRecords(pageNo = page.current) {
   }
 }
 
+async function refreshAll() {
+  refreshing.value = true
+  try {
+    await Promise.all([loadOverview(false), loadRecords(page.current)])
+  } finally {
+    refreshing.value = false
+  }
+}
+
 function switchFilter(filter) {
   if (activeFilter.value !== filter) {
     activeFilter.value = filter
@@ -329,7 +391,6 @@ function switchFilter(filter) {
   }
 }
 
-/** 切换每页条数：回到第 1 页再拉一次 */
 function onRecordsSize(size) {
   applySizeChange(page, size, () => loadRecords(1))
 }
@@ -348,7 +409,6 @@ async function openEvidence(row) {
   }
 }
 
-// 顶栏切区间只改路由 query，数据重取由这里触发（列表与分页不受区间影响）
 watch(days, () => {
   loadOverview()
 })
@@ -360,11 +420,18 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.d-complaint {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .d-ev-meta {
-  padding: 10px 12px;
-  margin-bottom: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
   background: var(--wash);
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 .d-ev-meta__row {
   display: flex;

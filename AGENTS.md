@@ -12,7 +12,7 @@
 frontend/
 ├── src/
 │   ├── views/patient/   # 患者端（**手写 CSS、无组件库**；样式：导诊伙伴 方向 04）：对话、推荐卡片、健康档案、模拟挂号
-│   ├── views/admin/     # 管理端（Element Plus，样式：冷靛控制台 方案 B3）：看板、知识库、用户管理、LLM 配置
+│   ├── views/admin/     # 管理端（Element Plus，样式：曜石清瓷 Deep Slate & Clinical Teal）：看板、知识库、用户管理、LLM 配置
 │   ├── views/common/    # 双端共用（新增）：登录/注册页
 │   ├── api/             # HTTP 统一封装
 │   ├── stores/          # Pinia：登录态、会话状态
@@ -22,7 +22,7 @@ frontend/
 ```
 
 - 患者端与管理端物理隔离，不互相 import
-- 患者端视觉风格遵循 `.claude/rules/前端设计方案-患者端.md`（方向 04「导诊伙伴」），管理端遵循 `.claude/rules/前端设计方案-管理端.md`（方案 B3「冷靛控制台」），均已定稿；新页面不得偏离对应方案的色板、字体与部件规范
+- 患者端视觉风格遵循 `.claude/rules/前端设计方案-患者端.md`（方向 04「导诊伙伴」），管理端遵循 `.claude/rules/前端设计方案-管理端.md`（「曜石清瓷」方案），均已定稿；新页面不得偏离对应方案的色板、字体与部件规范
 
 ### 1.2 后端（Maven 多模块）
 

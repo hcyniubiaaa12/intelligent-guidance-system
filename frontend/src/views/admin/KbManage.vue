@@ -22,7 +22,7 @@
           停用只在导诊入口生效：挂号页不列、推荐校验过滤；切片与历史记录原样保留
         </span>
         <button class="a-btn a-btn--ghost" @click="loadDepts">刷新</button>
-        <button class="a-btn" @click="openDeptCreate">新 增 科 室</button>
+        <button class="a-btn" @click="openDeptCreate">新增科室</button>
       </div>
       <el-table v-loading="deptLoading" :data="deptRows" empty-text="还没有科室">
         <el-table-column prop="name" label="科室" min-width="140" />
@@ -64,41 +64,58 @@
 
     <!-- ============ 文档入库 ============ -->
     <template v-else-if="tab === 'doc'">
-      <!-- 切分参数与文档列表同页：调的是"这篇文档会被切成什么样"，列表就是它的结果。
-           折叠默认收起——它不常改，而展开会占掉一屏文档列表的高度。 -->
-      <div class="a-panel" style="padding: 0 0 14px; margin-bottom: 14px">
-        <div class="a-panel__head" style="cursor: pointer" @click="splitOpen = !splitOpen">
-          <span class="a-panel__title">切分参数</span>
-          <span class="a-panel__hint">{{ splitOpen ? '收起' : '展开' }} · 影响之后上传的文档，存 sys_config</span>
+      <!-- 切分参数条：默认折叠为摘要，按需展开两栏表单调整 -->
+      <div class="a-strip">
+        <span class="a-strip__title">切分参数</span>
+        <span class="a-strip__desc">{{ splitSummary }}</span>
+        <div class="a-strip__ops">
+          <button class="a-btn a-btn--soft a-btn--sm" @click="splitOpen = !splitOpen">
+            {{ splitOpen ? '收起参数' : '调整参数' }}
+          </button>
         </div>
-        <template v-if="splitOpen">
-          <div v-if="splitLoading" class="a-empty">加载中…</div>
-          <div v-else-if="!splitParams.length" class="a-empty">参数加载失败，切分按代码侧默认值执行</div>
-          <template v-else>
+      </div>
+      <div v-if="splitOpen" class="kb-split-body">
+        <div v-if="splitLoading" class="a-empty">加载中…</div>
+        <div v-else-if="!splitParams.length" class="a-empty">参数加载失败，切分按代码侧默认值执行</div>
+        <template v-else>
+          <div class="a-form-grid">
             <div v-for="p in splitParams" :key="p.key" class="a-field">
               <label class="a-field__label">{{ p.label }}</label>
               <input v-model="p.value" class="a-field__input" type="number" :step="1" />
               <div class="a-field__hint">
                 {{ p.remark }}
-                <template v-if="p.range"> · 取值范围 {{ p.range }}</template>
+                <template v-if="p.range"> · 取值 {{ p.range }}</template>
                 · 默认 {{ p.defaultValue }}
               </div>
             </div>
-            <button class="a-btn" :disabled="splitSaving" @click="saveSplitParams">
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px">
+            <button class="a-btn a-btn--sm" :disabled="splitSaving" @click="saveSplitParams">
               {{ splitSaving ? '保存中…' : '保存参数' }}
             </button>
-            <div class="a-field__hint">
-              保存后立即生效；三档须层层不降（上限 ≥ 目标长度、模型触发 ≥ 上限），后端会拦
-            </div>
-          </template>
+            <button class="a-btn a-btn--ghost a-btn--sm" @click="splitOpen = false">收起</button>
+            <span class="a-panel__hint">保存后立即生效；三档须层层不降（上限 ≥ 目标长度、模型触发 ≥ 上限），后端会拦</span>
+          </div>
         </template>
       </div>
 
       <div class="kb-toolbar">
-        <el-select v-model="docQuery.deptId" clearable placeholder="全部科室" style="width: 168px">
+        <el-select
+          v-model="docQuery.deptId"
+          clearable
+          placeholder="全部科室"
+          style="width: 168px"
+          @change="searchDocs"
+        >
           <el-option v-for="d in depts" :key="d.id" :label="d.name" :value="d.id" />
         </el-select>
-        <el-select v-model="docQuery.status" clearable placeholder="全部状态" style="width: 130px">
+        <el-select
+          v-model="docQuery.status"
+          clearable
+          placeholder="全部状态"
+          style="width: 130px"
+          @change="searchDocs"
+        >
           <el-option label="解析中" value="parsing" />
           <el-option label="已完成" value="done" />
           <el-option label="失败" value="failed" />
@@ -109,6 +126,7 @@
           clearable
           style="width: 200px"
           @keyup.enter="searchDocs"
+          @clear="searchDocs"
         />
         <button class="a-btn" @click="searchDocs">查询</button>
         <button class="a-btn a-btn--ghost" @click="resetDocQuery">重置</button>
@@ -180,46 +198,28 @@
 
     <!-- ============ 术语白名单 ============ -->
     <template v-else>
-      <!-- 审核开关与词表同页：抽出了什么 / 要不要我确认，是一件事的两半 -->
-      <div class="a-panel" style="padding: 0 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 14px">
-        <div class="a-panel__head">
-          <span class="a-panel__title">术语审核</span>
-          <span class="a-panel__hint">模型抽取的词默认待确认；关掉开关则抽取即生效，存 sys_config</span>
+      <!-- 审核开关：紧凑控制条，拨动即保存生效 -->
+      <div class="a-strip">
+        <span class="a-strip__title">术语审核</span>
+        <span class="a-strip__desc">
+          <template v-if="termRuleLoading">加载中…</template>
+          <template v-else-if="!termRule">审核开关加载失败，实际生效口径以下方「待确认」计数为准</template>
+          <template v-else>
+            {{ termRule.value === 'true'
+              ? '模型抽取的新词默认待确认，经人工启用后才参与患者端入口判定'
+              : '直通模式：模型抽取的新词即时生效（已待确认的词仍需下方「全部启用」）' }}
+          </template>
+        </span>
+        <div v-if="termRule" class="a-strip__ops">
+          <el-switch
+            :model-value="termRule.value === 'true'"
+            :loading="termRuleSaving"
+            inline-prompt
+            active-text="需确认"
+            inactive-text="直通"
+            @change="toggleTermRule"
+          />
         </div>
-        <div v-if="termRuleLoading" class="a-empty">加载中…</div>
-        <div v-else-if="!termRule" class="a-empty">审核开关加载失败，实际生效口径以下方「待确认」计数为准</div>
-        <template v-else>
-          <div class="a-field">
-            <label class="a-field__label">{{ termRule.label }}</label>
-            <div class="a-chips" style="margin: 0">
-              <button
-                class="a-chip"
-                :class="{ 'a-chip--on': termRule.value === 'true' }"
-                :disabled="termRuleSaving"
-                @click="termRule.value = 'true'"
-              >
-                开启
-              </button>
-              <button
-                class="a-chip"
-                :class="{ 'a-chip--on': termRule.value !== 'true' }"
-                :disabled="termRuleSaving"
-                @click="termRule.value = 'false'"
-              >
-                关闭
-              </button>
-            </div>
-            <div class="a-field__hint">
-              {{ termRule.remark }}
-              <template v-if="termRule.range"> · 取值范围 {{ termRule.range }}</template>
-              · 默认 {{ termRule.defaultValue }}
-            </div>
-          </div>
-          <button class="a-btn" :disabled="termRuleSaving" @click="saveTermRule">
-            {{ termRuleSaving ? '保存中…' : '保存开关' }}
-          </button>
-          <div class="a-field__hint">保存后立即生效；关掉只影响之后抽取的词，已待确认的词仍需下方「全部启用」</div>
-        </template>
       </div>
 
       <div class="kb-toolbar">
@@ -229,21 +229,34 @@
           clearable
           style="width: 180px"
           @keyup.enter="searchTerms"
+          @clear="searchTerms"
         />
-        <el-select v-model="termQuery.source" clearable placeholder="全部来源" style="width: 140px">
+        <el-select
+          v-model="termQuery.source"
+          clearable
+          placeholder="全部来源"
+          style="width: 140px"
+          @change="searchTerms"
+        >
           <el-option label="模型抽取" value="llm_extract" />
           <el-option label="人工维护" value="manual" />
         </el-select>
-        <el-select v-model="termQuery.enabled" clearable placeholder="全部状态" style="width: 130px">
+        <el-select
+          v-model="termQuery.enabled"
+          clearable
+          placeholder="全部状态"
+          style="width: 130px"
+          @change="searchTerms"
+        >
           <el-option label="已生效" :value="true" />
           <el-option label="未生效" :value="false" />
         </el-select>
         <button class="a-btn" @click="searchTerms">查询</button>
         <span class="a-panel__hint">
-          白名单是 chat 入口的防误杀闸门，启停即时生效；唯一生效源是本表，候选由入库抽取直接写入
+          白名单用于患者端入口防误杀闸门，启停即时生效
         </span>
         <span class="a-panel__hint" style="margin-left: auto">共 {{ termPage.total }} 条</span>
-        <button class="a-btn" @click="openTermCreate">新 增 术 语</button>
+        <button class="a-btn" @click="openTermCreate">新增术语</button>
       </div>
 
       <!-- 「待确认」= 模型抽取且未生效；人工停用的词不算——那是人的决定，不能被一键启用推翻 -->
@@ -254,9 +267,22 @@
           条模型抽取的术语尚未生效
           <template v-if="termPendingCount">（人工停用的词不计入，也不会被批量启用翻回来）</template>
         </span>
-        <button class="a-btn" :disabled="!termPendingCount || termBatchEnabling" @click="onBatchEnable">
-          {{ termBatchEnabling ? '启用中…' : '全 部 启 用' }}
-        </button>
+        <div class="kb-pending__actions">
+          <button
+            v-if="termPendingCount"
+            class="a-btn a-btn--soft a-btn--sm"
+            @click="filterPendingTerms"
+          >
+            只看待确认
+          </button>
+          <button
+            class="a-btn a-btn--sm"
+            :disabled="!termPendingCount || termBatchEnabling"
+            @click="onBatchEnable"
+          >
+            {{ termBatchEnabling ? '启用中…' : '全部启用' }}
+          </button>
+        </div>
       </div>
 
       <el-table v-loading="termLoading" :data="terms" empty-text="白名单为空">
@@ -1095,6 +1121,11 @@ const splitOpen = ref(false)
 const splitParams = ref([])
 const splitLoading = ref(false)
 const splitSaving = ref(false)
+const splitSummary = computed(() =>
+  splitParams.value.length
+    ? splitParams.value.map((p) => `${p.label} ${p.value}`).join(' · ')
+    : '按 sys_config 运行时参数切分，仅在调整新入库文档粒度时展开'
+)
 
 const SPLIT_KEYS = ['chunk.target.length', 'chunk.max.length', 'chunk.model.min.length']
 
@@ -1149,18 +1180,27 @@ async function loadTermRule() {
   }
 }
 
-async function saveTermRule() {
+async function toggleTermRule(enabled) {
   if (!termRule.value) return
+  const prev = termRule.value.value
+  termRule.value.value = enabled ? 'true' : 'false'
   termRuleSaving.value = true
   try {
     await saveKbParams([{ key: termRule.value.key, value: String(termRule.value.value) }])
-    ElMessage.success('术语审核开关已保存，立即生效')
+    ElMessage.success(enabled ? '已开启术语人工确认，新抽取词先待确认' : '已切换直通模式，新抽取词即时生效')
     termRule.value = await getKbParams().then((p) => p.find((x) => x.key === 'term.manual.review'))
   } catch (e) {
+    termRule.value.value = prev
     ElMessage.error(errText(e))
   } finally {
     termRuleSaving.value = false
   }
+}
+
+function filterPendingTerms() {
+  Object.assign(termQuery, { keyword: '', source: 'llm_extract', enabled: false })
+  termPage.current = 1
+  loadTerms()
 }
 
 const termEditVisible = ref(false)
@@ -1208,17 +1248,33 @@ async function submitTerm() {
   }
 }
 
+function resolveDeptId(raw) {
+  if (!raw) return ''
+  const hit = depts.value.find((d) => String(d.id) === String(raw))
+  return hit ? hit.id : String(raw)
+}
+
 watch(
-  () => route.query.tab,
-  (target) => {
-    if (target && VALID_TABS.has(String(target))) {
-      switchTab(String(target))
+  () => [route.query.tab, route.query.deptId],
+  ([targetTab, targetDeptId]) => {
+    if (targetDeptId) {
+      docQuery.deptId = resolveDeptId(targetDeptId)
+      docPage.current = 1
+    }
+    if (targetTab && VALID_TABS.has(String(targetTab))) {
+      switchTab(String(targetTab))
+    }
+    if ((!targetTab || String(targetTab) === 'doc') && targetDeptId) {
+      loadDocs()
     }
   }
 )
 
 onMounted(async () => {
   await loadDepts()
+  if (route.query.deptId) {
+    docQuery.deptId = resolveDeptId(route.query.deptId)
+  }
   await loadDocs()
   const initialTab = route.query.tab ? String(route.query.tab) : ''
   if (VALID_TABS.has(initialTab) && initialTab !== 'doc') {
@@ -1238,21 +1294,34 @@ onUnmounted(() => {
   gap: 10px;
   margin-bottom: 12px;
 }
+/* 切分参数展开表单容器 */
+.kb-split-body {
+  padding: 14px 16px 6px;
+  margin-bottom: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
 /* 「待确认 N · 全部启用」：横条跟着工具栏同一套间距，按钮贴右端 */
 .kb-pending {
   display: flex;
   align-items: center;
   gap: 10px;
   margin-bottom: 12px;
-  padding: 8px 12px;
+  padding: 9px 14px;
   background: var(--wash);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
 }
 .kb-pending .a-panel__hint b {
-  color: var(--coral);
+  color: var(--warn);
 }
-.kb-pending button {
+.kb-pending__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
+  flex-shrink: 0;
 }
 .kb-fail {
   color: var(--err);

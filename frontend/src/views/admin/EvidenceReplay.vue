@@ -136,8 +136,8 @@ function toggleRow(index) {
   color: var(--ink);
 }
 .ev__hint--info {
-  border-left-color: var(--blue);
-  background: var(--wash);
+  border-left-color: var(--accent);
+  background: var(--wash-accent);
 }
 .ev__label {
   margin-top: 4px;
@@ -161,15 +161,17 @@ function toggleRow(index) {
   cursor: pointer;
 }
 .ev__row:hover {
-  background: var(--wash);
+  background: var(--wash-accent);
+  border-radius: 6px;
 }
 .ev__row--cited {
-  border-left-color: var(--blue);
+  border-left-color: var(--accent);
   color: var(--ink);
 }
 .ev__row--open {
-  background: var(--wash);
+  background: var(--wash-accent);
   color: var(--ink);
+  border-radius: 6px;
 }
 .ev__chev {
   flex: none;
@@ -239,7 +241,7 @@ function toggleRow(index) {
 .ev__fold {
   padding: 4px 10px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--card);
   font-family: var(--sans);
   font-size: 11px;
@@ -247,25 +249,26 @@ function toggleRow(index) {
   cursor: pointer;
 }
 .ev__fold:hover {
-  border-color: var(--blue);
-  color: var(--blue);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .ev__fold--on {
-  border-color: var(--blue);
-  background: var(--wash);
-  color: var(--blue);
+  border-color: var(--accent);
+  background: var(--wash-accent);
+  color: var(--accent);
 }
 .ev__pre {
   margin: 0;
-  padding: 8px 10px;
+  padding: 10px 12px;
   background: var(--wash);
-  font-family: var(--sans);
-  font-size: 11px;
-  line-height: 1.7;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.65;
   color: var(--ink-2);
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 220px;
+  max-height: 240px;
   overflow: auto;
 }
 </style>

@@ -40,9 +40,13 @@
           </template>
         </el-input>
         <el-button type="primary" size="small" @click="loadUsers(1)">搜索</el-button>
+        <el-button size="small" :icon="Refresh" :loading="userLoading" @click="loadUsers()">刷新</el-button>
       </div>
 
-      <p class="um-hint">{{ ruleHint }}</p>
+      <div class="a-strip">
+        <span class="a-strip__title">判定口径</span>
+        <span class="a-strip__desc">{{ ruleHint }}</span>
+      </div>
 
       <el-table :data="users" v-loading="userLoading" empty-text="无匹配账号">
         <el-table-column prop="username" label="用户名" min-width="110" />
@@ -126,31 +130,40 @@
 
     <!-- 敏感词库 -->
     <template v-else>
-      <!-- 处置规则：与词库同页，因为"哪些词算违规"和"触发多少次会怎样"是一件事的两半 -->
-      <div class="a-panel" style="padding: 0 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 14px">
-        <div class="a-panel__head">
-          <span class="a-panel__title">处置规则</span>
-          <span class="a-panel__hint">滑动窗口内命中词次达阈值即处置，存 sys_config</span>
+      <!-- 处置规则：默认折叠为摘要条，按需展开编辑，把首屏让给词库表格 -->
+      <div class="a-strip">
+        <span class="a-strip__title">处置规则</span>
+        <span class="a-strip__desc">
+          <template v-if="ruleLoading">加载中…</template>
+          <template v-else-if="!rules.length">处置规则加载失败，可用默认口径维护词库</template>
+          <template v-else>{{ ruleHint }}</template>
+        </span>
+        <div v-if="rules.length" class="a-strip__ops">
+          <button class="a-btn a-btn--soft a-btn--sm" @click="rulesOpen = !rulesOpen">
+            {{ rulesOpen ? '收起规则' : '编辑规则' }}
+          </button>
         </div>
-        <div v-if="ruleLoading" class="a-empty">加载中…</div>
-        <div v-else-if="!rules.length" class="a-empty">处置规则加载失败，可用下方默认值继续维护词库</div>
-        <template v-else>
-          <div class="um-rules">
-            <div v-for="r in rules" :key="r.key" class="a-field">
-              <label class="a-field__label">{{ r.label }}</label>
-              <input v-model="r.value" class="a-field__input" type="number" step="1" />
-              <div class="a-field__hint">
-                {{ r.remark }} · 范围 {{ r.range }} · 默认 {{ r.defaultValue }}
-              </div>
+      </div>
+
+      <div v-if="rulesOpen && rules.length" class="um-rules-box">
+        <div class="a-form-grid">
+          <div v-for="r in rules" :key="r.key" class="a-field">
+            <label class="a-field__label">{{ r.label }}</label>
+            <input v-model="r.value" class="a-field__input" type="number" step="1" />
+            <div class="a-field__hint">
+              {{ r.remark }} · 范围 {{ r.range }} · 默认 {{ r.defaultValue }}
             </div>
           </div>
-          <button class="a-btn" :disabled="ruleSaving" @click="saveRules">
+        </div>
+        <div style="display: flex; align-items: center; gap: 10px; margin-top: 4px">
+          <button class="a-btn a-btn--sm" :disabled="ruleSaving" @click="saveRules">
             {{ ruleSaving ? '保存中…' : '保存规则' }}
           </button>
-          <div class="a-field__hint">
+          <button class="a-btn a-btn--ghost a-btn--sm" @click="rulesOpen = false">收起</button>
+          <span class="a-panel__hint">
             保存后立即生效；禁言阈值必须大于警告阈值，否则警告永远不会出现（后端会整批拒绝）
-          </div>
-        </template>
+          </span>
+        </div>
       </div>
 
       <el-table :data="words" v-loading="wordLoading" empty-text="词库为空">
@@ -239,15 +252,17 @@
       </template>
     </el-dialog>
 
-    <!-- 违规明细弹窗：窗口内触发了哪些词（各几次）+ 被处置过什么 -->
-    <el-dialog v-model="detailVisible" :title="detailTitle" width="680px">
+    <!-- 违规明细抽屉：窗口内触发了哪些词（各几次）+ 被处置过什么 -->
+    <el-drawer v-model="detailVisible" :title="detailTitle" size="640px" destroy-on-close>
       <div v-if="detailLoading" class="a-empty">加载中…</div>
       <template v-else-if="detail">
-        <p class="um-hint">
-          统计窗口：最近 {{ detail.windowMinutes }} 分钟 ·
-          禁止词 {{ detail.bannedHits }} 次 · 观察词 {{ detail.watchHits }} 次
-          <template v-if="detail.muteUntil"> · 禁言至 {{ fmtDateTime(detail.muteUntil) }}</template>
-        </p>
+        <div class="a-strip">
+          <span class="a-strip__title">近 {{ detail.windowMinutes }} 分钟</span>
+          <span class="a-strip__desc">
+            禁止词 {{ detail.bannedHits }} 次 · 观察词 {{ detail.watchHits }} 次
+            <template v-if="detail.muteUntil"> · 禁言至 {{ fmtDateTime(detail.muteUntil) }}</template>
+          </span>
+        </div>
 
         <div class="um-sub">触发的词</div>
         <el-table :data="detail.words" size="small" empty-text="窗口内没有触发记录">
@@ -289,14 +304,14 @@
         </el-table>
       </template>
       <div v-else class="a-empty">加载失败</div>
-    </el-dialog>
+    </el-drawer>
   </section>
 </template>
 
 <script setup>
 import { computed, ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search } from '@element-plus/icons-vue'
+import { Refresh, Search } from '@element-plus/icons-vue'
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
 import {
   pageUsers, banUser, unbanUser, unmuteUser, getUserViolations,
@@ -328,6 +343,7 @@ function errText(e) {
 }
 
 // —— 处置规则（sys_config，敏感词库 tab）——
+const rulesOpen = ref(false)
 const rules = ref([])
 const ruleLoading = ref(false)
 const ruleSaving = ref(false)
@@ -368,6 +384,7 @@ async function saveRules() {
   try {
     await saveSensitiveRules(rules.value.map((r) => ({ key: r.key, value: String(r.value) })))
     ElMessage.success('处置规则已保存，即时生效')
+    rulesOpen.value = false
     await loadRules()
     // 窗口与阈值变了，行上的统计口径跟着变：重拉一次当前页
     loadUsers(userPage.current)
@@ -600,10 +617,12 @@ onMounted(() => {
   line-height: 1.6;
 }
 
-.um-rules {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 4px 24px;
+.um-rules-box {
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
 }
 
 .um-sub {
