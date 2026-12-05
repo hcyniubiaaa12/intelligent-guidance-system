@@ -1,134 +1,194 @@
 /* ============================================================
-   Element Plus 主题覆盖 —— 映射到管理端「冷靛控制台」方案 B 色板
-   挂 :root：EP 弹层（dialog/select 下拉/Message）teleport 到 body，
-   挂 .admin-root 覆盖不到；患者端不使用 EP 组件，全局变量无影响；
-   组件默认蓝/橙/绿全部对齐方案 B 的 blue/coral/moss，直角语言一致
+   Element Plus 主题覆盖 —— 映射到管理端「曜石清瓷」色板
+   挂 :root：EP 弹层（dialog/drawer/select 下拉/Message）teleport 到 body，
+   挂 .admin-root 覆盖不到；患者端不使用 EP 组件，全局变量无影响。
    ============================================================ */
 
 :root {
-  /* 主色 → 冷靛蓝（B3：主色向靛收敛） */
-  --el-color-primary: #4468B8;
-  --el-color-primary-dark-2: #33518F;
-  --el-color-primary-light-3: #708dc9;
-  --el-color-primary-light-5: #9db3d9;
-  --el-color-primary-light-7: #c6d2ea;
-  --el-color-primary-light-8: #d9e1f1;
-  --el-color-primary-light-9: #EDF1F9; /* = --wash */
-  --el-color-primary-lighter: #A8B0C3;
+  /* 主色 → 临床青靛（与患者端松石青绿同源，偏冷静分析调性） */
+  --el-color-primary: #0E7490;
+  --el-color-primary-dark-2: #0B5D73;
+  --el-color-primary-light-3: #3B93AA;
+  --el-color-primary-light-5: #6FB3C4;
+  --el-color-primary-light-7: #A5D1DC;
+  --el-color-primary-light-8: #C7E3EA;
+  --el-color-primary-light-9: #EDF6F8;
+  --el-color-primary-lighter: #94A3B8;
 
-  /* 语义色 → 方案 B 色板（coral/moss/err 与患者端同明度域，不动） */
-  --el-color-success: #4A7C59;
-  --el-color-warning: #E06B4D;
-  --el-color-danger: #A94438;
-  --el-color-error: #A94438;
+  /* 语义色 → 成功(翠绿) / 警示(琥珀) / 危险(正红) 三档拉清层次 */
+  --el-color-success: #15803D;
+  --el-color-success-light-9: #ECFDF3;
+  --el-color-warning: #D97706;
+  --el-color-warning-light-9: #FEF3C7;
+  --el-color-danger: #DC2626;
+  --el-color-danger-light-9: #FEE2E2;
+  --el-color-error: #DC2626;
 
-  /* 中性色 → 方案 B */
-  --el-text-color-primary: #1B2740;
-  --el-text-color-regular: #1B2740;
-  --el-text-color-secondary: #66718C;
-  --el-text-color-placeholder: #A8B0C3;
-  --el-text-color-disabled: #A8B0C3;
-  --el-border-color: #D9E0EE;
-  --el-border-color-light: #D9E0EE;
-  --el-border-color-lighter: #D9E0EE;
-  --el-fill-color-light: #EDF1F9;
+  /* 中性色 → 曜石清瓷中性阶 */
+  --el-text-color-primary: #0F172A;
+  --el-text-color-regular: #0F172A;
+  --el-text-color-secondary: #475569;
+  --el-text-color-placeholder: #94A3B8;
+  --el-text-color-disabled: #94A3B8;
+  --el-border-color: #E2E8F0;
+  --el-border-color-light: #E2E8F0;
+  --el-border-color-lighter: #F1F5F9;
+  --el-fill-color-light: #F1F5F9;
   --el-fill-color-blank: #FFFFFF;
   --el-bg-color: #FFFFFF;
   --el-bg-color-overlay: #FFFFFF;
-  --el-mask-color: rgba(27, 39, 64, .45);
+  --el-mask-color: rgba(15, 23, 42, .48);
 
-  /* 形状与字体：直角语言 + 无衬线 */
-  --el-border-radius-base: 0;
-  --el-border-radius-small: 0;
-  --el-font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  /* 统一几何尺度：控件 6px、小角标 4px、无衬线字体 */
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
 
-  /* 管理端方案 B 的两个令牌，这里再定义一遍：EP 弹层（el-dialog / el-upload 等）teleport 到
-     body，拿不到 .admin-root 上的令牌，只挂 .admin-root 会让弹层里的 var(--dis-text) 失效
-     （失效的 color 会回退成继承色 —— placeholder 变黑就是这么来的） */
-  --dis-text: #A8B0C3;
-  --dis-bg: #EEF1F6;
+  /* 供 teleported 弹层（el-dialog / el-drawer / el-upload）继承的令牌 */
+  --bg: #F4F6F9;
+  --card: #FFFFFF;
+  --ink: #0F172A;
+  --ink-2: #475569;
+  --ink-3: #94A3B8;
+  --line: #E2E8F0;
+  --line-strong: #CBD5E1;
+  --blue: #0E7490;
+  --accent: #0E7490;
+  --blue-deep: #0B5D73;
+  --blue-side: #155E75;
+  --wash: #F1F5F9;
+  --wash-accent: #EDF6F8;
+  --coral: #D97706;
+  --warn: #D97706;
+  --coral-soft: #FEF3C7;
+  --moss: #15803D;
+  --moss-soft: #ECFDF3;
+  --err: #DC2626;
+  --err-soft: #FEE2E2;
+  --err-bg: #FEE2E2;
+  --dis-text: #94A3B8;
+  --dis-bg: #F1F5F9;
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --sans: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --mono: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
 }
 
-/* 表格：表头用 wash 底，行 hover 用 wash */
+/* 表格：浅灰蓝表头 + 清晰行界 + 等宽数字 */
 .admin-root .el-table {
   --el-table-header-bg-color: var(--wash);
-  --el-table-header-text-color: var(--ink);
-  --el-table-row-hover-bg-color: var(--wash);
+  --el-table-header-text-color: var(--ink-2);
+  --el-table-row-hover-bg-color: #F8FAFC;
   --el-table-border-color: var(--line);
   font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 .admin-root .el-table th.el-table__cell {
+  font-size: 11.5px;
   font-weight: 600;
+  letter-spacing: .02em;
 }
 
-/* 按钮：直角小号，默认/小号统一 32px 高，与输入框对齐 */
+/* 按钮：统一 32px 高、6px 圆角 */
 .admin-root .el-button {
-  font-weight: 400;
+  font-weight: 500;
   height: 32px;
-  padding: 0 15px;
-  border-radius: 5px;
+  padding: 0 14px;
+  border-radius: 6px;
 }
 .admin-root .el-button--small {
   height: 32px;
-  padding: 0 13px;
+  padding: 0 12px;
   font-size: 12.5px;
 }
 .admin-root .el-button.is-link {
   height: auto;
-  padding: 0;
+  padding: 2px 4px;
+  font-weight: 500;
 }
 
-/* 输入框：B3 色板 hover/focus，placeholder 用 --dis-text */
+/* 输入框：6px 圆角 + 柔和聚焦环 */
 .admin-root .el-input__wrapper,
 .admin-root .el-textarea__inner {
   background-color: var(--card);
+  border-radius: 6px;
   box-shadow: 0 0 0 1px var(--line) inset;
   transition: box-shadow .18s ease;
 }
 .admin-root .el-input__wrapper:hover,
 .admin-root .el-textarea__inner:hover {
-  box-shadow: 0 0 0 1px var(--blue-side) inset;
+  box-shadow: 0 0 0 1px var(--line-strong) inset;
 }
 .admin-root .el-input__wrapper.is-focus,
 .admin-root .el-textarea__inner:focus {
-  box-shadow: 0 0 0 1px var(--blue) inset;
+  box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 3px rgba(14, 116, 144, .12);
 }
-/* placeholder 用浅灰（--dis-text），不是正文色；
-   el-select 的占位走自己的 --el-text-color-placeholder，此处只管 el-input / el-textarea */
 .admin-root .el-input__inner::placeholder,
 .admin-root .el-textarea__inner::placeholder {
   color: var(--dis-text);
-  opacity: 1; /* Firefox 默认给 placeholder 加透明度，会把这层浅灰再压淡一层 */
+  opacity: 1;
 }
-/* 禁用态：浅灰底 */
 .admin-root .el-input.is-disabled .el-input__wrapper,
 .admin-root .el-textarea.is-disabled .el-textarea__inner {
   background-color: var(--dis-bg);
   box-shadow: 0 0 0 1px var(--line) inset;
 }
 
+/* 弹层统一圆角与标题分隔 */
+.el-dialog {
+  border-radius: 10px;
+  overflow: hidden;
+}
+.el-dialog__header {
+  padding: 16px 20px 14px;
+  margin-right: 0;
+  border-bottom: 1px solid var(--line);
+}
+.el-dialog__title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.el-dialog__body {
+  padding: 18px 20px;
+}
+.el-dialog__footer {
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.el-drawer__header {
+  margin-bottom: 0;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 700;
+}
+.el-drawer__body {
+  padding: 18px 20px;
+}
+
 /* 分页器靠右 */
 .admin-root .el-pagination {
   justify-content: flex-end;
-  margin-top: 12px;
+  margin-top: 14px;
   color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
 }
 
-/* 上传（拖拽区）：**不加 .admin-root 前缀**——el-upload 用在 el-dialog 里，
-   而 dialog teleport 到 body，挂在 .admin-root 下的规则够不着它（与文件头那条注释同因）。
-   靠组件上的 .a-upload 类自我限定，避免影响别处。
-   视觉按方案 B 的卡片语言：8px 圆角 + 1px dashed line + 白底，hover/拖入走靛蓝。 */
+/* 上传（拖拽区）：不加 .admin-root 前缀（dialog teleport 到 body） */
 .a-upload .el-upload-dragger {
-  border: 1px dashed var(--line);
-  border-radius: 8px;
-  background-color: var(--card);
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 10px;
+  background-color: #FAFBFD;
   padding: 22px 16px;
   transition: border-color .18s ease, background-color .18s ease;
 }
 .a-upload .el-upload-dragger:hover,
 .a-upload .el-upload-dragger.is-dragover {
-  border-color: var(--blue);
-  background-color: var(--wash);
+  border-color: var(--accent);
+  background-color: var(--wash-accent);
 }
 .a-upload .el-icon--upload {
   color: var(--dis-text);
@@ -140,20 +200,20 @@
   font-size: 12.5px;
 }
 .a-upload .el-upload__text em {
-  color: var(--blue);
+  color: var(--accent);
   font-style: normal;
+  font-weight: 600;
 }
 .a-upload .el-upload__tip {
   color: var(--ink-2);
-  font-size: 11px;
-  line-height: 1.7;
+  font-size: 11.5px;
+  line-height: 1.65;
   margin-top: 8px;
 }
-/* 已选文件行：高度与字号对齐方案 B 的 32px 控件 */
 .a-upload .el-upload-list__item {
   height: 32px;
   line-height: 32px;
   font-size: 12.5px;
   color: var(--ink);
-  border-radius: 0;
+  border-radius: 6px;
 }

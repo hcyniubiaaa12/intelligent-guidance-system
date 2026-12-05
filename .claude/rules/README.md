@@ -6,7 +6,7 @@
 |---|---|---|
 | `entity` / `mapper` / `enums` / 建表与迁移 SQL | `数据库设计.md` | 各链路表结构（§1–§7）、枚举编码规范（§0）、逻辑删除与唯一键的坑（§0.1——不读会崩应用启动） |
 | 患者端视觉与布局：`frontend/src/views/patient/`、`components/patient/`、`styles/patient.css`、`utils/` | `前端设计方案-患者端.md` | 方向 04「导诊伙伴」（手写 CSS、无组件库）：令牌 §2、关键部件 §3、质量底线 §5 |
-| 管理端视觉与布局：`frontend/src/views/admin/` | `前端设计方案-管理端.md` | 方案 B3「冷靛控制台」（Element Plus）：令牌 §2、布局部件 §3 |
+| 管理端视觉与布局：`frontend/src/views/admin/` | `前端设计方案-管理端.md` | 「曜石清瓷 · Deep Slate & Clinical Teal」（Element Plus）：令牌 §2、布局部件 §3 |
 
 读法：
 
