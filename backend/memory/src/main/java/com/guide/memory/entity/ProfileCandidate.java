@@ -3,6 +3,8 @@ package com.guide.memory.entity;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.guide.common.entity.BaseEntity;
 import com.guide.memory.enums.CandidateField;
+import com.guide.memory.enums.CandidateOp;
+import com.guide.memory.enums.CandidateRelation;
 import com.guide.memory.enums.CandidateStatus;
 import lombok.Getter;
 import lombok.Setter;
@@ -29,6 +31,9 @@ public class ProfileCandidate extends BaseEntity {
     /** 目标档案字段：过敏 / 用药 / 手术 */
     private CandidateField field;
 
+    /** 操作类型：add（新增或补充或复服）/ remove（建议移除，含否认与停药纠偏） */
+    private CandidateOp op;
+
     /** 候选值（≤60 字） */
     private String value;
 
@@ -43,4 +48,10 @@ public class ProfileCandidate extends BaseEntity {
 
     /** pending / accepted / rejected / expired */
     private CandidateStatus status;
+
+    /** 与档案的比较关系：new / supplement / conflict */
+    private CandidateRelation relation;
+
+    /** P2 模型给出的档案对照说明（≤40 字，可空） */
+    private String compareNote;
 }

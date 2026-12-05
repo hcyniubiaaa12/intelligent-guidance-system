@@ -287,29 +287,175 @@ public class HealthProfileService {
                 }
             }
             case MEDICATION -> {
+                String startMonth = normalizeMonth(occurredOn, "用药开始时间");
                 List<MedicationEntry> entries = new ArrayList<>(parseMedicationEntries(row.getMedicationTags()));
-                if (entries.stream().anyMatch(entry -> fact.equals(entry.value()))) {
-                    return;
+                int matchIdx = findMedicationIndex(entries, fact);
+                if (matchIdx >= 0) {
+                    MedicationEntry old = entries.get(matchIdx);
+                    if (old.endedOn() != null) {
+                        // 已停药复服：清除 endedOn 恢复为「至今」；原缺开始月份时顺手补填
+                        String resolvedStart = old.startedOn() != null ? old.startedOn() : startMonth;
+                        entries.set(matchIdx, new MedicationEntry(old.value(), resolvedStart, null));
+                    } else if (old.startedOn() == null && startMonth != null) {
+                        entries.set(matchIdx, new MedicationEntry(old.value(), startMonth, null));
+                    } else {
+                        return;
+                    }
+                } else {
+                    entries.add(new MedicationEntry(fact, startMonth, null));
+                    checkEntryCount(entries.size(), "用药", tagMax());
                 }
-                entries.add(new MedicationEntry(fact, normalizeMonth(occurredOn, "用药开始时间"), null));
-                checkEntryCount(entries.size(), "用药", tagMax());
                 profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
                         .set(UserHealthProfile::getMedicationTags, toJson(entries))
                         .eq(UserHealthProfile::getUserId, userId));
             }
             case SURGERY -> {
+                String month = normalizeMonth(occurredOn, "手术发生时间");
                 List<SurgeryEntry> entries = new ArrayList<>(parseSurgeryEntries(row.getSurgeryTags()));
-                if (entries.stream().anyMatch(entry -> fact.equals(entry.value()))) {
-                    return;
+                int matchIdx = findSurgeryIndex(entries, fact);
+                if (matchIdx >= 0) {
+                    SurgeryEntry old = entries.get(matchIdx);
+                    if (old.occurredOn() == null && month != null) {
+                        entries.set(matchIdx, new SurgeryEntry(old.value(), month));
+                    } else {
+                        return;
+                    }
+                } else {
+                    entries.add(new SurgeryEntry(fact, month));
+                    checkEntryCount(entries.size(), "手术", tagMax());
                 }
-                entries.add(new SurgeryEntry(fact, normalizeMonth(occurredOn, "手术发生时间")));
-                checkEntryCount(entries.size(), "手术", tagMax());
                 profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
                         .set(UserHealthProfile::getSurgeryTags, toJson(entries))
                         .eq(UserHealthProfile::getUserId, userId));
             }
             default -> throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "不支持追加该档案字段");
         }
+    }
+
+    private int findMedicationIndex(List<MedicationEntry> entries, String fact) {
+        for (int i = 0; i < entries.size(); i++) {
+            if (fact.equals(entries.get(i).value())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int findSurgeryIndex(List<SurgeryEntry> entries, String fact) {
+        for (int i = 0; i < entries.size(); i++) {
+            if (fact.equals(entries.get(i).value())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * 精确移除一条档案事实（待确认移除候选接受后调用）。
+     *
+     * <p><b>只改命中的列，其它字段原样保留</b>；补充自由文本按常用分隔符拆段后精准剔除，
+     * 删空时显式写回 {@code NULL}（通过 {@code LambdaUpdateWrapper} 指定列，不用 {@code updateById}）。
+     * 若用户尚无档案行或待删项本身已不存在，按幂等成功返回。
+     *
+     * @param field 目标字段：只接受过敏 / 用药 / 手术
+     * @param value 待移除的精确事实值（去首尾空白后不得为空）
+     */
+    @Transactional
+    public void removeProfileFact(String userId, HealthTagType field, String value) {
+        if (field != HealthTagType.ALLERGY && field != HealthTagType.MEDICATION
+                && field != HealthTagType.SURGERY) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "不支持移除该档案字段");
+        }
+        String fact = value == null ? "" : value.trim();
+        if (fact.isEmpty()) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "档案内容不能为空");
+        }
+
+        UserHealthProfile row = loadRow(userId);
+        if (row == null) {
+            return;
+        }
+        var wrapper = Wrappers.<UserHealthProfile>lambdaUpdate()
+                .eq(UserHealthProfile::getUserId, userId);
+        boolean changed = false;
+
+        switch (field) {
+            case ALLERGY -> {
+                List<String> tags = parseTags(row.getAllergyTags());
+                List<String> keptTags = tags.stream().filter(t -> !fact.equals(t)).toList();
+                if (keptTags.size() != tags.size()) {
+                    wrapper.set(UserHealthProfile::getAllergyTags, toJson(keptTags));
+                    changed = true;
+                }
+                OtherRemoval other = removeFromOtherText(row.getAllergyOther(), fact);
+                if (other.changed()) {
+                    wrapper.set(UserHealthProfile::getAllergyOther, other.value());
+                    changed = true;
+                }
+            }
+            case MEDICATION -> {
+                List<MedicationEntry> entries = parseMedicationEntries(row.getMedicationTags());
+                List<MedicationEntry> keptEntries = entries.stream()
+                        .filter(e -> e != null && !fact.equals(e.value()))
+                        .toList();
+                if (keptEntries.size() != entries.size()) {
+                    wrapper.set(UserHealthProfile::getMedicationTags, toJson(keptEntries));
+                    changed = true;
+                }
+                OtherRemoval other = removeFromOtherText(row.getMedicationOther(), fact);
+                if (other.changed()) {
+                    wrapper.set(UserHealthProfile::getMedicationOther, other.value());
+                    changed = true;
+                }
+            }
+            case SURGERY -> {
+                List<SurgeryEntry> entries = parseSurgeryEntries(row.getSurgeryTags());
+                List<SurgeryEntry> keptEntries = entries.stream()
+                        .filter(e -> e != null && !fact.equals(e.value()))
+                        .toList();
+                if (keptEntries.size() != entries.size()) {
+                    wrapper.set(UserHealthProfile::getSurgeryTags, toJson(keptEntries));
+                    changed = true;
+                }
+                OtherRemoval other = removeFromOtherText(row.getSurgeryOther(), fact);
+                if (other.changed()) {
+                    wrapper.set(UserHealthProfile::getSurgeryOther, other.value());
+                    changed = true;
+                }
+            }
+            default -> throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "不支持移除该档案字段");
+        }
+
+        if (changed) {
+            profileMapper.update(null, wrapper);
+        }
+    }
+
+    private OtherRemoval removeFromOtherText(String current, String fact) {
+        if (current == null || current.isBlank()) {
+            return new OtherRemoval(false, current);
+        }
+        String[] parts = current.split("[、,，;；]");
+        List<String> kept = new ArrayList<>();
+        boolean matched = false;
+        for (String raw : parts) {
+            String part = raw == null ? "" : raw.trim();
+            if (part.isEmpty()) {
+                continue;
+            }
+            if (fact.equals(part)) {
+                matched = true;
+                continue;
+            }
+            kept.add(part);
+        }
+        if (!matched) {
+            return new OtherRemoval(false, current);
+        }
+        return new OtherRemoval(true, kept.isEmpty() ? null : String.join("、", kept));
+    }
+
+    private record OtherRemoval(boolean changed, String value) {
     }
 
     /** 词表命中判定只认**启用项**：停用词不参与多选渲染，写进标签会变成看不见的值 */

@@ -22,4 +22,17 @@ public enum MemoryType {
 
     @EnumValue
     private final String code;
+
+    /** 按入库编码值查枚举；未知或空编码返回 null */
+    public static MemoryType fromCode(String code) {
+        if (code == null) {
+            return null;
+        }
+        for (MemoryType value : values()) {
+            if (value.code.equals(code)) {
+                return value;
+            }
+        }
+        return null;
+    }
 }

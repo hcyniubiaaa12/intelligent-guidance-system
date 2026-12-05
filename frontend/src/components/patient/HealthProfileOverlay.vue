@@ -424,6 +424,7 @@ import MemorySection from './MemorySection.vue'
 import PatientBirthInput from './PatientBirthInput.vue'
 import PatientDatePicker from './PatientDatePicker.vue'
 import TagInput from './TagInput.vue'
+import { mergeAcceptedCandidate } from '../../utils/candidateMerge'
 import { ageFromBirthParts, parseBirthParts, todayMonth } from '../../utils/datePicker'
 
 /**
@@ -774,20 +775,7 @@ function discardAndClose() {
  */
 function onCandidateAccepted(fact) {
   const wasDirty = dirty.value
-  const value = String(fact?.value || '').trim()
-  if (value) {
-    if (fact.field === 'allergy') {
-      if (!form.value.allergyTags.includes(value)) form.value.allergyTags.push(value)
-    } else if (fact.field === 'medication') {
-      if (!form.value.medicationEntries.some((e) => (e.value || '').trim() === value)) {
-        form.value.medicationEntries.push({ value, startedOn: fact.occurredOn || '', endedOn: '' })
-      }
-    } else if (fact.field === 'surgery') {
-      if (!form.value.surgeryEntries.some((e) => (e.value || '').trim() === value)) {
-        form.value.surgeryEntries.push({ value, occurredOn: fact.occurredOn || '' })
-      }
-    }
-  }
+  mergeAcceptedCandidate(form.value, fact)
   if (!wasDirty) baseline.value = snapshot(form.value)
 }
 

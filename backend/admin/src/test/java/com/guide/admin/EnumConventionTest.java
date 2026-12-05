@@ -19,6 +19,8 @@ import com.guide.kb.enums.DocStatus;
 import com.guide.kb.enums.TermSource;
 import com.guide.kb.enums.TermType;
 import com.guide.memory.enums.CandidateField;
+import com.guide.memory.enums.CandidateOp;
+import com.guide.memory.enums.CandidateRelation;
 import com.guide.memory.enums.CandidateStatus;
 import com.guide.memory.enums.MemoryActor;
 import com.guide.memory.enums.MemoryOp;
@@ -55,8 +57,8 @@ class EnumConventionTest {
             LayoutBlock.BlockType.class,
             // 长期记忆：类型 / 状态 / 操作 / 操作者四个入库枚举
             MemoryType.class, MemoryStatus.class, MemoryOp.class, MemoryActor.class,
-            // 档案候选：目标字段 / 状态（profile_candidate.field / status）
-            CandidateField.class, CandidateStatus.class
+            // 档案候选：目标字段 / 操作类型 / 比较关系 / 状态（profile_candidate.field / op / relation / status）
+            CandidateField.class, CandidateOp.class, CandidateRelation.class, CandidateStatus.class
     );
 
     @Test

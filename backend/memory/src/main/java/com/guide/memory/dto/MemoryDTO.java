@@ -68,6 +68,10 @@ public final class MemoryDTO {
         private String field;
         /** 目标字段展示名：过敏史 / 用药 / 手术（后端唯一定义源） */
         private String fieldLabel;
+        /** 操作类型编码：add / remove */
+        private String op;
+        /** 操作类型展示名：新增 / 建议移除 */
+        private String opLabel;
         /** 候选值（患者可在接受前修改） */
         private String value;
         /** 发生月份 YYYY-MM，空 = 未填 */
@@ -78,6 +82,12 @@ public final class MemoryDTO {
         private String status;
         /** 与档案里同类别的明确否定冲突：true 时页面标「待确认 · 冲突」并置顶 */
         private boolean conflict;
+        /** 比较关系编码：new / supplement / conflict */
+        private String relation;
+        /** 比较关系展示标签：新增 / 补充详情 / 与档案矛盾 */
+        private String relationLabel;
+        /** P2 模型对照档案给出的极短说明（≤40 字，可空） */
+        private String compareNote;
     }
 
     /** 接受候选请求（{@code POST /api/memory/candidates/{id}/accept}）：value 可选，先改再收 */

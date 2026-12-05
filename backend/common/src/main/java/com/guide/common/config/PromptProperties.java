@@ -60,10 +60,8 @@ public class PromptProperties {
     public static final String PLACEHOLDER_ENRICH_VALUE = "{value}";
     public static final String PLACEHOLDER_ENRICH_QUOTE = "{quote}";
     public static final String PLACEHOLDER_ENRICH_CONTEXT = "{context}";
-    /** 记忆判重：待判条目清单（1..N，带 [偏好] / [背景] 分组标注） */
-    public static final String PLACEHOLDER_DEDUP_ITEMS = "{items}";
-    /** 记忆判重：生效旧记忆清单（1..M，带 [偏好] / [背景] 分组标注） */
-    public static final String PLACEHOLDER_DEDUP_MEMORIES = "{memories}";
+    /** 单次状态对账：生效旧记忆编号清单 */
+    public static final String PLACEHOLDER_MEMORIES = "{memories}";
 
     private Diagnosis diagnosis = new Diagnosis();
 
@@ -78,13 +76,11 @@ public class PromptProperties {
 
     private TermExtract termExtract = new TermExtract();
 
-    private MemoryExtract memoryExtract = new MemoryExtract();
+    private MemoryReconcile memoryReconcile = new MemoryReconcile();
 
     private MemoryMerge memoryMerge = new MemoryMerge();
 
     private MemoryEnrich memoryEnrich = new MemoryEnrich();
-
-    private MemoryDedup memoryDedup = new MemoryDedup();
 
     /** 导诊主提示词（rag 检索层拼装） */
     @Data
@@ -200,16 +196,17 @@ public class PromptProperties {
     }
 
     /**
-     * 长期记忆抽取（memory 模块，P1）：给一段对话，只抽**偏好 / 稳定背景 / 档案候选**。
+     * 长期记忆与健康档案单次增量对账（memory 模块）：一次调用同时接收
+     * {@code {dialogue}}、{@code {memories}}（1..M）与 {@code {profile}}（1..K），
+     * 直接输出 {@code memory_ops}（add / update / expire）与 {@code profile_ops}（add / remove）增量 Patch。
      *
-     * <p>提示词只收 {@code {dialogue}}——旧记忆不再进入抽取，判重是独立的 {@code memory-dedup} 调用。
-     * 输出协议由 {@code MemoryExtractor} 解析；校验（原话、置信度、否定句、禁止推断）
-     * 在代码侧统一做，提示词只负责说清口径——两边都做，是因为模型不遵守协议时代码要能兜住。
+     * <p>校验防线（原话必须出自患者发言、正负隔离、纯疑问句拦截、序号边界与同组校验）
+     * 全部在代码侧统一兜底；提示词负责说清口径与医疗安全底线。
      */
     @Data
-    public static class MemoryExtract {
+    public static class MemoryReconcile {
         private String system;
-        /** 必含 {dialogue} */
+        /** 必含 {dialogue} {memories} {profile} */
         private String userTemplate;
     }
 
@@ -231,20 +228,6 @@ public class PromptProperties {
     public static class MemoryEnrich {
         private String system;
         /** 必含 {key} {value} {quote} */
-        private String userTemplate;
-    }
-
-    /**
-     * 记忆判重（独立于抽取的一次调用）：输入「待判条目」与「生效旧记忆」两份分开编号的清单，
-     * 每条只回 {@code item} / {@code action} / {@code target} 三个结论字段。
-     *
-     * <p>与抽取拆开，是为了改判重口径时不改变抽取输出的 value；提示词不回写内容，
-     * 让 value 只有一个来源（抽取）。
-     */
-    @Data
-    public static class MemoryDedup {
-        private String system;
-        /** 必含 {items} {memories} */
         private String userTemplate;
     }
 
@@ -284,9 +267,9 @@ public class PromptProperties {
         require(split.getUserTemplate(), "prompts.split.user-template", List.of(PLACEHOLDER_TEXT));
         require(termExtract.getSystem(), "prompts.term-extract.system", List.of());
         require(termExtract.getUserTemplate(), "prompts.term-extract.user-template", List.of(PLACEHOLDER_TEXT));
-        require(memoryExtract.getSystem(), "prompts.memory-extract.system", List.of());
-        require(memoryExtract.getUserTemplate(), "prompts.memory-extract.user-template",
-                List.of(PLACEHOLDER_DIALOGUE));
+        require(memoryReconcile.getSystem(), "prompts.memory-reconcile.system", List.of());
+        require(memoryReconcile.getUserTemplate(), "prompts.memory-reconcile.user-template",
+                List.of(PLACEHOLDER_DIALOGUE, PLACEHOLDER_MEMORIES, PLACEHOLDER_PROFILE));
         require(memoryMerge.getSystem(), "prompts.memory-merge.system", List.of());
         require(memoryMerge.getUserTemplate(), "prompts.memory-merge.user-template",
                 List.of(PLACEHOLDER_EXISTING, PLACEHOLDER_INCOMING));
@@ -294,9 +277,6 @@ public class PromptProperties {
         require(memoryEnrich.getUserTemplate(), "prompts.memory-enrich.user-template",
                 List.of(PLACEHOLDER_ENRICH_KEY, PLACEHOLDER_ENRICH_VALUE,
                         PLACEHOLDER_ENRICH_QUOTE, PLACEHOLDER_ENRICH_CONTEXT));
-        require(memoryDedup.getSystem(), "prompts.memory-dedup.system", List.of());
-        require(memoryDedup.getUserTemplate(), "prompts.memory-dedup.user-template",
-                List.of(PLACEHOLDER_DEDUP_ITEMS, PLACEHOLDER_DEDUP_MEMORIES));
         log.info("提示词配置已加载：{}", "prompts.yml");
     }
 

@@ -107,6 +107,31 @@ class PromptPropertiesTest {
                 .hasMessageContaining("{latest_card}");
     }
 
+    @Test
+    @DisplayName("memory-reconcile 缺 {dialogue} / {memories} / {profile}：启动失败")
+    void memoryReconcileMissingPlaceholdersFails() {
+        PromptProperties missingDialogue = valid();
+        missingDialogue.getMemoryReconcile().setUserTemplate("{memories}{profile}");
+        assertThatThrownBy(missingDialogue::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("memory-reconcile.user-template")
+                .hasMessageContaining("{dialogue}");
+
+        PromptProperties missingMemories = valid();
+        missingMemories.getMemoryReconcile().setUserTemplate("{dialogue}{profile}");
+        assertThatThrownBy(missingMemories::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("memory-reconcile.user-template")
+                .hasMessageContaining("{memories}");
+
+        PromptProperties missingProfile = valid();
+        missingProfile.getMemoryReconcile().setUserTemplate("{dialogue}{memories}");
+        assertThatThrownBy(missingProfile::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("memory-reconcile.user-template")
+                .hasMessageContaining("{profile}");
+    }
+
     private static PromptProperties valid() {
         PromptProperties p = new PromptProperties();
         p.getDiagnosis().setSystemTemplate(
@@ -129,14 +154,12 @@ class PromptPropertiesTest {
         p.getSplit().setUserTemplate("{text}");
         p.getTermExtract().setSystem("t");
         p.getTermExtract().setUserTemplate("{text}");
-        p.getMemoryExtract().setSystem("m");
-        p.getMemoryExtract().setUserTemplate("{dialogue}");
+        p.getMemoryReconcile().setSystem("mr");
+        p.getMemoryReconcile().setUserTemplate("{dialogue}{memories}{profile}");
         p.getMemoryMerge().setSystem("mm");
         p.getMemoryMerge().setUserTemplate("{existing}{incoming}");
         p.getMemoryEnrich().setSystem("me");
         p.getMemoryEnrich().setUserTemplate("{key}{value}{quote}{context}");
-        p.getMemoryDedup().setSystem("md");
-        p.getMemoryDedup().setUserTemplate("{items}{memories}");
         return p;
     }
 }

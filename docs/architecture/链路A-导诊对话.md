@@ -135,23 +135,17 @@
 
 **证据快照**（只写不读，回放 / 审核读快照、不查当前记忆）：新增 `memory` 节点（本轮实际注入文本 `text`、命中 `hits[]`、召回 `query`、`threshold`）与 `alerts` 节点（`level` / `text` / `anchor` / `source` / `memoryId`）。无命中写 `memory:null`、无警报写空数组——「没有发生」与「发生了但为空」是两件事。`profile` 节点**不再写 `query`**（档案已退出检索），老快照的该键仍可安全读。详见 `docs/architecture/链路C-反馈闭环.md`。
 
-**抽取管线**（memory 模块，全链路旁路）：
+**状态对账管线**（memory 模块，全链路旁路；2026-12-05 起由单次对账取代原 P1/P2 双步拆分）：
 
-- **触发两路**：① chat 在每轮 `finally` 发布 `TurnCompletedEvent(userId, sessionId)`，memory 的监听器投递到独立 `memoryExecutor` 异步处理——事件发布与抽取失败都只 WARN，绝不影响本轮 SSE 与落库；② **做梦**（空闲兜底抽取）：会话静默 30 分钟且该会话配额未用尽时，`SessionActivityPort.findIdleSessions` 扫出来补跑一次（每 5 分钟扫一次、单批 ≤50 个；不要求会话 `closed`），补规则预筛漏掉的长对话。两路**共用** `chat_session.memory_extract_count` 配额：`UPDATE … WHERE count < max` 原子递增，每会话最多 `memory.extract.session.max`（默认 3）次。
-- **规则预筛**：只看最后一条患者消息，命中「我 / 喜欢 / 希望 / 有 / 做过 / 吃 / 过敏 / 不能 / 记得 / 讲 / 说」才值得调模型；**做梦跳过预筛**（它存在的意义正是补预筛没覆盖到的会话）。
-- **P1 抽取**：`ChatModel.chat`，提示词 `memory-extract.*`，**只看最近对话**（不再送旧记忆），一次输出 `preferences` / `background` / `profile_candidates` 三组 JSON，**不带** `action` / `target`。value 取最短能独立说清这件事的表述——不为了显得完整而加括号补语、病程年限、诱因或用药（这条口径在 2026-11-29 拆分时从判重段搬回 P1；漏掉它会让金标集 F1 从 0.90 掉到 0.78，见 `docs/memory-gold-set.md`）。
-- **P2 判重**：`memory-dedup.*`，**只在「P1 有偏好或背景」且「生效旧记忆非空」时调用**。输入两份分开编号的清单——待判条目 1..N（偏好在前、背景在后）、生效旧记忆 1..M（按 [偏好] / [背景] 标注）——每条只回 `item` / `action` / `target`：
-  - `action`：`new`（没说过的）/ `update`（就是清单里的那一条）/ `skip`（旧值更好或等价，零写入）；
-  - `target`：旧清单序号，仅 `update` 需要填，其余为 null。跨组不许 update——偏好说的是「怎么回答我」、背景说的是「我是谁」，两者永远不是同一件事。
-  - **P2 不回写内容**：value 的唯一来源是 P1，两次输出不会互相打架；P2 也不新增条目、不复述对话。
-  - **判据在模型**：只有明确是同一件事才 update（措辞相近但说的不是一回事按 new）；新说法与旧说法**相反或改口**（「讲慢一点」→「不要太慢」）也按 update；**判断依据是「患者这句话在说什么」，不是抽出来的 value 字面**（2026-11-16 真机暴露：多轮对话里一度判成 new、两条偏好并存；单句样本反而判对，因为 value 没被改写）。**「拿不准就 new」是模型的正常判断，不是协议失败**——多记一条患者看得见、能自己删；误合并一条，他永远不知道自己被记错了。
-  - **代码侧复核**（`MemoryDedupPlanner`，纯函数）：`item` 落在本组范围内、目标行仍生效、与本条同类、同一行本批只改一次；任一不成立就**跳过该条**（不覆盖、不复活、不默认新增）。
-  - 偏好满额（`memory.preference.max`）时仍调一次 `memory-merge.*` 兜底合并（失败则**丢弃本批新偏好、保留旧偏好**）——它已降为兜底，只接收真正被 `new` 放行的草稿。
-- **校验（代码兜底，纯函数）**：缺原话 `quote` 或置信度低于 `memory.extract.confidence.min` 丢弃；key > 8 字 / value > 60 字丢弃；否定句丢弃；**禁止推断**（原话里既没有值、也没有稳定标记则丢弃——不能从「吃二甲双胍」推出「糖尿病」）；当前主诉不作为长期事实；档案事实（过敏 / 手术 / 服药）不得进背景，只走候选；候选 `field` 只允许 `allergy/medication/surgery`，月份只允许 `YYYY-MM` 且不得是未来。
-- **落库**：偏好直接写 `user_memory`（`update` 原地改旧行：**id 不变**，改值 / 原话 / 置信度 / 观察时间；`skip` 零写入、零审计——值没变却刷新观察时间会让它无理由跳到「我记住的」最前面）；稳定背景写 `user_memory` 并**同步写向量**（`update` 时同时刷新 `retrieval_text` 并重算向量，否则召回继续用旧文本的向量、改口等于没改；失败由回填任务补）；候选写 `profile_candidate`（同值已在档案 / 已被拒绝 / 已有 pending 则不重复插入，30 天未处理自动 expired）。新增 / 更新 / 删除都写 `user_memory_log` 审计（`update` 记 `op=update` 并保留新旧值）。
-- **失败与冲突一律不写**（2026-11-29 定案，取代旧的「判重失败按 new 落库」）：P2 整次失败（调用失败 / 坏 JSON / 不可解析）→ 本批偏好与背景一条都不写，WARN，**候选照常落表**、配额不退还；单条结论非法 → 只跳过该条，不影响同批其它合法结论；写入用 **CAS**（目标行 id + 用户 + 生效状态 + 快照时 `updated_at` + 快照旧值全部匹配），目标被删除 / 收回 / 手动改值 / 并发改值时本条跳过，**不覆盖、不复活、不默认新增**（`updated_at` 会被扩写与手动编辑刷新，CAS 偶尔未命中是安全的，不要为了成功率去掉它）。
-- **失败标记**：P1 失败或 P2 整次失败写 `user.memory_extract_failed_at`；下一次抽取成功（包括抽到空结果）清空。患者端「它记住的」打开时据此显示一条可关闭信息条「上次对话的记忆没有更新成功」，数据随既有 `GET /api/memory` 读回体返回，不额外请求、不重拉记忆。标记读写本身失败只 WARN。
-- **控制面**：`GET /api/memory`（开关 + 偏好 + 背景 + 候选 + 上限）、`PUT /api/memory/setting`、`PUT/DELETE /api/memory/{id}`、`DELETE /api/memory`、候选 accept/reject；userId 只从登录态取，游客 401。编辑只改值并刷新背景向量，删除是逻辑删除 + 审计。
+- **触发两路**：① chat 在每轮 `finally` 发布 `TurnCompletedEvent(userId, sessionId)`，memory 的监听器投递到独立 `memoryExecutor` 异步处理——事件发布与对账失败都只 WARN，绝不影响本轮 SSE 与落库；② **做梦**（空闲兜底对账）：会话静默 30 分钟且该会话配额未用尽时，`SessionActivityPort.findIdleSessions` 扫出来补跑一次（每 5 分钟扫一次、单批 ≤50 个；不要求会话 `closed`），补规则预筛漏掉的长对话。两路**共用** `chat_session.memory_extract_count` 配额：`UPDATE … WHERE count < max` 原子递增，每会话最多 `memory.extract.session.max`（默认 3）次。
+- **规则级背景收回与预筛**：进入模型前先零模型成本执行 `MemoryNegation.retracted`（开关关闭同样执行，防关闭记忆后否认旧背景不失效）；随后预筛只看最后一条患者消息，命中自我陈述/偏好/健康事实及停药/否认词（「停药 / 停了 / 不吃 / 不过敏 / 没过敏 / 没做 / 记错 / 填错」）才调用模型；**做梦跳过预筛**。
+- **单次增量状态对账（`memory-reconcile.*`）**：一次模型调用同时输入三份清单——最近对话 `{dialogue}`（≤8 条）、生效旧记忆编号清单 `{memories}`（`1..M`，标注 `[偏好]`/`[背景]`）与当前健康档案编号清单 `{profile}`（`1..K`，含过敏标签、用药起止与停药状态、手术月份及 ≤20 字自由文本分词；>20 字长句仅作只读备注不编号）——直接输出双数组 JSON Patch：
+  - `memory_ops`（偏好与稳定背景，直接生效）：`add`（新增，禁放过敏/用药/手术、禁抽当次症状或无依据推断）、`update`（按 `1..M` 同组原地更新，仅信息量更大或明确改口时用）、`expire`（按 `1..M` 使被明确否认的旧记忆失效）。
+  - `profile_ops`（过敏 / 用药 / 手术，**全部落待确认**，严禁 `update` 自动改档）：`add`（携带 `relation`=`new`/`supplement`/`conflict`、可选 `occurredOn` `YYYY-MM` 与 ≤40 字 `reason`；等价或更具体在用覆盖直接跳过，不同药物或拿不准判 `new`）与 `remove`（仅针对明确否认或声明已停用的档案编号 `1..K`，服务端锁死该编号对应的精确字段与原值，固定标 `conflict`）。
+  - 偏好满额（`memory.preference.max`）时仍调一次 `memory-merge.*` 兜底合并（失败则**丢弃本批新偏好、保留旧偏好**）。
+- **五道代码级硬防线（纯函数 + 事务守门）**：① **患者原话溯源**：提取患者角色行做去空白子串比对，助手追问不算患者发言；② **正负物理隔离**：所有 `add` 拦截紧邻否定词，`expire`/`remove` 拦截纯疑问句（`?`/`？`/`是不是`/`有没有`/`过不过敏`/`吃没吃`/`做没做`/`吗` 且无明确否认），`remove` 锁死档案快照原值并截断 `reason` ≤40 字；③ **「记错记忆不如不记住」零写入安全阀**：整次对账调用异常、坏 JSON 或缺 `memory_ops`/`profile_ops` 数组 → 本批记忆与档案候选**全部零写入**、置位 `user.memory_extract_failed_at`、配额不退还；单条非法或非空档案 `add` 缺合法 `relation` 只跳过（绝不默认 `new`；仅档案全空强制归 `new`）；④ **CAS 与 `(字段, 值, op)` 去重**：记忆 `update`/`expire` 走基于旧值与 `updated_at` 的 CAS，并发冲突跳过不覆盖不复活；候选按 `(user_id, field, value, op)` 独立防重；⑤ **展示实时对账与精确移除**：`GET /api/memory` 实时隐藏已被最新档案覆盖的 `add` 与已不在档案中的 `remove`；患者确认 `remove` 时忽略改写值锁死原值调 `HealthProfileService.removeProfileFact` 单列精确删除（自由文本删空写 `NULL`）并写 `delete` 审计。
+- **落库与失败标记**：偏好写 `user_memory`（`update` id 不变），背景写 `user_memory` 并同步更新/删除 pgvector 向量（新增/更新后异步补写 `retrieval_text`）；对账失败写 `user.memory_extract_failed_at`，下一次成功（含空结果）清空，由患者端「它记住的」展示可关闭信息条。
+- **控制面**：`GET /api/memory`（开关 + 偏好 + 背景 + 候选含 `op`/`opLabel`/`relation`/`relationLabel`/`compareNote` + 上限）、`PUT /api/memory/setting`、`PUT/DELETE /api/memory/{id}`、`DELETE /api/memory`、候选 accept/reject（`add` 支持先改再收及停药复服/缺月份回填；`remove` 锁死原值精确移除并记 `delete` 审计）；userId 只从登录态取，游客 401。
 
 **存量迁移**：旧 `history_tags` / `history_other` → `user_memory` 稳定背景（`actor=migration`、原话「来自旧档案：…」），按**物理行**判存在保证幂等；旧用药字符串数组 → 对象数组（时间空）；旧列保留不删、不回改历史快照。
 

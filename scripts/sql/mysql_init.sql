@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS `user` (
     `status`     VARCHAR(32)  NOT NULL DEFAULT 'normal' COMMENT '枚举：normal/banned，登录时校验（封禁即拒绝）',
     `mute_until` DATETIME     NULL COMMENT '禁言截止时间：NULL 或已过期 = 未禁言。与 status 分离——禁言只禁发言、仍可登录，到期自动解除',
     `memory_enabled` TINYINT  NOT NULL DEFAULT 1 COMMENT '自动记忆开关 1/0：关闭只停抽取与注入，档案照常生效、旧记忆仍可见',
-    `memory_extract_failed_at` DATETIME NULL COMMENT '上次记忆抽取/判重失败时间（可空）；下一次抽取成功（含空结果）清空，患者端据此提示',
+    `memory_extract_failed_at` DATETIME NULL COMMENT '上次记忆状态对账失败时间（可空）；下一次对账成功（含空结果）清空，患者端据此提示',
     `deleted`    TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除 0/1',
     `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -284,11 +284,6 @@ CREATE TABLE IF NOT EXISTS `ingest_task` (
 -- ------------------------------------------------------------
 -- 8. 长期记忆（memory）
 -- ------------------------------------------------------------
--- 旧库补列（本脚本是 CREATE TABLE IF NOT EXISTS，重跑不会改已存在的表）：
---   ALTER TABLE `user` ADD COLUMN `memory_enabled` TINYINT NOT NULL DEFAULT 1
---       COMMENT '自动记忆开关 1/0：关闭只停抽取与注入，档案照常生效、旧记忆仍可见' AFTER `mute_until`;
---   ALTER TABLE `chat_session` ADD COLUMN `memory_extract_count` INT NOT NULL DEFAULT 0
---       COMMENT '本会话已被长期记忆抽取消费的次数（每会话上限 memory.extract.session.max，原子递增）' AFTER `archived`;
 
 CREATE TABLE IF NOT EXISTS `user_memory` (
     `id`             VARCHAR(32)  NOT NULL,
@@ -316,11 +311,14 @@ CREATE TABLE IF NOT EXISTS `profile_candidate` (
     `id`           VARCHAR(32)  NOT NULL,
     `user_id`      VARCHAR(32)  NOT NULL COMMENT '归属用户',
     `field`        VARCHAR(32)  NOT NULL COMMENT '枚举：allergy / medication / surgery',
+    `op`           VARCHAR(16)  NOT NULL DEFAULT 'add' COMMENT '操作枚举：add/remove',
     `value`        VARCHAR(128) NOT NULL COMMENT '候选值（≤60 字）',
     `occurred_on`  VARCHAR(7)   NULL COMMENT '发生月份 YYYY-MM（用药=开始、手术=发生；过敏不用）',
     `source_quote` VARCHAR(512) NULL COMMENT '患者原话出处',
     `confidence`   DECIMAL(4,3) NULL COMMENT '抽取置信度 0–1',
     `status`       VARCHAR(32)  NOT NULL DEFAULT 'pending' COMMENT '枚举：pending/accepted/rejected/expired',
+    `relation`     VARCHAR(32)  NOT NULL DEFAULT 'new' COMMENT '比较关系枚举：new/supplement/conflict',
+    `compare_note` VARCHAR(128) NULL COMMENT '模型给出的档案对照说明（≤40 字）',
     `deleted`      TINYINT      NOT NULL DEFAULT 0,
     `created_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

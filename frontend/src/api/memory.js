@@ -9,8 +9,8 @@ import http from './http'
  *   memoryEnabled,                       // 自动记忆开关：关闭只停抽取与注入，旧记忆仍可见
  *   preferences: [{ id, key, value, sourceQuote, observedAt, status }],
  *   backgrounds: [{ ...同上 }],          // 两类背景（background_health / background_other）
- *   candidates: [{ id, field, fieldLabel, value, occurredOn, sourceQuote, status, conflict }],
- *                                        // 档案候选（待确认）：未确认前不进回答；conflict 置顶
+ *   candidates: [{ id, field, fieldLabel, op, opLabel, value, occurredOn, sourceQuote, status, conflict, relation, relationLabel, compareNote }],
+ *                                        // 档案候选（待确认）：未确认前不进回答；conflict/remove 置顶
  *   limits: { preferenceMax, backgroundMax },  // 来自 sys_config，前端不写死
  *   needsCleanup                         // 背景达到上限：提示患者整理
  * }
