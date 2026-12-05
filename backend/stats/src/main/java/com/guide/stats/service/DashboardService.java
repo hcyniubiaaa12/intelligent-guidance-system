@@ -3,22 +3,24 @@ package com.guide.stats.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.GuideRecord;
 import com.guide.chat.enums.MessageRole;
+import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
+import com.guide.common.api.ErrorCode;
+import com.guide.common.exception.BizException;
 import com.guide.common.util.PageUtil;
-import com.guide.feedback.entity.ReviewTask;
-import com.guide.feedback.entity.RootCause;
-import com.guide.feedback.enums.ReviewStatus;
-import com.guide.feedback.enums.RootCauseKey;
-import com.guide.feedback.mapper.ReviewTaskMapper;
-import com.guide.feedback.mapper.RootCauseMapper;
 import com.guide.kb.entity.Dept;
+import com.guide.kb.entity.KbDoc;
+import com.guide.kb.entity.MedicalTerm;
+import com.guide.kb.enums.DocStatus;
+import com.guide.kb.enums.TermSource;
 import com.guide.kb.mapper.DeptMapper;
+import com.guide.kb.mapper.KbDocMapper;
+import com.guide.kb.mapper.MedicalTermMapper;
+import com.guide.kb.service.KbDocService;
 import com.guide.stats.dto.DashboardDTO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,92 +33,71 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 
 /**
- * 数据看板聚合（stats，链路 C 第 ⑦⑫ 步的"看板实时反映"）。
+ * 数据看板聚合（stats）：导诊运行、Agent 效能与知识库健康度实时只读聚合。
  *
- * <p><b>准确率口径（唯一依据是行为，不是主观评价）</b>：
- * 分母 = 已确认挂号（actual_dept 非空）且非低置信度 且未被标注「患者挂错」的记录。
- * 三条排除各有出处：未挂号没有事实（患者可以不挂，不做完整性假设）；低置信度进盲区榜、
- * 不参与准确率统计；「患者挂错」是审核归因里明确的"非系统责任"。
- * 命中率一律 = 分子 / 上述分母，不做分母为 0 的除法。
- *
- * <p><b>一条会话可以出多张卡时</b>（2026-10-14 工单 05）：患者只给其中一张挂号 ⇒ **只有那张进分母**，
- * 其余未挂号的卡既不进分母、也不会被算成"流失"（看板没有"流失/未确认"这类指标）。
- * 这不是巧合而是口径：{@code actual_dept_id} 逐条写在 guide_record 上，多卡会话下天然"按张计"。
- * 改这条口径前先想清楚——它撑着侧栏"已挂号"、回放取证与看板三个读数的一致性。
- *
- * <p><b>低置信度</b>是盲区榜的读数：它只反映"系统自己没把握"，与对错无关，故单独成 KPI，
- * 不混进命中率。
- *
- * <p>跨模块只读：guide_record / chat_message（chat）、root_cause / review_task（feedback）、
- * dept（kb）。看板是纯读侧，不写任何业务表。
+ * <p>跨模块只读：guide_record / chat_message（chat）、dept / kb_doc / medical_term / 切片计数（kb）。
+ * 不建汇总表、不写任何业务表。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class DashboardService {
 
-    /**
-     * 根因选项里代表「非系统责任」的一项（存的是小写 key），准确率口径要排除标了它的记录。
-     * 取值取自 {@link RootCauseKey}（后端唯一定义 key 与中文名的地方）——不写字面量，
-     * 免得改文案时这处静默失效。
-     */
-    private static final String CAUSE_PATIENT_WRONG = RootCauseKey.PATIENT_WRONG.getKey();
-
     /** 主诉摘要截断长度（看板一行放不下整段主诉） */
     private static final int COMPLAINT_MAX = 40;
+    private static final int TOP_DEPT_LIMIT = 8;
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-
     private static final String[] WEEK_LABELS = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
 
     private final GuideRecordMapper guideRecordMapper;
     private final ChatMessageMapper chatMessageMapper;
-    private final RootCauseMapper rootCauseMapper;
-    private final ReviewTaskMapper reviewTaskMapper;
     private final DeptMapper deptMapper;
-    private final ObjectMapper objectMapper;
+    private final KbDocMapper kbDocMapper;
+    private final KbDocService kbDocService;
+    private final MedicalTermMapper medicalTermMapper;
 
-    /** 看板首屏：KPI + 每日趋势 + 根因分布 */
+    /** 看板首屏：4 张 KPI + 每日挂号转化趋势 + 热门科室分布 Top-8 */
     public DashboardDTO.OverviewVO overview(int days) {
         int window = days <= 0 ? 7 : Math.min(days, 90);
         LocalDate fromDate = LocalDate.now().minusDays(window - 1L);
         LocalDateTime from = fromDate.atStartOfDay();
+        LocalDateTime prevFrom = from.minusDays(window);
 
-        // root_cause 一次全量读、喂两个消费者（口径排除集 + 根因分布）。
-        // 这两处各自都要看全部归因行，故不设窗口、也不下推 LIKE——**只读一次**是这里唯一的目标。
-        List<RootCause> rootCauseRows = rootCauseMapper.selectList(Wrappers.<RootCause>lambdaQuery());
-
-        Set<String> wrongPatientIds = wrongPatientRecordIds(rootCauseRows);
-        if (!wrongPatientIds.isEmpty()) {
-            log.info("看板口径：排除已标「{}」的记录 {} 条", CAUSE_PATIENT_WRONG, wrongPatientIds.size());
-        }
-
-        Hit current = hits(from, null, wrongPatientIds);
-        Hit previous = hits(from.minusDays(window), from, wrongPatientIds);
+        Conversion currentConv = conversion(from, null);
+        Conversion previousConv = conversion(prevFrom, from);
+        Adoption currentAdopt = adoption(from, null);
+        Adoption previousAdopt = adoption(prevFrom, from);
 
         DashboardDTO.OverviewVO vo = new DashboardDTO.OverviewVO();
         vo.setDays(window);
-        vo.setKpis(kpis(current, previous));
-        vo.setTrend(trend(fromDate, window, wrongPatientIds));
-        vo.setRootCauses(rootCauses(rootCauseRows));
-        vo.setSampleSize(current.total());
-        log.info("看板聚合：窗口 {} 天｜有效反馈样本 {} 条（top1 命中 {} / top3 命中 {}）｜上期样本 {} 条",
-                window, current.total(), current.top1(), current.top3(), previous.total());
+        vo.setKpis(kpis(window, currentConv, previousConv, currentAdopt, previousAdopt));
+        vo.setTrend(trend(fromDate, window));
+        vo.setTopDepts(topDepts(from, currentConv.total()));
+        vo.setSampleSize(currentAdopt.total());
+        log.info("看板聚合：窗口 {} 天｜总导诊 {} 条（已挂号 {}）｜采纳样本 {} 条（top1 命中 {} / 代挂 {} / 改科 {}）",
+                window, currentConv.total(), currentConv.registered(),
+                currentAdopt.total(), currentAdopt.top1(), currentAdopt.agentTotal(), currentAdopt.agentModified());
         return vo;
     }
 
-    /** 最近导诊记录分页（不看窗口，永远看最新） */
+    /** 最近导诊记录分页（支持 all / blind / miss 筛选） */
     public PageUtil records(long current, long size) {
-        Page<GuideRecord> page = guideRecordMapper.selectPage(PageUtil.page(current, size),
-                Wrappers.<GuideRecord>lambdaQuery().orderByDesc(GuideRecord::getCreatedAt));
+        return records(current, size, "all");
+    }
+
+    /** 最近导诊记录分页（按创建时间倒序，支持状态筛选） */
+    public PageUtil records(long current, long size, String filter) {
+        QueryWrapper<GuideRecord> wrapper = new QueryWrapper<GuideRecord>()
+                .orderByDesc("created_at", "id");
+        applyRecordFilter(wrapper, filter);
+
+        Page<GuideRecord> page = guideRecordMapper.selectPage(PageUtil.page(current, size), wrapper);
         List<GuideRecord> rows = page.getRecords();
         if (rows.isEmpty()) {
             return PageUtil.of(page, record -> toVO(record, Map.of(), Map.of()));
@@ -126,86 +107,148 @@ public class DashboardService {
         return PageUtil.of(page, record -> toVO(record, deptNames, complaints));
     }
 
+    /** 单条导诊记录的证据链快照（按需加载） */
+    public DashboardDTO.RecordEvidenceVO evidence(String recordId) {
+        GuideRecord record = recordId == null || recordId.isBlank() ? null : guideRecordMapper.selectById(recordId);
+        if (record == null) {
+            throw new BizException(ErrorCode.RECORD_NOT_FOUND);
+        }
+        List<GuideRecord> rows = List.of(record);
+        Map<String, String> deptNames = deptNames(rows);
+        Map<String, String> complaints = complaints(rows);
+        DashboardDTO.RecordVO base = toVO(record, deptNames, complaints);
+
+        DashboardDTO.RecordEvidenceVO vo = new DashboardDTO.RecordEvidenceVO();
+        vo.setId(base.getId());
+        vo.setTime(base.getTime());
+        vo.setComplaint(base.getComplaint());
+        vo.setRecDept(base.getRecDept());
+        vo.setConfidence(base.getConfidence());
+        vo.setActualDept(base.getActualDept());
+        vo.setRegisterSource(base.getRegisterSource());
+        vo.setResult(base.getResult());
+        vo.setTone(base.getTone());
+        vo.setEvidence(record.getEvidence());
+        return vo;
+    }
+
     // ---------------------------------------------------------------- KPI
 
-    private List<DashboardDTO.KpiVO> kpis(Hit current, Hit previous) {
+    private List<DashboardDTO.KpiVO> kpis(int window, Conversion currentConv, Conversion previousConv,
+                                          Adoption currentAdopt, Adoption previousAdopt) {
         List<DashboardDTO.KpiVO> kpis = new ArrayList<>(4);
-        kpis.add(rateKpi("Top-1 命中率", current.top1(), previous.top1(), current, previous));
-        kpis.add(rateKpi("Top-3 命中率", current.top3(), previous.top3(), current, previous));
-
-        long pending = reviewTaskMapper.selectCount(Wrappers.<ReviewTask>lambdaQuery()
-                .eq(ReviewTask::getStatus, ReviewStatus.PENDING));
-        long reviewed = reviewTaskMapper.selectCount(Wrappers.<ReviewTask>lambdaQuery()
-                .eq(ReviewTask::getStatus, ReviewStatus.DONE));
-        kpis.add(countKpi("待审核", pending, pending + reviewed, "待审核队列（review_task pending）"));
-
-        long blind = guideRecordMapper.selectCount(Wrappers.<GuideRecord>lambdaQuery()
-                .eq(GuideRecord::getLowConfidence, 1));
-        long allRecords = guideRecordMapper.selectCount(Wrappers.<GuideRecord>lambdaQuery());
-        kpis.add(countKpi("盲区榜", blind, allRecords, "低置信度分流，不参与准确率统计"));
+        kpis.add(conversionKpi(window, currentConv, previousConv));
+        kpis.add(adoptionKpi(currentAdopt, previousAdopt));
+        kpis.add(blindSpotKpi());
+        kpis.add(kbTodoKpi());
         return kpis;
     }
 
-    /** 命中率 KPI：附注给环比（百分点）+ 样本量，上期无样本时明确说不可比 */
-    private DashboardDTO.KpiVO rateKpi(String label, long numerator, long previousNumerator,
-                                       Hit current, Hit previous) {
-        double ratio = percent(numerator, current.total());
+    private DashboardDTO.KpiVO conversionKpi(int window, Conversion current, Conversion previous) {
+        double convRate = percent(current.registered(), current.total());
         DashboardDTO.KpiVO kpi = new DashboardDTO.KpiVO();
-        kpi.setLabel(label);
+        kpi.setLabel("导诊转化");
+        kpi.setValue(current.total() + " 次");
+        kpi.setRing(current.total() == 0 ? "—" : Math.round(convRate) + "%");
+        kpi.setPct(convRate / 100d);
+        kpi.setWarn(false);
+
+        if (current.total() == 0) {
+            kpi.setTone("flat");
+            kpi.setNote("近 " + window + " 天暂无导诊记录");
+            return kpi;
+        }
+        if (previous.total() == 0) {
+            kpi.setTone("flat");
+            kpi.setNote("已挂号 " + current.registered() + " 次 · 上期无记录，不可比");
+            return kpi;
+        }
+        double delta = convRate - percent(previous.registered(), previous.total());
+        kpi.setTone(deltaTone(delta));
+        kpi.setNote("已挂号 " + current.registered() + " 次 · 转化率 " + deltaText(delta));
+        return kpi;
+    }
+
+    private DashboardDTO.KpiVO adoptionKpi(Adoption current, Adoption previous) {
+        double ratio = percent(current.top1(), current.total());
+        DashboardDTO.KpiVO kpi = new DashboardDTO.KpiVO();
+        kpi.setLabel("推荐采纳率（Top-1）");
         kpi.setValue(current.total() == 0 ? "—" : String.format("%.1f%%", ratio));
         kpi.setRing(current.total() == 0 ? "—" : Math.round(ratio) + "%");
         kpi.setPct(ratio / 100d);
         kpi.setWarn(false);
 
-        if (previous.total() == 0) {
+        if (current.total() == 0) {
             kpi.setTone("flat");
-            kpi.setNote(current.total() == 0 ? "暂无已确认挂号的记录"
-                    : "样本 " + current.total() + " 条 · 上期无样本，不可比");
+            kpi.setNote("暂无已确认挂号的记录");
             return kpi;
         }
-        double delta = ratio - percent(previousNumerator, previous.total());
-        kpi.setTone(delta > 0.05 ? "up" : delta < -0.05 ? "down" : "flat");
-        String arrow = delta > 0.05 ? "↑ " : delta < -0.05 ? "↓ " : "— ";
-        kpi.setNote(String.format("%s%.1fpp 环比 · 样本 %d 条", arrow, Math.abs(delta), current.total()));
+        String agentPart = "代挂 " + current.agentTotal() + " / 改科 " + current.agentModified();
+        if (previous.total() == 0) {
+            kpi.setTone("flat");
+            kpi.setNote("上期无样本，不可比 · " + agentPart);
+            return kpi;
+        }
+        double delta = ratio - percent(previous.top1(), previous.total());
+        kpi.setTone(deltaTone(delta));
+        kpi.setNote(deltaText(delta) + " · " + agentPart);
         return kpi;
     }
 
-    /**
-     * 计数类 KPI：环形比例 = 在同类总量里的占比（待审核/已完成、盲区/全部记录），
-     * 不用"数字越大环越满"这种没有含义的画法。
-     */
-    private DashboardDTO.KpiVO countKpi(String label, long count, long base, String note) {
+    private DashboardDTO.KpiVO blindSpotKpi() {
+        long blind = guideRecordMapper.selectCount(Wrappers.<GuideRecord>lambdaQuery()
+                .eq(GuideRecord::getLowConfidence, 1));
+        long allRecords = guideRecordMapper.selectCount(Wrappers.<GuideRecord>lambdaQuery());
+        return countKpi("低置信度盲区", "条", blind, allRecords,
+                "系统把握不足，建议补充知识库文档", null);
+    }
+
+    private DashboardDTO.KpiVO kbTodoKpi() {
+        long pendingTerms = medicalTermMapper.selectCount(Wrappers.<MedicalTerm>lambdaQuery()
+                .eq(MedicalTerm::getSource, TermSource.LLM_EXTRACT)
+                .eq(MedicalTerm::getEnabled, 0));
+        long allLlmTerms = medicalTermMapper.selectCount(Wrappers.<MedicalTerm>lambdaQuery()
+                .eq(MedicalTerm::getSource, TermSource.LLM_EXTRACT));
+        long failedDocs = kbDocMapper.selectCount(Wrappers.<KbDoc>lambdaQuery()
+                .eq(KbDoc::getStatus, DocStatus.FAILED));
+        long allDocs = kbDocMapper.selectCount(Wrappers.<KbDoc>lambdaQuery());
+
+        long pendingTotal = pendingTerms + failedDocs;
+        String link = (failedDocs > 0 && pendingTerms == 0) ? "/admin/kb?tab=doc" : "/admin/kb?tab=term";
+        return countKpi("知识库待处理", "项", pendingTotal, allLlmTerms + allDocs,
+                "待确认术语 " + pendingTerms + " · 入库失败文档 " + failedDocs, link);
+    }
+
+    private DashboardDTO.KpiVO countKpi(String label, String unit, long count, long base, String note, String link) {
         DashboardDTO.KpiVO kpi = new DashboardDTO.KpiVO();
         kpi.setLabel(label);
-        kpi.setValue(count + " 条");
+        kpi.setValue(count + " " + unit);
         kpi.setRing(count > 999 ? "999+" : String.valueOf(count));
         kpi.setPct(base <= 0 ? 0d : Math.min(1d, (double) count / base));
         kpi.setTone("flat");
         kpi.setNote(note);
         kpi.setWarn(count > 0);
+        kpi.setLink(link);
         return kpi;
     }
 
     // ---------------------------------------------------------------- 趋势
 
-    private List<DashboardDTO.TrendVO> trend(LocalDate fromDate, int window, Set<String> excludeIds) {
+    private List<DashboardDTO.TrendVO> trend(LocalDate fromDate, int window) {
         QueryWrapper<GuideRecord> wrapper = new QueryWrapper<>();
         wrapper.select("DATE(created_at) AS d",
-                        "SUM(CASE WHEN top3_hit = 1 THEN 1 ELSE 0 END) AS hit",
-                        "SUM(CASE WHEN top3_hit = 0 THEN 1 ELSE 0 END) AS miss")
-                .isNotNull("actual_dept_id")
-                .eq("low_confidence", 0)
+                        "SUM(CASE WHEN actual_dept_id IS NOT NULL THEN 1 ELSE 0 END) AS registered",
+                        "SUM(CASE WHEN actual_dept_id IS NULL THEN 1 ELSE 0 END) AS unregistered")
                 .ge("created_at", fromDate.atStartOfDay())
                 .groupBy("DATE(created_at)")
                 .orderByAsc("d");
-        applyExclude(wrapper, excludeIds);
 
         Map<String, long[]> byDate = new HashMap<>();
         for (Map<String, Object> row : guideRecordMapper.selectMaps(wrapper)) {
-            byDate.put(String.valueOf(row.get("d")), new long[]{toLong(row.get("hit")), toLong(row.get("miss"))});
+            byDate.put(String.valueOf(row.get("d")),
+                    new long[]{toLong(row.get("registered")), toLong(row.get("unregistered"))});
         }
 
-        // 补齐没有数据的日期：缺口不能让图表错位
         List<DashboardDTO.TrendVO> trend = new ArrayList<>(window);
         for (int i = 0; i < window; i++) {
             LocalDate date = fromDate.plusDays(i);
@@ -213,97 +256,72 @@ public class DashboardService {
             DashboardDTO.TrendVO vo = new DashboardDTO.TrendVO();
             vo.setDate(date.format(DATE_FMT));
             vo.setLabel(weekLabel(date.getDayOfWeek()));
-            vo.setHit(counts[0]);
-            vo.setMiss(counts[1]);
+            vo.setRegistered(counts[0]);
+            vo.setUnregistered(counts[1]);
             trend.add(vo);
         }
         return trend;
     }
 
-    private static String weekLabel(DayOfWeek dayOfWeek) {
-        return WEEK_LABELS[dayOfWeek.getValue() - 1];
-    }
+    // ---------------------------------------------------------------- 热门科室
 
-    // ---------------------------------------------------------------- 根因分布
-
-    /**
-     * 基于 root_cause 最新归因实时聚合；一条记录可标多个根因，故按"标注项"计数。
-     *
-     * <p>库里存的是小写 key，下发的是中文名（{@link RootCauseKey#labelOf}）；字典外的 key
-     * 原样显示而不丢弃——统计可以少一行解释，不能把数据藏起来。
-     *
-     * <p>入参是已经读好的归因行：{@code overview} 里它与"患者挂错"排除集共用**同一次**读取，
-     * 不再各自扫一遍全表。
-     *
-     * <p>包级可见：作为可单测的接缝（不需要为它去凑 overview 的调用顺序）。
-     */
-    List<DashboardDTO.CauseVO> rootCauses(List<RootCause> rows) {
-        Map<String, Long> counts = new LinkedHashMap<>();
-        Set<String> unknown = new TreeSet<>();
-        for (RootCause row : rows) {
-            for (String cause : parseCauses(row.getCauses())) {
-                counts.merge(cause, 1L, Long::sum);
-                if (RootCauseKey.fromKey(cause).isEmpty()) {
-                    unknown.add(cause);
-                }
-            }
-        }
-        if (!unknown.isEmpty()) {
-            log.warn("根因出现字典外的值（原样显示、不影响分组）：{}", unknown);
-        }
-        long total = counts.values().stream().mapToLong(Long::longValue).sum();
-        return counts.entrySet().stream()
-                .sorted((a, b) -> Long.compare(b.getValue(), a.getValue()))
-                .map(entry -> {
-                    DashboardDTO.CauseVO vo = new DashboardDTO.CauseVO();
-                    vo.setName(RootCauseKey.labelOf(entry.getKey()));
-                    vo.setCount(entry.getValue());
-                    vo.setPct(round1(entry.getValue() * 100d / total));
-                    return vo;
-                })
-                .toList();
-    }
-
-    /**
-     * 已标注「患者挂错」的记录 id（准确率口径要排除）；包级可见同理，便于单测。
-     *
-     * <p>入参是已经读好的归因行（与根因分布共用一次读取）。**判定仍是"按数组元素精确比对"**：
-     * 原先那条 {@code LIKE} 只是粗筛，省的是内存里少看几行；而另一消费者本来就要全表，
-     * 留着它等于让"哪些行要参与判定"这条边界在两处各说一遍，且两处口径迟早会分叉。
-     */
-    Set<String> wrongPatientRecordIds(List<RootCause> rows) {
-        Set<String> ids = new HashSet<>();
-        for (RootCause row : rows) {
-            if (parseCauses(row.getCauses()).contains(CAUSE_PATIENT_WRONG) && row.getRecordId() != null) {
-                ids.add(row.getRecordId());
-            }
-        }
-        return ids;
-    }
-
-    private List<String> parseCauses(String json) {
-        if (json == null || json.isBlank()) {
+    private List<DashboardDTO.DeptDistVO> topDepts(LocalDateTime from, long windowTotal) {
+        if (windowTotal <= 0) {
             return List.of();
         }
-        try {
-            JsonNode array = objectMapper.readTree(json);
-            List<String> causes = new ArrayList<>();
-            if (array.isArray()) {
-                for (JsonNode node : array) {
-                    String text = node.asText();
-                    if (text != null && !text.isBlank()) {
-                        causes.add(text);
-                    }
-                }
-            }
-            return causes;
-        } catch (Exception e) {
-            log.warn("根因 JSON 解析失败，已跳过：{}", e.getMessage());
+        QueryWrapper<GuideRecord> wrapper = new QueryWrapper<>();
+        wrapper.select("rec_dept_id", "COUNT(*) AS cnt")
+                .isNotNull("rec_dept_id")
+                .ge("created_at", from)
+                .groupBy("rec_dept_id")
+                .orderByDesc("cnt")
+                .last("LIMIT " + TOP_DEPT_LIMIT);
+
+        List<Map<String, Object>> rows = guideRecordMapper.selectMaps(wrapper);
+        if (rows.isEmpty()) {
             return List.of();
         }
+
+        Set<String> deptIds = new HashSet<>();
+        for (Map<String, Object> row : rows) {
+            Object id = row.get("rec_dept_id");
+            if (id != null) {
+                deptIds.add(String.valueOf(id));
+            }
+        }
+        Map<String, String> deptNames = fetchDeptNames(deptIds);
+        Map<String, Long> chunkCounts = kbDocService.countChunksByDept();
+
+        List<DashboardDTO.DeptDistVO> result = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            String deptId = row.get("rec_dept_id") == null ? null : String.valueOf(row.get("rec_dept_id"));
+            if (deptId == null) {
+                continue;
+            }
+            long count = toLong(row.get("cnt"));
+            DashboardDTO.DeptDistVO vo = new DashboardDTO.DeptDistVO();
+            vo.setDeptId(deptId);
+            vo.setName(deptNames.getOrDefault(deptId, "（已删除科室）"));
+            vo.setCount(count);
+            vo.setPct(round1(count * 100d / windowTotal));
+            vo.setChunkCount(chunkCounts.getOrDefault(deptId, 0L));
+            result.add(vo);
+        }
+        return result;
     }
 
     // ---------------------------------------------------------------- 记录列表
+
+    private static void applyRecordFilter(QueryWrapper<GuideRecord> wrapper, String filter) {
+        if ("blind".equalsIgnoreCase(filter)) {
+            wrapper.eq("low_confidence", 1);
+        } else if ("miss".equalsIgnoreCase(filter)) {
+            wrapper.and(w -> w
+                    .nested(n -> n.isNotNull("actual_dept_id").eq("top3_hit", 0))
+                    .or()
+                    .eq("register_source", RegisterSource.AGENT_MODIFIED.getCode()));
+        }
+    }
 
     private Map<String, String> deptNames(List<GuideRecord> rows) {
         Set<String> ids = new HashSet<>();
@@ -315,6 +333,10 @@ public class DashboardService {
                 ids.add(row.getActualDeptId());
             }
         }
+        return fetchDeptNames(ids);
+    }
+
+    private Map<String, String> fetchDeptNames(Set<String> ids) {
         if (ids.isEmpty()) {
             return Map.of();
         }
@@ -362,6 +384,7 @@ public class DashboardService {
                 : record.getRegisterSource().getCode());
         vo.setConfidence(record.getConfidence() == null ? null
                 : (int) Math.round(record.getConfidence() * 100));
+        vo.setHasEvidence(record.getEvidence() != null && !record.getEvidence().isBlank());
 
         if (record.getActualDeptId() == null) {
             vo.setResult("未反馈");
@@ -381,34 +404,46 @@ public class DashboardService {
 
     // ---------------------------------------------------------------- 口径计数
 
-    /**
-     * 窗口内准确率口径的计数。
-     *
-     * @param toExclusive 上界（不含），null 表示不限
-     * @param excludeIds  要排除的记录 id（已标「患者挂错」）；该集合只由人工归因产生，
-     *                    量级很小，用 NOT IN 足够——真到上千条说明该改成 JOIN 聚合
-     */
-    private Hit hits(LocalDateTime from, LocalDateTime toExclusive, Set<String> excludeIds) {
+    private Conversion conversion(LocalDateTime from, LocalDateTime toExclusive) {
+        QueryWrapper<GuideRecord> wrapper = new QueryWrapper<>();
+        wrapper.select("COUNT(*) AS total",
+                        "SUM(CASE WHEN actual_dept_id IS NOT NULL THEN 1 ELSE 0 END) AS registered")
+                .ge("created_at", from);
+        if (toExclusive != null) {
+            wrapper.lt("created_at", toExclusive);
+        }
+        Map<String, Object> row = guideRecordMapper.selectMaps(wrapper).stream().findFirst().orElse(Map.of());
+        return new Conversion(toLong(row.get("total")), toLong(row.get("registered")));
+    }
+
+    private Adoption adoption(LocalDateTime from, LocalDateTime toExclusive) {
         QueryWrapper<GuideRecord> wrapper = new QueryWrapper<>();
         wrapper.select("COUNT(*) AS total",
                         "SUM(CASE WHEN top1_hit = 1 THEN 1 ELSE 0 END) AS top1_hit",
-                        "SUM(CASE WHEN top3_hit = 1 THEN 1 ELSE 0 END) AS top3_hit")
+                        "SUM(CASE WHEN register_source IN ('agent', 'agent_modified') THEN 1 ELSE 0 END) AS agent_total",
+                        "SUM(CASE WHEN register_source = 'agent_modified' THEN 1 ELSE 0 END) AS agent_modified")
                 .isNotNull("actual_dept_id")
                 .eq("low_confidence", 0)
                 .ge("created_at", from);
         if (toExclusive != null) {
             wrapper.lt("created_at", toExclusive);
         }
-        applyExclude(wrapper, excludeIds);
-
         Map<String, Object> row = guideRecordMapper.selectMaps(wrapper).stream().findFirst().orElse(Map.of());
-        return new Hit(toLong(row.get("total")), toLong(row.get("top1_hit")), toLong(row.get("top3_hit")));
+        return new Adoption(toLong(row.get("total")), toLong(row.get("top1_hit")),
+                toLong(row.get("agent_total")), toLong(row.get("agent_modified")));
     }
 
-    private static void applyExclude(QueryWrapper<GuideRecord> wrapper, Set<String> excludeIds) {
-        if (!excludeIds.isEmpty()) {
-            wrapper.notIn("id", excludeIds);
-        }
+    private static String deltaTone(double delta) {
+        return delta > 0.05 ? "up" : delta < -0.05 ? "down" : "flat";
+    }
+
+    private static String deltaText(double delta) {
+        String arrow = delta > 0.05 ? "↑ " : delta < -0.05 ? "↓ " : "— ";
+        return String.format("%s%.1fpp 环比", arrow, Math.abs(delta));
+    }
+
+    private static String weekLabel(DayOfWeek dayOfWeek) {
+        return WEEK_LABELS[dayOfWeek.getValue() - 1];
     }
 
     private static long toLong(Object value) {
@@ -431,7 +466,9 @@ public class DashboardService {
         return trimmed.length() <= max ? trimmed : trimmed.substring(0, max) + "…";
     }
 
-    /** 准确率口径的一次计数结果 */
-    private record Hit(long total, long top1, long top3) {
+    private record Conversion(long total, long registered) {
+    }
+
+    private record Adoption(long total, long top1, long agentTotal, long agentModified) {
     }
 }

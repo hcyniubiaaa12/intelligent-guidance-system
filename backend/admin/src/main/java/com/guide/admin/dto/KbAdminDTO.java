@@ -127,19 +127,6 @@ public final class KbAdminDTO {
         private Boolean enabled;
     }
 
-    /** 映射台账行：科室 id 已换成名字，前端不再自己查表拼名字 */
-    @Getter
-    @Setter
-    public static class MappingVO {
-        private String id;
-        private String symptom;
-        private String mainDeptName;
-        /** 交叉科室名，顿号连接；与主科室一样只在展示层合并 */
-        private String crossDeptNames;
-        /** init / manual / feedback */
-        private String source;
-    }
-
     /** 术语白名单行（**含停用**：停用只是不生效，行留着可重新启用） */
     @Getter
     @Setter

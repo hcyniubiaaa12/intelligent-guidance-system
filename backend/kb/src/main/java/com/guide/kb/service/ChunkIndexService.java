@@ -4,7 +4,6 @@ import com.guide.common.util.EsChunkUtil;
 import com.guide.common.util.PgVectorUtil;
 import com.guide.kb.dto.ChunkInput;
 import com.guide.kb.entity.KbChunk;
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.guide.kb.mapper.KbChunkMapper;
 import com.guide.llm.client.EmbeddingModel;
 import lombok.RequiredArgsConstructor;
@@ -16,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * chunk 入库服务：kb 是**唯一**写向量库与 ES chunk 索引的入口（上传流水线 + 回流同步 + 种子语料）。
+ * chunk 入库服务：kb 是**唯一**写向量库与 ES chunk 索引的入口（上传流水线 + 种子语料）。
  *
  * <p>写入边界：MySQL 事实 + pgvector 向量（含正文副本）+ ES 全文，**同一方法内顺序写入，
  * 不是同一事务**——MySQL 在事务里，pgvector 走独立连接、ES 走 HTTP，两者都吃不到事务。
@@ -37,32 +36,9 @@ public class ChunkIndexService {
     private final EsChunkUtil esChunkUtil;
 
     /**
-     * 回流合成 chunk：一段已定稿的鉴别诊断文本，不走解析/切分。
-     *
-     * <p>文本是管理员预览定稿的，再切一次只会把一条完整的鉴别关系拦腰切断
-     * （那正是根因表里的 {@code chunk_broken}）。序号接在容器现有切片之后，
-     * 修正重审替换时先删旧片，新片仍接在末尾。
-     *
-     * <p><b>刻意不抽术语</b>：只有一片、文本由管理员定稿，术语在预览时由人决定
-     * （不进自动抽取，也不进白名单候选）。这不是漏接——回流的知识形态是"人写的鉴别语料"，
-     * 与上传文档"模型从原文抽词"是两条不同的来源，混在一起会让候选池混入人工稿的用词。
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public KbChunk indexSyntheticChunk(String docId, String deptId, String title, String content) {
-        Integer maxSeq = chunkMapper.selectList(Wrappers.<KbChunk>lambdaQuery()
-                        .eq(KbChunk::getDocId, docId)
-                        .orderByDesc(KbChunk::getSeq)
-                        .last("LIMIT 1"))
-                .stream().map(KbChunk::getSeq).findFirst().orElse(0);
-        List<KbChunk> saved = indexChunks(docId, deptId, List.of(
-                new ChunkInput(title, content, maxSeq + 1, List.of())));
-        return saved.get(0);
-    }
-
-    /**
      * 批量入库：向量化一次批调（摊薄成本），再逐条写 MySQL + pgvector + ES。
      *
-     * @param docId  所属文档 id（回流合成 chunk 指向系统级「回流知识文档」容器）
+     * @param docId  所属文档 id
      * @param deptId 所属科室 id（向量召回过滤与推荐校验用）
      */
     @Transactional(rollbackFor = Exception.class)

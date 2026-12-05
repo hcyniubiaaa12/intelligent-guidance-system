@@ -188,7 +188,6 @@ public class GuideService {
         record.setConfidence(confidence);
         record.setRecTop3(top3Json(kept));
         record.setLowConfidence(lowConfidence ? 1 : 0);
-        record.setAggregated(0);
         record.setEvidence(evidenceJson(context, answer, rawOutput, profile, alerts, agentTrace));
         guideRecordMapper.insert(record);
 

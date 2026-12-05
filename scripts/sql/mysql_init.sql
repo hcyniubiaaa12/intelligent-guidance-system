@@ -150,22 +150,18 @@ CREATE TABLE IF NOT EXISTS `guide_record` (
     `confidence`      DECIMAL(5,4)  NULL COMMENT '置信度',
     `rec_top3`        JSON          NULL COMMENT 'Top3 候选快照（只写）',
     `low_confidence`  TINYINT       NOT NULL DEFAULT 0 COMMENT '0/1 布尔语义，不枚举化',
-    `actual_dept_id`  VARCHAR(32)   NULL COMMENT '实际科室：挂号确认接口在 register_success 时同事务写入（非 feedback 回写）',
+    `actual_dept_id`  VARCHAR(32)   NULL COMMENT '实际科室：挂号确认接口在 register_success 时同事务写入',
     `register_source` VARCHAR(32)   NULL COMMENT '挂号方式/来源枚举：manual/agent/agent_modified；NULL=未挂号',
     `top1_hit`        TINYINT       NULL COMMENT '0/1',
     `top3_hit`        TINYINT       NULL COMMENT '0/1',
-    `aggregated`      TINYINT       NOT NULL DEFAULT 0 COMMENT '增量标记 0/1',
-    `bucket_id`       VARCHAR(32)   NULL COMMENT '所属聚合桶：归桶成功时写入，是「桶内记录」的唯一依据；同方向可有多个桶，不能按方向反推',
-    `evidence`        JSON          NULL COMMENT '证据快照（只写，审核回放）',
+    `evidence`        JSON          NULL COMMENT '证据快照（只写，看板证据回放）',
     `deleted`         TINYINT       NOT NULL DEFAULT 0,
     `created_at`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     KEY `idx_gr_session` (`session_id`),
-    KEY `idx_gr_actual` (`actual_dept_id`),
-    KEY `idx_gr_aggregated` (`aggregated`),
-    KEY `idx_gr_bucket` (`bucket_id`)
-) ENGINE=InnoDB COMMENT='导诊记录表；历史不回改，rec_top3/evidence 供看板排序精度聚合与审核回放';
+    KEY `idx_gr_actual` (`actual_dept_id`)
+) ENGINE=InnoDB COMMENT='导诊记录表；历史不回改，rec_top3/evidence 供看板统计与证据回放';
 
 CREATE TABLE IF NOT EXISTS `chat_tool_trace` (
     `id`           VARCHAR(32)  NOT NULL,
@@ -220,7 +216,7 @@ CREATE TABLE IF NOT EXISTS `kb_doc` (
 
 CREATE TABLE IF NOT EXISTS `kb_chunk` (
     `id`         VARCHAR(32) NOT NULL,
-    `doc_id`     VARCHAR(32) NOT NULL COMMENT '文档 id；合成 chunk 指向系统级「回流知识文档」容器',
+    `doc_id`     VARCHAR(32) NOT NULL COMMENT '文档 id',
     `title`      VARCHAR(255) NULL COMMENT '切片标题（溯源引用）',
     `content`    TEXT        NOT NULL COMMENT '切片内容',
     `seq`        INT         NOT NULL COMMENT '切片序号',
@@ -230,20 +226,7 @@ CREATE TABLE IF NOT EXISTS `kb_chunk` (
     `updated_at` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     KEY `idx_kc_doc` (`doc_id`)
-) ENGINE=InnoDB COMMENT='知识片段表：MySQL 存事实，向量在 pgvector 同步；回流 approve 的合成 chunk（文本 LLM 生成、管理员预览定稿）也写这里（闭环生效唯一机制）';
-
-CREATE TABLE IF NOT EXISTS `dept_mapping` (
-    `id`             VARCHAR(32)  NOT NULL,
-    `symptom`        VARCHAR(128) NOT NULL COMMENT '症状',
-    `main_dept_id`   VARCHAR(32)  NOT NULL COMMENT '主科室 id',
-    `cross_dept_ids` JSON         NULL COMMENT '交叉科室 id 列表',
-    `source`         VARCHAR(32)  NOT NULL COMMENT '枚举：init/manual/feedback（回流 approve 写 feedback）',
-    `deleted`        TINYINT      NOT NULL DEFAULT 0,
-    `created_at`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_dm_symptom_main` (`symptom`, `main_dept_id`)
-) ENGINE=InnoDB COMMENT='症状交叉映射台账；运行时不被 RAG 消费（闭环生效靠合成 chunk），仅管理端维护与审核事实记录；键=(症状原文,主科室)：同键合并交叉并集、异键新行';
+) ENGINE=InnoDB COMMENT='知识片段表：MySQL 存事实，向量在 pgvector 同步';
 
 CREATE TABLE IF NOT EXISTS `medical_term` (
     `id`         VARCHAR(32)  NOT NULL,
@@ -292,61 +275,6 @@ CREATE TABLE IF NOT EXISTS `filter_log` (
     KEY `idx_fl_session` (`session_id`),
     KEY `idx_fl_user_time` (`user_id`, `matched_at`)
 ) ENGINE=InnoDB COMMENT='敏感词过滤日志，旁路落库不阻塞主流程；窗口计数与按词明细都按 (user_id, matched_at) 查';
-
-CREATE TABLE IF NOT EXISTS `cluster_bucket` (
-    `id`             VARCHAR(32)  NOT NULL,
-    `rec_dept_id`    VARCHAR(32)  NOT NULL COMMENT '错误方向：推荐科室',
-    `actual_dept_id` VARCHAR(32)  NOT NULL COMMENT '错误方向：实际科室',
-    `anchor_text`    VARCHAR(512) NOT NULL COMMENT '锚点文本（固定不漂移）',
-    `exact_key`      VARCHAR(255) NOT NULL COMMENT '精确归桶键',
-    `count`          INT          NOT NULL DEFAULT 1 COMMENT '累计次数',
-    `status`         VARCHAR(32)  NOT NULL DEFAULT 'monitoring' COMMENT '枚举：monitoring/pending/approved/rejected/dismissed；rejected=审过否定/dismissed=未审清理；终态可人工修正重审回 pending',
-    `deleted`        TINYINT      NOT NULL DEFAULT 0,
-    `created_at`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_cb_direction_exact` (`rec_dept_id`, `actual_dept_id`, `exact_key`),
-    KEY `idx_cb_status` (`status`)
-) ENGINE=InnoDB COMMENT='错误模式聚合桶（MySQL 存事实）；锚点向量在 pgvector cluster_bucket_vec；精确键只在同方向内唯一';
-
-CREATE TABLE IF NOT EXISTS `review_task` (
-    `id`             VARCHAR(32) NOT NULL,
-    `bucket_id`      VARCHAR(32) NOT NULL COMMENT '聚合桶 id',
-    `status`         VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '枚举：pending/done',
-    `reviewed_by`    VARCHAR(32) NULL COMMENT '审核人',
-    `reviewed_at`    DATETIME    NULL COMMENT '审核时间',
-    `main_dept_id`   VARCHAR(32) NULL COMMENT '主科室：审核给出的修正目标（人工 approve 唯一写知识库路径）',
-    `deleted`        TINYINT     NOT NULL DEFAULT 0,
-    `created_at`     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at`     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`),
-    KEY `idx_rt_bucket` (`bucket_id`)
-) ENGINE=InnoDB COMMENT='待审核队列';
-
-CREATE TABLE IF NOT EXISTS `root_cause` (
-    `id`         VARCHAR(32) NOT NULL,
-    `record_id`  VARCHAR(32) NOT NULL COMMENT '导诊记录 id',
-    `causes`     JSON        NULL COMMENT '根因选项 key 数组（小写；字典唯一定义源 = 后端 feedback/enums/RootCauseKey，后端不校验存量值，字典外 key 原样显示并记 WARN）',
-    `updated_by` VARCHAR(32) NULL COMMENT '修改人',
-    `deleted`    TINYINT     NOT NULL DEFAULT 0,
-    `created_at` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`),
-    KEY `idx_rc_record` (`record_id`)
-) ENGINE=InnoDB COMMENT='根因归因，可事后修改，看板按最新聚合';
-
-CREATE TABLE IF NOT EXISTS `root_cause_log` (
-    `id`            VARCHAR(32) NOT NULL,
-    `record_id`     VARCHAR(32) NOT NULL,
-    `causes_before` JSON        NULL COMMENT '修改前',
-    `causes_after`  JSON        NULL COMMENT '修改后',
-    `updated_by`    VARCHAR(32) NULL,
-    `deleted`       TINYINT     NOT NULL DEFAULT 0,
-    `created_at`    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at`    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`),
-    KEY `idx_rcl_record` (`record_id`)
-) ENGINE=InnoDB COMMENT='归因修改历史，每次修改追加不覆盖；纯审计留痕，不参与看板聚合';
 
 -- ------------------------------------------------------------
 -- 7. 离线任务（async，链路 B 流水线）
@@ -442,7 +370,6 @@ VALUES
 ON DUPLICATE KEY UPDATE `updated_at` = `updated_at`;
 
 INSERT INTO `sys_config` (`id`, `config_key`, `config_value`, `remark`) VALUES
-('c01', 'cluster.bucket.threshold', '0.85', '聚合归桶阈值'),
 ('c03', 'guide.low.confidence',      '0.5',  '低置信度阈值'),
 ('c04', 'term.manual.review',        'true', '术语人工审核开关'),
 ('c05', 'retrieve.top.k',            '10',   '单路召回 Top-K（向量 / ES 各取）'),

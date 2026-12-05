@@ -51,12 +51,6 @@ public class PromptProperties {
     public static final String PLACEHOLDER_MAX = "{max}";
     /** 待处理的长文本（模型切 / 术语抽取共用同一占位符） */
     public static final String PLACEHOLDER_TEXT = "{text}";
-    /** 回流合成 chunk：症状原文 */
-    public static final String PLACEHOLDER_SYMPTOM = "{symptom}";
-    /** 回流合成 chunk：主科室名 */
-    public static final String PLACEHOLDER_MAIN_DEPT = "{mainDept}";
-    /** 回流合成 chunk：交叉科室说明（可为空） */
-    public static final String PLACEHOLDER_CROSS_DEPTS = "{crossDepts}";
     /** 记忆合并：既有偏好清单 */
     public static final String PLACEHOLDER_EXISTING = "{existing}";
     /** 记忆合并：本批新偏好清单 */
@@ -81,8 +75,6 @@ public class PromptProperties {
     private Chat chat = new Chat();
 
     private Split split = new Split();
-
-    private Feedback feedback = new Feedback();
 
     private TermExtract termExtract = new TermExtract();
 
@@ -184,8 +176,7 @@ public class PromptProperties {
     /**
      * 文档切分·模型切（链路 B）：给一段**没有标题块**的长文本，让模型只给**边界**。
      *
-     * <p>与导诊提示词同源的理由一样——切分质量直接就是检索质量（`chunk_broken` 是根因表里
-     * 第一项），迭代时不该改 Java 代码。
+     * <p>与导诊提示词同源的理由一样——切分质量直接就是检索质量，迭代时不该改 Java 代码。
      */
     @Data
     public static class Split {
@@ -193,21 +184,6 @@ public class PromptProperties {
         private String system;
         /** 必含 {text} */
         private String userTemplate;
-    }
-
-    /**
-     * 回流合成 chunk（链路 C）：管理员 approve 前生成的鉴别诊断文本。
-     *
-     * <p>与导诊提示词同源——它会进知识库、被 RAG 检索到，改一句话就影响同类主诉的推荐，
-     * 迭代时不该改 Java 代码。
-     */
-    @Data
-    public static class Feedback {
-        private String system;
-        /** 必含 {symptom} {mainDept} {crossDepts} */
-        private String userTemplate;
-        /** LLM 失败时的兜底，必含同样三个占位符 */
-        private String fallbackTemplate;
     }
 
     /**
@@ -306,11 +282,6 @@ public class PromptProperties {
         require(split.getSystem(), "prompts.split.system",
                 List.of(PLACEHOLDER_SEPARATOR, PLACEHOLDER_TARGET, PLACEHOLDER_MAX));
         require(split.getUserTemplate(), "prompts.split.user-template", List.of(PLACEHOLDER_TEXT));
-        List<String> feedbackPlaceholders = List.of(
-                PLACEHOLDER_SYMPTOM, PLACEHOLDER_MAIN_DEPT, PLACEHOLDER_CROSS_DEPTS);
-        require(feedback.getSystem(), "prompts.feedback.system", List.of());
-        require(feedback.getUserTemplate(), "prompts.feedback.user-template", feedbackPlaceholders);
-        require(feedback.getFallbackTemplate(), "prompts.feedback.fallback-template", feedbackPlaceholders);
         require(termExtract.getSystem(), "prompts.term-extract.system", List.of());
         require(termExtract.getUserTemplate(), "prompts.term-extract.user-template", List.of(PLACEHOLDER_TEXT));
         require(memoryExtract.getSystem(), "prompts.memory-extract.system", List.of());

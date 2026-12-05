@@ -178,63 +178,6 @@
       />
     </template>
 
-    <!-- ============ 映射台账 ============ -->
-    <template v-else-if="tab === 'map'">
-      <div class="kb-toolbar">
-        <el-input
-          v-model="mapQuery.keyword"
-          placeholder="请输入症状"
-          clearable
-          style="width: 220px"
-          @keyup.enter="searchMappings"
-        />
-        <button class="a-btn" @click="searchMappings">查询</button>
-        <span class="a-panel__hint">
-          台账是审核结论的留痕（回流 approve 写 source=feedback），只读；运行时 RAG 不读它
-        </span>
-        <span class="a-panel__hint" style="margin-left: auto">共 {{ mapPage.total }} 条</span>
-      </div>
-      <!-- 只读展示表用本方案 .a-table 手写（§3.5），总数在工具栏 hint 里，不在分页器重复 -->
-      <div v-if="mapLoading" class="a-empty">加载中…</div>
-      <div v-else-if="!mappings.length" class="a-empty">
-        台账为空：还没有审核回流产出的映射（写入唯一路径是链路 C 的 approve）
-      </div>
-      <template v-else>
-        <table class="a-table">
-          <thead>
-            <tr>
-              <th>症状</th>
-              <th style="width: 130px">主科室</th>
-              <th style="width: 200px">交叉科室</th>
-              <th style="width: 110px">来源</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="m in mappings" :key="m.id">
-              <td>{{ m.symptom }}</td>
-              <td>{{ m.mainDeptName }}</td>
-              <td>{{ m.crossDeptNames || '—' }}</td>
-              <td>
-                <span class="a-tag" :class="m.source === 'feedback' ? 'a-tag--ok' : 'a-tag--plain'">
-                  {{ sourceLabel(m.source) }}
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <el-pagination
-          v-model:current-page="mapPage.current"
-          :page-size="mapPage.size"
-          :page-sizes="PAGE_SIZES"
-          :total="mapPage.total"
-          :layout="PAGE_LAYOUT_NO_TOTAL"
-          background
-          @current-change="loadMappings"
-          @size-change="onMapSize"
-        />
-      </template>
-    </template>
-
     <!-- ============ 术语白名单 ============ -->
     <template v-else>
       <!-- 审核开关与词表同页：抽出了什么 / 要不要我确认，是一件事的两半 -->
@@ -556,28 +499,31 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Close, Document, UploadFilled } from '@element-plus/icons-vue'
-import { PAGE_LAYOUT, PAGE_LAYOUT_NO_TOTAL, PAGE_SIZES, applySizeChange } from '../../utils/pager'
+import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
 import {
   pageKbDocs, uploadKbDoc, getKbChunks, reprocessKbDoc, deleteKbDoc,
-  listKbDepts, updateKbDept, createKbDept, pageKbMappings, pageKbTerms, toggleKbTerm, createKbTerm,
+  listKbDepts, updateKbDept, createKbDept, pageKbTerms, toggleKbTerm, createKbTerm,
   updateKbTerm, deleteKbTerm, batchEnableKbTerms, getKbParams, saveKbParams
 } from '../../api/admin'
+
+const route = useRoute()
 
 const tabs = [
   { key: 'dept', label: '科室蓝本' },
   { key: 'doc', label: '文档入库' },
-  { key: 'map', label: '映射台账' },
   { key: 'term', label: '术语白名单' }
 ]
+const VALID_TABS = new Set(tabs.map((t) => t.key))
 const tab = ref('doc')
 
 function switchTab(t) {
-  tab.value = t
-  if (t === 'dept' && !depts.value.length) loadDepts()
-  if (t === 'map') loadMappings()
-  if (t === 'term') {
+  const next = VALID_TABS.has(t) ? t : 'doc'
+  tab.value = next
+  if (next === 'dept' && !depts.value.length) loadDepts()
+  if (next === 'term') {
     loadTermRule()
     loadTerms()
   }
@@ -1000,44 +946,6 @@ async function openChunks(row) {
   await loadChunks(1)
 }
 
-// —— 映射台账（只读）——
-const mappings = ref([])
-const mapLoading = ref(false)
-const mapQuery = reactive({ keyword: '' })
-const mapPage = reactive({ current: 1, size: 10, total: 0 })
-
-async function loadMappings() {
-  mapLoading.value = true
-  try {
-    const data = await pageKbMappings({
-      page: mapPage.current,
-      size: mapPage.size,
-      keyword: mapQuery.keyword || undefined
-    })
-    mappings.value = data.records || []
-    mapPage.total = data.total || 0
-  } catch (e) {
-    ElMessage.error(errText(e))
-  } finally {
-    mapLoading.value = false
-  }
-}
-
-function searchMappings() {
-  mapPage.current = 1
-  loadMappings()
-}
-
-function onMapSize(size) {
-  applySizeChange(mapPage, size, loadMappings)
-}
-
-function sourceLabel(source) {
-  if (source === 'feedback') return '回流审核'
-  if (source === 'manual') return '人工'
-  return '初始化'
-}
-
 /** 术语类型编码 → 中文（表格、新增 toast、编辑 toast 共用这一处，避免三份拷贝迟早对不上） */
 function termTypeLabel(type) {
   return type === 'part' ? '部位' : '症状'
@@ -1300,9 +1208,22 @@ async function submitTerm() {
   }
 }
 
+watch(
+  () => route.query.tab,
+  (target) => {
+    if (target && VALID_TABS.has(String(target))) {
+      switchTab(String(target))
+    }
+  }
+)
+
 onMounted(async () => {
   await loadDepts()
   await loadDocs()
+  const initialTab = route.query.tab ? String(route.query.tab) : ''
+  if (VALID_TABS.has(initialTab) && initialTab !== 'doc') {
+    switchTab(initialTab)
+  }
 })
 
 onUnmounted(() => {

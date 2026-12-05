@@ -1,8 +1,6 @@
 package com.guide.admin.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.guide.admin.dto.KbAdminDTO;
 import com.guide.async.entity.IngestTask;
 import com.guide.async.service.IngestPipeline;
@@ -11,14 +9,12 @@ import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
 import com.guide.common.model.LayoutBlock;
 import com.guide.kb.entity.Dept;
-import com.guide.kb.entity.DeptMapping;
 import com.guide.kb.entity.KbChunk;
 import com.guide.kb.entity.KbDoc;
 import com.guide.kb.entity.MedicalTerm;
 import com.guide.kb.enums.DocStatus;
 import com.guide.kb.enums.TermSource;
 import com.guide.kb.enums.TermType;
-import com.guide.kb.service.DeptMappingService;
 import com.guide.kb.service.DeptService;
 import com.guide.kb.service.KbDocService;
 import com.guide.kb.service.MedicalTermService;
@@ -54,11 +50,9 @@ public class KbAdminService {
 
     private final KbDocService kbDocService;
     private final DeptService deptService;
-    private final DeptMappingService deptMappingService;
     private final MedicalTermService medicalTermService;
     private final IngestPipeline ingestPipeline;
     private final IngestTaskService ingestTaskService;
-    private final ObjectMapper objectMapper;
 
     /**
      * 上传并开始入库。**同步落 MinIO 与建文档，异步入库**——上传接口不能等解析完才返回。
@@ -238,23 +232,6 @@ public class KbAdminService {
                 !Boolean.FALSE.equals(req.getEnabled()));
     }
 
-    /** 映射台账分页（只读展示：科室 id 换成名字） */
-    public KbAdminDTO.PageVO<KbAdminDTO.MappingVO> mappings(String keyword, long pageNum, long pageSize) {
-        IPage<DeptMapping> page = deptMappingService.page(keyword, Math.max(1, pageNum), clamp(pageSize));
-        Map<String, String> deptNames = deptNames();
-        List<KbAdminDTO.MappingVO> records = new ArrayList<>(page.getRecords().size());
-        for (DeptMapping mapping : page.getRecords()) {
-            KbAdminDTO.MappingVO vo = new KbAdminDTO.MappingVO();
-            vo.setId(mapping.getId());
-            vo.setSymptom(mapping.getSymptom());
-            vo.setMainDeptName(deptNames.getOrDefault(mapping.getMainDeptId(), "（科室已删除）"));
-            vo.setCrossDeptNames(crossNames(mapping.getCrossDeptIds(), deptNames));
-            vo.setSource(mapping.getSource() == null ? null : mapping.getSource().getCode());
-            records.add(vo);
-        }
-        return pageVO(page.getTotal(), records);
-    }
-
     /** 术语白名单分页（含停用：停用只是不生效，行留着可重新启用；带来源文档标题） */
     public KbAdminDTO.PageVO<KbAdminDTO.TermVO> terms(String keyword, Boolean enabled, String source,
                                                       long pageNum, long pageSize) {
@@ -346,22 +323,6 @@ public class KbAdminService {
     }
 
     // ---------- 内部 ----------
-
-    /** 交叉科室 id 列表（JSON 列）→ 名字串；解析失败不抛（台账不可编辑，坏数据不该挡住整页） */
-    private String crossNames(String crossDeptIdsJson, Map<String, String> deptNames) {
-        if (crossDeptIdsJson == null || crossDeptIdsJson.isBlank()) {
-            return "";
-        }
-        try {
-            List<String> ids = objectMapper.readValue(crossDeptIdsJson, new TypeReference<>() {
-            });
-            return ids.stream().map(id -> deptNames.getOrDefault(id, "（已删除）"))
-                    .collect(Collectors.joining("、"));
-        } catch (Exception e) {
-            log.warn("映射台账的 cross_dept_ids 不是合法 JSON，原样展示：{}", crossDeptIdsJson);
-            return crossDeptIdsJson;
-        }
-    }
 
     private <T> KbAdminDTO.PageVO<T> pageVO(long total, List<T> records) {
         KbAdminDTO.PageVO<T> vo = new KbAdminDTO.PageVO<>();

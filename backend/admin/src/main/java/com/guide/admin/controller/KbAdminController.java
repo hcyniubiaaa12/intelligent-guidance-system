@@ -107,14 +107,6 @@ public class KbAdminController {
         return Result.ok();
     }
 
-    /** 症状交叉映射台账（只读：台账是审核事实的留痕，不做增删改） */
-    @GetMapping("/mappings")
-    public Result<KbAdminDTO.PageVO<KbAdminDTO.MappingVO>> mappings(@RequestParam(defaultValue = "1") long page,
-                                                                    @RequestParam(defaultValue = "10") long size,
-                                                                    @RequestParam(required = false) String keyword) {
-        return Result.ok(kbAdminService.mappings(keyword, page, size));
-    }
-
     /** 术语白名单（含停用；enabled 不传即全部；source = llm_extract / manual，不传即全部来源） */
     @GetMapping("/terms")
     public Result<KbAdminDTO.PageVO<KbAdminDTO.TermVO>> terms(@RequestParam(defaultValue = "1") long page,

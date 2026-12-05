@@ -62,10 +62,10 @@
       <div class="a-field__hint">三路各发一次最小请求，只测通不通，不写入任何数据</div>
     </div>
 
-    <!-- 检索参数（sys_config 运行时字典表） -->
+    <!-- 检索与对话参数（sys_config 运行时字典表） -->
     <div class="a-panel">
       <div class="a-panel__head">
-        <span class="a-panel__title">检索与聚合参数</span>
+        <span class="a-panel__title">检索与对话参数</span>
         <span class="a-panel__hint">存 sys_config，管理端可调</span>
       </div>
 

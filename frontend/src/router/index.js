@@ -21,19 +21,13 @@ const routes = [
         path: 'dashboard',
         name: 'dashboard',
         component: () => import('../views/admin/Dashboard.vue'),
-        meta: { title: '数据看板', sub: '口径：已反馈导诊记录（区间由顶栏切换）' }
+        meta: { title: '数据看板', sub: '导诊运行 · 推荐采纳 · 知识库健康度（区间由顶栏切换）' }
       },
       {
         path: 'kb',
         name: 'kb',
         component: () => import('../views/admin/KbManage.vue'),
-        meta: { title: '知识库管理', sub: '科室 / 文档 / 映射 / 术语白名单' }
-      },
-      {
-        path: 'review',
-        name: 'review',
-        component: () => import('../views/admin/Review.vue'),
-        meta: { title: '审核队列', sub: '错误模式聚合 · 人工确认后回流' }
+        meta: { title: '知识库管理', sub: '科室 / 文档 / 术语白名单' }
       },
       {
         path: 'users',

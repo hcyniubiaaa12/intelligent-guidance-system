@@ -8,15 +8,15 @@
 mysql -uroot -p < mysql_init.sql
 ```
 
-包含：全部 25 张业务表（公共字段 id/deleted/created_at/updated_at）+ 初始数据（admin 账号 + 27 条默认 sys_config）。
+包含：全部 20 张业务表（公共字段 id/deleted/created_at/updated_at）+ 初始数据（admin 账号 + 26 条默认 sys_config）。
 
 **枚举字段**：状态列一律存英文小写编码值（如 `ongoing` / `parsing` / `pending`），列宽统一 `varchar(32)`；Java 侧由各模块 `enums` 包的枚举经 `@EnumValue` 自动装载，两端对齐关系见《数据库设计.md》§0 全字段枚举清单。布尔语义字段（`deleted`/`enabled`/`top1_hit` 等）保持 tinyint 0/1。
 
 ⚠️ admin 初始密码为示例 BCrypt 值（明文 `123456`），上线前请重新生成替换。
 
-脚本即最终形态：历次增量（`has_result`、`mute_until` / `user_violation`、**患者健康档案两表 `user_health_profile` / `health_tag`（2026-10-03）**、敏感词与入库的 `sys_config`、`ingest_task.external_job_id`、`kb_chunk.chunk_type`、`guide_record.bucket_id`、`review_task.main_dept_id`、**长期记忆与档案候选三表及 `user.memory_enabled` / `chat_session.memory_extract_count` / 档案时间列（2026-11-14）**）都已并入本文件，不再单发迁移脚本。
+脚本即最终形态：历次增量（`has_result`、`mute_until` / `user_violation`、**患者健康档案两表 `user_health_profile` / `health_tag`（2026-10-03）**、敏感词与入库的 `sys_config`、`ingest_task.external_job_id`、`kb_chunk.chunk_type`、**长期记忆与档案候选三表及 `user.memory_enabled` / `chat_session.memory_extract_count` / 档案时间列（2026-11-14）**、**2026-12-05 移除审核队列与映射台账 5 张表及 `guide_record.aggregated`/`bucket_id`**）都已并入本文件。
 
-⚠️ **全表都是 `CREATE TABLE IF NOT EXISTS`——重跑本脚本不会修改已存在的表。** 表已经建过、而后续版本改过列或索引时，重跑等于什么都没做，库会停在旧结构上，症状是运行期才炸的 `Unknown column`（例如 `review_task` 早期叫 `result_dept_id`，后来改成 `main_dept_id`）。**改过表结构之后，对已有的库要单独执行一次 ALTER。**
+⚠️ **全表都是 `CREATE TABLE IF NOT EXISTS`——重跑本脚本不会修改已存在的表。** 表已经建过、而后续版本改过列或索引时，重跑等于什么都没做，库会停在旧结构上。**改过表结构之后，对已有的库要单独执行一次迁移脚本。**
 
 ### 怎么查一个已有库漏了什么
 
@@ -90,6 +90,14 @@ mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/guide_record_regis
 
 可重复执行：先查 `information_schema` 补列，再将所有存量已挂号记录（`actual_dept_id IS NOT NULL AND register_source IS NULL`）幂等回填为 `manual`（保持既有自挂永久锁定语义），不触碰后续已标明来源的记录。
 
+### 管理端瘦身：移除审核队列与映射台账表（2026-12-05）
+
+下线审核队列、聚合归桶、根因归因与映射台账后，存量库执行一次幂等清理脚本（同步删 `guide_record.aggregated`/`bucket_id` 与 `sys_config` 里的 `cluster.bucket.threshold`，完整保留 `track_event` 与 `filter_log`）：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/drop_review_tables_migration.sql
+```
+
 ## PostgreSQL + pgvector（后执行）
 
 ```bash
@@ -97,7 +105,13 @@ psql -U postgres -c "CREATE DATABASE guide_vec;"
 psql -U postgres -d guide_vec -f pgvector_init.sql
 ```
 
-包含：`kb_chunk_vec`（RAG 向量召回）与 `cluster_bucket_vec`（聚类锚点，feedback 直写），HNSW + 余弦距离，embedding 维度 1024 对应阿里 text-embedding-v3——**换 embedding 模型需同步修改维度并重建向量**。
+包含：`kb_chunk_vec`（RAG 向量召回）与 `user_memory_vec`（长期记忆稳定背景），embedding 维度 1024 对应阿里 text-embedding-v3——**换 embedding 模型需同步修改维度并重建向量**。
+
+存量库清理聚类锚点向量表 `cluster_bucket_vec`：
+
+```bash
+psql -U postgres -d guide_vec -f scripts/sql/pgvector_drop_cluster_bucket_migration.sql
+```
 
 `kb_chunk_vec` 除向量外还存 `doc_id`（行自证归属、按文档批量清理）、`title` / `content`（MySQL 切片正文的**副本**）与 `chunk_type`（版面类型，历史与未知为 `unknown`）。副本**只作人工排查用**：`searchChunks` 不 SELECT 它们，检索仍经 `ChunkTextProvider` 回填 MySQL——**MySQL 为准，副本不作数**，故 `kb_chunk` 只写不改（任何引入 UPDATE 路径的改动都要同步三处）。
 

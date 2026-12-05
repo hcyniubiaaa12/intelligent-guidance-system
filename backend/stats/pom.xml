@@ -23,16 +23,12 @@
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
         </dependency>
-        <!-- 聚合来源：guide_record / chat_message（chat）+ cluster_bucket / root_cause（feedback） -->
+        <!-- 聚合来源：guide_record / chat_message（chat）+ dept / kb_doc / medical_term（kb） -->
         <dependency>
             <groupId>com.guide</groupId>
             <artifactId>chat</artifactId>
         </dependency>
-        <dependency>
-            <groupId>com.guide</groupId>
-            <artifactId>feedback</artifactId>
-        </dependency>
-        <!-- 只读：dept 名称回填（记录列表要显示推荐/实际科室名，且停用科室的历史记录也要能显示） -->
+        <!-- 只读：科室名称、失败文档、切片计数与待确认术语统计 -->
         <dependency>
             <groupId>com.guide</groupId>
             <artifactId>kb</artifactId>

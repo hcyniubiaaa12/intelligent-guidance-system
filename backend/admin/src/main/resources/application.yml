@@ -34,7 +34,7 @@ minio:
   bucket: ${MINIO_BUCKET:guide}
 
 # 向量库（PostgreSQL + pgvector）——管语义，独立于上面 MySQL 主数据源；
-# 写入方：kb（RAG 语料）与 feedback（聚类锚点，见数据库设计 4.1）
+# 写入方：kb（RAG 语料）与 memory（长期记忆稳定背景，见数据库设计 4.1）
 pgvector:
   url: jdbc:postgresql://${PGVECTOR_HOST:192.168.193.131}:${PGVECTOR_PORT:5432}/${PGVECTOR_DB:guide_vec}
   username: ${PGVECTOR_USER:postgres}

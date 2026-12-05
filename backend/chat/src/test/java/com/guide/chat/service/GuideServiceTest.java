@@ -637,10 +637,9 @@ class GuideServiceTest {
     }
 
     @Test
-    @DisplayName("代挂改科：改为 Top3 之外科室时重算 top1_hit=0、top3_hit=0 且保持 aggregated=0 供链路 C 归桶")
+    @DisplayName("代挂改科：改为 Top3 之外科室时重算 top1_hit=0、top3_hit=0")
     void modifyRegisterOutsideTop3SetsBothHitsToZero() {
         GuideRecord record = agentBookedRecord("d-cardio", 1, 1);
-        record.setAggregated(0);
         record.setLowConfidence(0);
         ChatSession closed = closedSession("s1");
         Dept outOfTop3 = dept("d-gi", "消化内科");
@@ -658,7 +657,6 @@ class GuideServiceTest {
         assertThat(vo.modifiable()).isFalse();
         assertThat(record.getTop1Hit()).isEqualTo(0);
         assertThat(record.getTop3Hit()).isEqualTo(0);
-        assertThat(record.getAggregated()).isEqualTo(0);
         verify(guideRecordMapper).tryModifyAgentRegister("r1", "d-gi", 0, 0);
     }
 
