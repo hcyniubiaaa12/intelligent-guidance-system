@@ -52,7 +52,7 @@
             <span><i class="a-legend__dot" style="background: #CBD5E1" />仅咨询 {{ trendUnregTotal }}</span>
           </span>
         </div>
-        <div v-if="trendTotal === 0" class="a-empty">近 {{ days }} 天还没有导诊记录</div>
+        <div v-if="trendTotal === 0" class="a-empty">近 {{ days }} 天暂无记录</div>
         <div v-else class="a-chart">
           <div v-for="d in trendBars" :key="d.date" class="a-chart__col">
             <div class="a-chart__tip">
@@ -73,9 +73,9 @@
       <div class="a-panel">
         <div class="a-panel__head">
           <span class="a-panel__title">热门科室分布</span>
-          <span class="a-panel__hint">Top 8 · 点击跳转补库</span>
+          <span class="a-panel__hint">Top 8</span>
         </div>
-        <div v-if="!topDepts.length" class="a-empty">近 {{ days }} 天还没有导诊记录</div>
+        <div v-if="!topDepts.length" class="a-empty">近 {{ days }} 天暂无记录</div>
         <div v-else class="a-dist">
           <div
             v-for="dept in topDepts"
@@ -131,7 +131,7 @@
       </div>
 
       <div v-if="!records.length" class="a-empty">
-        {{ activeFilter === 'all' ? '还没有导诊记录' : '当前筛选下没有匹配的导诊记录' }}
+        {{ activeFilter === 'all' ? '暂无导诊记录' : '暂无匹配记录' }}
       </div>
       <template v-else>
         <table class="a-table">

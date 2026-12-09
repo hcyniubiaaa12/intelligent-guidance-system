@@ -418,8 +418,15 @@ textarea.a-input { resize: vertical; line-height: 1.6; }
   color: var(--ink-2);
 }
 .a-strip__title {
+  flex: none;
   font-weight: 600;
   color: var(--ink);
+}
+.a-strip__desc {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
 }
 .a-strip__ops {
   display: flex;
@@ -733,6 +740,22 @@ textarea.a-input { resize: vertical; line-height: 1.6; }
 /* ---------- 表单 ---------- */
 .a-field { margin-bottom: 14px; max-width: 520px; }
 .a-field__label { display: block; font-size: 12px; font-weight: 600; color: var(--ink); margin-bottom: 5px; }
+.a-field__label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+.a-field__label-row .a-field__label { margin-bottom: 0; }
+.a-help {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-3);
+  font-size: 13px;
+  cursor: help;
+  transition: color .15s ease;
+}
+.a-help:hover { color: var(--accent); }
 .a-field__input {
   width: 100%;
   box-sizing: border-box;

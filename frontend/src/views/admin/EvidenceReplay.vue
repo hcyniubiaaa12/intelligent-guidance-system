@@ -14,7 +14,7 @@
       <p v-if="hint" class="ev__hint" :class="'ev__hint--' + hint.level">{{ hint.text }}</p>
 
       <template v-if="parsed.retrieved.length">
-        <div class="ev__label">系统召回 · Top{{ parsed.retrieved.length }}（正文为 400 字缩写，点条目展开）</div>
+        <div class="ev__label">召回证据 · Top{{ parsed.retrieved.length }}</div>
         <template v-for="item in parsed.retrieved" :key="item.index">
           <button
             class="ev__row"
@@ -32,14 +32,14 @@
           </button>
           <!-- 点哪条就在哪条下面展开，不把正文挪到整个列表底下 -->
           <div v-if="isOpen(item.index)" class="ev__body">
-            <pre class="ev__pre">{{ item.content || '（这条没存正文）' }}</pre>
-            <p class="ev__note">不是完整切片，要全文得拿 chunk_id 回知识库页查：{{ item.chunkId || '（没存）' }}</p>
+            <pre class="ev__pre">{{ item.content || '（无正文）' }}</pre>
+            <p class="ev__note">节选（≤400 字）· chunk_id：{{ item.chunkId || '—' }}</p>
           </div>
         </template>
       </template>
 
       <p v-if="parsed.profile" class="ev__profile">
-        <span class="ev__profile-label">当时的健康档案</span>{{ parsed.profile.text || '（档案召回串非空，但注入文本为空）' }}
+        <span class="ev__profile-label">当时健康档案</span>{{ parsed.profile.text || '（无内容）' }}
       </p>
 
       <div class="ev__folds">
@@ -60,7 +60,7 @@
 
     <!-- 解析不了就原样摊开，不猜结构。老记录、坏 JSON 都走这条路 -->
     <template v-else>
-      <p class="ev__hint ev__hint--warn">这份快照不是可解析的证据结构，按原文展示</p>
+      <p class="ev__hint ev__hint--warn">无法解析的证据快照，按原文展示</p>
       <pre class="ev__pre">{{ parsed.raw || '（空）' }}</pre>
     </template>
   </div>
@@ -79,7 +79,7 @@ const hint = computed(() => evidenceHint(parsed.value))
 const snapshotText = computed(() => prettySnapshot(parsed.value))
 
 const citedSummary = computed(() => {
-  if (!parsed.value.cited.length) return '未引用任何注'
+  if (!parsed.value.cited.length) return '未引用'
   return '引用 ' + parsed.value.cited.map((no) => `注${no}`).join('、')
 })
 

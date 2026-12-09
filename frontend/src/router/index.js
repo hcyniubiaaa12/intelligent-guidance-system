@@ -21,25 +21,25 @@ const routes = [
         path: 'dashboard',
         name: 'dashboard',
         component: () => import('../views/admin/Dashboard.vue'),
-        meta: { title: '数据看板', sub: '导诊运行 · 推荐采纳 · 知识库健康度（区间由顶栏切换）' }
+        meta: { title: '数据看板' }
       },
       {
         path: 'kb',
         name: 'kb',
         component: () => import('../views/admin/KbManage.vue'),
-        meta: { title: '知识库管理', sub: '科室 / 文档 / 术语白名单' }
+        meta: { title: '知识库管理' }
       },
       {
         path: 'users',
         name: 'users',
         component: () => import('../views/admin/UserManage.vue'),
-        meta: { title: '用户管理', sub: '账号状态 · 敏感词库' }
+        meta: { title: '用户管理' }
       },
       {
         path: 'llm',
         name: 'llm-config',
         component: () => import('../views/admin/LlmConfig.vue'),
-        meta: { title: 'LLM 配置', sub: 'DeepSeek 对话 / 阿里 embedding / rerank' }
+        meta: { title: 'LLM 配置' }
       }
     ]
   }

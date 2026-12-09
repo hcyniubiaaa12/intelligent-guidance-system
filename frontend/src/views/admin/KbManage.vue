@@ -18,13 +18,11 @@
     <!-- ============ 科室蓝本 ============ -->
     <template v-if="tab === 'dept'">
       <div class="kb-toolbar">
-        <span class="a-panel__hint">
-          停用只在导诊入口生效：挂号页不列、推荐校验过滤；切片与历史记录原样保留
-        </span>
-        <button class="a-btn a-btn--ghost" @click="loadDepts">刷新</button>
+        <span class="a-panel__hint">共 {{ depts.length }} 个科室</span>
+        <button class="a-btn a-btn--ghost" style="margin-left: auto" @click="loadDepts">刷新</button>
         <button class="a-btn" @click="openDeptCreate">新增科室</button>
       </div>
-      <el-table v-loading="deptLoading" :data="deptRows" empty-text="还没有科室">
+      <el-table v-loading="deptLoading" :data="deptRows" empty-text="暂无科室">
         <el-table-column prop="name" label="科室" min-width="140" />
         <el-table-column prop="location" label="位置" min-width="150">
           <template #default="{ row }">{{ row.location || '—' }}</template>
@@ -76,17 +74,18 @@
       </div>
       <div v-if="splitOpen" class="kb-split-body">
         <div v-if="splitLoading" class="a-empty">加载中…</div>
-        <div v-else-if="!splitParams.length" class="a-empty">参数加载失败，切分按代码侧默认值执行</div>
+        <div v-else-if="!splitParams.length" class="a-empty">参数加载失败，将使用默认值</div>
         <template v-else>
           <div class="a-form-grid">
             <div v-for="p in splitParams" :key="p.key" class="a-field">
-              <label class="a-field__label">{{ p.label }}</label>
-              <input v-model="p.value" class="a-field__input" type="number" :step="1" />
-              <div class="a-field__hint">
-                {{ p.remark }}
-                <template v-if="p.range"> · 取值 {{ p.range }}</template>
-                · 默认 {{ p.defaultValue }}
+              <div class="a-field__label-row">
+                <label class="a-field__label">{{ p.label }}</label>
+                <el-tooltip v-if="paramTip(p)" :content="paramTip(p)" placement="top">
+                  <el-icon class="a-help"><QuestionFilled /></el-icon>
+                </el-tooltip>
               </div>
+              <input v-model="p.value" class="a-field__input" type="number" :step="1" />
+              <div v-if="paramConstraint(p)" class="a-field__hint">{{ paramConstraint(p) }}</div>
             </div>
           </div>
           <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px">
@@ -94,7 +93,7 @@
               {{ splitSaving ? '保存中…' : '保存参数' }}
             </button>
             <button class="a-btn a-btn--ghost a-btn--sm" @click="splitOpen = false">收起</button>
-            <span class="a-panel__hint">保存后立即生效；三档须层层不降（上限 ≥ 目标长度、模型触发 ≥ 上限），后端会拦</span>
+            <span class="a-panel__hint">仅对新上传文档生效（目标 ≤ 上限 ≤ 模型触发）</span>
           </div>
         </template>
       </div>
@@ -133,7 +132,7 @@
         <span class="a-panel__hint" style="margin-left: auto">共 {{ docPage.total }} 份</span>
       </div>
 
-      <el-table v-loading="docLoading" :data="docs" empty-text="还没有文档，点右上角「上传文档」开始">
+      <el-table v-loading="docLoading" :data="docs" empty-text="暂无文档">
         <el-table-column prop="title" label="文档标题" min-width="200" show-overflow-tooltip />
         <el-table-column prop="deptName" label="所属科室" width="120" />
         <el-table-column label="入库进度" min-width="230">
@@ -203,11 +202,9 @@
         <span class="a-strip__title">术语审核</span>
         <span class="a-strip__desc">
           <template v-if="termRuleLoading">加载中…</template>
-          <template v-else-if="!termRule">审核开关加载失败，实际生效口径以下方「待确认」计数为准</template>
+          <template v-else-if="!termRule">开关加载失败</template>
           <template v-else>
-            {{ termRule.value === 'true'
-              ? '模型抽取的新词默认待确认，经人工启用后才参与患者端入口判定'
-              : '直通模式：模型抽取的新词即时生效（已待确认的词仍需下方「全部启用」）' }}
+            {{ termRule.value === 'true' ? '新抽取术语需人工确认后生效' : '新抽取术语自动生效' }}
           </template>
         </span>
         <div v-if="termRule" class="a-strip__ops">
@@ -252,24 +249,17 @@
           <el-option label="未生效" :value="false" />
         </el-select>
         <button class="a-btn" @click="searchTerms">查询</button>
-        <span class="a-panel__hint">
-          白名单用于患者端入口防误杀闸门，启停即时生效
-        </span>
         <span class="a-panel__hint" style="margin-left: auto">共 {{ termPage.total }} 条</span>
         <button class="a-btn" @click="openTermCreate">新增术语</button>
       </div>
 
-      <!-- 「待确认」= 模型抽取且未生效；人工停用的词不算——那是人的决定，不能被一键启用推翻 -->
-      <div class="kb-pending">
+      <!-- 有待确认术语时展示快捷处理条 -->
+      <div v-if="termPendingCount > 0" class="kb-pending">
         <span class="a-panel__hint">
-          待确认
-          <b>{{ termPendingCount }}</b>
-          条模型抽取的术语尚未生效
-          <template v-if="termPendingCount">（人工停用的词不计入，也不会被批量启用翻回来）</template>
+          有 <b>{{ termPendingCount }}</b> 条新抽取术语待确认
         </span>
         <div class="kb-pending__actions">
           <button
-            v-if="termPendingCount"
             class="a-btn a-btn--soft a-btn--sm"
             @click="filterPendingTerms"
           >
@@ -277,7 +267,7 @@
           </button>
           <button
             class="a-btn a-btn--sm"
-            :disabled="!termPendingCount || termBatchEnabling"
+            :disabled="termBatchEnabling"
             @click="onBatchEnable"
           >
             {{ termBatchEnabling ? '启用中…' : '全部启用' }}
@@ -285,7 +275,7 @@
         </div>
       </div>
 
-      <el-table v-loading="termLoading" :data="terms" empty-text="白名单为空">
+      <el-table v-loading="termLoading" :data="terms" empty-text="暂无术语">
         <el-table-column prop="term" label="术语" min-width="160" />
         <el-table-column label="类型" width="100">
           <template #default="{ row }">
@@ -377,7 +367,7 @@
                 <span class="a-upload__file-size">{{ uploadFileSize }}</span>
                 <el-icon class="a-upload__file-remove" title="移除，重新选择" @click.stop="removeUploadFile"><close /></el-icon>
               </div>
-              <div class="a-upload__swap">再点这里或拖入新文件即可替换</div>
+              <div class="a-upload__swap">点击或拖入新文件替换</div>
             </template>
             <template v-else>
               <el-icon class="el-icon--upload"><upload-filled /></el-icon>
@@ -385,8 +375,7 @@
             </template>
             <template #tip>
               <div class="el-upload__tip">
-                支持 pdf / docx / png（走 DocumentMind 解析，按量计费）、txt / md / html（本地读），
-                单个文件不超过 50MB。上传后立即返回，解析与入库在后台跑，进度看列表。
+                支持 pdf / docx / png / txt / md / html，单文件不超过 50MB，提交后后台解析。
               </div>
             </template>
           </el-upload>
@@ -442,10 +431,7 @@
           <el-switch v-model="deptForm.enabled" active-text="启用" inactive-text="停用" />
         </el-form-item>
       </el-form>
-      <div class="a-field__hint">
-        科室名必须全库唯一——模型输出的是科室名字符串，写库与推荐校验都按名字回填实体，
-        重名会让同一条主诉落到不同科室。停用后挂号页不再列出、推荐校验会过滤掉它。
-      </div>
+      <div class="a-field__hint">科室名不可重复；停用后不再向患者推荐。</div>
       <template #footer>
         <el-button @click="deptEditVisible = false">取消</el-button>
         <el-button type="primary" :loading="deptSaving" @click="submitDept">保存</el-button>
@@ -465,14 +451,8 @@
           </el-select>
         </el-form-item>
       </el-form>
-      <div class="a-field__hint">
-        <template v-if="termForm.id">
-          保存后判定立即生效；来源与启停状态保持不变——启停请用列表里的按钮，编辑这里不接管。
-        </template>
-        <template v-else>
-          新增即启用，chat 入口判定立即生效。单字会被拒绝——白名单用子串匹配，单字会让几乎所有主诉都被判「含医学术语」。
-          同一个词可以同时作为「部位」与「症状」各占一行。
-        </template>
+      <div v-if="!termForm.id" class="a-field__hint">
+        新增后自动启用，同词可分属「部位」与「症状」。
       </div>
       <template #footer>
         <el-button @click="termEditVisible = false">取消</el-button>
@@ -527,8 +507,9 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Close, Document, UploadFilled } from '@element-plus/icons-vue'
+import { Close, Document, QuestionFilled, UploadFilled } from '@element-plus/icons-vue'
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
+import { paramTip, paramConstraint } from '../../utils/adminParamHelp'
 import {
   pageKbDocs, uploadKbDoc, getKbChunks, reprocessKbDoc, deleteKbDoc,
   listKbDepts, updateKbDept, createKbDept, pageKbTerms, toggleKbTerm, createKbTerm,
@@ -639,7 +620,7 @@ async function submitDept() {
     } else {
       await createKbDept(payload)
       deptEditVisible.value = false
-      ElMessage.success(`科室「${deptForm.name}」已创建，挂号页与候选科室清单立即生效`)
+      ElMessage.success(`已新增科室「${deptForm.name}」`)
       await loadDepts()
       // listAll 按 created_at 升序，新科室排在**最后一页**：翻过去让它露脸，否则像没创建上
       deptPage.current = Math.max(1, Math.ceil(depts.value.length / deptPage.size))
@@ -658,8 +639,7 @@ async function toggleDept(row) {
   if (off) {
     try {
       await ElMessageBox.confirm(
-        `停用后挂号页不再列出「${row.name}」，推荐校验也会过滤掉它；` +
-          '该科室的切片与历史导诊记录原样保留，随时可以再启用。',
+        `停用「${row.name}」后将不再向患者推荐，已有文档和历史记录不受影响，可随时恢复。`,
         '停用科室',
         { confirmButtonText: '停用', cancelButtonText: '取消', type: 'warning' }
       )
@@ -815,7 +795,7 @@ function openUpload() {
 function onFileChange(file) {
   uploadFile.value = file.raw || null
   if (file.size > MAX_BYTES) {
-    ElMessage.warning(`「${file.name}」${(file.size / 1024 / 1024).toFixed(1)}MB，超过 50MB 上限，后端会拒收`)
+    ElMessage.warning(`文件大小 ${(file.size / 1024 / 1024).toFixed(1)}MB，超过 50MB 上限`)
   }
 }
 
@@ -854,7 +834,7 @@ async function submitUpload() {
     uploadVisible.value = false
     docPage.current = 1
     await loadDocs()
-    ElMessage.success('已开始入库，进度看列表（解析按页计费，期间不要重复上传同一份文件）')
+    ElMessage.success('已开始后台入库，请勿重复上传')
   } catch (e) {
     ElMessage.error(errText(e))
   } finally {
@@ -865,8 +845,7 @@ async function submitUpload() {
 async function onReprocess(row) {
   try {
     await ElMessageBox.confirm(
-      '重新处理会**先删掉这份文档的全部切片再做一遍**，过程中它的内容检索不到；' +
-        '失败时要再点一次才会补上。要换内容请改用「删除后重新上传」。',
+      '将清除原切片并重新解析，期间该文档暂不可检索。如需更换文件，请删除后重新上传。',
       '重新处理',
       { confirmButtonText: '重新处理', cancelButtonText: '取消', type: 'warning' }
     )
@@ -885,8 +864,7 @@ async function onReprocess(row) {
 async function onDelete(row) {
   try {
     await ElMessageBox.confirm(
-      `删除「${row.title}」会终止它正在跑的任务，并清掉切片与向量、ES 索引和 MinIO 原文件。` +
-        '该操作不可撤销，要恢复只能重新上传。',
+      `确认删除「${row.title}」？将一并清除原文件与切片数据，不可撤销。`,
       '删除文档',
       { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
     )
@@ -1030,7 +1008,7 @@ async function onToggleTerm(row) {
   try {
     const updated = await toggleKbTerm(row.id)
     row.enabled = updated.enabled
-    ElMessage.success(updated.enabled ? `「${row.term}」已启用，入口校验即时生效` : `「${row.term}」已停用`)
+    ElMessage.success(updated.enabled ? `已启用「${row.term}」` : `已停用「${row.term}」`)
     // 停用一条 llm_extract 的词会让它立刻变成「待确认」（口径 source=llm_extract && enabled=0），
     // 重拉列表顺带重算待确认计数——否则徽标与「全部启用」按钮停在翻转前的状态
     await loadTerms()
@@ -1044,8 +1022,7 @@ async function onDeleteTerm(row) {
     // 三件事缺一不可：说清"不再是入口判定的词"、说清"旧记录不受影响"、给出恢复路径。
     // 不能写成"永久删除"——它是逻辑删除，同词新增就能复活（见数据库设计.md §0.1）
     await ElMessageBox.confirm(
-      `删除「${row.term}」后它不再参与入口判定，管理端列表里也不再显示。` +
-        '历史导诊记录不受影响；日后需要它时，用同一个词重新新增即可恢复。',
+      `确认删除术语「${row.term}」？历史记录不受影响，后续可重新添加。`,
       '删除术语',
       { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
     )
@@ -1059,7 +1036,7 @@ async function onDeleteTerm(row) {
       termPage.current -= 1
     }
     await loadTerms()
-    ElMessage.success(`术语「${row.term}」已删除，入口校验即时生效`)
+    ElMessage.success(`已删除「${row.term}」`)
   } catch (e) {
     ElMessage.error(errText(e))
   }
@@ -1091,9 +1068,8 @@ async function onBatchEnable() {
   try {
     // 说清条数与后果：启用不是破坏性操作，但候选池大时会显著改变患者端行为
     await ElMessageBox.confirm(
-      `将启用 ${ids.length} 条模型抽取的术语，它们会立即参与入口判定。` +
-        '之后新患者的主诉只要含其中任一词，就不再被模板追问。',
-      '全部启用待确认术语',
+      `确认启用全部 ${ids.length} 条待确认术语？启用后立即生效。`,
+      '全部启用',
       { confirmButtonText: '全部启用', cancelButtonText: '取消', type: 'warning' }
     )
   } catch (e) {
@@ -1106,7 +1082,7 @@ async function onBatchEnable() {
     Object.assign(termQuery, { keyword: '', enabled: '', source: '' })
     termPage.current = 1
     await loadTerms()
-    ElMessage.success(`已启用 ${count} 条术语，入口校验即时生效`)
+    ElMessage.success(`已启用 ${count} 条术语`)
   } catch (e) {
     ElMessage.error(errText(e))
   } finally {
@@ -1124,7 +1100,7 @@ const splitSaving = ref(false)
 const splitSummary = computed(() =>
   splitParams.value.length
     ? splitParams.value.map((p) => `${p.label} ${p.value}`).join(' · ')
-    : '按 sys_config 运行时参数切分，仅在调整新入库文档粒度时展开'
+    : '控制新入库文档的切片长度'
 )
 
 const SPLIT_KEYS = ['chunk.target.length', 'chunk.max.length', 'chunk.model.min.length']
@@ -1149,7 +1125,7 @@ async function saveSplitParams() {
   splitSaving.value = true
   try {
     await saveKbParams(splitParams.value.map((p) => ({ key: p.key, value: String(p.value) })))
-    ElMessage.success('切分参数已保存，之后上传的文档按新值切分')
+    ElMessage.success('切分参数已保存')
     await loadSplitParams()
   } catch (e) {
     ElMessage.error(errText(e))
@@ -1187,7 +1163,7 @@ async function toggleTermRule(enabled) {
   termRuleSaving.value = true
   try {
     await saveKbParams([{ key: termRule.value.key, value: String(termRule.value.value) }])
-    ElMessage.success(enabled ? '已开启术语人工确认，新抽取词先待确认' : '已切换直通模式，新抽取词即时生效')
+    ElMessage.success(enabled ? '已开启人工确认' : '已切换自动生效')
     termRule.value = await getKbParams().then((p) => p.find((x) => x.key === 'term.manual.review'))
   } catch (e) {
     termRule.value.value = prev
@@ -1228,8 +1204,7 @@ async function submitTerm() {
       termEditVisible.value = false
       // 编辑是就地修正：**不动筛选、不回第 1 页**——管理员看着的那一行还在原处
       await loadTerms()
-      const typeLabel = termTypeLabel(updated.type)
-      ElMessage.success(`术语已改为「${updated.term}」（${typeLabel}），入口校验即时生效`)
+      ElMessage.success(`已保存「${updated.term}」`)
     } else {
       const created = await createKbTerm({ term: termForm.term, type: termForm.type })
       termEditVisible.value = false
@@ -1237,8 +1212,7 @@ async function submitTerm() {
       Object.assign(termQuery, { keyword: '', enabled: '', source: '' })
       termPage.current = 1
       await loadTerms()
-      const typeLabel = termTypeLabel(created.type)
-      ElMessage.success(`术语「${created.term}」（${typeLabel}）已新增，入口校验即时生效`)
+      ElMessage.success(`已新增「${created.term}」`)
     }
   } catch (e) {
     // 校验/判重的规则在 kb：直接用后端文案，前端不另拼一套判断

@@ -135,7 +135,7 @@
         <span class="a-strip__title">处置规则</span>
         <span class="a-strip__desc">
           <template v-if="ruleLoading">加载中…</template>
-          <template v-else-if="!rules.length">处置规则加载失败，可用默认口径维护词库</template>
+          <template v-else-if="!rules.length">规则加载失败</template>
           <template v-else>{{ ruleHint }}</template>
         </span>
         <div v-if="rules.length" class="a-strip__ops">
@@ -148,11 +148,14 @@
       <div v-if="rulesOpen && rules.length" class="um-rules-box">
         <div class="a-form-grid">
           <div v-for="r in rules" :key="r.key" class="a-field">
-            <label class="a-field__label">{{ r.label }}</label>
-            <input v-model="r.value" class="a-field__input" type="number" step="1" />
-            <div class="a-field__hint">
-              {{ r.remark }} · 范围 {{ r.range }} · 默认 {{ r.defaultValue }}
+            <div class="a-field__label-row">
+              <label class="a-field__label">{{ r.label }}</label>
+              <el-tooltip v-if="paramTip(r)" :content="paramTip(r)" placement="top">
+                <el-icon class="a-help"><QuestionFilled /></el-icon>
+              </el-tooltip>
             </div>
+            <input v-model="r.value" class="a-field__input" type="number" step="1" />
+            <div v-if="paramConstraint(r)" class="a-field__hint">{{ paramConstraint(r) }}</div>
           </div>
         </div>
         <div style="display: flex; align-items: center; gap: 10px; margin-top: 4px">
@@ -160,9 +163,7 @@
             {{ ruleSaving ? '保存中…' : '保存规则' }}
           </button>
           <button class="a-btn a-btn--ghost a-btn--sm" @click="rulesOpen = false">收起</button>
-          <span class="a-panel__hint">
-            保存后立即生效；禁言阈值必须大于警告阈值，否则警告永远不会出现（后端会整批拒绝）
-          </span>
+          <span class="a-panel__hint">保存后即时生效（禁言阈值须大于警告阈值）</span>
         </div>
       </div>
 
@@ -229,14 +230,11 @@
 
     <!-- 批量导入弹窗 -->
     <el-dialog v-model="importVisible" title="批量导入" width="480px">
-      <p style="font-size: 12.5px; color: var(--ink-2); margin-bottom: 10px">
-        一行一词，自动去空行、去重、跳过已存在词条。
-      </p>
       <el-input
         v-model="importText"
         type="textarea"
         :rows="7"
-        placeholder="粘贴 txt 内容，一行一词"
+        placeholder="每行一个词，自动去重并跳过已有词条"
       />
       <el-form label-width="72px" style="margin-top: 12px">
         <el-form-item label="导入类型">
@@ -311,8 +309,9 @@
 <script setup>
 import { computed, ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, Search } from '@element-plus/icons-vue'
+import { QuestionFilled, Refresh, Search } from '@element-plus/icons-vue'
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
+import { paramTip, paramConstraint } from '../../utils/adminParamHelp'
 import {
   pageUsers, banUser, unbanUser, unmuteUser, getUserViolations,
   pageWords, addWord, importWords, toggleWord, convertWordToBanned, deleteWord,
@@ -371,19 +370,18 @@ async function loadRules() {
 const ruleHint = computed(() => {
   const w = ruleValue('sensitive.window.minutes', hitWindow.value)
   if (!rules.value.length) {
-    return `触发次数按最近 ${w} 分钟滑动窗口统计`
+    return `按近 ${w} 分钟统计`
   }
-  return `触发次数按最近 ${w} 分钟滑动窗口统计：禁止词满 `
-    + `${ruleValue('sensitive.banned.warn.count', 10)} 次警告、`
-    + `${ruleValue('sensitive.banned.mute.count', 30)} 次禁言；观察词满 `
-    + `${ruleValue('sensitive.watch.warn.count', 25)} 次警告（观察词不禁言）`
+  return `近 ${w} 分钟：禁止词 ${ruleValue('sensitive.banned.warn.count', 10)} 次警告 / `
+    + `${ruleValue('sensitive.banned.mute.count', 30)} 次禁言；观察词 `
+    + `${ruleValue('sensitive.watch.warn.count', 25)} 次警告`
 })
 
 async function saveRules() {
   ruleSaving.value = true
   try {
     await saveSensitiveRules(rules.value.map((r) => ({ key: r.key, value: String(r.value) })))
-    ElMessage.success('处置规则已保存，即时生效')
+    ElMessage.success('处置规则已保存')
     rulesOpen.value = false
     await loadRules()
     // 窗口与阈值变了，行上的统计口径跟着变：重拉一次当前页
@@ -431,7 +429,7 @@ async function toggleBan(u) {
       })
       await banUser(u.id)
       u.status = 'banned'
-      ElMessage.success(`已封禁 ${u.username}（登录时即被拒绝）`)
+      ElMessage.success(`已封禁 ${u.username}`)
     } else {
       await unbanUser(u.id)
       u.status = 'normal'
@@ -446,7 +444,7 @@ async function toggleBan(u) {
 async function unmute(u) {
   try {
     await ElMessageBox.confirm(
-      `立即解除「${u.username}」的禁言？解除后即可继续对话（禁言到期本会自动解除）。`,
+      `确认立即解除「${u.username}」的禁言？`,
       '解除禁言',
       { confirmButtonText: '解除', cancelButtonText: '取消', type: 'warning' }
     )
@@ -554,7 +552,7 @@ async function onToggle(w) {
   try {
     await toggleWord(w.id)
     w.enabled = w.enabled ? 0 : 1
-    ElMessage.success(w.enabled ? '已启用' : '已停用（停用词不参与入口校验）')
+    ElMessage.success(w.enabled ? '已启用' : '已停用')
   } catch (e) {
     ElMessage.error(errText(e))
   }

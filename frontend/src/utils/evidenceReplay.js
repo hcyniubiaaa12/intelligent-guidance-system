@@ -86,7 +86,7 @@ export function evidenceHint(parsed) {
 
   const cited = parsed.cited
   if (!cited.length) {
-    return { level: 'info', text: '模型一条证据都没引用 —— 值得看一眼' }
+    return { level: 'info', text: '未引用任何证据 · 值得看一眼' }
   }
 
   const top = parsed.retrieved[0]
@@ -94,7 +94,7 @@ export function evidenceHint(parsed) {
     const used = cited.map((no) => `注${no}`).join('、')
     return {
       level: 'warn',
-      text: `注${top.rank} 相关度最高（${fmtScore(top.score)}）却没被引用，模型用了 ${used} —— 值得看一眼`
+      text: `最相关的注${top.rank}（${fmtScore(top.score)}）未被引用，实际用了 ${used} · 值得看一眼`
     }
   }
 

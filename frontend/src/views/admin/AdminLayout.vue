@@ -57,7 +57,7 @@
         <header class="a-topbar">
           <div>
             <div class="a-topbar__title">{{ route.meta.title || '控制台' }}</div>
-            <div class="a-topbar__sub">{{ route.meta.sub || '' }}</div>
+            <div v-if="route.meta.sub" class="a-topbar__sub">{{ route.meta.sub }}</div>
           </div>
           <div class="a-topbar__ops">
             <!-- 区间分段切换器：只在数据看板出现 -->
@@ -112,7 +112,7 @@ const collapsed = ref(false)
 
 async function onLogout() {
   try {
-    await ElMessageBox.confirm('退出后将返回登录页，确认退出登录？', '退出登录', {
+    await ElMessageBox.confirm('确认退出当前账号？', '退出登录', {
       confirmButtonText: '退出',
       cancelButtonText: '取消',
       type: 'warning'

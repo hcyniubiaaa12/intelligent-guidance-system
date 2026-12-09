@@ -3,10 +3,7 @@
     <!-- 模型接入：三路服务卡片化展示，连通性测试收进面板头 -->
     <div class="a-panel">
       <div class="a-panel__head">
-        <div>
-          <div class="a-panel__title">模型接入</div>
-          <div class="a-panel__hint">密钥存 application-local.yml，仅作只读状态核验</div>
-        </div>
+        <div class="a-panel__title">模型接入</div>
         <button
           class="a-btn a-btn--soft a-btn--sm"
           :disabled="probing || loading || !!loadError"
@@ -38,25 +35,18 @@
               </span>
             </div>
           </div>
-          <div class="llm-card__meta">{{ card.meta }}</div>
+          <div v-if="card.meta" class="llm-card__meta">{{ card.meta }}</div>
           <div v-if="probeFailed(card.kind)" class="llm-card__err">
             失败原因：{{ probeOf(card.kind).detail }}
           </div>
         </div>
       </div>
-
-      <div class="a-panel__hint" style="margin-top: 12px">
-        点击右上角「连通性测试」对三路各发一次最小请求，只测通不通、不写入业务数据
-      </div>
     </div>
 
-    <!-- 检索与对话参数（sys_config 运行时字典表） -->
+    <!-- 检索与导诊参数 -->
     <div class="a-panel">
       <div class="a-panel__head">
-        <div>
-          <div class="a-panel__title">检索与导诊参数</div>
-          <div class="a-panel__hint">存 sys_config，保存后即时失效缓存生效</div>
-        </div>
+        <div class="a-panel__title">检索与导诊参数</div>
         <span v-if="dirtyCount > 0" class="a-tag a-tag--warn">{{ dirtyCount }} 项未保存</span>
       </div>
 
@@ -73,7 +63,12 @@
               :class="{ 'llm-field--dirty': isDirty(p) }"
             >
               <div class="llm-field__head">
-                <label class="a-field__label">{{ p.label }}</label>
+                <div class="a-field__label-row" style="margin-bottom: 0">
+                  <label class="a-field__label">{{ p.label }}</label>
+                  <el-tooltip v-if="paramTip(p)" :content="paramTip(p)" placement="top">
+                    <el-icon class="a-help"><QuestionFilled /></el-icon>
+                  </el-tooltip>
+                </div>
                 <span v-if="isDirty(p)" class="llm-field__dot" title="已修改，待保存" />
               </div>
               <el-switch
@@ -91,11 +86,7 @@
                 type="number"
                 :step="p.type === 'decimal' ? '0.01' : '1'"
               />
-              <div class="a-field__hint">
-                {{ p.remark }}
-                <template v-if="p.range"> · 范围 {{ p.range }}</template>
-                · 默认 {{ p.defaultValue }}
-              </div>
+              <div v-if="paramConstraint(p)" class="a-field__hint">{{ paramConstraint(p) }}</div>
             </div>
           </div>
         </div>
@@ -112,7 +103,7 @@
           >
             放弃修改
           </button>
-          <span class="a-panel__hint">保存后立即生效，不用重启服务</span>
+          <span class="a-panel__hint">保存后即时生效</span>
         </div>
       </template>
     </div>
@@ -122,7 +113,9 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { QuestionFilled } from '@element-plus/icons-vue'
 import { getLlmModels, getLlmParams, probeLlm, saveLlmParams } from '../../api/admin'
+import { paramTip, paramConstraint } from '../../utils/adminParamHelp'
 
 const models = ref({})
 const params = ref([])
@@ -138,21 +131,21 @@ const PROFILE_KEYS = new Set(['profile.tag.max', 'profile.text.max', 'profile.te
 const modelCards = computed(() => [
   {
     kind: 'chat',
-    title: '对话模型（DeepSeek）',
+    title: '对话模型 · DeepSeek',
     model: models.value.chatModel,
-    meta: `接入地址：${models.value.chatBaseUrl || '—'}`
+    meta: models.value.chatBaseUrl || ''
   },
   {
     kind: 'embedding',
-    title: '向量模型（阿里 · embedding）',
+    title: '向量模型 · 阿里',
     model: models.value.embeddingModel,
-    meta: `维度 ${models.value.embeddingDim || '—'} · 须与 pgvector 表结构一致，换模型需重建向量`
+    meta: models.value.embeddingDim ? `维度 ${models.value.embeddingDim}` : ''
   },
   {
     kind: 'rerank',
-    title: '重排模型（阿里 · rerank）',
+    title: '重排模型 · 阿里',
     model: models.value.rerankModel,
-    meta: '检索链路：双路召回 → RRF 融合 → 重排 Top-N'
+    meta: ''
   }
 ])
 
@@ -186,7 +179,7 @@ function revertParams() {
       p.value = originalValues.value[p.key]
     }
   }
-  ElMessage.info('已恢复为当前已保存的配置')
+  ElMessage.info('已还原修改')
 }
 
 function errText(e) {
@@ -253,7 +246,7 @@ async function save() {
   saving.value = true
   try {
     await saveLlmParams(params.value.map((p) => ({ key: p.key, value: String(p.value) })))
-    ElMessage.success('配置已保存，即时生效')
+    ElMessage.success('配置已保存')
     // 回读一次：后端会把值规范化（如 TRUE → true），页面对齐落库结果并刷新快照
     params.value = await getLlmParams()
     syncSnapshot(params.value)
