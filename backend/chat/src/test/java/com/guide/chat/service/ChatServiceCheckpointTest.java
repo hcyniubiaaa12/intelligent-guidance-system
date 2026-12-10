@@ -374,6 +374,64 @@ class ChatServiceCheckpointTest {
         }
     }
 
+    @Test
+    @DisplayName("已关闭会话残留断点不允许显式恢复：不新建空会话也不发布 TurnCompletedEvent")
+    void explicitResumeOnClosedSessionDoesNotCreateOrphanSessionOrPublishEvent() {
+        ChatSession closedSession = new ChatSession();
+        closedSession.setId("s-closed-1");
+        closedSession.setUserId(USER_ID);
+        closedSession.setStatus(SessionStatus.CLOSED);
+        when(sessionMapper.selectById("s-closed-1")).thenReturn(closedSession);
+
+        ChatCheckpoint staleCp = new ChatCheckpoint();
+        staleCp.setId("cp-closed");
+        staleCp.setSessionId("s-closed-1");
+        staleCp.setUserId(USER_ID);
+        staleCp.setUserMessageId("m-orig");
+        staleCp.setStatus(CheckpointStatus.PAUSED);
+        staleCp.setStage(CheckpointStage.BEFORE_LLM);
+        checkpointStore.put("cp-closed", staleCp);
+
+        ChatDTO.MessageReq req = new ChatDTO.MessageReq();
+        req.setSessionId("s-closed-1");
+        req.setResumeCheckpointId("cp-closed");
+
+        chatService.stream(USER_ID, req);
+
+        verify(sessionMapper, never()).insert(any(ChatSession.class));
+        verify(eventPublisher, never()).publishEvent(any());
+        assertEquals(0, scriptedModel.callCount);
+    }
+
+    @Test
+    @DisplayName("恢复期间并发忙或异常中断：将 resuming 状态安全退回 paused，防止断点卡死")
+    void resumeFailureReleasesResumingCheckpointBackToPaused() {
+        ChatMessage userMsg = new ChatMessage();
+        userMsg.setId("m-orig");
+        userMsg.setSessionId(SESSION_ID);
+        userMsg.setRole(MessageRole.USER);
+        userMsg.setContent("持续头痛两天");
+        messageStore.add(userMsg);
+
+        ChatCheckpoint cp = new ChatCheckpoint();
+        cp.setId("cp-busy");
+        cp.setSessionId(SESSION_ID);
+        cp.setUserId(USER_ID);
+        cp.setUserMessageId("m-orig");
+        cp.setStatus(CheckpointStatus.PAUSED);
+        cp.setStage(CheckpointStage.BEFORE_LLM);
+        cp.setTerminalToolMode(1);
+        checkpointStore.put(cp.getId(), cp);
+
+        ActiveTurnRegistry.ActiveTurn busyTurn = activeTurnRegistry.register(SESSION_ID, USER_ID);
+        try {
+            chatService.stream(USER_ID, req("继续", SESSION_ID));
+            assertEquals(CheckpointStatus.PAUSED, cp.getStatus());
+        } finally {
+            activeTurnRegistry.unregister(SESSION_ID, busyTurn.turnId());
+        }
+    }
+
     private ChatDTO.MessageReq req(String content, String sessionId) {
         ChatDTO.MessageReq req = new ChatDTO.MessageReq();
         req.setContent(content);

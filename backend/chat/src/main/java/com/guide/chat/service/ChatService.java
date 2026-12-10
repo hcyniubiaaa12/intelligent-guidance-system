@@ -9,6 +9,7 @@ import com.guide.chat.dto.SseEvents;
 import com.guide.chat.entity.ChatCheckpoint;
 import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.ChatSession;
+import com.guide.chat.enums.CheckpointStatus;
 import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.mapper.ChatMessageMapper;
@@ -182,13 +183,11 @@ public class ChatService {
             String content = request.getContent() == null ? "" : request.getContent().trim();
             String resumeId = request.getResumeCheckpointId() == null ? null : request.getResumeCheckpointId().trim();
             ChatCheckpoint explicitResume = resolveExplicitCheckpoint(userId, request.getSessionId(), resumeId);
-            SessionResolution resolution = resolveSession(userId,
-                    explicitResume != null ? explicitResume.getSessionId() : request.getSessionId());
+            SessionResolution resolution = explicitResume != null
+                    ? loadContinuableSession(userId, explicitResume.getSessionId())
+                    : resolveSession(userId, request.getSessionId());
             ChatSession session = resolution.session();
             sessionId = session.getId();
-            if (explicitResume != null && !sessionId.equals(explicitResume.getSessionId())) {
-                throw new BizException(ErrorCode.CHECKPOINT_NOT_FOUND);
-            }
             // 轮次标记进 MDC：本轮所有日志（含 rag/kb/llm 各层）都带同一个标记，便于顺链排查
             MDC.put(TURN_KEY, turnTag(session));
             // 「本轮是不是该会话的首条主诉」**只算这一处**：两个消费者（声明是否采纳、session 事件带的
@@ -233,6 +232,9 @@ public class ChatService {
         ChatCheckpoint cp = checkpointService.findByIdForUser(resumeId, userId, requestedSessionId);
         if (cp == null) {
             throw new BizException(ErrorCode.CHECKPOINT_NOT_FOUND);
+        }
+        if (cp.getStatus() != CheckpointStatus.PAUSED) {
+            throw new BizException(ErrorCode.CHECKPOINT_CONFLICT);
         }
         return cp;
     }
@@ -295,22 +297,14 @@ public class ChatService {
         // ①.5 断点恢复 / 补充打断分流（置于规则硬门槛之前，避免「继续」被拦截且不落重复 USER 消息）
         if (agentProperties.isEnabled() && checkpointService != null) {
             if (explicitResume != null) {
-                if (!checkpointService.tryClaimForResume(explicitResume.getId(), sessionId)) {
-                    throw new BizException(ErrorCode.CHECKPOINT_CONFLICT);
-                }
                 log.info("断点续跑（显式按钮）：checkpointId={}", explicitResume.getId());
-                return agentLoopService.resume(userId, session, explicitResume, emitter)
-                        != AgentLoopService.TurnOutcome.PAUSED;
+                return executeResume(userId, session, explicitResume, emitter);
             }
             ChatCheckpoint paused = checkpointService.findLatestPaused(sessionId);
             if (paused != null) {
                 if (checkpointService.isPureResumeIntent(content)) {
-                    if (!checkpointService.tryClaimForResume(paused.getId(), sessionId)) {
-                        throw new BizException(ErrorCode.CHECKPOINT_CONFLICT);
-                    }
                     log.info("断点续跑（自然语言指令）：checkpointId={}", paused.getId());
-                    return agentLoopService.resume(userId, session, paused, emitter)
-                            != AgentLoopService.TurnOutcome.PAUSED;
+                    return executeResume(userId, session, paused, emitter);
                 }
                 if (checkpointService.tryDiscardPaused(paused.getId(), sessionId)
                         && StringUtils.hasText(paused.getPartialReply())) {
@@ -355,6 +349,42 @@ public class ChatService {
         }
         legacyGuidePipeline.run(userId, session, content, parts, emitter);
         return true;
+    }
+
+    private boolean executeResume(String userId, ChatSession session, ChatCheckpoint checkpoint, SseEmitter emitter) {
+        String sessionId = session.getId();
+        if (!checkpointService.tryClaimForResume(checkpoint.getId(), sessionId)) {
+            throw new BizException(ErrorCode.CHECKPOINT_CONFLICT);
+        }
+        boolean settled = false;
+        try {
+            boolean completed = agentLoopService.resume(userId, session, checkpoint, emitter)
+                    != AgentLoopService.TurnOutcome.PAUSED;
+            settled = true;
+            return completed;
+        } finally {
+            if (!settled) {
+                // 若因并发活跃流互斥、SSE 断连或未捕获异常提前退出，释放 resuming 回 paused
+                checkpointService.releaseResumingToPaused(checkpoint.getId(), sessionId);
+            }
+        }
+    }
+
+    /** 显式指定断点恢复时，必须命中本人且仍在进行中的原会话——绝不回落新建空会话 */
+    private SessionResolution loadContinuableSession(String userId, String sessionId) {
+        if (!StringUtils.hasText(sessionId)) {
+            throw new BizException(ErrorCode.CHECKPOINT_NOT_FOUND);
+        }
+        ChatSession existing = sessionMapper.selectById(sessionId);
+        if (existing == null || !userId.equals(existing.getUserId()) || !existing.continuable()) {
+            throw new BizException(ErrorCode.CHECKPOINT_NOT_FOUND);
+        }
+        if (existing.getArchived() != null && existing.getArchived() == 1) {
+            existing.setArchived(0);
+            sessionMapper.updateById(existing);
+            log.info("归档会话断点续聊，已自动取回主区：sessionId={}", existing.getId());
+        }
+        return new SessionResolution(existing, false);
     }
 
     /**

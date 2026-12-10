@@ -239,7 +239,7 @@
                   登录后我才能给您导诊 · <span class="p-composer__hintlink">去登录</span>
                 </button>
                 <button
-                  v-if="chat.streaming"
+                  v-if="chat.streaming && canPauseTurn"
                   type="button"
                   class="p-composer__send is-pause"
                   :disabled="pausing"
@@ -253,7 +253,7 @@
                 <button
                   v-else
                   class="p-composer__send"
-                  :disabled="partStage === 'awaiting' || !draft.trim()"
+                  :disabled="chat.streaming || partStage === 'awaiting' || !draft.trim()"
                   aria-label="发送"
                   @click="send()"
                 >
@@ -340,7 +340,8 @@ import {
   normalizeCheckpoint,
   pausedPlaceholderText,
   finalizePausedText,
-  shouldShowDisconnectError
+  shouldShowDisconnectError,
+  applyPausedBubble
 } from '../../utils/agentCheckpoint'
 import { extractRecentVisits, normalizeVisits } from '../../utils/recentVisits'
 import {
@@ -500,6 +501,8 @@ function onEnter(e) {
 let turnAbort = null
 // 暂停请求发送中（防止双击暂停重复请求）
 const pausing = ref(false)
+// 后端若未启用 Agent 断点（或已先收尾），pause 接口返回 paused=false 时自动退回普通等待态
+const canPauseTurn = ref(true)
 let pauseFallbackTimer = null
 let currentTurnCtl = null
 
@@ -649,18 +652,9 @@ async function openSession(id, mode = 'select') {
     mapOpen.value = false
     if (live) {
       replay.value = null
-      chat.restoreSession(id, entries)
       const cp = normalizeCheckpoint(d.activeCheckpoint)
-      if (cp) {
-        chat.setCheckpoint(cp)
-        chat.pushEntry({
-          type: 'ai',
-          content: cp.partialReply,
-          paused: true,
-          checkpointId: cp.checkpointId,
-          stage: cp.stage
-        })
-      }
+      chat.restoreSession(id, cp ? applyPausedBubble(entries, cp) : entries)
+      if (cp) chat.setCheckpoint(cp)
       const started = d.messages.some(m => m.role === 'user') || Boolean(cp)
       partStage.value = started ? 'locked' : 'awaiting'
       partsSubmitted.value = started
@@ -893,10 +887,15 @@ function send(text) {
     const oldCpId = chat.activeCheckpoint.checkpointId
     const pausedBubble = chat.entries.find((e) => e.type === 'ai' && e.checkpointId === oldCpId)
     if (pausedBubble) {
+      const savedVisits = Array.isArray(pausedBubble.pendingVisits) ? pausedBubble.pendingVisits : []
+      delete pausedBubble.pendingVisits
       const archivedText = finalizePausedText(pausedBubble.content)
       if (archivedText) {
         pausedBubble.content = archivedText
         pausedBubble.paused = false
+        if (savedVisits.length) {
+          chat.pushEntry({ type: 'visits', visits: savedVisits })
+        }
       } else {
         chat.removeEntry(pausedBubble)
       }
@@ -930,9 +929,8 @@ async function pauseCurrentTurn() {
   pausing.value = true
   turnStatus.value = '正在暂停…'
   const seqSnapshot = turnSeq
-  if (currentTurnCtl && currentTurnCtl.seq === seqSnapshot) {
-    currentTurnCtl.userInitiatedPause = true
-  }
+  const ctl = currentTurnCtl && currentTurnCtl.seq === seqSnapshot ? currentTurnCtl : null
+  if (ctl) ctl.userInitiatedPause = true
   const sid = chat.sessionId
   if (!sid) {
     clearPauseTimer()
@@ -947,12 +945,20 @@ async function pauseCurrentTurn() {
   clearPauseTimer()
   pauseFallbackTimer = setTimeout(() => {
     pauseFallbackTimer = null
-    if (!chat.streaming || !currentTurnCtl || currentTurnCtl.seq !== turnSeq) return
+    if (!chat.streaming || !currentTurnCtl || currentTurnCtl.seq !== seqSnapshot) return
     currentTurnCtl.pauseTimedOut = true
     turnAbort?.abort()
   }, 4000)
   try {
-    await pauseTurn(sid)
+    const res = await pauseTurn(sid)
+    if (res && res.paused === false && chat.streaming && currentTurnCtl === ctl && !ctl?.paused) {
+      // 未命中可暂停的活跃轮次（如未启用 Agent 模式或服务端已先完成）：停止兜底中止，保持流自然结束
+      clearPauseTimer()
+      pausing.value = false
+      canPauseTurn.value = false
+      if (ctl) ctl.userInitiatedPause = false
+      turnStatus.value = DEFAULT_WAIT_TEXT
+    }
   } catch (e) {
     console.warn('[chat] 暂停请求异常，等待流收敛或对账', e)
   }
@@ -965,10 +971,11 @@ let turnSeq = 0
 async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null } = {}) {
   if (chat.streaming) return
   const seq = ++turnSeq
-  const turnCtl = { seq, userInitiatedPause: false, pauseTimedOut: false }
+  const turnCtl = { seq, userInitiatedPause: false, pauseTimedOut: false, paused: false }
   currentTurnCtl = turnCtl
   clearPauseTimer()
   pausing.value = false
+  canPauseTurn.value = true
   chat.streaming = true
   turnAnnouncement.value = ''
   turnStatus.value = resumeCheckpointId
@@ -1007,7 +1014,8 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
     if (partsToSend.length && !turnErrored) partsSubmitted.value = true
   }
 
-  let pendingVisits = []
+  let pendingVisits = Array.isArray(reuseBubble?.pendingVisits) ? [...reuseBubble.pendingVisits] : []
+  if (reuseBubble && reuseBubble.pendingVisits) delete reuseBubble.pendingVisits
   let pendingBooking = null
   let turnBooking = null
   let errorMessage = ''
@@ -1080,9 +1088,13 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
 
         onPaused: (payload) => {
           turnPaused = true
+          turnCtl.paused = true
           clearPauseTimer()
           pausing.value = false
           if (partsToSend.length) partsSubmitted.value = true
+          if (pendingVisits.length) {
+            bubble.pendingVisits = [...pendingVisits]
+          }
           const cp = normalizeCheckpoint(payload)
           if (cp) {
             chat.setCheckpoint(cp)
@@ -1210,6 +1222,18 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
           const deptName = recon.booking?.deptName || detail.session?.actualDept || ''
           endTurn(deptName ? `已为您完成挂号：${deptName}` : '本次挂号已完成')
           nextTick(() => scrollToBottom(true))
+        } else if (detail && Array.isArray(detail.messages)) {
+          const restored = toReplayEntries(detail)
+          const nonPlaceholderCount = chat.entries.filter((e) => e !== bubble).length
+          if (restored.length > nonPlaceholderCount) {
+            markPartsDelivered()
+            chat.clearCheckpoint()
+            chat.restoreSession(currentSessionId, restored)
+            endTurn()
+          } else {
+            if (!bubble.content) chat.removeEntry(bubble)
+            endTurn()
+          }
         } else {
           if (!bubble.content) chat.removeEntry(bubble)
           endTurn()

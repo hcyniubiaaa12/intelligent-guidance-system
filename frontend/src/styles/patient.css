@@ -252,7 +252,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 12px;
+  gap: 8px 12px;
   margin-top: 12px;
 }
 .p-ai__resume-btn {

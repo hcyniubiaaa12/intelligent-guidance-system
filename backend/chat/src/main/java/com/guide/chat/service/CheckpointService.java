@@ -53,17 +53,23 @@ public class CheckpointService {
         return PURE_RESUME_PHRASES.contains(normalized);
     }
 
+    /** 构造按会话查询最新 {@code paused} 断点的条件 */
+    public static com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ChatCheckpoint> latestPausedQuery(
+            String sessionId) {
+        return Wrappers.<ChatCheckpoint>lambdaQuery()
+                .eq(ChatCheckpoint::getSessionId, sessionId)
+                .eq(ChatCheckpoint::getStatus, CheckpointStatus.PAUSED)
+                .orderByDesc(ChatCheckpoint::getUpdatedAt)
+                .orderByDesc(ChatCheckpoint::getId)
+                .last("LIMIT 1");
+    }
+
     /** 查询会话当前最新处于 {@code paused} 状态的断点 */
     public ChatCheckpoint findLatestPaused(String sessionId) {
         if (sessionId == null || sessionId.isBlank()) {
             return null;
         }
-        return checkpointMapper.selectOne(Wrappers.<ChatCheckpoint>lambdaQuery()
-                .eq(ChatCheckpoint::getSessionId, sessionId)
-                .eq(ChatCheckpoint::getStatus, CheckpointStatus.PAUSED)
-                .orderByDesc(ChatCheckpoint::getUpdatedAt)
-                .orderByDesc(ChatCheckpoint::getId)
-                .last("LIMIT 1"));
+        return checkpointMapper.selectOne(latestPausedQuery(sessionId));
     }
 
     /** 按主键查询并校验归属（非本人或不属于该会话一律返回 null） */
@@ -126,6 +132,15 @@ public class CheckpointService {
         }
         return checkpointMapper.tryTransitionStatus(checkpointId, sessionId,
                 CheckpointStatus.PAUSED.getCode(), CheckpointStatus.DISCARDED.getCode()) > 0;
+    }
+
+    /** 恢复过程中途异常中断未形成终答时，将状态安全退回 {@code paused} 防止断点永久卡死在 {@code resuming} */
+    public boolean releaseResumingToPaused(String checkpointId, String sessionId) {
+        if (checkpointId == null || checkpointId.isBlank() || sessionId == null || sessionId.isBlank()) {
+            return false;
+        }
+        return checkpointMapper.tryTransitionStatus(checkpointId, sessionId,
+                CheckpointStatus.RESUMING.getCode(), CheckpointStatus.PAUSED.getCode()) > 0;
     }
 
     // —— JSON 快照编解码 ——

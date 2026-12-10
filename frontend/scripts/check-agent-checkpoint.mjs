@@ -70,6 +70,7 @@ check('applyPausedBubble：同 checkpointId 原地更新暂停态，新 checkpoi
   assert.equal(base.length, 1)
   assert.equal(added.length, 2)
   assert.deepEqual(added[1], {
+    id: 'paused-cp-1',
     type: 'ai',
     content: '',
     paused: true,

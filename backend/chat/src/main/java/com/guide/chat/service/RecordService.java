@@ -10,7 +10,6 @@ import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.ChatToolTrace;
 import com.guide.chat.entity.GuideRecord;
-import com.guide.chat.enums.CheckpointStatus;
 import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
@@ -743,12 +742,7 @@ public class RecordService {
         if (checkpointMapper == null || session.getStatus() != SessionStatus.ONGOING) {
             return null;
         }
-        ChatCheckpoint cp = checkpointMapper.selectOne(Wrappers.<ChatCheckpoint>lambdaQuery()
-                .eq(ChatCheckpoint::getSessionId, session.getId())
-                .eq(ChatCheckpoint::getStatus, CheckpointStatus.PAUSED)
-                .orderByDesc(ChatCheckpoint::getUpdatedAt)
-                .orderByDesc(ChatCheckpoint::getId)
-                .last("LIMIT 1"));
+        ChatCheckpoint cp = checkpointMapper.selectOne(CheckpointService.latestPausedQuery(session.getId()));
         if (cp == null) {
             return null;
         }

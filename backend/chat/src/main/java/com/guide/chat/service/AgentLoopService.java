@@ -333,6 +333,7 @@ public class AgentLoopService {
                                     boolean hasPendingTools, SseEmitter emitter) {
         String sessionId = ctx.session.getId();
         ActiveTurnRegistry.ActiveTurn activeTurn = activeTurnRegistry.register(sessionId, ctx.userId);
+        ctx.activeTurnId = activeTurn.turnId();
         CancelToken cancelToken = activeTurn.cancelToken();
         try {
             return executeLoopWithToken(ctx, initialBatchCalls, initialBatchStart, hasPendingTools,
@@ -979,6 +980,10 @@ public class AgentLoopService {
         } else {
             cpId = ctx.checkpointId != null ? ctx.checkpointId : IdWorker.getIdStr();
         }
+        // 先释放活动轮次占位再下发 paused 事件，避免客户端收到事件后秒点「继续回答」撞上旧轮次的 CHAT_TURN_BUSY
+        if (ctx.activeTurnId != null) {
+            activeTurnRegistry.unregister(sessionId, ctx.activeTurnId);
+        }
         try {
             send(emitter, SseEvents.PAUSED, new SseEvents.PausedEvent(
                     sessionId, cpId, stage.getCode(), partialReply, true));
@@ -1576,18 +1581,19 @@ public class AgentLoopService {
         if (resumed == null || resumed.isEmpty()) {
             return prior;
         }
-        String tail = prior.substring(Math.max(0, prior.length() - OVERLAP_WINDOW_MAX));
-        int overlap = suffixPrefixOverlap(tail, resumed);
-        return prior + resumed.substring(overlap);
+        return prior + resumed.substring(overlapLength(prior, resumed));
     }
 
     private static String trimOverlapOnly(String prior, String resumed) {
         if (prior == null || prior.isEmpty() || resumed == null || resumed.isEmpty()) {
             return resumed == null ? "" : resumed;
         }
+        return resumed.substring(overlapLength(prior, resumed));
+    }
+
+    private static int overlapLength(String prior, String resumed) {
         String tail = prior.substring(Math.max(0, prior.length() - OVERLAP_WINDOW_MAX));
-        int overlap = suffixPrefixOverlap(tail, resumed);
-        return resumed.substring(overlap);
+        return suffixPrefixOverlap(tail, resumed);
     }
 
     private static int suffixPrefixOverlap(String tail, String incoming) {
@@ -1695,6 +1701,7 @@ public class AgentLoopService {
         final Map<String, String> resultsBySignature;
         final Map<String, String> toolMessageByCallId;
         String checkpointId;
+        String activeTurnId;
         boolean toolsAllowed = true;
         boolean wrapUpInjected = false;
         boolean emptyRetried = false;

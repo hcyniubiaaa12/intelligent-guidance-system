@@ -91,6 +91,7 @@ export function applyPausedBubble(entries, rawCheckpoint) {
   }
 
   list.push({
+    id: `paused-${cp.checkpointId}`,
     type: 'ai',
     content: cp.partialReply,
     paused: true,
