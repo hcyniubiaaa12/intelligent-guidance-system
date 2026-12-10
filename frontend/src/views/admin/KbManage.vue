@@ -484,29 +484,84 @@
     </el-dialog>
 
     <!-- 切片抽屉 -->
-    <el-drawer v-model="chunksVisible" :title="chunksTitle" size="620px">
+    <el-drawer v-model="chunksVisible" size="680px">
+      <template #header>
+        <div class="kb-drawer-hd">
+          <span class="kb-drawer-hd__title" :title="chunksTitle">{{ chunksTitle }}</span>
+          <div v-if="hasAnyTableChunk" class="kb-chunk__mode" role="group" aria-label="本页表格切片默认展示方式">
+            <button
+              type="button"
+              class="kb-chunk__mode-btn"
+              :class="{ 'is-on': chunkTableMode === 'table' }"
+              @click="setChunkTableMode('table')"
+            >表格</button>
+            <button
+              type="button"
+              class="kb-chunk__mode-btn"
+              :class="{ 'is-on': chunkTableMode === 'raw' }"
+              @click="setChunkTableMode('raw')"
+            >原文</button>
+          </div>
+        </div>
+      </template>
       <div v-if="chunksLoading" class="a-empty">加载中…</div>
-      <div v-else-if="!chunks.length" class="a-empty">
+      <div v-else-if="!chunkEntries.length" class="a-empty">
         {{ chunkPage.total ? '本页没有切片' : '这份文档还没有切片' }}
       </div>
       <div v-else class="kb-chunks">
-        <div v-for="c in chunks" :key="c.id" class="kb-chunk">
+        <div v-for="entry in chunkEntries" :key="entry.chunk.id" class="kb-chunk">
           <div class="kb-chunk__head">
-            <span class="kb-chunk__seq">#{{ c.seq }}</span>
-            <span class="a-tag" :class="chunkTagClass(c.chunkType)">
-              {{ chunkTypeText(c.chunkType) }}
+            <span class="kb-chunk__seq">#{{ entry.chunk.seq }}</span>
+            <span class="a-tag" :class="chunkTagClass(entry.chunk.chunkType)">
+              {{ chunkTypeText(entry.chunk.chunkType) }}
             </span>
-            <span class="kb-chunk__title">{{ c.title || '（无标题）' }}</span>
+            <span class="kb-chunk__title">{{ entry.chunk.title || '（无标题）' }}</span>
             <!-- 本标题下第几块：只在正文片上有值（标题片是节名本身、表格片是整块语义单元，都不占号） -->
-            <span v-if="c.noInSection" class="kb-chunk__no">
-              第 {{ c.noInSection }} 块 / 共 {{ c.sectionTotal }} 块
+            <span v-if="entry.chunk.noInSection" class="kb-chunk__no">
+              第 {{ entry.chunk.noInSection }} 块 / 共 {{ entry.chunk.sectionTotal }} 块
             </span>
-            <span v-if="!isTitleChunk(c)" class="a-panel__hint">
-              {{ (c.content || '').length }} 字
+            <span v-if="!isTitleChunk(entry.chunk)" class="a-panel__hint">
+              {{ (entry.chunk.content || '').length }} 字
             </span>
+            <!-- 含表格内容的切片可随时在「解析表格」与「原文」间切换 -->
+            <div v-if="entry.hasTable" class="kb-chunk__mode kb-chunk__mode--item" role="group" aria-label="切换本片表格展示方式">
+              <button
+                type="button"
+                class="kb-chunk__mode-btn"
+                :class="{ 'is-on': effectiveChunkMode(entry.chunk.id) === 'table' }"
+                @click="setSingleChunkMode(entry.chunk.id, 'table')"
+              >表格</button>
+              <button
+                type="button"
+                class="kb-chunk__mode-btn"
+                :class="{ 'is-on': effectiveChunkMode(entry.chunk.id) === 'raw' }"
+                @click="setSingleChunkMode(entry.chunk.id, 'raw')"
+              >原文</button>
+            </div>
           </div>
           <!-- 标题片的正文与 title 列**是同一个字符串**，再渲染一遍 body 就是两行一模一样 -->
-          <pre v-if="!isTitleChunk(c)" class="kb-chunk__body">{{ c.content }}</pre>
+          <template v-if="!isTitleChunk(entry.chunk)">
+            <div v-if="entry.hasTable && effectiveChunkMode(entry.chunk.id) === 'table'" class="kb-chunk__blocks">
+              <template v-for="(blk, bi) in entry.blocks" :key="bi">
+                <div v-if="blk.type === 'table'" class="kb-mdtable-wrap">
+                  <table class="kb-mdtable">
+                    <thead v-if="blk.headers.length">
+                      <tr>
+                        <th v-for="(h, hi) in blk.headers" :key="hi">{{ h }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="(row, ri) in blk.rows" :key="ri">
+                        <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <pre v-else class="kb-chunk__body">{{ blk.text }}</pre>
+              </template>
+            </div>
+            <pre v-else class="kb-chunk__body">{{ entry.chunk.content }}</pre>
+          </template>
         </div>
       </div>
       <!-- 分页在抽屉底部常驻：一份几百片的文档不该一屏全渲染出来（2026-10-14 起后端按页取） -->
@@ -533,6 +588,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Close, Document, QuestionFilled, UploadFilled } from '@element-plus/icons-vue'
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
 import { paramTip, paramConstraint } from '../../utils/adminParamHelp'
+import { parseChunkBlocks } from '../../utils/markdownTable'
 import {
   pageKbDocs, uploadKbDoc, getKbChunks, reprocessKbDoc, deleteKbDoc,
   listKbDepts, updateKbDept, createKbDept, pageKbTerms, toggleKbTerm, createKbTerm,
@@ -914,6 +970,36 @@ const chunksTitle = ref('切片')
 /** 抽屉当前看的是哪份文档：翻页/切条数要带着它重新请求 */
 const chunksDocId = ref('')
 const chunkPage = reactive({ current: 1, size: 10, total: 0 })
+/** 表格切片展示模式：默认解析渲染为可视化 table，支持切回原始 Markdown 文本核对 */
+const chunkTableMode = ref('table')
+const chunkViewOverrides = ref({})
+
+function clearChunkOverrides() {
+  chunkViewOverrides.value = {}
+}
+
+function setChunkTableMode(mode) {
+  chunkTableMode.value = mode
+  clearChunkOverrides()
+}
+
+function effectiveChunkMode(id) {
+  return chunkViewOverrides.value[id] || chunkTableMode.value
+}
+
+function setSingleChunkMode(id, mode) {
+  chunkViewOverrides.value = { ...chunkViewOverrides.value, [id]: mode }
+}
+
+const chunkEntries = computed(() =>
+  chunks.value.map((chunk) => {
+    const blocks = isTitleChunk(chunk) ? [] : parseChunkBlocks(chunk.content)
+    const hasTable = blocks.some((b) => b.type === 'table')
+    return { chunk, blocks, hasTable }
+  })
+)
+
+const hasAnyTableChunk = computed(() => chunkEntries.value.some((entry) => entry.hasTable))
 
 /** 片类型展示文案：后端给的是枚举编码值（小写），文案只在这里映射一次 */
 const CHUNK_TYPE_TEXT = {
@@ -949,6 +1035,7 @@ function isTitleChunk(c) {
 
 async function loadChunks(pageNo = chunkPage.current) {
   chunksLoading.value = true
+  clearChunkOverrides()
   try {
     const data = await getKbChunks(chunksDocId.value, pageNo, chunkPage.size)
     chunks.value = data.records || []
@@ -972,6 +1059,8 @@ async function openChunks(row) {
   chunks.value = []
   chunkPage.current = 1
   chunkPage.total = 0
+  chunkTableMode.value = 'table'
+  clearChunkOverrides()
   chunksVisible.value = true
   await loadChunks(1)
 }
@@ -1411,9 +1500,108 @@ onUnmounted(() => {
 }
 .kb-chunk__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
+}
+.kb-drawer-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding-right: 8px;
+}
+.kb-drawer-hd__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.kb-chunk__mode {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--wash);
+  flex-shrink: 0;
+}
+.kb-chunk__mode--item {
+  margin-left: auto;
+}
+.kb-chunk__mode-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background .18s ease, color .18s ease;
+}
+.kb-chunk__mode-btn:hover {
+  color: var(--ink);
+}
+.kb-chunk__mode-btn.is-on {
+  background: var(--card);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .06);
+}
+.kb-chunk__blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kb-mdtable-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+}
+.kb-mdtable {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+.kb-mdtable th,
+.kb-mdtable td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+.kb-mdtable th:last-child,
+.kb-mdtable td:last-child {
+  border-right: none;
+}
+.kb-mdtable tbody tr:last-child td {
+  border-bottom: none;
+}
+.kb-mdtable thead th {
+  background: var(--wash);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.kb-mdtable tbody tr:hover td {
+  background: var(--wash-accent);
 }
 .kb-chunk__seq {
   font-size: 11px;
