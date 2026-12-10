@@ -24,11 +24,13 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -60,6 +62,8 @@ class DocIngestServiceTest {
     @BeforeEach
     void setUp() {
         when(sysConfigService.getInt(anyString(), anyInt())).thenReturn(400);
+        when(sysConfigService.getBoolean(anyString(), anyBoolean()))
+                .thenAnswer(inv -> inv.getArgument(1));
         when(kbDocService.require(DOC_ID)).thenReturn(doc());
         // 默认：抽取不出词，原样返回切片（多数测试不关心抽取）
         when(termExtractor.extract(eq(DOC_ID), anyList()))
@@ -159,6 +163,25 @@ class DocIngestServiceTest {
 
         assertThat(total).isEqualTo(2);
         verify(chunkIndexService).indexChunks(eq(DOC_ID), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("入库术语提取开关关闭时跳过术语提取与白名单合并，切片直接按原样写入索引")
+    void skipsTermExtractionWhenSwitchDisabled() {
+        List<ChunkInput> split = chunks(4);
+        when(docSplitter.split(any(), any(), anyString())).thenReturn(split);
+        when(kbDocService.exists(DOC_ID)).thenReturn(true);
+        when(sysConfigService.getBoolean(SysConfigService.KEY_TERM_EXTRACT_ENABLED,
+                SysConfigService.DEFAULT_TERM_EXTRACT_ENABLED)).thenReturn(false);
+
+        int total = service.splitAndIndex(DOC_ID, blocks(), t -> {
+        }, d -> {
+        });
+
+        assertThat(total).isEqualTo(4);
+        verify(termExtractor, never()).extract(anyString(), anyList());
+        verify(medicalTermService, never()).mergeExtracted(anyString(), anyList());
+        verify(chunkIndexService).indexChunks(eq(DOC_ID), anyString(), eq(split));
     }
 
     private KbDoc doc() {

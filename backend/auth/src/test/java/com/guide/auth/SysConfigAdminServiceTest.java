@@ -94,6 +94,12 @@ class SysConfigAdminServiceTest {
         assertEquals("true", termReview.getDefaultValue());
         // 切分参数也在这个分组（知识库页），本轮不给它们单独开页面
         assertTrue(kb.stream().anyMatch(p -> SysConfigService.KEY_CHUNK_TARGET_LENGTH.equals(p.getKey())));
+        SysConfigAdminDTO.ParamVO termExtract = kb.stream()
+                .filter(p -> SysConfigService.KEY_TERM_EXTRACT_ENABLED.equals(p.getKey())).findFirst().orElseThrow();
+        assertEquals("bool", termExtract.getType());
+        assertEquals("true", termExtract.getDefaultValue());
+        assertTrue(link.stream().noneMatch(p -> SysConfigService.KEY_TERM_EXTRACT_ENABLED.equals(p.getKey())),
+                "入库术语提取开关应归知识库页，不该挂在 LLM 配置页");
     }
 
     @Test
@@ -329,5 +335,20 @@ class SysConfigAdminServiceTest {
         service.updateParams(update(SysConfigService.KEY_RETRIEVE_TOP_N, "5").getItems());
 
         verify(configMapper).insert(any(SysConfig.class));
+    }
+
+    @Test
+    @DisplayName("入库术语提取开关可独立在知识库组保存为 false / true，且不触发切分长度跨项校验")
+    void termExtractSwitchCanToggleCleanly() {
+        when(configMapper.selectOne(any())).thenReturn(null);
+
+        service.updateParams(update(SysConfigService.KEY_TERM_EXTRACT_ENABLED, "false").getItems());
+
+        ArgumentCaptor<SysConfig> captor = ArgumentCaptor.forClass(SysConfig.class);
+        verify(configMapper).insert(captor.capture());
+        assertEquals(SysConfigService.KEY_TERM_EXTRACT_ENABLED, captor.getValue().getConfigKey());
+        assertEquals("false", captor.getValue().getConfigValue());
+        verify(sysConfigService, never()).getInt(eq(SysConfigService.KEY_CHUNK_TARGET_LENGTH), anyInt());
+        verify(sysConfigService).refresh();
     }
 }

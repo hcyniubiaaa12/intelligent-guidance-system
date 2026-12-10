@@ -97,6 +97,29 @@
           </div>
         </template>
       </div>
+      <!-- 入库术语提取开关：允许按需跳过模型抽词以缩短文档入库耗时 -->
+      <div class="a-strip">
+        <span class="a-strip__title">术语提取</span>
+        <span class="a-strip__desc">
+          <template v-if="termExtractLoading">加载中…</template>
+          <template v-else-if="!termExtractRule">开关加载失败</template>
+          <template v-else>
+            {{ termExtractRule.value === 'true'
+              ? '文档切分完成时自动提取医学术语（开启后入库耗时较长）'
+              : '已关闭，新入库或重新处理的文档将跳过术语提取以加快入库' }}
+          </template>
+        </span>
+        <div v-if="termExtractRule" class="a-strip__ops">
+          <el-switch
+            :model-value="termExtractRule.value === 'true'"
+            :loading="termExtractSaving"
+            inline-prompt
+            active-text="开启"
+            inactive-text="关闭"
+            @change="toggleTermExtract"
+          />
+        </div>
+      </div>
 
       <div class="kb-toolbar">
         <el-select
@@ -530,6 +553,7 @@ function switchTab(t) {
   const next = VALID_TABS.has(t) ? t : 'doc'
   tab.value = next
   if (next === 'dept' && !depts.value.length) loadDepts()
+  if (next === 'doc' && !termExtractRule.value) loadTermExtractRule()
   if (next === 'term') {
     loadTermRule()
     loadTerms()
@@ -761,9 +785,11 @@ function progressOf(row) {
     return { text: `解析中 ${pct}%`, ratio: pct, tone: '' }
   }
   if (task.stage === 'split') {
-    // 切分之后还有一步术语抽取（入库即抽取），两者都计入 split 阶段；
-    // 仍无百分比——切出多少片是切分的结果，抽取也不是可线性推进的量
-    return { text: '正在切分与提取术语', ratio: null }
+    // 开启入库提取时，split 阶段包含切分与术语抽取；关闭提取时仅做文档切分
+    return {
+      text: termExtractRule.value?.value === 'false' ? '正在切分文档' : '正在切分与提取术语',
+      ratio: null
+    }
   }
   if (task.stage === 'embed') {
     const total = task.total || 0
@@ -1137,40 +1163,69 @@ async function saveSplitParams() {
 // 展开时才拉：默认收起，不为一个折叠面板在进页面时多发一次请求
 watch(splitOpen, () => loadSplitParams())
 
-// —— 术语人工审核开关（与词表同页：抽出了什么 / 要不要我确认，是一件事的两半）——
+// —— 知识库开关（共用同一份参数读取与乐观切换逻辑）——
 const termRule = ref(null)
 const termRuleLoading = ref(false)
 const termRuleSaving = ref(false)
 
-async function loadTermRule() {
-  termRuleLoading.value = true
+const termExtractRule = ref(null)
+const termExtractLoading = ref(false)
+const termExtractSaving = ref(false)
+
+function syncKbFlags(params) {
+  termRule.value = params.find((p) => p.key === 'term.manual.review') || null
+  termExtractRule.value = params.find((p) => p.key === 'term.extract.enabled') || null
+}
+
+async function loadKbToggle(loadingRef) {
+  loadingRef.value = true
   try {
-    const params = await getKbParams()
-    // 只认术语审核开关这一项，其余（切分三档）当前页面没有端点可改，不渲染
-    termRule.value = params.find((p) => p.key === 'term.manual.review') || null
+    syncKbFlags(await getKbParams())
   } catch (e) {
-    termRule.value = null
     ElMessage.error(errText(e))
   } finally {
-    termRuleLoading.value = false
+    loadingRef.value = false
   }
 }
 
-async function toggleTermRule(enabled) {
-  if (!termRule.value) return
-  const prev = termRule.value.value
-  termRule.value.value = enabled ? 'true' : 'false'
-  termRuleSaving.value = true
+async function saveKbToggle(targetRef, savingRef, enabled, { onMsg, offMsg }) {
+  if (!targetRef.value) return
+  const prev = targetRef.value.value
+  const key = targetRef.value.key
+  targetRef.value.value = enabled ? 'true' : 'false'
+  savingRef.value = true
   try {
-    await saveKbParams([{ key: termRule.value.key, value: String(termRule.value.value) }])
-    ElMessage.success(enabled ? '已开启人工确认' : '已切换自动生效')
-    termRule.value = await getKbParams().then((p) => p.find((x) => x.key === 'term.manual.review'))
+    await saveKbParams([{ key, value: String(targetRef.value.value) }])
+    ElMessage.success(enabled ? onMsg : offMsg)
+    syncKbFlags(await getKbParams())
   } catch (e) {
-    termRule.value.value = prev
+    targetRef.value.value = prev
     ElMessage.error(errText(e))
   } finally {
-    termRuleSaving.value = false
+    savingRef.value = false
   }
+}
+
+function loadTermRule() {
+  return loadKbToggle(termRuleLoading)
+}
+
+function loadTermExtractRule() {
+  return loadKbToggle(termExtractLoading)
+}
+
+function toggleTermRule(enabled) {
+  return saveKbToggle(termRule, termRuleSaving, enabled, {
+    onMsg: '已开启人工确认',
+    offMsg: '已切换自动生效'
+  })
+}
+
+function toggleTermExtract(enabled) {
+  return saveKbToggle(termExtractRule, termExtractSaving, enabled, {
+    onMsg: '已开启入库术语提取',
+    offMsg: '已关闭入库术语提取（加快入库）'
+  })
 }
 
 function filterPendingTerms() {
@@ -1253,6 +1308,8 @@ onMounted(async () => {
   const initialTab = route.query.tab ? String(route.query.tab) : ''
   if (VALID_TABS.has(initialTab) && initialTab !== 'doc') {
     switchTab(initialTab)
+  } else {
+    loadTermExtractRule()
   }
 })
 

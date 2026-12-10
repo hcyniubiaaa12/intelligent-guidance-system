@@ -13,6 +13,8 @@ const PARAM_TIPS = {
   'chunk.target.length': '文档切分时优先靠近的目标字数',
   'chunk.max.length': '单条切片的最大字数，须大于等于目标长度',
   'chunk.model.min.length': '无标题长文达到此字数时启用智能分段，须大于等于上限',
+  'term.extract.enabled': '文档切分完成时是否提取医学术语；关闭可跳过模型抽取步骤，明显缩短入库耗时',
+  'term.manual.review': '开启后新提取的术语需在术语白名单页面确认才生效；关闭则提取后立即生效',
   'sensitive.window.minutes': '统计违规触发次数的最近时间范围',
   'sensitive.banned.warn.count': '时间窗口内命中禁止词达到此次数触发警告',
   'sensitive.banned.mute.count': '时间窗口内命中禁止词达到此次数自动禁言，须大于警告阈值',

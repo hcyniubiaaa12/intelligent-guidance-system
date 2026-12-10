@@ -49,8 +49,8 @@ public class SysConfigAdminService {
         /** 敏感词处置：统计窗口与警告/禁言阈值（用户管理页「敏感词库 → 处置规则」） */
         SENSITIVE,
         /**
-         * 知识库页参数：文档切分三档（`chunk_broken` 的修复动作靠它）+ **术语人工审核开关**
-         * （与「哪些词被抽出来」同页——"抽出了什么"和"要不要我确认"是一件事的两半）。
+         * 知识库页参数：文档切分三档（`chunk_broken` 的修复动作靠它）+ **入库术语提取开关**
+         * + **术语人工审核开关**（与「哪些词被抽出来」同页——"抽出了什么"和"要不要我确认"是一件事的两半）。
          *
          * <p><b>为什么叫 KB 而不是 CHUNK</b>：这一组现在装着切分参数与术语开关两类东西，
          * 叫 CHUNK 会名不副实（一个叫切分却装术语开关的分组，下一个人一定会建第二个分组）。
@@ -81,6 +81,9 @@ public class SysConfigAdminService {
                     "0–1", "低于此值标记为低置信度盲区，不参与采纳率统计", ParamGroup.LINK),
             new ParamSpec(SysConfigService.KEY_TERM_MANUAL_REVIEW, "术语人工审核开关", ParamType.BOOL, 0, 0, "true",
                     "", "开启后模型抽取的术语默认待确认，需在本页「全部启用」；关闭则抽取即生效", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_TERM_EXTRACT_ENABLED, "入库术语提取开关", ParamType.BOOL, 0, 0,
+                    String.valueOf(SysConfigService.DEFAULT_TERM_EXTRACT_ENABLED), "",
+                    "开启后文档切分完成时自动提取医学术语；关闭可跳过提取以加快入库", ParamGroup.KB),
             new ParamSpec(SysConfigService.KEY_PROFILE_TAG_MAX, "档案标签条数上限", ParamType.INT, 1, 50,
                     String.valueOf(SysConfigService.DEFAULT_PROFILE_TAG_MAX),
                     "1–50", "健康档案每类标签（既往病史/长期用药/过敏史）最多可选条数", ParamGroup.LINK),

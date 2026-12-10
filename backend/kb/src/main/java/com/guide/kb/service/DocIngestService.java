@@ -163,6 +163,11 @@ public class DocIngestService {
      * 这里再兜一层防"抽取器本身抛"与"合并写库失败"。
      */
     private List<ChunkInput> extractTerms(String docId, List<ChunkInput> chunks) {
+        if (!sysConfigService.getBoolean(SysConfigService.KEY_TERM_EXTRACT_ENABLED,
+                SysConfigService.DEFAULT_TERM_EXTRACT_ENABLED)) {
+            log.info("入库术语提取开关已关闭，跳过术语提取直接入库：docId={} 切片 {} 条", docId, chunks.size());
+            return chunks;
+        }
         try {
             TermExtractor.ExtractionResult result = termExtractor.extract(docId, chunks);
             try {

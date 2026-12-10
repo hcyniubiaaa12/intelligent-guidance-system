@@ -401,5 +401,6 @@ INSERT INTO `sys_config` (`id`, `config_key`, `config_value`, `remark`) VALUES
 ('c25', 'memory.extract.confidence.min',     '0.6',  '长期记忆：抽取结果最小置信度（低于它丢弃）'),
 ('c26', 'memory.extract.session.max',        '3',    '长期记忆：单会话最多抽取次数'),
 ('c27', 'memory.candidate.expire.days',      '30',   '档案候选：未处理自动失效天数'),
-('c28', 'memory.block.chars',                '500',  '长期记忆：注入块总字数上限')
+('c28', 'memory.block.chars',                '500',  '长期记忆：注入块总字数上限'),
+('c29', 'term.extract.enabled',              'true', '入库术语提取开关（关闭时跳过文档切分后的术语提取以加快入库）')
 ON DUPLICATE KEY UPDATE `updated_at` = `updated_at`;

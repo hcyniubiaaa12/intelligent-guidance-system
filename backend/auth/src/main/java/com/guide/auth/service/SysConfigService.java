@@ -24,6 +24,8 @@ public class SysConfigService {
     public static final String KEY_ASK_MAX_ROUNDS = "chat.ask.max.rounds";
     public static final String KEY_LOW_CONFIDENCE = "guide.low.confidence";
     public static final String KEY_TERM_MANUAL_REVIEW = "term.manual.review";
+    /** 入库术语提取开关：开启后切分完成时自动提取医学术语；关闭可跳过提取以加快入库 */
+    public static final String KEY_TERM_EXTRACT_ENABLED = "term.extract.enabled";
 
     /** 敏感词违规的统计窗口（分钟，滑动窗口） */
     public static final String KEY_SENSITIVE_WINDOW_MINUTES = "sensitive.window.minutes";
@@ -80,6 +82,7 @@ public class SysConfigService {
      */
     public static final int DEFAULT_RETRIEVE_TOP_K = 10;
     public static final int DEFAULT_RETRIEVE_TOP_N = 5;
+    public static final boolean DEFAULT_TERM_EXTRACT_ENABLED = true;
 
     /** 切分参数的代码侧默认值（与 SplitParams 的常量同值，改一处即可） */
     public static final int DEFAULT_CHUNK_TARGET_LENGTH = 400;
