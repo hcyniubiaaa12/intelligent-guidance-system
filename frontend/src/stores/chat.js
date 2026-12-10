@@ -16,6 +16,8 @@ export const useChatStore = defineStore('chat', () => {
   const sessionId = ref('')
   const entries = ref([])
   const streaming = ref(false)
+  // 当前进行中会话的暂停状态（{ checkpointId, stage, partialReply } | null），供「继续回答」或输入继续续跑
+  const activeCheckpoint = ref(null)
 
   /**
    * 挂号成功那一刻「要回放的那条会话」——**内存态，不落 URL query、不落本地存储**（工单 04）。
@@ -70,7 +72,16 @@ export const useChatStore = defineStore('chat', () => {
 
   function restoreSession(id, restoredEntries) {
     entries.value = restoredEntries
+    activeCheckpoint.value = null
     setSession(id)
+  }
+
+  function setCheckpoint(cp) {
+    activeCheckpoint.value = cp || null
+  }
+
+  function clearCheckpoint() {
+    activeCheckpoint.value = null
   }
 
   /**
@@ -81,6 +92,7 @@ export const useChatStore = defineStore('chat', () => {
     sessionId.value = ''
     entries.value = []
     streaming.value = false
+    activeCheckpoint.value = null
     globalThis.sessionStorage?.removeItem(ACTIVE_SESSION_KEY)
   }
 
@@ -127,8 +139,9 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   return {
-    sessionId, entries, streaming, pendingReplay, guestDraft,
-    pushEntry, removeEntry, setSession, rememberedSession, restoreSession, reset, requestReplay, consumeReplay,
+    sessionId, entries, streaming, activeCheckpoint, pendingReplay, guestDraft,
+    pushEntry, removeEntry, setSession, rememberedSession, restoreSession,
+    setCheckpoint, clearCheckpoint, reset, requestReplay, consumeReplay,
     saveGuestDraft, consumeGuestDraft, clearGuestDraft
   }
 })

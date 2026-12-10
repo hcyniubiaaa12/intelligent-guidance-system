@@ -29,6 +29,8 @@ public final class SseEvents {
     public static final String TOOL_RESULT = "tool_result";
     /** 本轮元信息：模型往返数 / 工具数 / 检索数 / token / 耗时 / 是否降级 / 解析是否成功 */
     public static final String META = "meta";
+    /** 患者主动暂停：断点已持久化至 MySQL，后续可从断点继续执行 */
+    public static final String PAUSED = "paused";
 
     /**
      * 建流即发：本轮流所属会话 id（前端续聊时回传）+ **本轮是否该会话的首条主诉**。
@@ -120,5 +122,10 @@ public final class SseEvents {
             this(sessionId, llmCalls, toolCalls, retrievals, promptTokens, completionTokens, null,
                     latencyMs, fallback, parseOk);
         }
+    }
+
+    /** 断点暂停事件：携带断点编号、暂停阶段、已向患者展示的半段正文及是否可续跑 */
+    public record PausedEvent(String sessionId, String checkpointId, String stage,
+                              String partialReply, boolean resumable) {
     }
 }

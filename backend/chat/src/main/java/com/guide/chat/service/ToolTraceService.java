@@ -1,6 +1,8 @@
 package com.guide.chat.service;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.guide.chat.entity.ChatToolTrace;
 import com.guide.chat.enums.ToolTraceStatus;
@@ -8,6 +10,9 @@ import com.guide.chat.mapper.ChatToolTraceMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+
+import java.util.Comparator;
+import java.util.List;
 
 /**
  * 工具轨迹写入（只追加）。
@@ -51,6 +56,32 @@ public class ToolTraceService {
                     sessionId, seq, toolName, e.getMessage());
         }
         return trace;
+    }
+
+    /**
+     * 按会话与触发用户消息查询本轮已落库的工具轨迹（按 seq 升序）。
+     * 在内存中再做一次 messageId 过滤与排序，兼容测试桩返回整会话轨迹的写法。
+     */
+    public List<ChatToolTrace> listByMessage(String sessionId, String messageId) {
+        if (sessionId == null || sessionId.isBlank() || messageId == null || messageId.isBlank()) {
+            return List.of();
+        }
+        List<ChatToolTrace> rows = mapper.selectList(Wrappers.<ChatToolTrace>lambdaQuery()
+                .eq(ChatToolTrace::getSessionId, sessionId)
+                .eq(ChatToolTrace::getMessageId, messageId)
+                .orderByAsc(ChatToolTrace::getSeq)
+                .orderByAsc(ChatToolTrace::getCreatedAt)
+                .orderByAsc(ChatToolTrace::getId));
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        return rows.stream()
+                .filter(t -> t != null && messageId.equals(t.getMessageId()))
+                .sorted(Comparator
+                        .comparingInt((ChatToolTrace t) -> t.getSeq() == null ? Integer.MAX_VALUE : t.getSeq())
+                        .thenComparing(ChatToolTrace::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(ChatToolTrace::getId, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
     }
 
     /**

@@ -20,12 +20,13 @@
  *   **缺省/空数组等价**，由调用方决定给不给。
  * @returns {object} 可直接 `JSON.stringify` 的请求体
  */
-export function buildChatBody({ sessionId, content, parts }) {
+export function buildChatBody({ sessionId, content, parts, resumeCheckpointId }) {
   return {
     // 空值不写这个键：缺省与 null 对后端等价，但不写更不容易被读成"有会话"
     ...(sessionId ? { sessionId } : {}),
-    content,
+    content: content ?? '',
     // 空数组与缺省等价，所以只在真有内容时才写这个键
-    ...(parts?.length ? { parts } : {})
+    ...(parts?.length ? { parts } : {}),
+    ...(resumeCheckpointId ? { resumeCheckpointId } : {})
   }
 }

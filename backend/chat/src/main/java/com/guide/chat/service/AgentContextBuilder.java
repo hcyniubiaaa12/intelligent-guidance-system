@@ -125,6 +125,41 @@ public class AgentContextBuilder {
         return SessionReplay.rebuild(messages, traces, currentUserMessageId);
     }
 
+    /** 查找触发断点轮次的原患者输入文本（优先按消息 id 精确读取，兼容测试桩按会话列表兜底） */
+    public String findUserContent(String sessionId, String userMessageId) {
+        if (userMessageId != null && !userMessageId.isBlank()) {
+            ChatMessage exact = messageMapper.selectById(userMessageId);
+            if (exact != null && exact.getContent() != null) {
+                return exact.getContent();
+            }
+        }
+        if (sessionId == null || sessionId.isBlank()) {
+            return "";
+        }
+        List<ChatMessage> messages = messageMapper.selectList(Wrappers.<ChatMessage>lambdaQuery()
+                .eq(ChatMessage::getSessionId, sessionId)
+                .orderByAsc(ChatMessage::getCreatedAt)
+                .orderByAsc(ChatMessage::getId));
+        if (messages == null || messages.isEmpty()) {
+            return "";
+        }
+        if (userMessageId != null && !userMessageId.isBlank()) {
+            for (ChatMessage msg : messages) {
+                if (msg != null && userMessageId.equals(msg.getId()) && msg.getContent() != null) {
+                    return msg.getContent();
+                }
+            }
+        }
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            ChatMessage msg = messages.get(i);
+            if (msg != null && msg.getRole() == com.guide.chat.enums.MessageRole.USER
+                    && msg.getContent() != null) {
+                return msg.getContent();
+            }
+        }
+        return "";
+    }
+
     /**
      * 拼装本会话最新导诊结论卡的可代挂摘要（供模型在调用 {@code register_dept} 前准确掌握卡态）。
      * 注入动态背景消息，不污染静态 system。

@@ -1,5 +1,6 @@
 package com.guide.chat.dto;
 
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
@@ -16,7 +17,6 @@ public class ChatDTO {
 
         private String sessionId;
 
-        @NotBlank(message = "请输入症状描述")
         private String content;
 
         /**
@@ -29,6 +29,23 @@ public class ChatDTO {
          * <p>只在新会话的首条输入携带：追问轮上下文里已经有了位置，再带一次是重复注入。
          */
         private List<String> parts;
+
+        /** 可选：患者点击「继续回答」时显式携带的断点 id */
+        private String resumeCheckpointId;
+
+        @AssertTrue(message = "请输入症状描述")
+        public boolean isContentOrResumePresent() {
+            return (content != null && !content.trim().isEmpty())
+                    || (resumeCheckpointId != null && !resumeCheckpointId.trim().isEmpty());
+        }
+    }
+
+    /** 暂停当前流式导诊请求 */
+    public record PauseReq(@NotBlank(message = "缺少会话标识") String sessionId) {
+    }
+
+    /** 暂停当前流式导诊响应 */
+    public record PauseVO(boolean paused) {
     }
 
     /** 挂号确认：recordId 为后续埋点/挂号的唯一凭证 */

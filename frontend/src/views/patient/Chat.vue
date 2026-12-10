@@ -117,14 +117,28 @@
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16v11H8l-4 4z"/><path d="M12 9v5M9.5 11.5h5"/></svg>
                   </span>
                   <div class="p-ai__bd">
-                  <div class="p-ai__tag">导诊助手</div>
-                  <div class="p-ai__text">{{ m.content }}<span v-if="!isReplay && chat.streaming && i === shown.length - 1 && !m.content" class="p-ai__wait" role="status"><span class="p-ai__dot" aria-hidden="true" />{{ turnStatus }}</span></div>
+                  <div class="p-ai__tag" :class="{ 'p-ai__tag--paused': m.paused }">{{ m.paused ? '导诊助手 · 已暂停' : '导诊助手' }}</div>
+                  <div v-if="m.content || (!isReplay && chat.streaming && i === shown.length - 1)" class="p-ai__text">{{ m.content }}<span v-if="!isReplay && chat.streaming && i === shown.length - 1 && !m.content" class="p-ai__wait" role="status"><span class="p-ai__dot" aria-hidden="true" />{{ turnStatus }}</span></div>
+                  <p v-else-if="m.paused" class="p-ai__paused-note">{{ pausedPlaceholderText(m.stage) }}</p>
                   <CopyButton
                     v-if="m.content"
                     :copied="copiedKey === m.id"
                     aria-label="复制这条回复"
                     @copy="copyText(m.id, m.content)"
                   />
+                  <div
+                    v-if="!isReplay && m.paused && !chat.streaming && chat.activeCheckpoint?.checkpointId === m.checkpointId"
+                    class="p-ai__resume-bar"
+                  >
+                    <button
+                      type="button"
+                      class="p-ai__resume-btn"
+                      @click="resumeFromCheckpoint(m.checkpointId)"
+                    >
+                      继续回答
+                    </button>
+                    <span class="p-ai__resume-hint">也可直接在下方补充新情况</span>
+                  </div>
                   </div>
                 </div>
 
@@ -196,7 +210,7 @@
                 :readonly="partStage === 'awaiting'"
                 :placeholder="partStage === 'awaiting'
                   ? '先在上面选好位置，就能开始说了…'
-                  : (isEmpty ? '接着说一句，我边听边判断…' : '还有什么想补充的，慢慢说…')"
+                  : (chat.activeCheckpoint ? '输入「继续」接着回答，或直接补充新情况…' : (isEmpty ? '接着说一句，我边听边判断…' : '还有什么想补充的，慢慢说…'))"
                 @input="autoGrow"
                 @keydown.enter.exact="onEnter"
               />
@@ -225,8 +239,21 @@
                   登录后我才能给您导诊 · <span class="p-composer__hintlink">去登录</span>
                 </button>
                 <button
+                  v-if="chat.streaming"
+                  type="button"
+                  class="p-composer__send is-pause"
+                  :disabled="pausing"
+                  :aria-label="pausing ? '正在暂停' : '暂停回答'"
+                  @click="pauseCurrentTurn()"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" fill="currentColor" />
+                  </svg>
+                </button>
+                <button
+                  v-else
                   class="p-composer__send"
-                  :disabled="chat.streaming || partStage === 'awaiting' || !draft.trim()"
+                  :disabled="partStage === 'awaiting' || !draft.trim()"
                   aria-label="发送"
                   @click="send()"
                 >
@@ -302,11 +329,19 @@ import { useRouter } from 'vue-router'
 import { useUserStore } from '../../stores/user'
 import { useChatStore } from '../../stores/chat'
 import { logout as apiLogout } from '../../api/auth'
+import { pauseTurn } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { copyToClipboard } from '../../utils/clipboard'
 import { pickedLabel } from '../../utils/bodyMap'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
+import {
+  isResumeText,
+  normalizeCheckpoint,
+  pausedPlaceholderText,
+  finalizePausedText,
+  shouldShowDisconnectError
+} from '../../utils/agentCheckpoint'
 import { extractRecentVisits, normalizeVisits } from '../../utils/recentVisits'
 import {
   extractAgentBooking,
@@ -463,6 +498,17 @@ function onEnter(e) {
 }
 // 当前流的终止句柄：离开页面或退出登录时中断，避免回调写已卸载的组件
 let turnAbort = null
+// 暂停请求发送中（防止双击暂停重复请求）
+const pausing = ref(false)
+let pauseFallbackTimer = null
+let currentTurnCtl = null
+
+function clearPauseTimer() {
+  if (pauseFallbackTimer) {
+    clearTimeout(pauseFallbackTimer)
+    pauseFallbackTimer = null
+  }
+}
 
 // ---------------------------------------------------------------- 回放
 
@@ -586,6 +632,8 @@ async function openSession(id, mode = 'select') {
   const seq = ++openSeq
   opening.value = true
   openFailure.value = null
+  clearPauseTimer()
+  pausing.value = false
   turnAbort?.abort()
   try {
     const d = await sessionDetail(id)
@@ -602,7 +650,18 @@ async function openSession(id, mode = 'select') {
     if (live) {
       replay.value = null
       chat.restoreSession(id, entries)
-      const started = d.messages.some(m => m.role === 'user')
+      const cp = normalizeCheckpoint(d.activeCheckpoint)
+      if (cp) {
+        chat.setCheckpoint(cp)
+        chat.pushEntry({
+          type: 'ai',
+          content: cp.partialReply,
+          paused: true,
+          checkpointId: cp.checkpointId,
+          stage: cp.stage
+        })
+      }
+      const started = d.messages.some(m => m.role === 'user') || Boolean(cp)
       partStage.value = started ? 'locked' : 'awaiting'
       partsSubmitted.value = started
     } else {
@@ -638,6 +697,8 @@ function startNew() {
   ++openSeq
   opening.value = false
   openFailure.value = null
+  clearPauseTimer()
+  pausing.value = false
   turnAbort?.abort()
   replay.value = null
   activeQ.value = null
@@ -822,30 +883,110 @@ function send(text) {
   }
   draft.value = ''
   nextTick(autoGrow) // 清空后缩回单行
+
+  if (chat.activeCheckpoint) {
+    if (isResumeText(content)) {
+      resumeFromCheckpoint(chat.activeCheckpoint.checkpointId, content)
+      return
+    }
+    // 患者未选继续而是补充新情况：将已有半段文字温和收尾留在对话流中，清掉旧暂停态后再开启新一轮
+    const oldCpId = chat.activeCheckpoint.checkpointId
+    const pausedBubble = chat.entries.find((e) => e.type === 'ai' && e.checkpointId === oldCpId)
+    if (pausedBubble) {
+      const archivedText = finalizePausedText(pausedBubble.content)
+      if (archivedText) {
+        pausedBubble.content = archivedText
+        pausedBubble.paused = false
+      } else {
+        chat.removeEntry(pausedBubble)
+      }
+    }
+    chat.clearCheckpoint()
+  }
+
   chat.pushEntry({ type: 'user', content })
   runTurn(content)
 }
 
-// 一轮导诊：占位 AI 气泡 → SSE 七事件（session / delta / question / info / result / notice / done / error）
-// turnSeq 标记「当前这一轮」：终态事件（question/result/error）先于流关闭到达时，
+/** 从已暂停位置继续回答（可由气泡内「继续回答」按钮触发，或由输入「继续」短指令路由至此） */
+function resumeFromCheckpoint(checkpointId = chat.activeCheckpoint?.checkpointId, resumeText = '') {
+  if (!checkpointId || chat.streaming || user.isGuest) return
+  const targetId = String(checkpointId)
+  let bubble = chat.entries.find((e) => e.type === 'ai' && e.checkpointId === targetId)
+  if (!bubble) {
+    bubble = chat.pushEntry({
+      type: 'ai',
+      content: chat.activeCheckpoint?.checkpointId === targetId ? (chat.activeCheckpoint.partialReply || '') : ''
+    })
+  }
+  bubble.paused = false
+  bubble.checkpointId = targetId
+  runTurn(resumeText, { resumeCheckpointId: targetId, reuseBubble: bubble })
+}
+
+/** 点击输入框暂停按钮：通知服务端及时停止并等待服务端返回暂停事件，超时兜底对账 */
+async function pauseCurrentTurn() {
+  if (!chat.streaming || pausing.value) return
+  pausing.value = true
+  turnStatus.value = '正在暂停…'
+  const seqSnapshot = turnSeq
+  if (currentTurnCtl && currentTurnCtl.seq === seqSnapshot) {
+    currentTurnCtl.userInitiatedPause = true
+  }
+  const sid = chat.sessionId
+  if (!sid) {
+    clearPauseTimer()
+    pausing.value = false
+    turnAbort?.abort()
+    const last = chat.entries[chat.entries.length - 1]
+    if (last?.type === 'ai' && !last.content) chat.removeEntry(last)
+    chat.streaming = false
+    turnStatus.value = DEFAULT_WAIT_TEXT
+    return
+  }
+  clearPauseTimer()
+  pauseFallbackTimer = setTimeout(() => {
+    pauseFallbackTimer = null
+    if (!chat.streaming || !currentTurnCtl || currentTurnCtl.seq !== turnSeq) return
+    currentTurnCtl.pauseTimedOut = true
+    turnAbort?.abort()
+  }, 4000)
+  try {
+    await pauseTurn(sid)
+  } catch (e) {
+    console.warn('[chat] 暂停请求异常，等待流收敛或对账', e)
+  }
+}
+
+// 一轮导诊：占位 AI 气泡 → SSE 事件流（session / delta / question / info / result / notice / paused / done / error）
+// turnSeq 标记「当前这一轮」：终态事件（question/result/paused/error）先于流关闭到达时，
 // 收尾只认最新一轮，避免上一轮的收尾把新一轮的流式态关掉
 let turnSeq = 0
-async function runTurn(content) {
+async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null } = {}) {
   if (chat.streaming) return
   const seq = ++turnSeq
+  const turnCtl = { seq, userInitiatedPause: false, pauseTimedOut: false }
+  currentTurnCtl = turnCtl
+  clearPauseTimer()
+  pausing.value = false
   chat.streaming = true
   turnAnnouncement.value = ''
-  turnStatus.value = DEFAULT_WAIT_TEXT
+  turnStatus.value = resumeCheckpointId
+    ? (reuseBubble?.content ? '正在接着回答…' : '正在继续整理…')
+    : DEFAULT_WAIT_TEXT
   let announced = false
   let turnErrored = false
-  // 占位气泡的响应式引用：delta 直接追加到它，逐字填充同一个文本节点。
-  // 用 let 是因为处置提示（notice）会另起一泡，之后答案的 delta 要落到新气泡里
-  let bubble = chat.pushEntry({ type: 'ai', content: '' })
+  let turnPaused = false
+  // 占位气泡的响应式引用：续跑时原地复用已有暂停气泡；普通轮新建空占位气泡。
+  let bubble = reuseBubble || chat.pushEntry({ type: 'ai', content: '' })
+  bubble.paused = false
   scrollToBottom(true)
 
   const endTurn = (announcement = '') => {
     if (seq !== turnSeq) return
-    // error 后还有 done，重复收尾不能覆盖已经播报的错误或结论。
+    clearPauseTimer()
+    pausing.value = false
+    // error 后还有 done，重复收尾不能覆盖已经播报的错误、暂停或结论。
     if (announcement && !announced) {
       turnAnnouncement.value = announcement
       announced = true
@@ -857,7 +998,9 @@ async function runTurn(content) {
 
   // 本轮带不带位置声明：按**前端自己的状态**决定（走了声明流程、且这份声明还没发出去过）。
   // **后端会不会采纳是后端的事**——非首轮它一律丢弃，且有日志。不拿 sessionId 猜会话状态。
-  const partsToSend = partStage.value === 'locked' && !partsSubmitted.value ? parts.value.locations : []
+  const partsToSend = !resumeCheckpointId && partStage.value === 'locked' && !partsSubmitted.value
+    ? parts.value.locations
+    : []
   const markPartsDelivered = () => {
     // 只有非错误收尾才锁定为「已提交」：若首轮在 session 之后因超时/模型异常走 error，
     // 后端 askRound/hasResult 均未推进，点「重新发送」仍需带着本次部位声明。
@@ -869,7 +1012,7 @@ async function runTurn(content) {
   let turnBooking = null
   let errorMessage = ''
   const flushPendingTools = () => {
-    if (turnErrored) return
+    if (turnErrored || turnPaused) return
     let pushed = false
     if (pendingVisits.length) {
       chat.pushEntry({ type: 'visits', visits: pendingVisits })
@@ -888,7 +1031,7 @@ async function runTurn(content) {
   turnAbort = abortController
   try {
     await streamChat(
-      { sessionId: chat.sessionId, content, parts: partsToSend },
+      { sessionId: chat.sessionId, content, parts: partsToSend, resumeCheckpointId },
       {
         // 会话事实由后端给（不再自己拿 sessionId 推）：
         // firstTurn = 后端把这轮当成新就诊的首条。若患者这轮**没走过声明流程**
@@ -896,13 +1039,13 @@ async function runTurn(content) {
         // 会话被置 closed，下一句就是新会话），把门禁摆回等待态请患者重新声明。
         onSession: ({ sessionId, firstTurn }) => {
           chat.setSession(sessionId)
-          if (firstTurn && partStage.value !== 'locked') partStage.value = 'awaiting'
+          if (firstTurn && !resumeCheckpointId && partStage.value !== 'locked') partStage.value = 'awaiting'
         },
 
         // agent 阶段提示（analyzing / tool / answering）：只在首字到达前展示面向患者的暖心进度，
         // 绝不暴露思维链或原始工具名。
         onStatus: (payload) => {
-          if (seq === turnSeq) turnStatus.value = formatAgentStatus(payload)
+          if (seq === turnSeq && !pausing.value) turnStatus.value = formatAgentStatus(payload)
         },
 
         // 捕获 recent_visits / register_dept 工具的结构化返回：
@@ -935,10 +1078,30 @@ async function runTurn(content) {
           scrollToBottom()
         },
 
+        onPaused: (payload) => {
+          turnPaused = true
+          clearPauseTimer()
+          pausing.value = false
+          if (partsToSend.length) partsSubmitted.value = true
+          const cp = normalizeCheckpoint(payload)
+          if (cp) {
+            chat.setCheckpoint(cp)
+            bubble.content = cp.partialReply || bubble.content
+            bubble.paused = true
+            bubble.checkpointId = cp.checkpointId
+            bubble.stage = cp.stage
+          } else {
+            bubble.paused = true
+          }
+          endTurn('已暂停回答，您可以随时继续或补充情况')
+        },
+
         onQuestion: ({ content: full }) => {
           // 两条来源：① 模型已随 delta 流出追问文本——本事件只是定性标记，内容以事件为准，
           // 绝不能重复渲染；② 规则模板兜底（无 delta，占位气泡本就是空的）。
           // 两种情况下都复用当前气泡，视觉上等价于「新建一个追问气泡」。
+          chat.clearCheckpoint()
+          bubble.paused = false
           markPartsDelivered()
           bubble.type = 'question'
           bubble.content = full
@@ -950,6 +1113,8 @@ async function runTurn(content) {
         // 事件只做定性——复用当前气泡换个标签即可。它既不是追问（系统没在要信息）也不是结论
         // （没有科室推荐），必须让患者看出来，否则会把一段资料读成分诊结论。
         onInfo: ({ content: full }) => {
+          chat.clearCheckpoint()
+          bubble.paused = false
           markPartsDelivered()
           bubble.type = 'info'
           bubble.content = full
@@ -958,6 +1123,8 @@ async function runTurn(content) {
         },
 
         onResult: (data) => {
+          chat.clearCheckpoint()
+          bubble.paused = false
           markPartsDelivered()
           // 结论前的自然语言（若有）保留在气泡里；没有则收起占位气泡
           if (!bubble.content) chat.removeEntry(bubble)
@@ -982,18 +1149,19 @@ async function runTurn(content) {
           endTurn(`已给出导诊结论：建议就诊 ${data.dept || '所推荐科室'}`)
         },
 
-        // error 之后后端还会补一个 done：此时流式态已结束，重复收尾无害。
-        // 出结论**不再**把门禁摆回等待态（工单 05）：会话边界从"出结论"改成"挂号"（status=closed），
-        // 患者出结论后接着问「那我该注意什么」仍是同一次就诊的续聊，不该被要求重新声明部位。
-        // 归零门禁的唯一时机是挂号成功那一刻（手动挂号回调或本轮对话内代挂收尾）。
+        // error / paused 之后无需再按普通 done 覆盖收尾状态；
+        // 出结论**不再**把门禁摆回等待态（工单 05）：归零门禁的唯一时机是挂号成功那一刻。
         onDone: () => {
-          if (turnErrored) return
+          if (turnErrored || turnPaused) return
+          chat.clearCheckpoint()
+          bubble.paused = false
           markPartsDelivered()
           flushPendingTools()
           endTurn(bubble.content ? `助手已回复：${bubble.content.slice(0, 40)}` : '')
         },
 
         onError: ({ message }) => {
+          if (turnPaused) return
           turnErrored = true
           errorMessage = message || '网络中断，请检查连接后重试'
         }
@@ -1001,12 +1169,56 @@ async function runTurn(content) {
       abortController.signal
     )
 
-    // 流正常结束后处理两类收尾：
-    // ① 异常中断/超时：若 sessionId 非空，先静默向后端对账；若服务端已 closed 且完成挂号则直接收敛为只读收尾态，
-    //    避免患者误判失败而重发误开新会话。
-    // ② 正常结束且本轮完成了对话内代挂：不跳转离页，原地切为只读收尾态并清活动会话，让患者完整阅读回复与硬警报。
-    if (seq === turnSeq && !abortController.signal.aborted && !user.isGuest) {
-      if (turnErrored) {
+    // 流结束后的分类收敛：
+    // ① 已收到 paused 事件：静默完成，绝不误判为断连或触发挂号错误对账；
+    // ② 主动点击暂停后超时或断连仍未收到 paused：拉取详情对账（恢复已落库暂停态或已提交代挂态），绝不弹 error 红框；
+    // ③ 非主动暂停的意外断连 / 异常：走原有断连代挂对账 + error 重试块；
+    // ④ 正常完成且含代挂：原地收敛为只读收尾态。
+    if (seq === turnSeq && !user.isGuest) {
+      if (turnPaused) {
+        // 已在 onPaused 完成收敛
+      } else if (turnCtl.userInitiatedPause && (turnCtl.pauseTimedOut || turnErrored || abortController.signal.aborted)) {
+        const currentSessionId = chat.sessionId
+        let detail = null
+        if (currentSessionId) {
+          turnStatus.value = '正在同步当前进度…'
+          try {
+            detail = await sessionDetail(currentSessionId)
+          } catch {
+            detail = null
+          }
+        }
+        if (seq !== turnSeq || user.isGuest) return
+        const cp = normalizeCheckpoint(detail?.activeCheckpoint)
+        const recon = reconcileDisconnect(detail)
+        if (cp) {
+          markPartsDelivered()
+          chat.setCheckpoint(cp)
+          bubble.content = cp.partialReply || bubble.content
+          bubble.paused = true
+          bubble.checkpointId = cp.checkpointId
+          bubble.stage = cp.stage
+          endTurn('已暂停回答，您可以随时继续或补充情况')
+        } else if (recon.recovered) {
+          chat.clearCheckpoint()
+          enterInPlaceBookedReplay({
+            session: detail.session,
+            entries: toReplayEntries(detail),
+            questions: detail.questions || [],
+            justBooked: recon.justBooked
+          })
+          const deptName = recon.booking?.deptName || detail.session?.actualDept || ''
+          endTurn(deptName ? `已为您完成挂号：${deptName}` : '本次挂号已完成')
+          nextTick(() => scrollToBottom(true))
+        } else {
+          if (!bubble.content) chat.removeEntry(bubble)
+          endTurn()
+        }
+      } else if (!abortController.signal.aborted && shouldShowDisconnectError({
+        turnErrored,
+        turnPaused,
+        userInitiatedPause: turnCtl.userInitiatedPause
+      })) {
         let reconciled = false
         const currentSessionId = chat.sessionId
         if (currentSessionId) {
@@ -1021,6 +1233,7 @@ async function runTurn(content) {
           const recon = reconcileDisconnect(detail)
           if (recon.recovered) {
             reconciled = true
+            chat.clearCheckpoint()
             enterInPlaceBookedReplay({
               session: detail.session,
               entries: toReplayEntries(detail),
@@ -1036,6 +1249,7 @@ async function runTurn(content) {
           // 后端已通过 tool_result(ok=true) 确认代挂落库，但随后断网且对账拉取失败：
           // 仍按已代挂原地收尾，绝不向患者误报「挂号失败」并诱导重发。
           reconciled = true
+          chat.clearCheckpoint()
           if (!bubble.content) chat.removeEntry(bubble)
           if (pendingBooking) {
             chat.pushEntry({ type: 'booking', recordId: pendingBooking.recordId, booking: pendingBooking })
@@ -1061,11 +1275,13 @@ async function runTurn(content) {
           chat.pushEntry({
             type: 'error',
             message: errorMessage || '网络中断，请检查连接后重试',
-            text: content
+            text: content,
+            resumeCheckpointId
           })
           endTurn(errorMessage || '网络中断，请检查连接后重试')
         }
-      } else if (turnBooking) {
+      } else if (!abortController.signal.aborted && turnBooking) {
+        chat.clearCheckpoint()
         flushPendingTools()
         if (!bubble.content) chat.removeEntry(bubble)
         const bookedSessionId = chat.sessionId
@@ -1089,7 +1305,10 @@ async function runTurn(content) {
     console.error('[chat] 对话流异常', e)
   } finally {
     if (seq === turnSeq) {
+      clearPauseTimer()
+      pausing.value = false
       turnAbort = null
+      if (currentTurnCtl === turnCtl) currentTurnCtl = null
       chat.streaming = false
       turnStatus.value = DEFAULT_WAIT_TEXT
     }
@@ -1102,8 +1321,10 @@ async function runTurn(content) {
 function retry(entry) {
   if (chat.streaming) return
   const text = entry.text
+  const cpId = entry.resumeCheckpointId || null
   chat.removeEntry(entry)
-  runTurn(text)
+  if (cpId) resumeFromCheckpoint(cpId, text)
+  else runTurn(text)
 }
 
 function goRegister(cardEntry) {
@@ -1205,6 +1426,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   ++openSeq
+  clearPauseTimer()
   turnAbort?.abort()
   marksRO?.disconnect()
   clearTimeout(copiedTimer)

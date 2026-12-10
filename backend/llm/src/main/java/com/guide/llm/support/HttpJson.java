@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
+import com.guide.common.exception.TurnPausedException;
+import com.guide.common.util.CancelToken;
 import com.guide.llm.config.LlmProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -107,6 +109,18 @@ public class HttpJson {
      * 掐断靠关闭响应体让阻塞中的 {@code readLine()} 立刻抛 IOException。
      */
     public void postStream(String url, Map<String, String> headers, Object body, Consumer<String> lineConsumer) {
+        postStream(url, headers, body, lineConsumer, CancelToken.NONE);
+    }
+
+    /**
+     * SSE 流式请求（支持主动取消令牌）：收到取消信号时立即关闭底层响应体与异步句柄并抛出
+     * {@link TurnPausedException}，绝不伪装为 {@code LLM_CALL_FAILED}。
+     */
+    public void postStream(String url, Map<String, String> headers, Object body, Consumer<String> lineConsumer,
+                           CancelToken cancelToken) {
+        CancelToken token = cancelToken == null ? CancelToken.NONE : cancelToken;
+        token.throwIfCancelled();
+
         long readTimeoutMs = http().getReadTimeoutMs();
         long idleTimeoutMs = http().getStreamIdleTimeoutMs();
         long totalTimeoutMs = http().getStreamTotalTimeoutMs();
@@ -117,7 +131,10 @@ public class HttpJson {
         CompletableFuture<HttpResponse<InputStream>> future =
                 httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
 
-        HttpResponse<InputStream> response = awaitHeaders(future, readTimeoutMs);
+        HttpResponse<InputStream> response;
+        try (CancelToken.Registration ignored = token.onCancel(() -> future.cancel(true))) {
+            response = awaitHeaders(future, readTimeoutMs, token);
+        }
 
         long startedAt = System.currentTimeMillis();
         AtomicLong lastActivity = new AtomicLong(startedAt);
@@ -133,8 +150,13 @@ public class HttpJson {
             }
         }, idleTimeoutMs, WATCHDOG_INTERVAL_MS, TimeUnit.MILLISECONDS);
 
+        CancelToken.Registration streamCancelReg = token.onCancel(() -> {
+            future.cancel(true);
+            closeQuietly(response.body());
+        });
         try (InputStream in = response.body();
              BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            token.throwIfCancelled();
             if (response.statusCode() / 100 != 2) {
                 String errorBody = reader.lines().reduce("", (a, b) -> a + b);
                 throw new BizException(ErrorCode.LLM_CALL_FAILED,
@@ -142,10 +164,14 @@ public class HttpJson {
             }
             String line;
             while ((line = reader.readLine()) != null) {
+                token.throwIfCancelled();
                 lastActivity.set(System.currentTimeMillis());
                 lineConsumer.accept(line);
             }
         } catch (IOException e) {
+            if (token.isCancelled()) {
+                throw new TurnPausedException("当前导诊已暂停", e);
+            }
             if (aborted.get()) {
                 // 看门狗掐断的：区分"静默太久"与"总预算耗尽"，两者给人的处置不一样
                 boolean idleTimedOut = System.currentTimeMillis() - lastActivity.get() >= idleTimeoutMs;
@@ -155,6 +181,7 @@ public class HttpJson {
             }
             throw new BizException(ErrorCode.LLM_CALL_FAILED, "流式网络异常 " + e.getMessage());
         } finally {
+            streamCancelReg.close();
             watchdogTask.cancel(false);
         }
     }
@@ -165,15 +192,17 @@ public class HttpJson {
 
     // ---------- 内部 ----------
 
-    /** 等响应头：超时或连接失败都翻成 LLM_CALL_FAILED，别把裸的 JDK 异常冒到上层 */
+    /** 等响应头：超时或连接失败都翻成 LLM_CALL_FAILED；若为主动取消则优先抛出 TurnPausedException */
     private HttpResponse<InputStream> awaitHeaders(CompletableFuture<HttpResponse<InputStream>> future,
-                                                   long readTimeoutMs) {
+                                                   long readTimeoutMs, CancelToken token) {
         try {
             return future.get(readTimeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             future.cancel(true);
+            token.throwIfCancelled();
             throw new BizException(ErrorCode.LLM_CALL_FAILED, timeoutMessage(readTimeoutMs));
         } catch (ExecutionException e) {
+            token.throwIfCancelled();
             Throwable cause = e.getCause() == null ? e : e.getCause();
             if (cause instanceof java.net.http.HttpTimeoutException) {
                 throw new BizException(ErrorCode.LLM_CALL_FAILED, timeoutMessage(readTimeoutMs));
@@ -182,8 +211,10 @@ public class HttpJson {
         } catch (InterruptedException e) {
             future.cancel(true);
             Thread.currentThread().interrupt();
+            token.throwIfCancelled();
             throw new BizException(ErrorCode.LLM_CALL_FAILED, "流式请求被中断");
         } catch (CancellationException e) {
+            token.throwIfCancelled();
             // 被取消（如调用方线程池关停）也要翻成统一错误码，别让裸的运行时异常冒到上层
             throw new BizException(ErrorCode.LLM_CALL_FAILED, "流式请求已取消");
         }

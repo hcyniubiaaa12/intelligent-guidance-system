@@ -6,6 +6,7 @@ import com.guide.chat.config.AgentProperties;
 import com.guide.chat.config.ChatExecutorConfig;
 import com.guide.chat.dto.ChatDTO;
 import com.guide.chat.dto.SseEvents;
+import com.guide.chat.entity.ChatCheckpoint;
 import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.ChatSession;
 import com.guide.chat.enums.MessageRole;
@@ -13,6 +14,7 @@ import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.support.ChatText;
+import com.guide.common.api.ErrorCode;
 import com.guide.common.event.TurnCompletedEvent;
 import com.guide.common.exception.BizException;
 import com.guide.kb.entity.Dept;
@@ -20,6 +22,7 @@ import com.guide.kb.service.DeptService;
 import com.guide.kb.service.MedicalTermService;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -67,6 +70,8 @@ public class ChatService {
     private final AgentLoopService agentLoopService;
     private final AgentProperties agentProperties;
     private final GuideTurnSupport turnSupport;
+    private final ActiveTurnRegistry activeTurnRegistry;
+    private final CheckpointService checkpointService;
 
     public ChatService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
                        GuideService guideService, SensitiveGuard sensitiveGuard,
@@ -76,6 +81,21 @@ public class ChatService {
                        ApplicationEventPublisher eventPublisher,
                        LegacyGuidePipeline legacyGuidePipeline, AgentLoopService agentLoopService,
                        AgentProperties agentProperties, GuideTurnSupport turnSupport) {
+        this(sessionMapper, messageMapper, guideService, sensitiveGuard, sufficiencyRule, deptService,
+                medicalTermService, sysConfigService, chatSseExecutor, eventPublisher, legacyGuidePipeline,
+                agentLoopService, agentProperties, turnSupport, new ActiveTurnRegistry(), null);
+    }
+
+    @Autowired
+    public ChatService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
+                       GuideService guideService, SensitiveGuard sensitiveGuard,
+                       SufficiencyRule sufficiencyRule, DeptService deptService,
+                       MedicalTermService medicalTermService, SysConfigService sysConfigService,
+                       @Qualifier(ChatExecutorConfig.CHAT_SSE_EXECUTOR) ThreadPoolTaskExecutor chatSseExecutor,
+                       ApplicationEventPublisher eventPublisher,
+                       LegacyGuidePipeline legacyGuidePipeline, AgentLoopService agentLoopService,
+                       AgentProperties agentProperties, GuideTurnSupport turnSupport,
+                       ActiveTurnRegistry activeTurnRegistry, CheckpointService checkpointService) {
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.guideService = guideService;
@@ -90,6 +110,20 @@ public class ChatService {
         this.agentLoopService = agentLoopService;
         this.agentProperties = agentProperties;
         this.turnSupport = turnSupport;
+        this.activeTurnRegistry = activeTurnRegistry == null ? new ActiveTurnRegistry() : activeTurnRegistry;
+        this.checkpointService = checkpointService;
+    }
+
+    /** 显式暂停当前会话的流式导诊轮次 */
+    public boolean pause(String userId, String sessionId) {
+        if (!StringUtils.hasText(userId) || !StringUtils.hasText(sessionId)) {
+            return false;
+        }
+        ChatSession session = sessionMapper.selectById(sessionId);
+        if (session == null || !userId.equals(session.getUserId())) {
+            return false;
+        }
+        return activeTurnRegistry.pause(userId, sessionId);
     }
 
     /** 建立 SSE 流：立即返回 emitter，编排在线程池中执行（与离线入库线程隔离） */
@@ -142,12 +176,19 @@ public class ChatService {
 
     private void handle(String userId, ChatDTO.MessageReq request, SseEmitter emitter) {
         String sessionId = null;
+        boolean paused = false;
         long start = System.currentTimeMillis();
         try {
             String content = request.getContent() == null ? "" : request.getContent().trim();
-            SessionResolution resolution = resolveSession(userId, request.getSessionId());
+            String resumeId = request.getResumeCheckpointId() == null ? null : request.getResumeCheckpointId().trim();
+            ChatCheckpoint explicitResume = resolveExplicitCheckpoint(userId, request.getSessionId(), resumeId);
+            SessionResolution resolution = resolveSession(userId,
+                    explicitResume != null ? explicitResume.getSessionId() : request.getSessionId());
             ChatSession session = resolution.session();
             sessionId = session.getId();
+            if (explicitResume != null && !sessionId.equals(explicitResume.getSessionId())) {
+                throw new BizException(ErrorCode.CHECKPOINT_NOT_FOUND);
+            }
             // 轮次标记进 MDC：本轮所有日志（含 rag/kb/llm 各层）都带同一个标记，便于顺链排查
             MDC.put(TURN_KEY, turnTag(session));
             // 「本轮是不是该会话的首条主诉」**只算这一处**：两个消费者（声明是否采纳、session 事件带的
@@ -156,7 +197,9 @@ public class ChatService {
             boolean firstTurn = isFirstTurn(session);
             log.info("会话{}：askRound={} hasResult={} status={} 首轮={}", resolution.created() ? "新建" : "续聊",
                     session.getAskRound(), session.getHasResult(), session.getStatus(), firstTurn);
-            handleTurn(userId, session, firstTurn, content, resolveParts(firstTurn, request.getParts()), emitter);
+            boolean completed = handleTurn(userId, session, firstTurn, content,
+                    resolveParts(firstTurn, request.getParts()), explicitResume, emitter);
+            paused = !completed;
         } catch (BizException e) {
             log.warn("导诊流业务异常：{}", e.getMessage());
             emitError(emitter, sessionId, patientMessage(e));
@@ -164,12 +207,12 @@ public class ChatService {
             log.error("导诊流异常", e);
             emitError(emitter, sessionId, "系统繁忙，请稍后重试；您也可以重新描述一次症状。");
         } finally {
-            log.info("本轮结束：总耗时 {} ms", System.currentTimeMillis() - start);
+            AgentLoopService.clearLastOutcome();
+            log.info("本轮结束：总耗时 {} ms｜已暂停={}", System.currentTimeMillis() - start, paused);
             // 轮次完成是**旁路信号**（memory 的抽取入口）：发布失败绝不能影响本轮的 SSE 与落库。
-            // 放在 MDC.remove 之前，让监听器日志也带得上本轮标记；sessionId 为空说明会话都没落定，
-            // 没有可抽取的对象，不发。
+            // 暂停未收尾的轮次不发布该事件，避免提前消耗会话的长期记忆抽取配额。
             try {
-                if (sessionId != null) {
+                if (sessionId != null && !paused) {
                     eventPublisher.publishEvent(new TurnCompletedEvent(userId, sessionId));
                 }
             } catch (Exception e) {
@@ -178,6 +221,20 @@ public class ChatService {
             MDC.remove(TURN_KEY);
             safeComplete(emitter);
         }
+    }
+
+    private ChatCheckpoint resolveExplicitCheckpoint(String userId, String requestedSessionId, String resumeId) {
+        if (!StringUtils.hasText(resumeId)) {
+            return null;
+        }
+        if (!agentProperties.isEnabled() || checkpointService == null) {
+            throw new BizException(ErrorCode.CHECKPOINT_NOT_FOUND);
+        }
+        ChatCheckpoint cp = checkpointService.findByIdForUser(resumeId, userId, requestedSessionId);
+        if (cp == null) {
+            throw new BizException(ErrorCode.CHECKPOINT_NOT_FOUND);
+        }
+        return cp;
     }
 
     /**
@@ -204,20 +261,20 @@ public class ChatService {
         return requested;
     }
 
-    /** 单轮编排主体：会话落定后执行（sessionId 已确定，异常由外层统一转 SSE error） */
-    private void handleTurn(String userId, ChatSession session, boolean firstTurn, String content,
-                            List<String> parts, SseEmitter emitter) {
+    /** 单轮编排主体：会话落定后执行；返回 true 表示本轮正常完成，false 表示以暂停断点收尾 */
+    private boolean handleTurn(String userId, ChatSession session, boolean firstTurn, String content,
+                               List<String> parts, ChatCheckpoint explicitResume, SseEmitter emitter) {
         String sessionId = session.getId();
         log.info("患者输入：{}", ChatText.abbreviate(content, 120));
         turnSupport.send(emitter, SseEvents.SESSION, new SseEvents.SessionEvent(sessionId, firstTurn));
 
-        // 用户消息 id 是工具轨迹的轮次锚点（chat_tool_trace.message_id），agent 路径要用
-        ChatMessage userMessage = turnSupport.saveMessage(sessionId, MessageRole.USER, content);
-
-        // ① 敏感词入口前置校验（先于信息充足性判定）
+        // ① 敏感词入口前置校验（先于断点恢复分流、用户消息落库与信息充足性判定）
         SensitiveGuard.GuardResult guard = sensitiveGuard.check(userId, sessionId, content);
         if (guard.action() == SensitiveGuard.GuardResult.Action.BLOCKED
                 || guard.action() == SensitiveGuard.GuardResult.Action.MUTED) {
+            if (StringUtils.hasText(content)) {
+                turnSupport.saveMessage(sessionId, MessageRole.USER, content);
+            }
             // 拦截与禁言同构：都返回固定话术、都不调模型不进导诊，差别只在话术由谁给
             boolean muted = guard.action() == SensitiveGuard.GuardResult.Action.MUTED;
             log.info("入口校验：{}", muted
@@ -228,12 +285,44 @@ public class ChatService {
             // 跨过警告线时补一条处置提示：拦截话术说"请描述症状"，警告说"注意用语"，两件事都要说到
             emitNotice(emitter, sessionId, guard.notice());
             turnSupport.send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
-            return;
+            return true;
         }
         log.info("入口校验：{}", guard.action() == SensitiveGuard.GuardResult.Action.WATCHED
                 ? "命中观察词「" + guard.word() + "」，放行并留痕" : "通过（无禁止词命中）");
         // 警告不阻断本轮：先提示，再照常走导诊（观察词本就要放行）
         emitNotice(emitter, sessionId, guard.notice());
+
+        // ①.5 断点恢复 / 补充打断分流（置于规则硬门槛之前，避免「继续」被拦截且不落重复 USER 消息）
+        if (agentProperties.isEnabled() && checkpointService != null) {
+            if (explicitResume != null) {
+                if (!checkpointService.tryClaimForResume(explicitResume.getId(), sessionId)) {
+                    throw new BizException(ErrorCode.CHECKPOINT_CONFLICT);
+                }
+                log.info("断点续跑（显式按钮）：checkpointId={}", explicitResume.getId());
+                return agentLoopService.resume(userId, session, explicitResume, emitter)
+                        != AgentLoopService.TurnOutcome.PAUSED;
+            }
+            ChatCheckpoint paused = checkpointService.findLatestPaused(sessionId);
+            if (paused != null) {
+                if (checkpointService.isPureResumeIntent(content)) {
+                    if (!checkpointService.tryClaimForResume(paused.getId(), sessionId)) {
+                        throw new BizException(ErrorCode.CHECKPOINT_CONFLICT);
+                    }
+                    log.info("断点续跑（自然语言指令）：checkpointId={}", paused.getId());
+                    return agentLoopService.resume(userId, session, paused, emitter)
+                            != AgentLoopService.TurnOutcome.PAUSED;
+                }
+                if (checkpointService.tryDiscardPaused(paused.getId(), sessionId)
+                        && StringUtils.hasText(paused.getPartialReply())) {
+                    turnSupport.saveMessage(sessionId, MessageRole.AI,
+                            paused.getPartialReply() + "\n（已暂停）");
+                }
+                log.info("患者在暂停态补充新信息，已收敛旧断点并开启新一轮：discardedCheckpointId={}", paused.getId());
+            }
+        }
+
+        // 用户消息 id 是工具轨迹的轮次锚点（chat_tool_trace.message_id），agent 路径要用
+        ChatMessage userMessage = turnSupport.saveMessage(sessionId, MessageRole.USER, content);
 
         // ② 规则硬门槛：确定性无效输入 / 首条主诉过于笼统 → 模板追问，不调模型
         int askMaxRounds = sysConfigService.getInt(SysConfigService.KEY_ASK_MAX_ROUNDS, 3);
@@ -253,25 +342,19 @@ public class ChatService {
             } else {
                 turnSupport.askWithoutBudget(emitter, session, question, askRound);
             }
-            return;
+            return true;
         }
 
         // ③④⑤⑥ 检索 → 流式生成 → 解析 → verdict 分流。
-        // agent.enabled=false 时完全走旧链路（与今天逐字节一致）；true 时由 agent 循环决定
-        // 何时调用 rag_search，最终回答仍复用旧链路的 verdict 分流。
-        //
-        // mustRetrieve：术语白名单命中，或本轮采纳了部位声明，都标记为医疗/症状类。
-        // 它是**安全下限的输入**——循环结束后若最终判定不是 ASK 且一次检索都没调用，
-        // agent 会记违规并降级旧链路强制检索。部位声明也要算：患者在人体图上标了位置，
-        // 即使口语用词没命中书面术语白名单，这一轮也必然是医疗分诊主诉。
-        // 规则门槛（②）已经直接终止为追问的轮次不会走到这里，追问行为保持不变。
         if (agentProperties.isEnabled()) {
             boolean mustRetrieve = medicalTermService.matches(content) || !parts.isEmpty();
+            AgentLoopService.clearLastOutcome();
             agentLoopService.run(userId, session, content, parts, userMessage.getId(),
                     mustRetrieve, emitter);
-        } else {
-            legacyGuidePipeline.run(userId, session, content, parts, emitter);
+            return AgentLoopService.consumeLastOutcome() != AgentLoopService.TurnOutcome.PAUSED;
         }
+        legacyGuidePipeline.run(userId, session, content, parts, emitter);
+        return true;
     }
 
     /**
@@ -408,7 +491,7 @@ public class ChatService {
     private String patientMessage(BizException e) {
         return switch (e.getCode()) {
             case 4000 -> e.getMessage();                       // RAG_EMPTY：知识库暂无相关内容
-            case 3001 -> e.getMessage();                       // SENSITIVE_BLOCKED 等业务提示
+            case 3001, 3003, 3004, 3005 -> e.getMessage();     // SENSITIVE_BLOCKED / 并发或断点提示
             default -> "服务暂时不可用，请稍后重试；您也可以重新描述一次症状。";
         };
     }

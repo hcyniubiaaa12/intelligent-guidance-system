@@ -61,6 +61,20 @@ eq(Object.keys(buildChatBody({ sessionId: undefined, content: '胸口闷' })).in
 
 eq(buildChatBody({ content: ' 两 天 了 ' }).content, ' 两 天 了 ', 'content 原样，不 trim 不改写')
 
+/* ---------- ⑤ resumeCheckpointId 仅在有值时透传，content 缺省退化为空串 ---------- */
+
+eq(
+  buildChatBody({ sessionId: 's-1', resumeCheckpointId: 'cp-9' }),
+  { sessionId: 's-1', content: '', resumeCheckpointId: 'cp-9' },
+  '带 resumeCheckpointId ⇒ 原样透传，缺省 content 按空串送出'
+)
+
+eq(
+  Object.keys(buildChatBody({ sessionId: 's-1', content: '胸口闷', resumeCheckpointId: '' })).includes('resumeCheckpointId'),
+  false,
+  '空 resumeCheckpointId ⇒ 不写这个键'
+)
+
 /* ---------- 结果 ---------- */
 
 if (failures.length) {

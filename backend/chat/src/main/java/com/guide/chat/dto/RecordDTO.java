@@ -184,12 +184,14 @@ public class RecordDTO {
     }
 
     /**
-     * 一条会话的完整回放（右页正文 + 书签 + 结论卡 + 近期就诊速览卡 + 代挂成功卡）。
-     *
-     * <p>{@code cards} 按产生顺序给出**这条会话出过的每一张结论卡**（可能多张，见 {@link CardVO}）；
-     * {@code visitCards} 给出本会话里通过 {@code recent_visits} 查出的既往就诊卡片；
-     * {@code bookingCards} 给出本会话里通过代挂工具完成的代挂成功卡；
-     * 前端按各自的 {@code afterMessageIndex} 把它们插回消息流的对应位置。
+     * 进行中会话的活跃暂停断点（仅当会话 {@code status == ongoing} 且存在 {@code status == paused}
+     * 断点时随回放详情下发，支撑刷新或切换会话后从断点继续）。
+     */
+    public record ActiveCheckpointVO(String checkpointId, String stage, String partialReply) {
+    }
+
+    /**
+     * 一条会话的完整回放（右页正文 + 书签 + 结论卡 + 近期就诊速览卡 + 代挂成功卡 + 可选暂停断点）。
      */
     public record SessionDetailVO(
             SessionItem session,
@@ -197,19 +199,27 @@ public class RecordDTO {
             List<QuestionAnchor> questions,
             List<CardVO> cards,
             List<VisitCardVO> visitCards,
-            List<BookingCardVO> bookingCards) {
+            List<BookingCardVO> bookingCards,
+            ActiveCheckpointVO activeCheckpoint) {
 
-        /** 兼容不带 visitCards / bookingCards 的既有构造 */
+        /** 兼容不带 visitCards / bookingCards / activeCheckpoint 的既有构造 */
         public SessionDetailVO(SessionItem session, List<MessageItem> messages,
                                List<QuestionAnchor> questions, List<CardVO> cards) {
-            this(session, messages, questions, cards, List.of(), List.of());
+            this(session, messages, questions, cards, List.of(), List.of(), null);
         }
 
-        /** 兼容不带 bookingCards 的既有构造 */
+        /** 兼容不带 bookingCards / activeCheckpoint 的既有构造 */
         public SessionDetailVO(SessionItem session, List<MessageItem> messages,
                                List<QuestionAnchor> questions, List<CardVO> cards,
                                List<VisitCardVO> visitCards) {
-            this(session, messages, questions, cards, visitCards, List.of());
+            this(session, messages, questions, cards, visitCards, List.of(), null);
+        }
+
+        /** 兼容不带 activeCheckpoint 的既有构造 */
+        public SessionDetailVO(SessionItem session, List<MessageItem> messages,
+                               List<QuestionAnchor> questions, List<CardVO> cards,
+                               List<VisitCardVO> visitCards, List<BookingCardVO> bookingCards) {
+            this(session, messages, questions, cards, visitCards, bookingCards, null);
         }
     }
 

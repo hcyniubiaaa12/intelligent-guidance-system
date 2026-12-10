@@ -27,6 +27,9 @@ public enum ErrorCode {
     SESSION_CLOSED(3000, "会话已结束，请重新描述症状"),
     SENSITIVE_BLOCKED(3001, "输入包含不允许的内容"),
     SSE_DISCONNECT(3002, "客户端连接已断开"),
+    CHAT_TURN_BUSY(3003, "当前对话正在处理中，请稍候或先暂停"),
+    CHECKPOINT_NOT_FOUND(3004, "未找到可继续的暂停进度"),
+    CHECKPOINT_CONFLICT(3005, "该进度已在恢复中，请稍候"),
 
     // rag 4xxx
     RAG_EMPTY(4000, "知识库暂无相关内容"),

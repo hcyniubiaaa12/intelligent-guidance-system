@@ -1,12 +1,15 @@
 package com.guide.chat.service;
 
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.guide.chat.config.AgentProperties;
 import com.guide.chat.dto.SseEvents;
+import com.guide.chat.entity.ChatCheckpoint;
 import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.ChatToolTrace;
+import com.guide.chat.enums.CheckpointStage;
 import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.ToolTraceStatus;
 import com.guide.chat.support.ChatText;
@@ -25,7 +28,9 @@ import com.guide.chat.tool.ToolRegistry;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.config.PromptProperties;
 import com.guide.common.exception.BizException;
+import com.guide.common.exception.TurnPausedException;
 import com.guide.common.model.ChunkHit;
+import com.guide.common.util.CancelToken;
 import com.guide.llm.client.ChatModel;
 import com.guide.llm.client.ChatMsg;
 import com.guide.llm.client.ChatTurnResult;
@@ -83,9 +88,13 @@ public class AgentLoopService {
     /** 重复调用的提示语（评测与测试按它识别复用） */
     private static final String DUPLICATE_NOTICE = "已调用过相同工具与参数，返回上次结果（未重复执行）";
 
-    /** 写工具执行前硬超时余量不足时的确定性提示文案（直接短路收尾，绝不降级旧链路） */
+    /** 写工具执行前硬超时余量门槛不足时的确定性提示文案（直接短路收尾，绝不降级旧链路） */
     private static final String WRITE_TOOL_TIMEOUT_REPLY =
             "本次响应超时，暂未为您完成挂号。您可以直接点击上方结论卡的『去挂号』自行确认科室，或重新发送『帮我挂号』再试一次。";
+
+    /** 断点续写重叠裁剪最大/最小比对字符窗口 */
+    private static final int OVERLAP_WINDOW_MAX = 200;
+    private static final int OVERLAP_MIN_CHARS = 2;
 
     private final AgentProperties properties;
     private final ChatModel chatModel;
@@ -97,12 +106,16 @@ public class AgentLoopService {
     private final LegacyGuidePipeline legacyPipeline;
     private final GuideTurnSupport turnSupport;
     private final ObjectMapper objectMapper;
+    private final ActiveTurnRegistry activeTurnRegistry;
+    private final CheckpointService checkpointService;
     private final LongSupplier clock;
+
+    /** 本轮在当前线程上的结束形态（兼容既有 void run() 签名供 ChatService 读取） */
+    private static final ThreadLocal<TurnOutcome> LAST_OUTCOME = new ThreadLocal<>();
 
     /** 漏协议补判指令：来自 prompts.yml（{@code prompts.agent.repair-instruction}），改措辞不用改代码 */
     private final String repairInstruction;
 
-    @Autowired
     public AgentLoopService(AgentProperties properties, PromptProperties prompts, ChatModel chatModel,
                             ToolRegistry toolRegistry, ToolTraceService traceService,
                             AgentContextBuilder contextBuilder, PromptBuilder promptBuilder,
@@ -112,12 +125,37 @@ public class AgentLoopService {
                 answerParser, legacyPipeline, turnSupport, objectMapper, System::currentTimeMillis);
     }
 
-    /** 测试缝：注入可控时钟 */
+    /** 兼容既有单测的 12 参测试构造 */
     AgentLoopService(AgentProperties properties, PromptProperties prompts, ChatModel chatModel,
                      ToolRegistry toolRegistry, ToolTraceService traceService,
                      AgentContextBuilder contextBuilder, PromptBuilder promptBuilder,
                      AnswerParser answerParser, LegacyGuidePipeline legacyPipeline,
                      GuideTurnSupport turnSupport, ObjectMapper objectMapper, LongSupplier clock) {
+        this(properties, prompts, chatModel, toolRegistry, traceService, contextBuilder, promptBuilder,
+                answerParser, legacyPipeline, turnSupport, objectMapper,
+                new ActiveTurnRegistry(), null, clock);
+    }
+
+    @Autowired
+    public AgentLoopService(AgentProperties properties, PromptProperties prompts, ChatModel chatModel,
+                            ToolRegistry toolRegistry, ToolTraceService traceService,
+                            AgentContextBuilder contextBuilder, PromptBuilder promptBuilder,
+                            AnswerParser answerParser, LegacyGuidePipeline legacyPipeline,
+                            GuideTurnSupport turnSupport, ObjectMapper objectMapper,
+                            ActiveTurnRegistry activeTurnRegistry, CheckpointService checkpointService) {
+        this(properties, prompts, chatModel, toolRegistry, traceService, contextBuilder, promptBuilder,
+                answerParser, legacyPipeline, turnSupport, objectMapper,
+                activeTurnRegistry, checkpointService, System::currentTimeMillis);
+    }
+
+    /** 测试缝：注入活动轮次注册表、断点服务与可控时钟 */
+    AgentLoopService(AgentProperties properties, PromptProperties prompts, ChatModel chatModel,
+                     ToolRegistry toolRegistry, ToolTraceService traceService,
+                     AgentContextBuilder contextBuilder, PromptBuilder promptBuilder,
+                     AnswerParser answerParser, LegacyGuidePipeline legacyPipeline,
+                     GuideTurnSupport turnSupport, ObjectMapper objectMapper,
+                     ActiveTurnRegistry activeTurnRegistry, CheckpointService checkpointService,
+                     LongSupplier clock) {
         this.properties = properties;
         this.chatModel = chatModel;
         this.toolRegistry = toolRegistry;
@@ -128,52 +166,133 @@ public class AgentLoopService {
         this.legacyPipeline = legacyPipeline;
         this.turnSupport = turnSupport;
         this.objectMapper = objectMapper;
+        this.activeTurnRegistry = activeTurnRegistry == null ? new ActiveTurnRegistry() : activeTurnRegistry;
+        this.checkpointService = checkpointService;
         this.clock = clock;
         this.repairInstruction = prompts == null || prompts.getAgent() == null
                 ? "" : prompts.getAgent().getRepairInstruction();
     }
 
-    /**
-     * 执行一轮 agent 工具循环。
-     *
-     * @param userMessageId 本轮落库的用户消息 id（工具轨迹挂到它上面，可为 null 仅测试）
-     */
-    public void run(String userId, ChatSession session, String content, List<String> parts,
-                    String userMessageId, SseEmitter emitter) {
-        run(userId, session, content, parts, userMessageId, false, emitter);
+    public enum TurnOutcome {
+        COMPLETED,
+        PAUSED
     }
 
-    /**
-     * 执行一轮 agent 工具循环（带安全下限标记）。
-     *
-     * <p><b>失败与降级矩阵</b>（spec §9 / design §9.1）：
-     * <ul>
-     *   <li>非协议类致命故障的降级只在「用户尚未看到任何 delta」时发生（{@link TurnState#deltaSent}）；
-     *       否则 {@code error + done}，绝不出现「半句 + 重新生成」。</li>
-     *   <li>协议漏写（终答有可见正文但解析为 {@code UNKNOWN}）：不重发正文，后台静默 JSON Mode
-     *       补判（`chatJson`）；硬超时已触发的轮次跳过补判，避免再起一次阻塞调用。补判失败 /
-     *       仍不可解析时降级为普通 AI 消息 + {@code done}（{@code parseOk=false}），**绝不发 error**。</li>
-     *   <li>出口硬闸（结论卡的地基）：<b>0 检索不产卡</b>——最终判定 RECOMMEND 且本轮回合
-     *       {@code retrievals == 0}、追问满上限 {@code forceConclusion} 且零检索、或 mustRetrieve
-     *       且最终定为 INFO 且零检索。未下发 delta 时降级旧链路强制检索；已下发 delta 时后台补检
-     *       （零命中，或推荐科室不被命中片段支撑，降级普通 AI 消息），绝不产出零检索 / 无依据推荐卡。</li>
-     *   <li>空内容且无工具调用：追加提示重试 1 次（计入往返预算）；仍空则按「无有效回答」兜底。</li>
-     *   <li>重复相同工具 + 相同参数：不重复执行，返回上次结果并提示「已调用过」；连续 3 次强制收尾。</li>
-     *   <li>预算/时间耗尽：注入收尾提示并去掉工具；仍无有效回答则兜底或报错。</li>
-     *   <li>模型调用失败：未输出且本轮未执行工具时重试 1 次；仍失败兜底；已输出或已执行工具则
-     *       {@code error + done}。</li>
-     * </ul>
-     * 每次降级都恰好发一次 {@code meta}（{@code fallback=true}）并 WARN 留痕；降级的 meta 在旧链路
-     * 终态事件（question/info/result + done）<b>之前</b>发出，旧链路负责终态事件、不重复发 done。
-     *
-     * @param mustRetrieve 本轮是否属于医疗/症状类，由调用方按
-     *                     {@code MedicalTermService.matches(content) || !parts.isEmpty()} 计算
-     *                     （术语白名单命中 **或** 本轮采纳了部位声明）。为 true 时，循环结束若未调用过
-     *                     {@code rag_search} 且最终判定不是追问，按安全下限处理：未下发 delta 降级旧链路，
-     *                     已下发 delta 则不再弹 error，降级普通 AI 消息。
-     */
-    public void run(String userId, ChatSession session, String content, List<String> parts,
-                    String userMessageId, boolean mustRetrieve, SseEmitter emitter) {
+    static void clearLastOutcome() {
+        LAST_OUTCOME.remove();
+    }
+
+    static TurnOutcome consumeLastOutcome() {
+        TurnOutcome outcome = LAST_OUTCOME.get();
+        LAST_OUTCOME.remove();
+        return outcome == null ? TurnOutcome.COMPLETED : outcome;
+    }
+
+    public TurnOutcome resume(String userId, ChatSession session, ChatCheckpoint checkpoint, SseEmitter emitter) {
+        String sessionId = session.getId();
+        boolean terminalToolMode = checkpoint.getTerminalToolMode() != null
+                ? checkpoint.getTerminalToolMode() == 1 : properties.isTerminalToolMode();
+        List<String> parts = checkpointService != null
+                ? checkpointService.readParts(checkpoint.getPartsJson()) : List.of();
+        boolean mustRetrieve = Integer.valueOf(1).equals(checkpoint.getMustRetrieve());
+        String content = contextBuilder.findUserContent(sessionId, checkpoint.getUserMessageId());
+        LegacyGuidePipeline.Prepared prepared = legacyPipeline.prepare(userId, session, content, parts);
+        legacyPipeline.logPrepared(prepared);
+
+        List<ChatMsg> messages = new ArrayList<>(
+                contextBuilder.baseMessages(sessionId, prepared.request(), checkpoint.getUserMessageId(),
+                        mustRetrieve, terminalToolMode));
+        EvidenceBudget.Snapshot evSnap = checkpointService != null
+                ? checkpointService.readEvidence(checkpoint.getEvidenceStateJson()) : null;
+        EvidenceBudget evidence = EvidenceBudget.restore(evSnap, properties.getEvidenceTokenBudget());
+        CheckpointService.TurnStateSnapshot tsSnap = checkpointService != null
+                ? checkpointService.readTurnState(checkpoint.getTurnStateJson()) : null;
+
+        String priorPartial = checkpoint.getPartialReply() == null ? "" : checkpoint.getPartialReply();
+        TurnState state = new TurnState(clock.getAsLong(), clock,
+                tsSnap == null ? 0L : tsSnap.accumulatedActiveMs(), priorPartial);
+        if (tsSnap != null) {
+            state.llmCalls = tsSnap.llmCalls();
+            state.toolCalls = tsSnap.toolCalls();
+            state.executedToolCalls = tsSnap.executedToolCalls();
+            state.retrievals = tsSnap.retrievals();
+            state.seq = tsSnap.seq();
+            state.promptTokens = tsSnap.promptTokens();
+            state.completionTokens = tsSnap.completionTokens();
+            state.promptCacheHitTokens = tsSnap.promptCacheHitTokens();
+        }
+
+        List<ChatToolTrace> existingTraces = traceService.listByMessage(sessionId, checkpoint.getUserMessageId());
+        List<GuideService.AgentTraceNode> traces = new ArrayList<>(existingTraces.size());
+        Map<String, String> traceResultsByCallId = new LinkedHashMap<>();
+        for (ChatToolTrace trace : existingTraces) {
+            traces.add(traceNode(
+                    trace.getSeq() == null ? 0 : trace.getSeq(),
+                    trace.getToolName(),
+                    trace.getStatus() == null ? ToolTraceStatus.OK : trace.getStatus(),
+                    trace.getLatencyMs() == null ? 0 : trace.getLatencyMs(),
+                    trace));
+            if (trace.getToolCallId() != null && !trace.getToolCallId().isBlank()) {
+                traceResultsByCallId.put(trace.getToolCallId(), trace.getResult() == null ? "{}" : trace.getResult());
+            }
+        }
+
+        Map<String, String> toolMessageByCallId = (tsSnap != null && tsSnap.toolMessageByCallId() != null)
+                ? new LinkedHashMap<>(tsSnap.toolMessageByCallId()) : new LinkedHashMap<>();
+        List<ToolCall> executedBatchCalls = checkpointService != null
+                ? checkpointService.readToolCalls(checkpoint.getExecutedBatchCallsJson()) : List.of();
+        List<ToolCall> pendingToolCalls = checkpointService != null
+                ? checkpointService.readToolCalls(checkpoint.getPendingToolCallsJson()) : List.of();
+
+        java.util.Set<String> activeBatchIds = new java.util.HashSet<>();
+        for (ToolCall call : executedBatchCalls) {
+            if (call.id() != null && !call.id().isBlank()) {
+                activeBatchIds.add(call.id());
+            }
+        }
+        for (ChatToolTrace trace : existingTraces) {
+            String callId = trace.getToolCallId();
+            if (callId != null && activeBatchIds.contains(callId)) {
+                continue;
+            }
+            String replayCallId = (callId != null && !callId.isBlank()) ? callId : ("trace-" + trace.getId());
+            String args = isBlank(trace.getArguments()) ? "{}" : trace.getArguments();
+            String toolMsg = toolMessageByCallId.getOrDefault(replayCallId,
+                    trace.getResult() == null ? "{}" : trace.getResult());
+            messages.add(ChatMsg.assistantToolCalls(List.of(new ToolCall(replayCallId, trace.getToolName(), args))));
+            messages.add(ChatMsg.tool(replayCallId, toolMsg));
+        }
+
+        int pendingStartIndex = Math.max(0, executedBatchCalls.size() - pendingToolCalls.size());
+        if (!executedBatchCalls.isEmpty()) {
+            messages.add(ChatMsg.assistantToolCalls(executedBatchCalls));
+            for (int i = 0; i < pendingStartIndex; i++) {
+                ToolCall done = executedBatchCalls.get(i);
+                String msg = toolMessageByCallId.getOrDefault(done.id(),
+                        traceResultsByCallId.getOrDefault(done.id(), "{}"));
+                messages.add(ChatMsg.tool(done.id(), msg));
+            }
+        }
+
+        LoopContext ctx = new LoopContext(
+                userId, session, content, parts, checkpoint.getUserMessageId(), mustRetrieve,
+                terminalToolMode, prepared, messages, new AgentToolContext(userId, sessionId, prepared.request()),
+                evidence, traces, state,
+                tsSnap == null || tsSnap.resultsBySignature() == null
+                        ? new LinkedHashMap<>() : new LinkedHashMap<>(tsSnap.resultsBySignature()),
+                toolMessageByCallId,
+                checkpoint.getId());
+        if (tsSnap != null) {
+            ctx.toolsAllowed = tsSnap.toolsAllowed();
+            ctx.wrapUpInjected = tsSnap.wrapUpInjected();
+            ctx.emptyRetried = tsSnap.emptyRetried();
+            ctx.callRetried = tsSnap.callRetried();
+        }
+        return executeLoop(ctx, executedBatchCalls, pendingStartIndex, !pendingToolCalls.isEmpty(), emitter);
+    }
+
+    public TurnOutcome runTurn(String userId, ChatSession session, String content, List<String> parts,
+                               String userMessageId, boolean mustRetrieve, SseEmitter emitter) {
         String sessionId = session.getId();
         boolean terminalToolMode = properties.isTerminalToolMode();
         LegacyGuidePipeline.Prepared prepared = legacyPipeline.prepare(userId, session, content, parts);
@@ -186,30 +305,101 @@ public class AgentLoopService {
         AgentToolContext toolContext = new AgentToolContext(userId, sessionId, prepared.request());
         EvidenceBudget evidence = new EvidenceBudget(properties.getEvidenceTokenBudget());
         List<GuideService.AgentTraceNode> traces = new ArrayList<>();
-        TurnState state = new TurnState(clock.getAsLong(), clock);
+        TurnState state = new TurnState(clock.getAsLong(), clock, 0L, "");
+        LoopContext ctx = new LoopContext(
+                userId, session, content, parts, userMessageId, mustRetrieve,
+                terminalToolMode, prepared, messages, toolContext, evidence, traces, state,
+                new LinkedHashMap<>(), new LinkedHashMap<>(), null);
+        return executeLoop(ctx, List.of(), 0, false, emitter);
+    }
 
-        boolean toolsAllowed = true;
-        boolean wrapUpInjected = false;
-        boolean emptyRetried = false;
-        boolean callRetried = false;
+    /**
+     * 执行一轮 agent 工具循环。
+     *
+     * @param userMessageId 本轮落库的用户消息 id（工具轨迹挂到它上面，可为 null 仅测试）
+     */
+    public void run(String userId, ChatSession session, String content, List<String> parts,
+                    String userMessageId, SseEmitter emitter) {
+        run(userId, session, content, parts, userMessageId, false, emitter);
+    }
+
+    public void run(String userId, ChatSession session, String content, List<String> parts,
+                    String userMessageId, boolean mustRetrieve, SseEmitter emitter) {
+        TurnOutcome outcome = runTurn(userId, session, content, parts, userMessageId, mustRetrieve, emitter);
+        LAST_OUTCOME.set(outcome);
+    }
+
+    private TurnOutcome executeLoop(LoopContext ctx, List<ToolCall> initialBatchCalls, int initialBatchStart,
+                                    boolean hasPendingTools, SseEmitter emitter) {
+        String sessionId = ctx.session.getId();
+        ActiveTurnRegistry.ActiveTurn activeTurn = activeTurnRegistry.register(sessionId, ctx.userId);
+        CancelToken cancelToken = activeTurn.cancelToken();
+        try {
+            return executeLoopWithToken(ctx, initialBatchCalls, initialBatchStart, hasPendingTools,
+                    emitter, cancelToken);
+        } finally {
+            activeTurnRegistry.unregister(sessionId, activeTurn.turnId());
+        }
+    }
+
+    private TurnOutcome executeLoopWithToken(LoopContext ctx, List<ToolCall> initialBatchCalls,
+                                             int initialBatchStart, boolean hasPendingTools,
+                                             SseEmitter emitter, CancelToken cancelToken) {
+        String sessionId = ctx.session.getId();
+        TurnState state = ctx.state;
+        EvidenceBudget evidence = ctx.evidence;
+        List<ChatMsg> messages = ctx.messages;
+
+        send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "analyzing", null));
+        log.info("agent {}开始（模式={}）：预算 工具≤{} 检索≤{} 往返≤{}｜证据 {} token｜软 {} ms 硬 {} ms",
+                ctx.checkpointId == null ? "循环" : "断点恢复",
+                ctx.terminalToolMode ? "terminal-tool" : "marker",
+                properties.getMaxToolCalls(), properties.getMaxRetrievals(), properties.getMaxLlmRounds(),
+                properties.getEvidenceTokenBudget(), properties.getTimeSoftMs(), properties.getTimeHardMs());
+
+        if (hasPendingTools) {
+            BatchOutcome pendingOutcome = executeToolBatch(
+                    ctx, initialBatchCalls, initialBatchStart, emitter, cancelToken);
+            if (pendingOutcome == BatchOutcome.PAUSED) {
+                return TurnOutcome.PAUSED;
+            }
+            if (pendingOutcome == BatchOutcome.WRITE_TIMEOUT) {
+                markCheckpointCompleted(ctx);
+                return TurnOutcome.COMPLETED;
+            }
+            if (pendingOutcome == BatchOutcome.COMMITTED_CANCELLED) {
+                markCheckpointCompleted(ctx);
+                finishCommittedWrapUp("代挂已提交且收到暂停信号，直接交付挂号确认",
+                        sessionId, state, emitter, state.totalVisible());
+                return TurnOutcome.COMPLETED;
+            }
+            applyPostBatchBudgetCheck(ctx);
+        }
+
+        if (!isBlank(state.priorPartialReply) && !ctx.continuationPromptInjected) {
+            ctx.continuationPromptInjected = true;
+            messages.add(ChatMsg.user(buildContinuationInstruction(state.priorPartialReply, ctx.terminalToolMode)));
+        }
+
         boolean hardTimedOut = false;
-        Map<String, String> resultsBySignature = new LinkedHashMap<>();
-        String previousSignature = null;
-        int consecutiveIdentical = 0;
         ChatTurnResult finalResult = null;
         ToolCall finalTerminalCall = null;
         String streamedTerminalReply = "";
         boolean validAnswer = false;
-        // 无有效回答的具体原因（进降级 WARN；空值表示走到循环出口时没有可归因的分支）
         String invalidReason = null;
 
-        send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "analyzing", null));
-        log.info("agent 循环开始（模式={}）：预算 工具≤{} 检索≤{} 往返≤{}｜证据 {} token｜软 {} ms 硬 {} ms",
-                terminalToolMode ? "terminal-tool" : "marker",
-                properties.getMaxToolCalls(), properties.getMaxRetrievals(), properties.getMaxLlmRounds(),
-                properties.getEvidenceTokenBudget(), properties.getTimeSoftMs(), properties.getTimeHardMs());
-
         while (true) {
+            if (cancelToken.isCancelled()) {
+                if (state.committedBooking != null) {
+                    markCheckpointCompleted(ctx);
+                    finishCommittedWrapUp("代挂已提交且收到暂停信号",
+                            sessionId, state, emitter, state.totalVisible());
+                    return TurnOutcome.COMPLETED;
+                }
+                CheckpointStage stage = pauseStage(state);
+                saveCheckpointAndEmitPaused(ctx, stage, List.of(), List.of(), emitter);
+                return TurnOutcome.PAUSED;
+            }
             long elapsed = state.elapsed();
             if (elapsed >= properties.getTimeHardMs()) {
                 hardTimedOut = true;
@@ -217,9 +407,9 @@ public class AgentLoopService {
                 log.warn("agent 硬超时（{} ms），终止循环", elapsed);
                 break;
             }
-            if (elapsed >= properties.getTimeSoftMs() && toolsAllowed) {
-                toolsAllowed = false;
-                wrapUpInjected = injectWrapUp(messages, wrapUpInjected, terminalToolMode);
+            if (elapsed >= properties.getTimeSoftMs() && ctx.toolsAllowed) {
+                ctx.toolsAllowed = false;
+                ctx.wrapUpInjected = injectWrapUp(messages, ctx.wrapUpInjected, ctx.terminalToolMode);
                 log.warn("agent 软超时（{} ms），下一次调用不再带只读工具并收尾", elapsed);
             }
             if (state.llmCalls >= properties.getMaxLlmRounds()) {
@@ -228,9 +418,9 @@ public class AgentLoopService {
                 break;
             }
             // 最后一次模型往返不再带只读工具：无论模型想做什么，都必须给终答
-            boolean allowTools = toolsAllowed && state.llmCalls < properties.getMaxLlmRounds() - 1;
+            boolean allowTools = ctx.toolsAllowed && state.llmCalls < properties.getMaxLlmRounds() - 1;
             if (!allowTools) {
-                wrapUpInjected = injectWrapUp(messages, wrapUpInjected, terminalToolMode);
+                ctx.wrapUpInjected = injectWrapUp(messages, ctx.wrapUpInjected, ctx.terminalToolMode);
             }
             if (state.llmCalls > 0) {
                 send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "answering", null));
@@ -238,7 +428,17 @@ public class AgentLoopService {
 
             ModelCallOutcome outcome;
             try {
-                outcome = callModel(messages, allowTools, terminalToolMode, emitter, sessionId, state);
+                outcome = callModel(messages, allowTools, ctx.terminalToolMode, emitter, sessionId, state, cancelToken);
+            } catch (TurnPausedException paused) {
+                if (state.committedBooking != null) {
+                    markCheckpointCompleted(ctx);
+                    finishCommittedWrapUp("代挂已提交但模型收尾期间收到暂停信号",
+                            sessionId, state, emitter, state.totalVisible());
+                    return TurnOutcome.COMPLETED;
+                }
+                CheckpointStage stage = pauseStage(state);
+                saveCheckpointAndEmitPaused(ctx, stage, List.of(), List.of(), emitter);
+                return TurnOutcome.PAUSED;
             } catch (RuntimeException e) {
                 if (isDisconnect(e)) {
                     throw e;
@@ -248,26 +448,29 @@ public class AgentLoopService {
                 log.warn("agent 模型调用失败：{}｜已向用户输出={}｜本轮已执行工具={}｜已提交代挂={}",
                         e.getMessage(), state.deltaSent, state.executedToolCalls, state.committedBooking != null);
                 if (state.committedBooking != null) {
+                    markCheckpointCompleted(ctx);
                     finishCommittedWrapUp("代挂已提交但模型收尾调用异常：" + e.getMessage(),
-                            sessionId, state, emitter, null);
-                    return;
+                            sessionId, state, emitter, state.totalVisible());
+                    return TurnOutcome.COMPLETED;
                 }
                 if (!state.deltaSent && state.executedToolCalls == 0) {
-                    if (!callRetried) {
-                        callRetried = true;
+                    if (!ctx.callRetried) {
+                        ctx.callRetried = true;
                         log.warn("模型调用失败且用户尚未看到内容、本轮未执行工具：重试 1 次");
                         continue;
                     }
                     if (state.elapsed() < properties.getTimeHardMs()) {
+                        markCheckpointCompleted(ctx);
                         fallbackToLegacy("模型调用重试仍失败：" + e.getMessage(),
-                                userId, session, content, parts, state, emitter, false);
-                        return;
+                                ctx.userId, ctx.session, ctx.content, ctx.parts, state, emitter, false);
+                        return TurnOutcome.COMPLETED;
                     }
                 }
                 // 已输出内容或已执行工具：绝不重复生成，error + done
+                markCheckpointCompleted(ctx);
                 failAndFinish("服务暂时不可用，请稍后重试；您也可以重新描述一次症状。",
                         sessionId, state, emitter, false);
-                return;
+                return TurnOutcome.COMPLETED;
             }
             ChatTurnResult result = outcome.result();
             state.llmCalls++;
@@ -280,7 +483,7 @@ public class AgentLoopService {
             // 终态工具模式下把 tool_calls 拆成「业务只读工具」与「终态提交工具」两类
             ToolCall terminalCall = null;
             List<ToolCall> readCalls = result.toolCalls();
-            if (terminalToolMode && result.hasToolCalls()) {
+            if (ctx.terminalToolMode && result.hasToolCalls()) {
                 List<ToolCall> filtered = new ArrayList<>(result.toolCalls().size());
                 for (ToolCall call : result.toolCalls()) {
                     if (terminalCall == null && TerminalTools.isTerminal(call.name())) {
@@ -322,8 +525,8 @@ public class AgentLoopService {
                         log.warn("代挂已提交且模型返回空内容：禁止重试，直接走确定性收尾兜底");
                         break;
                     }
-                    if (!emptyRetried) {
-                        emptyRetried = true;
+                    if (!ctx.emptyRetried) {
+                        ctx.emptyRetried = true;
                         messages.add(ChatMsg.system(EMPTY_OUTPUT_NUDGE));
                         log.warn("模型返回空内容且无工具调用：追加提示后重试 1 次（计入往返预算）");
                         continue;
@@ -344,192 +547,45 @@ public class AgentLoopService {
             }
 
             messages.add(ChatMsg.assistantToolCalls(readCalls));
-            for (ToolCall call : readCalls) {
-                boolean isRag = RagSearchTool.NAME.equals(call.name());
-                boolean isRegister = RegisterDeptTool.NAME.equals(call.name());
-                String signature = signature(call);
-                consecutiveIdentical = signature.equals(previousSignature) ? consecutiveIdentical + 1 : 1;
-                previousSignature = signature;
-
-                // 防线 2+3：本轮已提交代挂后若模型再次发出 register_dept（含同批多调用不同参数），
-                // 直接短路返回幂等成功结果，绝不二次写库，也不重复下发代挂卡 payload。
-                if (isRegister && state.committedBooking != null) {
-                    state.toolCalls++;
-                    state.seq++;
-                    String idempotentJson = idempotentBookingJson(state.committedBooking);
-                    ChatToolTrace trace = traceService.record(sessionId, userMessageId, state.seq, call.id(),
-                            call.name(), call.arguments(), idempotentJson, ToolTraceStatus.OK, null, 0);
-                    traces.add(traceNode(state.seq, call.name(), ToolTraceStatus.OK, 0, trace));
-                    messages.add(ChatMsg.tool(call.id(), idempotentJson));
-                    send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "tool", call.name()));
-                    send(emitter, SseEvents.TOOL_CALL,
-                            new SseEvents.ToolCallEvent(sessionId, call.id(), call.name()));
-                    send(emitter, SseEvents.TOOL_RESULT,
-                            new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(), true, 0));
-                    log.warn("[tool={}] 本轮已完成代挂，跳过重复执行并返回幂等结果（未重复写库）", call.name());
-                    continue;
-                }
-
-                // 证据预算已截断 / 收尾阶段 / 工具或检索次数用尽：不再执行
-                boolean canExecute = toolsAllowed
-                        && !evidence.isTruncated()
-                        && state.toolCalls < properties.getMaxToolCalls()
-                        && (!isRag || state.retrievals < properties.getMaxRetrievals());
-                if (!canExecute) {
-                    // 拒绝也要回填 tool 消息（否则消息序列不合法），并写一条 budget 轨迹
-                    state.seq++;
-                    String reason = refusalReason(toolsAllowed, evidence, isRag, state);
-                    String budgetJson = errorJson(reason + "：" + call.name());
-                    ChatToolTrace trace = traceService.record(sessionId, userMessageId, state.seq, call.id(),
-                            call.name(), call.arguments(), budgetJson, ToolTraceStatus.BUDGET, reason, 0);
-                    traces.add(traceNode(state.seq, call.name(), ToolTraceStatus.BUDGET, 0, trace));
-                    messages.add(ChatMsg.tool(call.id(), budgetJson));
-                    send(emitter, SseEvents.TOOL_RESULT,
-                            new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(), false, 0));
-                    toolsAllowed = false;
-                    log.info("[tool={}] 工具未执行：{}｜工具 {} 次｜检索 {} 次",
-                            call.name(), reason, state.toolCalls, state.retrievals);
-                    continue;
-                }
-
-                // 防线 4：写工具执行前硬超时余量预检（剩余 < writeToolMinRemainingMs 直接拒绝写库并短路收尾，不降级旧链路）
-                if (isRegister) {
-                    long remainingMs = properties.getTimeHardMs() - state.elapsed();
-                    if (remainingMs < properties.getWriteToolMinRemainingMs()) {
-                        state.seq++;
-                        String reason = "硬超时余量不足（剩余 " + remainingMs + " ms < "
-                                + properties.getWriteToolMinRemainingMs() + " ms），拒绝执行写工具";
-                        String budgetJson = errorJson(reason);
-                        ChatToolTrace trace = traceService.record(sessionId, userMessageId, state.seq, call.id(),
-                                call.name(), call.arguments(), budgetJson, ToolTraceStatus.BUDGET, reason, 0);
-                        traces.add(traceNode(state.seq, call.name(), ToolTraceStatus.BUDGET, 0, trace));
-                        send(emitter, SseEvents.TOOL_RESULT,
-                                new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(), false, 0));
-                        log.warn("[tool={}] {}，直接短路下发超时提示（不写库、不降级旧链路）", call.name(), reason);
-                        emitVisible(emitter, sessionId, WRITE_TOOL_TIMEOUT_REPLY, state);
-                        sendMeta(emitter, sessionId, state, false, false);
-                        turnSupport.saveMessage(sessionId, MessageRole.AI, WRITE_TOOL_TIMEOUT_REPLY);
-                        send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
-                        return;
-                    }
-                }
-
-                String previousResult = resultsBySignature.get(signature);
-                if (previousResult != null) {
-                    // 重复相同工具 + 相同参数：不重复执行，返回上次结果并提示「已调用过」
-                    state.toolCalls++;
-                    state.seq++;
-                    String duplicateJson = duplicateJson(previousResult);
-                    ChatToolTrace trace = traceService.record(sessionId, userMessageId, state.seq, call.id(),
-                            call.name(), call.arguments(), duplicateJson, ToolTraceStatus.OK, null, 0);
-                    traces.add(traceNode(state.seq, call.name(), ToolTraceStatus.OK, 0, trace));
-                    messages.add(ChatMsg.tool(call.id(), duplicateJson));
-                    send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "tool", call.name()));
-                    send(emitter, SseEvents.TOOL_CALL,
-                            new SseEvents.ToolCallEvent(sessionId, call.id(), call.name()));
-                    send(emitter, SseEvents.TOOL_RESULT,
-                            new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(), true, 0));
-                    log.warn("[tool={}] 重复相同调用（连续 {} 次），返回上次结果，未重复执行",
-                            call.name(), consecutiveIdentical);
-                    if (consecutiveIdentical >= MAX_IDENTICAL_CALLS) {
-                        toolsAllowed = false;
-                        wrapUpInjected = injectWrapUp(messages, wrapUpInjected, terminalToolMode);
-                        log.warn("[tool={}] 连续 {} 次相同调用，强制收尾（下一次调用不再带只读工具）",
-                                call.name(), consecutiveIdentical);
-                    }
-                    continue;
-                }
-
-                send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "tool", call.name()));
-                send(emitter, SseEvents.TOOL_CALL,
-                        new SseEvents.ToolCallEvent(sessionId, call.id(), call.name()));
-                TimedToolExecution execution = execute(toolContext, call);
-                long latency = execution.latencyMs();
-                state.toolCalls++;
-                state.executedToolCalls++;
-                if (isRag) {
-                    state.retrievals++;
-                }
-
-                String fullResultJson;
-                String toolMessageJson;
-                boolean truncated = false;
-                if (execution.result().ok() && execution.result().ragSearch() != null) {
-                    // 轨迹存**完整**结果（不受 7k 截断影响），统一从结构化结果重建，不信任工具自报 JSON
-                    fullResultJson = fullRagResultJson(execution.result().ragSearch());
-                    EvidenceBudget.CallView view = evidence.add(execution.result().ragSearch());
-                    truncated = view.truncated();
-                    toolMessageJson = callViewJson(view);
-                } else if (execution.result().ok()) {
-                    fullResultJson = execution.result().resultJson();
-                    toolMessageJson = fullResultJson;
-                } else {
-                    String structuredError = execution.result().resultJson();
-                    fullResultJson = (structuredError != null && !structuredError.isBlank())
-                            ? structuredError : errorJson(execution.result().errorMessage());
-                    toolMessageJson = fullResultJson;
-                }
-                resultsBySignature.put(signature, toolMessageJson);
-                if (isRegister && execution.result().ok()) {
-                    CommittedBooking parsedBooking = parseCommittedBooking(fullResultJson);
-                    if (parsedBooking != null) {
-                        state.committedBooking = parsedBooking;
-                    }
-                }
-
-                state.seq++;
-                ToolTraceStatus status = execution.result().ok() ? ToolTraceStatus.OK : ToolTraceStatus.ERROR;
-                ChatToolTrace trace = traceService.record(sessionId, userMessageId, state.seq, call.id(),
-                        call.name(), call.arguments(), fullResultJson, status,
-                        execution.result().ok() ? null : execution.result().errorMessage(), latency);
-                traces.add(traceNode(state.seq, call.name(), status, latency, trace));
-                messages.add(ChatMsg.tool(call.id(), toolMessageJson));
-                Object toolPayload = execution.result().ok()
-                        ? extractToolPayload(call.name(), fullResultJson) : null;
-                send(emitter, SseEvents.TOOL_RESULT,
-                        toolPayload == null
-                                ? new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(),
-                                        execution.result().ok(), latency)
-                                : new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(),
-                                        true, latency, toolPayload));
-                log.info("[tool={}] 完成：ok={}｜耗时 {} ms｜已纳入证据 {} 条｜截断={}｜本工具调用 {} / 检索 {}",
-                        call.name(), execution.result().ok(), latency, evidence.entries().size(),
-                        truncated, state.toolCalls, state.retrievals);
-
-                if (!execution.result().ok()) {
-                    log.warn("[tool={}] 错误结果已回给模型：{}", call.name(), execution.result().errorMessage());
-                }
-                if (truncated) {
-                    toolsAllowed = false;
-                }
+            BatchOutcome batchOutcome = executeToolBatch(ctx, readCalls, 0, emitter, cancelToken);
+            if (batchOutcome == BatchOutcome.PAUSED) {
+                return TurnOutcome.PAUSED;
             }
-
-            long elapsedAfter = state.elapsed();
-            if (state.toolCalls >= properties.getMaxToolCalls()
-                    || state.retrievals >= properties.getMaxRetrievals()
-                    || evidence.isTruncated()
-                    || elapsedAfter >= properties.getTimeSoftMs()) {
-                toolsAllowed = false;
-                wrapUpInjected = injectWrapUp(messages, wrapUpInjected, terminalToolMode);
+            if (batchOutcome == BatchOutcome.WRITE_TIMEOUT) {
+                markCheckpointCompleted(ctx);
+                return TurnOutcome.COMPLETED;
             }
+            if (batchOutcome == BatchOutcome.COMMITTED_CANCELLED) {
+                markCheckpointCompleted(ctx);
+                finishCommittedWrapUp("代挂已提交且收到暂停信号，直接交付挂号确认",
+                        sessionId, state, emitter, state.totalVisible());
+                return TurnOutcome.COMPLETED;
+            }
+            applyPostBatchBudgetCheck(ctx);
         }
 
         // —— 循环出口 ——
+        markCheckpointCompleted(ctx);
         if (!validAnswer) {
             if (state.committedBooking != null) {
                 finishCommittedWrapUp(invalidReason == null ? "代挂已提交但模型未产出有效收尾回复" : invalidReason,
-                        sessionId, state, emitter, null);
-                return;
+                        sessionId, state, emitter, state.totalVisible());
+                return TurnOutcome.COMPLETED;
             }
             // 预算/时间耗尽、空输出重试仍空、收尾轮仍要工具：用户没看到内容且未过硬超时才兜底
             if (!state.deltaSent && !hardTimedOut) {
                 fallbackToLegacy(invalidReason == null ? "本轮未产生有效回答" : invalidReason,
-                        userId, session, content, parts, state, emitter, false);
-                return;
+                        ctx.userId, ctx.session, ctx.content, ctx.parts, state, emitter, false);
+                return TurnOutcome.COMPLETED;
+            }
+            if (state.hasPriorPartial()) {
+                plainAssistantAndDone(sessionId, state.totalVisible(), state, emitter, false,
+                        "[checkpoint] 续跑未产出完整终答，将已下发正文作为普通助手消息收尾");
+                return TurnOutcome.COMPLETED;
             }
             failAndFinish("本轮未能生成可用的导诊结果，请稍后重试；您也可以重新描述一次症状。",
                     sessionId, state, emitter, false);
-            return;
+            return TurnOutcome.COMPLETED;
         }
 
         RagAnswer answer;
@@ -541,9 +597,12 @@ public class AgentLoopService {
             finishRaw = finalTerminalCall.name() + ":" + args;
             if (answer.verdict() != RagAnswer.Verdict.UNKNOWN) {
                 // 非流式桩或模型未触发 onToolArgDelta 时，补发 RECOMMEND 正文气泡，避免卡片前无解释正文
-                if (!state.deltaSent && answer.verdict() == RagAnswer.Verdict.RECOMMEND
+                if (!state.segmentDeltaSent && answer.verdict() == RagAnswer.Verdict.RECOMMEND
                         && answer.reply() != null && !answer.reply().isBlank()) {
-                    emitVisible(emitter, sessionId, answer.reply(), state);
+                    String toEmit = state.hasPriorPartial()
+                            ? trimOverlapOnly(state.priorPartialReply, answer.reply())
+                            : answer.reply();
+                    emitVisible(emitter, sessionId, toEmit, state);
                 }
             } else {
                 // 终态工具参数畸形/截断：把已流式推出的正文交回下方 JSON Mode 补判与无错降级安全网
@@ -556,11 +615,14 @@ public class AgentLoopService {
             answer = answerParser.parse(finalContent);
             finishRaw = finalContent;
         }
+        if (state.hasPriorPartial()) {
+            answer = withReply(answer, mergeReplies(state.priorPartialReply, answer.reply()));
+        }
         if (answer.verdict() == RagAnswer.Verdict.UNKNOWN) {
             String reply = answer.reply() == null ? "" : answer.reply();
             if (state.committedBooking != null) {
                 finishCommittedWrapUp("代挂已提交但模型收尾输出不可解析", sessionId, state, emitter, reply);
-                return;
+                return TurnOutcome.COMPLETED;
             }
             // 有可见正文才值得补判：模型已经对患者说完一段话，只是漏了协议尾巴。
             // 硬超时已触发的轮次不再补判——正文照常交付，但绝不为此再起一次阻塞调用。
@@ -583,17 +645,17 @@ public class AgentLoopService {
                 if (reply.isBlank()) {
                     // 没有可见正文可落库：维持既有「无有效回答」矩阵（用户未看到内容时仍可降级旧链路）
                     if (!state.deltaSent) {
-                        fallbackToLegacy("模型未按协议返回可见正文", userId, session, content, parts,
+                        fallbackToLegacy("模型未按协议返回可见正文", ctx.userId, ctx.session, ctx.content, ctx.parts,
                                 state, emitter, false);
-                        return;
+                        return TurnOutcome.COMPLETED;
                     }
                     failAndFinish("本轮未能生成可用的导诊结果，请稍后重试；您也可以重新描述一次症状。",
                             sessionId, state, emitter, false);
-                    return;
+                    return TurnOutcome.COMPLETED;
                 }
                 plainAssistantAndDone(sessionId, reply, state, emitter, false,
                         "[repair] 补判失败/跳过，已降级为普通助手消息（不占追问轮次、不出结论卡、不发 error）");
-                return;
+                return TurnOutcome.COMPLETED;
             }
         }
 
@@ -604,7 +666,7 @@ public class AgentLoopService {
         if (state.committedBooking != null) {
             if (isBlank(answer.reply())) {
                 finishCommittedWrapUp("代挂已提交但模型终答正文为空", sessionId, state, emitter, null);
-                return;
+                return TurnOutcome.COMPLETED;
             }
             if (!state.deltaSent) {
                 emitVisible(emitter, sessionId, answer.reply(), state);
@@ -613,14 +675,15 @@ public class AgentLoopService {
             if (!abnormalVerdict) {
                 log.info("agent 循环结束（代挂收尾）：往返 {}｜工具 {}｜检索 {}｜token {}/{}（缓存命中 {}）｜总耗时 {} ms｜判定=AI",
                         state.llmCalls, state.toolCalls, state.retrievals,
-                        state.promptTokens, state.completionTokens, state.promptCacheHitTokens, state.elapsed());
+                        state.promptTokens, state.completionTokens, state.promptCacheHitTokens,
+                        state.totalActiveMs());
             }
             String reason = abnormalVerdict
                     ? "[booking] 代挂已提交，忽略终答判定 " + answer.verdict()
                             + " 并按普通回复收尾（不再生成第二条导诊记录）"
                     : "[booking] 代挂已提交，按普通助手消息收尾";
             plainAssistantAndDone(sessionId, answer.reply(), state, emitter, true, reason, abnormalVerdict);
-            return;
+            return TurnOutcome.COMPLETED;
         }
 
         // 出口硬闸（工单 03）：检索是结论卡的地基，不能只看入口术语白名单。
@@ -630,45 +693,320 @@ public class AgentLoopService {
         // 硬闸①：只要最终判定是 RECOMMEND，本轮检索次数为 0 就一律拦截——不论 mustRetrieve 真假。
         if (answer.verdict() == RagAnswer.Verdict.RECOMMEND && zeroRetrieval) {
             log.warn("[guard] 推荐结论未经知识库检索（retrievals=0），拦截：已向用户输出={}", state.deltaSent);
-            guardZeroRetrievalConclusion(userId, session, content, parts, prepared, toolContext,
-                    answer, finishRaw, traces, state, emitter, "推荐结论未经知识库检索", true);
-            return;
+            guardZeroRetrievalConclusion(ctx.userId, ctx.session, ctx.content, ctx.parts, ctx.prepared,
+                    ctx.toolContext, answer, finishRaw, ctx.traces, state, emitter, "推荐结论未经知识库检索", true);
+            return TurnOutcome.COMPLETED;
         }
 
         // 硬闸②：追问满上限（forceConclusion）且本轮未检索时，即使模型返回 ASK，也不能直接
         // 走零检索兜底——saveConclusion 在无证据时会回落「第一个启用科室」，那正是要收口的缺口。
-        if (prepared.forceConclusion() && zeroRetrieval) {
+        if (ctx.prepared.forceConclusion() && zeroRetrieval) {
             log.warn("[guard] 强制结论轮未检索（retrievals=0，verdict={}），先强制检索", answer.verdict());
-            guardZeroRetrievalConclusion(userId, session, content, parts, prepared, toolContext,
-                    answer, finishRaw, traces, state, emitter, "强制结论前未检索", false);
-            return;
+            guardZeroRetrievalConclusion(ctx.userId, ctx.session, ctx.content, ctx.parts, ctx.prepared,
+                    ctx.toolContext, answer, finishRaw, ctx.traces, state, emitter, "强制结论前未检索", false);
+            return TurnOutcome.COMPLETED;
         }
 
         // 保留的安全下限：mustRetrieve 且最终判定为 INFO（非 ASK）却一次检索都没调。
         // RECOMMEND 已被硬闸①接管，这里只兜资料回答/其他非追问判定；
         // 已向患者下发正文时绝不弹 error 红框，降级普通助手消息 + done。
-        if (mustRetrieve && zeroRetrieval && answer.verdict() != RagAnswer.Verdict.ASK) {
+        if (ctx.mustRetrieve && zeroRetrieval && answer.verdict() != RagAnswer.Verdict.ASK) {
             log.warn("[mustRetrieve] 医疗/症状类问题未调用 rag_search 且最终判定={}（违规）", answer.verdict());
             if (!state.deltaSent) {
-                fallbackToLegacy("必须检索却未检索", userId, session, content, parts, state, emitter, true);
-                return;
+                fallbackToLegacy("必须检索却未检索", ctx.userId, ctx.session, ctx.content, ctx.parts,
+                        state, emitter, true);
+                return TurnOutcome.COMPLETED;
             }
             finishAsPlainMessage(sessionId, answer, state, emitter, true,
                     "[mustRetrieve] 医疗/症状类问题未检索但正文已展示，已降级为普通助手消息（不发 error）");
-            return;
+            return TurnOutcome.COMPLETED;
         }
 
         sendMeta(emitter, sessionId, state, false, true);
-        String memoryText = promptBuilder.memoryBlock(prepared.request(), evidence.memoryHits());
-        RagContext conclusionContext = evidence.toContext(content, memoryText,
-                prepared.request().memoryThreshold());
+        String memoryText = promptBuilder.memoryBlock(ctx.prepared.request(), evidence.memoryHits());
+        RagContext conclusionContext = evidence.toContext(ctx.content, memoryText,
+                ctx.prepared.request().memoryThreshold());
         log.info("agent 循环结束：往返 {}｜工具 {}｜检索 {}｜证据 {} 条{}｜token {}/{}（缓存命中 {}）｜总耗时 {} ms｜判定={}",
                 state.llmCalls, state.toolCalls, state.retrievals, evidence.entries().size(),
                 evidence.isTruncated() ? "（已截断）" : "", state.promptTokens, state.completionTokens,
-                state.promptCacheHitTokens, state.elapsed(), answer.verdict());
-        legacyPipeline.finish(session, conclusionContext, finishRaw, answer,
-                legacyPipeline.snapshot(prepared), prepared.forceConclusion(), true, traces,
+                state.promptCacheHitTokens, state.totalActiveMs(), answer.verdict());
+        legacyPipeline.finish(ctx.session, conclusionContext, finishRaw, answer,
+                legacyPipeline.snapshot(ctx.prepared), ctx.prepared.forceConclusion(), true, ctx.traces,
                 evidence.isTruncated() ? evidence.alertChunks() : null, emitter);
+        return TurnOutcome.COMPLETED;
+    }
+
+    /** 执行一个批次的工具调用（支持从断点位置续跑与中途取消拦截） */
+    private BatchOutcome executeToolBatch(LoopContext ctx, List<ToolCall> fullBatchCalls, int startIndex,
+                                          SseEmitter emitter, CancelToken cancelToken) {
+        String sessionId = ctx.session.getId();
+        TurnState state = ctx.state;
+        EvidenceBudget evidence = ctx.evidence;
+
+        for (int i = startIndex; i < fullBatchCalls.size(); i++) {
+            if (cancelToken.isCancelled()) {
+                if (state.committedBooking != null) {
+                    return BatchOutcome.COMMITTED_CANCELLED;
+                }
+                List<ToolCall> pending = new ArrayList<>(fullBatchCalls.subList(i, fullBatchCalls.size()));
+                saveCheckpointAndEmitPaused(ctx, CheckpointStage.TOOL_RUNNING, pending, fullBatchCalls, emitter);
+                return BatchOutcome.PAUSED;
+            }
+
+            ToolCall call = fullBatchCalls.get(i);
+            boolean isRag = RagSearchTool.NAME.equals(call.name());
+            boolean isRegister = RegisterDeptTool.NAME.equals(call.name());
+            String signature = signature(call);
+            ctx.consecutiveIdentical = signature.equals(ctx.previousSignature) ? ctx.consecutiveIdentical + 1 : 1;
+            ctx.previousSignature = signature;
+
+            // 防线 2+3：本轮已提交代挂后若模型再次发出 register_dept（含同批多调用不同参数），
+            // 直接短路返回幂等成功结果，绝不二次写库，也不重复下发代挂卡 payload。
+            if (isRegister && state.committedBooking != null) {
+                state.toolCalls++;
+                state.seq++;
+                String idempotentJson = idempotentBookingJson(state.committedBooking);
+                ChatToolTrace trace = traceService.record(sessionId, ctx.userMessageId, state.seq, call.id(),
+                        call.name(), call.arguments(), idempotentJson, ToolTraceStatus.OK, null, 0);
+                ctx.traces.add(traceNode(state.seq, call.name(), ToolTraceStatus.OK, 0, trace));
+                ctx.messages.add(ChatMsg.tool(call.id(), idempotentJson));
+                ctx.toolMessageByCallId.put(call.id(), idempotentJson);
+                send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "tool", call.name()));
+                send(emitter, SseEvents.TOOL_CALL, new SseEvents.ToolCallEvent(sessionId, call.id(), call.name()));
+                send(emitter, SseEvents.TOOL_RESULT,
+                        new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(), true, 0));
+                log.warn("[tool={}] 本轮已完成代挂，跳过重复执行并返回幂等结果（未重复写库）", call.name());
+                continue;
+            }
+
+            // 证据预算已截断 / 收尾阶段 / 工具或检索次数用尽：不再执行
+            boolean canExecute = ctx.toolsAllowed
+                    && !evidence.isTruncated()
+                    && state.toolCalls < properties.getMaxToolCalls()
+                    && (!isRag || state.retrievals < properties.getMaxRetrievals());
+            if (!canExecute) {
+                state.seq++;
+                String reason = refusalReason(ctx.toolsAllowed, evidence, isRag, state);
+                String budgetJson = errorJson(reason + "：" + call.name());
+                ChatToolTrace trace = traceService.record(sessionId, ctx.userMessageId, state.seq, call.id(),
+                        call.name(), call.arguments(), budgetJson, ToolTraceStatus.BUDGET, reason, 0);
+                ctx.traces.add(traceNode(state.seq, call.name(), ToolTraceStatus.BUDGET, 0, trace));
+                ctx.messages.add(ChatMsg.tool(call.id(), budgetJson));
+                ctx.toolMessageByCallId.put(call.id(), budgetJson);
+                send(emitter, SseEvents.TOOL_RESULT,
+                        new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(), false, 0));
+                ctx.toolsAllowed = false;
+                log.info("[tool={}] 工具未执行：{}｜工具 {} 次｜检索 {} 次",
+                        call.name(), reason, state.toolCalls, state.retrievals);
+                continue;
+            }
+
+            // 防线 4 + 暂停红线：未执行的 register_dept 遇到取消信号坚决拦截；未取消再检查剩余硬超时余量
+            if (isRegister) {
+                if (cancelToken.isCancelled()) {
+                    List<ToolCall> pending = new ArrayList<>(fullBatchCalls.subList(i, fullBatchCalls.size()));
+                    saveCheckpointAndEmitPaused(ctx, CheckpointStage.TOOL_RUNNING, pending, fullBatchCalls, emitter);
+                    return BatchOutcome.PAUSED;
+                }
+                long remainingMs = properties.getTimeHardMs() - state.elapsed();
+                if (remainingMs < properties.getWriteToolMinRemainingMs()) {
+                    state.seq++;
+                    String reason = "硬超时余量不足（剩余 " + remainingMs + " ms < "
+                            + properties.getWriteToolMinRemainingMs() + " ms），拒绝执行写工具";
+                    String budgetJson = errorJson(reason);
+                    ChatToolTrace trace = traceService.record(sessionId, ctx.userMessageId, state.seq, call.id(),
+                            call.name(), call.arguments(), budgetJson, ToolTraceStatus.BUDGET, reason, 0);
+                    ctx.traces.add(traceNode(state.seq, call.name(), ToolTraceStatus.BUDGET, 0, trace));
+                    send(emitter, SseEvents.TOOL_RESULT,
+                            new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(), false, 0));
+                    log.warn("[tool={}] {}，直接短路下发超时提示（不写库、不降级旧链路）", call.name(), reason);
+                    emitVisible(emitter, sessionId, WRITE_TOOL_TIMEOUT_REPLY, state);
+                    sendMeta(emitter, sessionId, state, false, false);
+                    turnSupport.saveMessage(sessionId, MessageRole.AI, WRITE_TOOL_TIMEOUT_REPLY);
+                    send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
+                    return BatchOutcome.WRITE_TIMEOUT;
+                }
+            }
+
+            String previousResult = ctx.resultsBySignature.get(signature);
+            if (previousResult != null) {
+                state.toolCalls++;
+                state.seq++;
+                String duplicateJson = duplicateJson(previousResult);
+                ChatToolTrace trace = traceService.record(sessionId, ctx.userMessageId, state.seq, call.id(),
+                        call.name(), call.arguments(), duplicateJson, ToolTraceStatus.OK, null, 0);
+                ctx.traces.add(traceNode(state.seq, call.name(), ToolTraceStatus.OK, 0, trace));
+                ctx.messages.add(ChatMsg.tool(call.id(), duplicateJson));
+                ctx.toolMessageByCallId.put(call.id(), duplicateJson);
+                send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "tool", call.name()));
+                send(emitter, SseEvents.TOOL_CALL, new SseEvents.ToolCallEvent(sessionId, call.id(), call.name()));
+                send(emitter, SseEvents.TOOL_RESULT,
+                        new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(), true, 0));
+                log.warn("[tool={}] 重复相同调用（连续 {} 次），返回上次结果，未重复执行",
+                        call.name(), ctx.consecutiveIdentical);
+                if (ctx.consecutiveIdentical >= MAX_IDENTICAL_CALLS) {
+                    ctx.toolsAllowed = false;
+                    ctx.wrapUpInjected = injectWrapUp(ctx.messages, ctx.wrapUpInjected, ctx.terminalToolMode);
+                    log.warn("[tool={}] 连续 {} 次相同调用，强制收尾（下一次调用不再带只读工具）",
+                            call.name(), ctx.consecutiveIdentical);
+                }
+                continue;
+            }
+
+            send(emitter, SseEvents.STATUS, new SseEvents.StatusEvent(sessionId, "tool", call.name()));
+            send(emitter, SseEvents.TOOL_CALL, new SseEvents.ToolCallEvent(sessionId, call.id(), call.name()));
+            TimedToolExecution execution = execute(ctx.toolContext, call);
+            long latency = execution.latencyMs();
+            state.toolCalls++;
+            state.executedToolCalls++;
+            if (isRag) {
+                state.retrievals++;
+            }
+
+            String fullResultJson;
+            String toolMessageJson;
+            boolean truncated = false;
+            if (execution.result().ok() && execution.result().ragSearch() != null) {
+                fullResultJson = fullRagResultJson(execution.result().ragSearch());
+                EvidenceBudget.CallView view = evidence.add(execution.result().ragSearch());
+                truncated = view.truncated();
+                toolMessageJson = callViewJson(view);
+            } else if (execution.result().ok()) {
+                fullResultJson = execution.result().resultJson();
+                toolMessageJson = fullResultJson;
+            } else {
+                String structuredError = execution.result().resultJson();
+                fullResultJson = (structuredError != null && !structuredError.isBlank())
+                        ? structuredError : errorJson(execution.result().errorMessage());
+                toolMessageJson = fullResultJson;
+            }
+            ctx.resultsBySignature.put(signature, toolMessageJson);
+            if (isRegister && execution.result().ok()) {
+                CommittedBooking parsedBooking = parseCommittedBooking(fullResultJson);
+                if (parsedBooking != null) {
+                    state.committedBooking = parsedBooking;
+                }
+            }
+
+            state.seq++;
+            ToolTraceStatus status = execution.result().ok() ? ToolTraceStatus.OK : ToolTraceStatus.ERROR;
+            ChatToolTrace trace = traceService.record(sessionId, ctx.userMessageId, state.seq, call.id(),
+                    call.name(), call.arguments(), fullResultJson, status,
+                    execution.result().ok() ? null : execution.result().errorMessage(), latency);
+            ctx.traces.add(traceNode(state.seq, call.name(), status, latency, trace));
+            ctx.messages.add(ChatMsg.tool(call.id(), toolMessageJson));
+            ctx.toolMessageByCallId.put(call.id(), toolMessageJson);
+            Object toolPayload = execution.result().ok()
+                    ? extractToolPayload(call.name(), fullResultJson) : null;
+            send(emitter, SseEvents.TOOL_RESULT,
+                    toolPayload == null
+                            ? new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(),
+                                    execution.result().ok(), latency)
+                            : new SseEvents.ToolResultEvent(sessionId, call.id(), call.name(),
+                                    true, latency, toolPayload));
+            log.info("[tool={}] 完成：ok={}｜耗时 {} ms｜已纳入证据 {} 条｜截断={}｜本工具调用 {} / 检索 {}",
+                    call.name(), execution.result().ok(), latency, evidence.entries().size(),
+                    truncated, state.toolCalls, state.retrievals);
+
+            if (!execution.result().ok()) {
+                log.warn("[tool={}] 错误结果已回给模型：{}", call.name(), execution.result().errorMessage());
+            }
+            if (truncated) {
+                ctx.toolsAllowed = false;
+            }
+            if (cancelToken.isCancelled()) {
+                if (state.committedBooking != null) {
+                    return BatchOutcome.COMMITTED_CANCELLED;
+                }
+                if (i + 1 < fullBatchCalls.size()) {
+                    List<ToolCall> pending = new ArrayList<>(fullBatchCalls.subList(i + 1, fullBatchCalls.size()));
+                    saveCheckpointAndEmitPaused(ctx, CheckpointStage.TOOL_RUNNING, pending, fullBatchCalls, emitter);
+                    return BatchOutcome.PAUSED;
+                }
+            }
+        }
+        return BatchOutcome.DONE;
+    }
+
+    private void applyPostBatchBudgetCheck(LoopContext ctx) {
+        long elapsedAfter = ctx.state.elapsed();
+        if (ctx.state.toolCalls >= properties.getMaxToolCalls()
+                || ctx.state.retrievals >= properties.getMaxRetrievals()
+                || ctx.evidence.isTruncated()
+                || elapsedAfter >= properties.getTimeSoftMs()) {
+            ctx.toolsAllowed = false;
+            ctx.wrapUpInjected = injectWrapUp(ctx.messages, ctx.wrapUpInjected, ctx.terminalToolMode);
+        }
+    }
+
+    private CheckpointStage pauseStage(TurnState state) {
+        return (state.deltaSent || !isBlank(state.priorPartialReply))
+                ? CheckpointStage.STREAMING_OUTPUT
+                : CheckpointStage.BEFORE_LLM;
+    }
+
+    private void saveCheckpointAndEmitPaused(LoopContext ctx, CheckpointStage stage,
+                                             List<ToolCall> pendingToolCalls,
+                                             List<ToolCall> executedBatchCalls,
+                                             SseEmitter emitter) {
+        String sessionId = ctx.session.getId();
+        String partialReply = ctx.state.totalVisible();
+        String cpId;
+        if (checkpointService != null) {
+            ChatCheckpoint cp = new ChatCheckpoint();
+            cp.setId(ctx.checkpointId);
+            cp.setSessionId(sessionId);
+            cp.setUserId(ctx.userId);
+            cp.setUserMessageId(ctx.userMessageId == null ? "" : ctx.userMessageId);
+            cp.setStage(stage);
+            cp.setPartsJson(checkpointService.writeParts(ctx.parts));
+            cp.setMustRetrieve(ctx.mustRetrieve ? 1 : 0);
+            cp.setTerminalToolMode(ctx.terminalToolMode ? 1 : 0);
+            cp.setPartialReply(partialReply);
+            cp.setPendingToolCallsJson(checkpointService.writeToolCalls(pendingToolCalls));
+            cp.setExecutedBatchCallsJson(checkpointService.writeToolCalls(executedBatchCalls));
+            cp.setEvidenceStateJson(checkpointService.writeEvidence(ctx.evidence.snapshot()));
+            cp.setTurnStateJson(checkpointService.writeTurnState(new CheckpointService.TurnStateSnapshot(
+                    ctx.state.llmCalls, ctx.state.toolCalls, ctx.state.executedToolCalls,
+                    ctx.state.retrievals, ctx.state.seq, ctx.state.promptTokens,
+                    ctx.state.completionTokens, ctx.state.promptCacheHitTokens,
+                    ctx.toolsAllowed, ctx.wrapUpInjected, ctx.emptyRetried, ctx.callRetried,
+                    Map.copyOf(ctx.resultsBySignature), ctx.state.totalActiveMs(),
+                    Map.copyOf(ctx.toolMessageByCallId))));
+            ChatCheckpoint saved = checkpointService.saveOrUpdatePaused(cp);
+            cpId = saved.getId();
+            ctx.checkpointId = cpId;
+        } else {
+            cpId = ctx.checkpointId != null ? ctx.checkpointId : IdWorker.getIdStr();
+        }
+        try {
+            send(emitter, SseEvents.PAUSED, new SseEvents.PausedEvent(
+                    sessionId, cpId, stage.getCode(), partialReply, true));
+        } catch (BizException e) {
+            if (!isDisconnect(e)) {
+                throw e;
+            }
+            log.info("断点已持久化但客户端已先一步断开 SSE：sessionId={} checkpointId={}", sessionId, cpId);
+        }
+        log.info("agent 已暂停落库：sessionId={} checkpointId={} stage={} 已输出 {} 字 待跑工具 {} 个",
+                sessionId, cpId, stage.getCode(), partialReply.length(),
+                pendingToolCalls == null ? 0 : pendingToolCalls.size());
+    }
+
+    private void markCheckpointCompleted(LoopContext ctx) {
+        if (checkpointService != null && ctx.checkpointId != null) {
+            checkpointService.markCompleted(ctx.checkpointId, ctx.session.getId());
+        }
+    }
+
+    private String buildContinuationInstruction(String priorPartialReply, boolean terminalToolMode) {
+        String tailHint = terminalToolMode
+                ? "并调用对应的终态工具（ask_followup / answer_info / submit_recommendation）提交完整结构化结果"
+                  + "（终态工具的 reply 字段只写续写部分即可，不要重复前半段）。"
+                : "并在结尾按规定输出结论分隔符与 JSON 对象。";
+        return "【断点续写指令】上一轮回答在输出中途被患者暂停，以下前半段内容已展示给患者。"
+                + "请不要重复已输出的前半段内容，直接从断点处自然衔接续写剩余内容，" + tailHint
+                + "\n【已展示给患者的前半段】\n" + priorPartialReply;
     }
 
     /**
@@ -947,7 +1285,7 @@ public class AgentLoopService {
         return sb.toString();
     }
 
-    /** 本轮 meta：所有出口都走它，保证恰好一次 */
+    /** 本轮 meta：所有出口都走它，保证恰好一次（统计累计活跃处理耗时，不含暂停等待墙钟） */
     private void sendMeta(SseEmitter emitter, String sessionId, TurnState state,
                           boolean fallback, boolean parseOk) {
         if (state.metaSent) {
@@ -956,19 +1294,23 @@ public class AgentLoopService {
         state.metaSent = true;
         send(emitter, SseEvents.META, new SseEvents.MetaEvent(sessionId, state.llmCalls, state.toolCalls,
                 state.retrievals, state.promptTokens, state.completionTokens, state.promptCacheHitTokens,
-                state.elapsed(), fallback, parseOk));
+                state.totalActiveMs(), fallback, parseOk));
     }
 
     /** 一次流式模型调用：正文短缓冲；终态工具模式下同步从工具参数首字段 reply 实时流式推送 delta */
     private ModelCallOutcome callModel(List<ChatMsg> messages, boolean allowTools, boolean terminalToolMode,
-                                       SseEmitter emitter, String sessionId, TurnState state) {
+                                       SseEmitter emitter, String sessionId, TurnState state,
+                                       CancelToken cancelToken) {
+        OverlapTrimmer overlapTrimmer = new OverlapTrimmer(
+                state.hasPriorPartial() && !state.segmentDeltaSent ? state.priorPartialReply : "",
+                text -> emitVisible(emitter, sessionId, text, state));
         StreamGate gate = new StreamGate(AnswerParser.MARKER);
         ShortBuffer buffer = new ShortBuffer(delta -> {
             String visible = gate.accept(delta);
-            emitVisible(emitter, sessionId, visible, state);
+            overlapTrimmer.accept(visible);
         });
         JsonStringFieldStreamer replyStreamer = terminalToolMode
-                ? new JsonStringFieldStreamer("reply", text -> emitVisible(emitter, sessionId, text, state))
+                ? new JsonStringFieldStreamer("reply", overlapTrimmer::accept)
                 : null;
         List<ToolDefinition> requestTools;
         String toolChoice;
@@ -987,13 +1329,13 @@ public class AgentLoopService {
             toolChoice = baseTools.isEmpty() ? null : "auto";
         }
         ChatTurnResult result = replyStreamer == null
-                ? chatModel.chatTurnStream(messages, requestTools, toolChoice, buffer::accept)
+                ? chatModel.chatTurnStream(messages, requestTools, toolChoice, buffer::accept, null, cancelToken)
                 : chatModel.chatTurnStream(messages, requestTools, toolChoice, buffer::accept,
                         (toolName, argChunk) -> {
                             if (TerminalTools.isTerminal(toolName)) {
                                 replyStreamer.accept(argChunk);
                             }
-                        });
+                        }, cancelToken);
         if (!result.hasToolCalls()) {
             // 测试桩/非增量响应：模型没走 onDelta 时，把完整正文补进闸门
             if (!buffer.receivedAny() && result.content() != null && !result.content().isEmpty()) {
@@ -1001,7 +1343,7 @@ public class AgentLoopService {
             }
             buffer.flush();
             String tail = gate.flush();
-            emitVisible(emitter, sessionId, tail, state);
+            overlapTrimmer.accept(tail);
         } else {
             boolean received = buffer.receivedAny();
             buffer.discardRemaining();
@@ -1010,6 +1352,7 @@ public class AgentLoopService {
                 log.warn("模型在工具调用前输出了正文，未下发缓冲已丢弃（已下发部分见 delta）");
             }
         }
+        overlapTrimmer.flush();
         return new ModelCallOutcome(result, replyStreamer == null ? "" : replyStreamer.emitted());
     }
 
@@ -1207,13 +1550,54 @@ public class AgentLoopService {
         return true;
     }
 
-    /** 只有真正下发给用户的 delta 才置位：降级判断的唯一依据 */
+    /** 只有真正下发给用户的 delta 才置位：降级判断与断点输出追踪的唯一依据 */
     private void emitVisible(SseEmitter emitter, String sessionId, String text, TurnState state) {
         if (text == null || text.isEmpty()) {
             return;
         }
         state.deltaSent = true;
+        state.segmentDeltaSent = true;
+        state.currentSegmentVisible.append(text);
         turnSupport.emitText(emitter, sessionId, text);
+    }
+
+    private static com.guide.rag.dto.RagAnswer withReply(com.guide.rag.dto.RagAnswer answer, String mergedReply) {
+        if (answer == null) {
+            return com.guide.rag.dto.RagAnswer.unknown(mergedReply);
+        }
+        return new com.guide.rag.dto.RagAnswer(answer.verdict(), mergedReply, answer.top3(), answer.note(),
+                answer.cites(), answer.confidence(), answer.confidenceValid(), answer.alerts());
+    }
+
+    private static String mergeReplies(String prior, String resumed) {
+        if (prior == null || prior.isEmpty()) {
+            return resumed == null ? "" : resumed;
+        }
+        if (resumed == null || resumed.isEmpty()) {
+            return prior;
+        }
+        String tail = prior.substring(Math.max(0, prior.length() - OVERLAP_WINDOW_MAX));
+        int overlap = suffixPrefixOverlap(tail, resumed);
+        return prior + resumed.substring(overlap);
+    }
+
+    private static String trimOverlapOnly(String prior, String resumed) {
+        if (prior == null || prior.isEmpty() || resumed == null || resumed.isEmpty()) {
+            return resumed == null ? "" : resumed;
+        }
+        String tail = prior.substring(Math.max(0, prior.length() - OVERLAP_WINDOW_MAX));
+        int overlap = suffixPrefixOverlap(tail, resumed);
+        return resumed.substring(overlap);
+    }
+
+    private static int suffixPrefixOverlap(String tail, String incoming) {
+        int max = Math.min(tail.length(), incoming.length());
+        for (int len = max; len >= OVERLAP_MIN_CHARS; len--) {
+            if (tail.regionMatches(tail.length() - len, incoming, 0, len)) {
+                return len;
+            }
+        }
+        return 0;
     }
 
     /** 重复调用判据：工具名 + 参数完全一致 */
@@ -1286,10 +1670,72 @@ public class AgentLoopService {
     private record RepairOutcome(RagAnswer answer, String rawOutput) {
     }
 
+    private enum BatchOutcome {
+        DONE,
+        PAUSED,
+        WRITE_TIMEOUT,
+        COMMITTED_CANCELLED
+    }
+
+    /** 单轮循环（跨暂停段）可变运行上下文 */
+    private static final class LoopContext {
+        final String userId;
+        final ChatSession session;
+        final String content;
+        final List<String> parts;
+        final String userMessageId;
+        final boolean mustRetrieve;
+        final boolean terminalToolMode;
+        final LegacyGuidePipeline.Prepared prepared;
+        final List<ChatMsg> messages;
+        final AgentToolContext toolContext;
+        final EvidenceBudget evidence;
+        final List<GuideService.AgentTraceNode> traces;
+        final TurnState state;
+        final Map<String, String> resultsBySignature;
+        final Map<String, String> toolMessageByCallId;
+        String checkpointId;
+        boolean toolsAllowed = true;
+        boolean wrapUpInjected = false;
+        boolean emptyRetried = false;
+        boolean callRetried = false;
+        boolean continuationPromptInjected = false;
+        String previousSignature = null;
+        int consecutiveIdentical = 0;
+
+        LoopContext(String userId, ChatSession session, String content, List<String> parts,
+                    String userMessageId, boolean mustRetrieve, boolean terminalToolMode,
+                    LegacyGuidePipeline.Prepared prepared, List<ChatMsg> messages,
+                    AgentToolContext toolContext, EvidenceBudget evidence,
+                    List<GuideService.AgentTraceNode> traces, TurnState state,
+                    Map<String, String> resultsBySignature, Map<String, String> toolMessageByCallId,
+                    String checkpointId) {
+            this.userId = userId;
+            this.session = session;
+            this.content = content;
+            this.parts = parts == null ? List.of() : parts;
+            this.userMessageId = userMessageId;
+            this.mustRetrieve = mustRetrieve;
+            this.terminalToolMode = terminalToolMode;
+            this.prepared = prepared;
+            this.messages = messages;
+            this.toolContext = toolContext;
+            this.evidence = evidence;
+            this.traces = traces;
+            this.state = state;
+            this.resultsBySignature = resultsBySignature;
+            this.toolMessageByCallId = toolMessageByCallId;
+            this.checkpointId = checkpointId;
+        }
+    }
+
     /** 本轮循环状态：预算计数、是否已向用户输出、meta 是否已发、已提交的写副作用锁 */
     private static final class TurnState {
         private final long start;
         private final LongSupplier clock;
+        private final long accumulatedActiveMs;
+        private final String priorPartialReply;
+        private final StringBuilder currentSegmentVisible = new StringBuilder();
         private int llmCalls;
         private int toolCalls;
         private int executedToolCalls;
@@ -1299,16 +1745,101 @@ public class AgentLoopService {
         private Integer completionTokens;
         private Integer promptCacheHitTokens;
         private boolean deltaSent;
+        private boolean segmentDeltaSent;
         private boolean metaSent;
         private CommittedBooking committedBooking;
 
-        private TurnState(long start, LongSupplier clock) {
+        private TurnState(long start, LongSupplier clock, long accumulatedActiveMs, String priorPartialReply) {
             this.start = start;
             this.clock = clock;
+            this.accumulatedActiveMs = Math.max(0L, accumulatedActiveMs);
+            this.priorPartialReply = priorPartialReply == null ? "" : priorPartialReply;
+            this.deltaSent = !this.priorPartialReply.isBlank();
         }
 
         private long elapsed() {
             return Math.max(0, clock.getAsLong() - start);
+        }
+
+        private long totalActiveMs() {
+            return accumulatedActiveMs + elapsed();
+        }
+
+        private boolean hasPriorPartial() {
+            return !priorPartialReply.isBlank();
+        }
+
+        private String totalVisible() {
+            if (priorPartialReply.isEmpty()) {
+                return currentSegmentVisible.toString();
+            }
+            if (currentSegmentVisible.isEmpty()) {
+                return priorPartialReply;
+            }
+            return priorPartialReply + currentSegmentVisible;
+        }
+    }
+
+    /** 续写首段重叠裁剪器：对比前半段末尾与续写开头重叠字符，避免接续气泡出现重复词句 */
+    private static final class OverlapTrimmer {
+        private final String tail;
+        private final Consumer<String> sink;
+        private final StringBuilder pending = new StringBuilder();
+        private boolean decided;
+
+        private OverlapTrimmer(String priorPartialReply, Consumer<String> sink) {
+            this.sink = sink;
+            if (priorPartialReply == null || priorPartialReply.isEmpty()) {
+                this.tail = "";
+                this.decided = true;
+            } else {
+                this.tail = priorPartialReply.substring(
+                        Math.max(0, priorPartialReply.length() - OVERLAP_WINDOW_MAX));
+                this.decided = false;
+            }
+        }
+
+        void accept(String delta) {
+            if (delta == null || delta.isEmpty()) {
+                return;
+            }
+            if (decided) {
+                sink.accept(delta);
+                return;
+            }
+            pending.append(delta);
+            String candidate = pending.toString();
+            if (candidate.length() <= tail.length() && isPrefixOfAnySuffix(tail, candidate)) {
+                return;
+            }
+            resolvePending();
+        }
+
+        void flush() {
+            if (!decided && pending.length() > 0) {
+                resolvePending();
+            }
+        }
+
+        private void resolvePending() {
+            decided = true;
+            String candidate = pending.toString();
+            pending.setLength(0);
+            int overlap = suffixPrefixOverlap(tail, candidate);
+            String out = overlap > 0 ? candidate.substring(overlap) : candidate;
+            if (!out.isEmpty()) {
+                sink.accept(out);
+            }
+        }
+
+        private static boolean isPrefixOfAnySuffix(String tail, String prefix) {
+            int maxStart = tail.length() - prefix.length();
+            for (int s = 0; s <= maxStart; s++) {
+                if (tail.regionMatches(s, prefix, 0, prefix.length())) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

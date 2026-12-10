@@ -5,14 +5,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.guide.chat.dto.ChatDTO;
 import com.guide.chat.dto.RecordDTO;
+import com.guide.chat.entity.ChatCheckpoint;
 import com.guide.chat.entity.ChatMessage;
 import com.guide.chat.entity.ChatSession;
 import com.guide.chat.entity.ChatToolTrace;
 import com.guide.chat.entity.GuideRecord;
+import com.guide.chat.enums.CheckpointStatus;
 import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.enums.ToolTraceStatus;
+import com.guide.chat.mapper.ChatCheckpointMapper;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.ChatToolTraceMapper;
@@ -73,12 +76,14 @@ public class RecordService {
     private final ChunkTextProvider chunkTextProvider;
     private final ObjectMapper objectMapper;
     private final ChatToolTraceMapper toolTraceMapper;
+    private final ChatCheckpointMapper checkpointMapper;
 
     @Autowired
     public RecordService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
                          GuideRecordMapper guideRecordMapper, DeptService deptService,
                          AnswerParser answerParser, ChunkTextProvider chunkTextProvider,
-                         ObjectMapper objectMapper, ChatToolTraceMapper toolTraceMapper) {
+                         ObjectMapper objectMapper, ChatToolTraceMapper toolTraceMapper,
+                         ChatCheckpointMapper checkpointMapper) {
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.guideRecordMapper = guideRecordMapper;
@@ -87,15 +92,25 @@ public class RecordService {
         this.chunkTextProvider = chunkTextProvider;
         this.objectMapper = objectMapper;
         this.toolTraceMapper = toolTraceMapper;
+        this.checkpointMapper = checkpointMapper;
     }
 
-    /** 兼容旧单测夹具：不传 toolTraceMapper 时跳过工具卡片回放（返回空列表） */
+    /** 兼容旧单测夹具：不传 checkpointMapper */
+    RecordService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
+                  GuideRecordMapper guideRecordMapper, DeptService deptService,
+                  AnswerParser answerParser, ChunkTextProvider chunkTextProvider,
+                  ObjectMapper objectMapper, ChatToolTraceMapper toolTraceMapper) {
+        this(sessionMapper, messageMapper, guideRecordMapper, deptService, answerParser,
+                chunkTextProvider, objectMapper, toolTraceMapper, null);
+    }
+
+    /** 兼容旧单测夹具：不传 toolTraceMapper 与 checkpointMapper 时跳过卡片与断点回放 */
     RecordService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
                   GuideRecordMapper guideRecordMapper, DeptService deptService,
                   AnswerParser answerParser, ChunkTextProvider chunkTextProvider,
                   ObjectMapper objectMapper) {
         this(sessionMapper, messageMapper, guideRecordMapper, deptService, answerParser,
-                chunkTextProvider, objectMapper, null);
+                chunkTextProvider, objectMapper, null, null);
     }
 
     /** 我的会话列表（主区按天分组 + 归档区平铺，天与会话都最新在前） */
@@ -187,7 +202,8 @@ public class RecordService {
                 toItem(session, messages, records, deptCache),
                 replay, questions, buildCards(records, messages, deptCache),
                 buildVisitCards(sessionId, messages),
-                buildBookingCards(sessionId, records, messages, deptCache));
+                buildBookingCards(sessionId, records, messages, deptCache),
+                buildActiveCheckpoint(session));
     }
 
     /**
@@ -720,5 +736,25 @@ public class RecordService {
 
     private String sourceCode(RegisterSource source) {
         return source == null ? null : source.getCode();
+    }
+
+    /** 进行中会话若存在暂停检查点，回传最近一条以便刷新后继续 */
+    private RecordDTO.ActiveCheckpointVO buildActiveCheckpoint(ChatSession session) {
+        if (checkpointMapper == null || session.getStatus() != SessionStatus.ONGOING) {
+            return null;
+        }
+        ChatCheckpoint cp = checkpointMapper.selectOne(Wrappers.<ChatCheckpoint>lambdaQuery()
+                .eq(ChatCheckpoint::getSessionId, session.getId())
+                .eq(ChatCheckpoint::getStatus, CheckpointStatus.PAUSED)
+                .orderByDesc(ChatCheckpoint::getUpdatedAt)
+                .orderByDesc(ChatCheckpoint::getId)
+                .last("LIMIT 1"));
+        if (cp == null) {
+            return null;
+        }
+        return new RecordDTO.ActiveCheckpointVO(
+                cp.getId(),
+                cp.getStage() == null ? null : cp.getStage().getCode(),
+                cp.getPartialReply() == null ? "" : cp.getPartialReply());
     }
 }

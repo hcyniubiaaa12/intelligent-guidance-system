@@ -163,6 +163,58 @@ public final class EvidenceBudget {
         return lastQuery;
     }
 
+    /** 导出当前轮证据预算的完整可序列化快照（用于断点暂停后精确还原注号与硬警报上下文） */
+    public Snapshot snapshot() {
+        return new Snapshot(List.copyOf(entries), List.copyOf(rawChunks), List.copyOf(memoryHits),
+                usedTokens, truncated, lastQuery);
+    }
+
+    /** 从快照精确还原证据预算实例 */
+    public static EvidenceBudget restore(Snapshot snapshot, int tokenBudget) {
+        EvidenceBudget budget = new EvidenceBudget(tokenBudget);
+        if (snapshot == null) {
+            return budget;
+        }
+        if (snapshot.entries() != null) {
+            for (Entry entry : snapshot.entries()) {
+                if (entry == null) {
+                    continue;
+                }
+                budget.entries.add(entry);
+                if (entry.chunkId() != null) {
+                    budget.seenChunkIds.add(entry.chunkId());
+                }
+            }
+        }
+        if (snapshot.rawChunks() != null) {
+            for (ChunkHit chunk : snapshot.rawChunks()) {
+                if (chunk == null) {
+                    continue;
+                }
+                budget.rawChunks.add(chunk);
+                if (chunk.chunkId() != null) {
+                    budget.seenRawChunkIds.add(chunk.chunkId());
+                }
+            }
+        }
+        if (snapshot.memoryHits() != null) {
+            for (MemoryHit hit : snapshot.memoryHits()) {
+                if (hit == null) {
+                    continue;
+                }
+                budget.memoryHits.add(hit);
+                String key = hit.id() != null && !hit.id().isBlank() ? hit.id() : hit.value();
+                if (key != null) {
+                    budget.seenMemoryIds.add(key);
+                }
+            }
+        }
+        budget.usedTokens = Math.max(0, snapshot.usedTokens());
+        budget.truncated = snapshot.truncated();
+        budget.lastQuery = snapshot.lastQuery();
+        return budget;
+    }
+
     /**
      * 组装最终结论用的 {@link RagContext}：顺序即注号顺序，供 cites 解析、证据快照与档案硬警报使用。
      *
@@ -239,5 +291,15 @@ public final class EvidenceBudget {
 
     /** 一次 rag_search 的渲染视图：写进 tool 消息，供模型阅读与引用 */
     public record CallView(String query, List<RenderedHit> hits, List<String> memory, boolean truncated) {
+    }
+
+    /** 当前轮证据预算快照：用于断点持久化与恢复 */
+    public record Snapshot(
+            List<Entry> entries,
+            List<ChunkHit> rawChunks,
+            List<MemoryHit> memoryHits,
+            int usedTokens,
+            boolean truncated,
+            String lastQuery) {
     }
 }

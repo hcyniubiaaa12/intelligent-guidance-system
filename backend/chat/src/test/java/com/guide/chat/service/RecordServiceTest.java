@@ -887,6 +887,61 @@ class RecordServiceTest {
         assertTrue(detail.bookingCards().isEmpty(), "manual 手动挂号不应生成代挂成功卡");
     }
 
+    @Test
+    @DisplayName("会话回放：进行中会话存在 paused 断点时返回 activeCheckpoint，支撑刷新与切会话恢复")
+    void sessionDetailReturnsActiveCheckpointForOngoingPausedSession() {
+        com.guide.chat.mapper.ChatCheckpointMapper cpMapper = mock(com.guide.chat.mapper.ChatCheckpointMapper.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        RecordService withCp = new RecordService(sessionMapper, messageMapper, recordMapper, deptService,
+                new AnswerParser(objectMapper), chunkTextProvider, objectMapper, null, cpMapper);
+
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(10, 9, 0), SessionStatus.ONGOING, 0));
+        ChatMessage u1 = message("s1", MessageRole.USER, "胸闷三天", at(10, 9, 0));
+        u1.setId("100");
+        when(messageMapper.selectList(any())).thenReturn(List.of(u1));
+        when(recordMapper.selectList(any())).thenReturn(List.of());
+
+        com.guide.chat.entity.ChatCheckpoint cp = new com.guide.chat.entity.ChatCheckpoint();
+        cp.setId("cp-9");
+        cp.setSessionId("s1");
+        cp.setUserId(ME);
+        cp.setStatus(com.guide.chat.enums.CheckpointStatus.PAUSED);
+        cp.setStage(com.guide.chat.enums.CheckpointStage.STREAMING_OUTPUT);
+        cp.setPartialReply("建议先完善心电图");
+        when(cpMapper.selectOne(any())).thenReturn(cp);
+
+        RecordDTO.SessionDetailVO detail = withCp.sessionDetail(ME, "s1");
+
+        assertEquals(new RecordDTO.ActiveCheckpointVO("cp-9", "streaming_output", "建议先完善心电图"),
+                detail.activeCheckpoint());
+    }
+
+    @Test
+    @DisplayName("会话回放：已关闭会话或无 paused 断点时不返回 activeCheckpoint")
+    void sessionDetailHidesCheckpointWhenClosedOrNotPaused() {
+        com.guide.chat.mapper.ChatCheckpointMapper cpMapper = mock(com.guide.chat.mapper.ChatCheckpointMapper.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        RecordService withCp = new RecordService(sessionMapper, messageMapper, recordMapper, deptService,
+                new AnswerParser(objectMapper), chunkTextProvider, objectMapper, null, cpMapper);
+
+        when(sessionMapper.selectById("s-closed")).thenReturn(session("s-closed", ME, at(10, 9, 0), SessionStatus.CLOSED, 0));
+        when(messageMapper.selectList(any())).thenReturn(List.of());
+        when(recordMapper.selectList(any())).thenReturn(List.of());
+        com.guide.chat.entity.ChatCheckpoint cp = new com.guide.chat.entity.ChatCheckpoint();
+        cp.setId("cp-10");
+        cp.setStatus(com.guide.chat.enums.CheckpointStatus.PAUSED);
+        cp.setStage(com.guide.chat.enums.CheckpointStage.BEFORE_LLM);
+        when(cpMapper.selectOne(any())).thenReturn(cp);
+
+        RecordDTO.SessionDetailVO closedDetail = withCp.sessionDetail(ME, "s-closed");
+        assertNull(closedDetail.activeCheckpoint(), "已关闭会话绝不能再暴露可续跑断点");
+
+        when(sessionMapper.selectById("s-ongoing")).thenReturn(session("s-ongoing", ME, at(10, 9, 0), SessionStatus.ONGOING, 0));
+        when(cpMapper.selectOne(any())).thenReturn(null);
+        RecordDTO.SessionDetailVO noCpDetail = withCp.sessionDetail(ME, "s-ongoing");
+        assertNull(noCpDetail.activeCheckpoint());
+    }
+
     // ---------------------------------------------------------------- 夹具
 
     private Dept dept(String id, String name, String location) {

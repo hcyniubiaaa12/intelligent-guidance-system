@@ -3,6 +3,8 @@ package com.guide.llm.client;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
+import com.guide.common.exception.TurnPausedException;
+import com.guide.common.util.CancelToken;
 import com.guide.llm.config.LlmProperties;
 import com.guide.llm.support.HttpJson;
 import com.sun.net.httpserver.HttpServer;
@@ -18,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -229,6 +233,74 @@ class ToolCallingClientTest {
                 .chatTurnStream(List.of(ChatMsg.user("你好")), List.of(), null, d -> {});
 
         assertThat(streamResult.usage()).isEqualTo(new Usage(1612, 20, 1632, 1408));
+    }
+
+    @Test
+    @DisplayName("流式取消（请求前已取消）：直接抛 TurnPausedException 且不发出 HTTP 请求")
+    void preCancelledTokenThrowsTurnPausedWithoutSendingRequest() {
+        stubSse("data: [DONE]\n\n");
+        CancelToken token = new CancelToken();
+        token.cancel();
+
+        assertThatThrownBy(() -> new DeepSeekChatModel(properties, httpJson)
+                .chatTurnStream(List.of(ChatMsg.user("胸口闷")), List.of(), null, d -> {}, null, token))
+                .isInstanceOf(TurnPausedException.class);
+        assertThat(capturedRequests).isEmpty();
+    }
+
+    @Test
+    @DisplayName("流式取消（阻塞等待分片中取消）：立即中断流并抛 TurnPausedException，不走 LLM_CALL_FAILED")
+    void cancelDuringStalledStreamAbortsImmediatelyWithTurnPaused() throws InterruptedException {
+        CountDownLatch releaseServer = new CountDownLatch(1);
+        server.createContext("/", exchange -> {
+            capturedRequests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream; charset=utf-8");
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write("data: {\"choices\":[{\"delta\":{\"content\":\"我先查\"}}]}\n\n"
+                        .getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                releaseServer.await(3, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } catch (IOException ignored) {
+                // 客户端主动断流预期会关闭连接
+            }
+        });
+
+        CancelToken token = new CancelToken();
+        List<String> deltas = new ArrayList<>();
+        CountDownLatch firstDeltaSeen = new CountDownLatch(1);
+        Thread canceller = new Thread(() -> {
+            try {
+                if (firstDeltaSeen.await(2, TimeUnit.SECONDS)) {
+                    Thread.sleep(40);
+                    token.cancel();
+                }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        canceller.start();
+
+        long startedAt = System.currentTimeMillis();
+        try {
+            assertThatThrownBy(() -> new DeepSeekChatModel(properties, httpJson)
+                    .chatTurnStream(List.of(ChatMsg.user("胸口闷")), List.of(), null,
+                            d -> {
+                                deltas.add(d);
+                                firstDeltaSeen.countDown();
+                            },
+                            null, token))
+                    .isInstanceOf(TurnPausedException.class);
+        } finally {
+            releaseServer.countDown();
+            canceller.join(2000);
+        }
+        long elapsed = System.currentTimeMillis() - startedAt;
+
+        assertThat(deltas).containsExactly("我先查");
+        assertThat(elapsed).isLessThan(2_000L);
     }
 
     private void stub(String responseBody) {

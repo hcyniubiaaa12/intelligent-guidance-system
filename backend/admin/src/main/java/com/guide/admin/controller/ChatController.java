@@ -36,10 +36,16 @@ public class ChatController {
     private final ChatService chatService;
     private final RecordService recordService;
 
-    /** 发送消息并建立 SSE 流（delta / question / result / done / error） */
+    /** 发送消息并建立 SSE 流（delta / question / result / done / error / paused） */
     @PostMapping(value = "/message", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter message(@Valid @RequestBody ChatDTO.MessageReq request) {
         return chatService.stream(currentUserId(), request);
+    }
+
+    /** 患者主动暂停当前正在执行的导诊轮次并保存断点 */
+    @PostMapping("/pause")
+    public Result<ChatDTO.PauseVO> pause(@Valid @RequestBody ChatDTO.PauseReq request) {
+        return Result.ok(new ChatDTO.PauseVO(chatService.pause(currentUserId(), request.sessionId())));
     }
 
     /** 挂号页科室列表（仅启用科室） */

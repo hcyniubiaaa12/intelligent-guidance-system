@@ -1,5 +1,7 @@
 package com.guide.llm.client;
 
+import com.guide.common.util.CancelToken;
+
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -46,6 +48,19 @@ public interface ChatModel {
                                           Consumer<String> onDelta,
                                           BiConsumer<String, String> onToolArgDelta) {
         return chatTurnStream(messages, tools, toolChoice, onDelta);
+    }
+
+    /**
+     * 流式工具轮（支持主动取消令牌）：患者暂停时通过 {@link CancelToken} 立即掐断阻塞读取并抛出
+     * {@link com.guide.common.exception.TurnPausedException}，不触发故障重试与降级。
+     *
+     * <p>默认委托给 5 参方法，保持所有既有测试桩向后兼容。
+     */
+    default ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice,
+                                          Consumer<String> onDelta,
+                                          BiConsumer<String, String> onToolArgDelta,
+                                          CancelToken cancelToken) {
+        return chatTurnStream(messages, tools, toolChoice, onDelta, onToolArgDelta);
     }
 
     /**

@@ -9,6 +9,8 @@ import com.guide.auth.enums.SensitiveWordType;
 import com.guide.auth.enums.UserRole;
 import com.guide.auth.enums.UserStatus;
 import com.guide.auth.enums.ViolationLevel;
+import com.guide.chat.enums.CheckpointStage;
+import com.guide.chat.enums.CheckpointStatus;
 import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
@@ -45,6 +47,7 @@ class EnumConventionTest {
     private static final List<Class<? extends Enum<?>>> ENUM_TYPES = List.of(
             UserRole.class, UserStatus.class, SensitiveWordType.class, ViolationLevel.class,
             SessionStatus.class, MessageRole.class, RegisterSource.class,
+            CheckpointStatus.class, CheckpointStage.class,
             DocStatus.class, DocFailType.class, TermType.class, TermSource.class,
             FilterAction.class,
             IngestStage.class, IngestStatus.class,

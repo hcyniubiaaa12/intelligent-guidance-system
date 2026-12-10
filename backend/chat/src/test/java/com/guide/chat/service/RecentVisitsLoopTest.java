@@ -82,7 +82,7 @@ class RecentVisitsLoopTest {
         when(deptService.getById("d-cardio")).thenReturn(dept);
 
         RecentVisitsTool tool = new RecentVisitsTool(recordMapper, deptService, JSON);
-        ChatModel model = mock(ChatModel.class);
+        ChatModel model = mock(ChatModel.class, org.mockito.Answers.CALLS_REAL_METHODS);
         when(model.chatTurnStream(any(), any(), any(), any())).thenReturn(
                 new ChatTurnResult(null,
                         List.of(new ToolCall("call-1", "recent_visits", "{\"limit\":1}")),

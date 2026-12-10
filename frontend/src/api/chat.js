@@ -33,3 +33,10 @@ export function confirmRegister(data) {
 export function modifyRegister(data) {
   return http.put('/chat/register', data)
 }
+
+/**
+ * 主动暂停当前正在运行或流式输出的导诊轮次；由服务端落库暂停断点并经 SSE 通知。
+ */
+export function pauseTurn(sessionId) {
+  return http.post('/chat/pause', { sessionId })
+}

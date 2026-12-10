@@ -18,6 +18,7 @@ const HANDLER = {
   result: 'onResult',
   notice: 'onNotice',
   meta: 'onMeta',
+  paused: 'onPaused',
   done: 'onDone',
   error: 'onError'
 }
@@ -58,8 +59,8 @@ async function readFailure(res) {
  * @param {AbortSignal} [signal] 可选：离开页面时中断，不写已卸载组件
  * @returns {Promise<void>} 流结束（或异常已回落 onError）后 resolve
  */
-export async function streamChat({ sessionId, content, parts }, handlers = {}, signal) {
-  // 是否已经收到终态（done / error / 本地失败）：收流时没有终态 = 连接被中断
+export async function streamChat({ sessionId, content, parts, resumeCheckpointId }, handlers = {}, signal) {
+  // 是否已经收到终态（done / paused / error / 本地失败）：收流时没有终态 = 连接被中断
   let settled = false
   // onError 是唯一出口：回调自身抛错也不能把异常抛出本函数（调用方是 fire-and-forget）
   const fail = (message) => {
@@ -87,7 +88,7 @@ export async function streamChat({ sessionId, content, parts }, handlers = {}, s
       // 请求体组装是纯函数（`utils/chatBody.js`）：**声明有就带，不看 sessionId**，
       // 接不接纳由后端按会话状态机裁决。曾经这里拿 sessionId 猜"是不是新会话"，
       // 猜错的那一轮（出结论后接着问 / 挂号成功后回来问）正是唯一需要声明的那一轮。
-      body: JSON.stringify(buildChatBody({ sessionId, content, parts })),
+      body: JSON.stringify(buildChatBody({ sessionId, content, parts, resumeCheckpointId })),
       signal
     })
   } catch (e) {
@@ -130,8 +131,9 @@ export async function streamChat({ sessionId, content, parts }, handlers = {}, s
     eventName = ''
     dataLines = []
     const handler = name ? handlers[HANDLER[name]] : null
-    if (signal?.aborted || !handler || !raw) return
-    if (name === 'done' || name === 'error') settled = true
+    if (signal?.aborted || !raw) return
+    if (name === 'done' || name === 'error' || name === 'paused') settled = true
+    if (!handler) return
     let payload
     try {
       payload = JSON.parse(raw)

@@ -3,6 +3,8 @@ package com.guide.llm.client;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
+import com.guide.common.exception.TurnPausedException;
+import com.guide.common.util.CancelToken;
 import com.guide.llm.config.LlmProperties;
 import com.guide.llm.support.HttpJson;
 import lombok.extern.slf4j.Slf4j;
@@ -110,6 +112,14 @@ public class DeepSeekChatModel implements ChatModel {
     public ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice,
                                          Consumer<String> onDelta,
                                          BiConsumer<String, String> onToolArgDelta) {
+        return chatTurnStream(messages, tools, toolChoice, onDelta, onToolArgDelta, CancelToken.NONE);
+    }
+
+    @Override
+    public ChatTurnResult chatTurnStream(List<ChatMsg> messages, List<ToolDefinition> tools, String toolChoice,
+                                         Consumer<String> onDelta,
+                                         BiConsumer<String, String> onToolArgDelta,
+                                         CancelToken cancelToken) {
         requireKey();
         long start = System.currentTimeMillis();
         StringBuilder full = new StringBuilder();
@@ -152,11 +162,14 @@ public class DeepSeekChatModel implements ChatModel {
                         }
                     }
                 }
+            } catch (TurnPausedException | BizException e) {
+                // 主动暂停或 SSE 断连必须立即向上冒泡，不得当作单行解析异常吞掉
+                throw e;
             } catch (Exception e) {
                 // 单行解析失败不影响整体流：跳过该增量
                 log.debug("跳过无法解析的流式分片：{}", payload);
             }
-        });
+        }, cancelToken);
         List<ToolCall> calls = toolCalls.values().stream().map(ToolCallBuilder::build).toList();
         ChatTurnResult result = new ChatTurnResult(full.isEmpty() ? null : full.toString(), calls,
                 finishReason[0], usage[0]);

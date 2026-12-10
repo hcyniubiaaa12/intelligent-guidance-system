@@ -92,6 +92,14 @@ _Avoid_: 自动挂号（暗示未经患者委托擅自挂号；代挂必须由�
 - `agent_modified`（代挂·已改）：原为 `agent` 的挂号经患者自主修改 1 次后的最终态；同事务重算 `top1_hit` / `top3_hit` 并永久锁定，此后与 `manual` 同权、不可再改。
 _Avoid_: 挂号渠道（容易与线上/窗口等医院渠道混淆，本系统统一称「挂号方式」或「挂号来源」）；把 `chat_tool_trace` 当挂号状态事实源（改科后事实只在 `guide_record.actual_dept_id` 与 `register_source` 上）
 
+**断点（Checkpoint / chat_checkpoint）**:
+患者端在 Agent 思考等待、工具批内执行或流式输出阶段主动暂停后，持久化至 MySQL 的轮次执行现场快照。记录当轮契约（`user_message_id`、`parts_json`、`must_retrieve`、`terminal_tool_mode`）、真实已下发的前半段文本 `partial_reply`、同批未执行与已执行工具清单、完整 `EvidenceBudget`（含带注号条目与供健康档案硬警报扫描的未截断片段）以及 `TurnState` 预算计数器。状态只存在四个小写编码：`paused`（可继续）/ `resuming`（恢复抢占中）/ `completed`（已收尾）/ `discarded`（被新症状或新轮废弃）。不存 Redis、仅服务 `agent.enabled=true` 的进行中会话。
+_Avoid_: 在患者界面直接露出「checkpoint / 断点 / 工具轨迹」等内部技术术语（患者侧统一称「已暂停」「继续回答」）；把已提交代挂事务 `committedBooking` 当成可暂停回滚的断点（一旦代挂写库成功即拒绝暂停，直接交付挂号确认与硬警报兜底收尾）
+
+**暂停与恢复（Pause & Resume）**:
+围绕「主动刹车 → 无损接续 / 改口补充」的双路径控制流程：① **主动暂停**：患者点击暂停后经 `POST /api/chat/pause` 触发进程内 `CancelToken`，立即中断阻塞中的流式模型请求、停掉尚未执行的后续工具并拦截未执行的 `register_dept` 写工具，落库断点并推送 SSE `paused` 事件（不误报 `error`、不触发 `TurnCompletedEvent` 消耗记忆配额）；② **继续恢复**：点击「继续回答」或输入「继续」等纯继续短指令，前置绕过 `SufficiencyRule` 短输入门槛且不插入多余用户气泡，CAS 抢占恢复后分段重置墙钟起点（暂停等候不计入超时），补跑残余工具并无缝续写拼接前半段输出；③ **补充新情况**：输入非继续的新描述时，CAS 废弃旧断点、将非空前半段补「（已暂停）」写入消息流，随后正常开启新一轮并自动复用历史 `chat_tool_trace` 证据。
+_Avoid_: 与「意外断连」混为一谈（主动暂停由前端显式标记并走 `paused` 事件收敛，既不触发红色 `error` 重试框也不触发断连代挂误判）；让暂停等待时间计入轮次软/硬超时预算
+
 ### 盲区与异常观察
 
 **盲区榜**:
