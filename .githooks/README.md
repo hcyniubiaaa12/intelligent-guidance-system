@@ -28,7 +28,7 @@ git config core.hooksPath   # 应输出 .githooks
 
 | 闸 | 触发条件 | 跑什么 | 失败时 |
 |---|---|---|---|
-| ① 基线文档不许链进 `.scratch/` | 暂存区含 `CLAUDE.md` / `总体架构与链路设计.md` / `docs/architecture/*` / `.claude/rules/*` | grep 暂存内容里有没有指向具体 spec 的 `.scratch/<slug>/` | 拒绝提交 |
+| ① 基线文档不许链进 `.scratch/` | 暂存区含 `AGENTS.md` / `总体架构与链路设计.md` / `docs/architecture/*` / `.claude/rules/*` | grep 暂存内容里有没有指向具体 spec 的 `.scratch/<slug>/` | 拒绝提交 |
 | ② 前端纯规则自检 | 暂存区含 `frontend/` | `frontend/scripts/` 下**所有** `check-*.mjs`（等价 `npm run check`） | 拒绝提交 |
 | ③ 后端编译 | 暂存区含 `backend/` | `mvn -q -B -pl <从暂存路径推出的模块> -am test-compile` | 拒绝提交 |
 
@@ -37,7 +37,7 @@ git config core.hooksPath   # 应输出 .githooks
 规则原文在 `docs/agents/issue-tracker.md`：「Production code and the baseline docs … must not link into `.scratch/`」。这是**机械规则**——固定文件里出现固定模式，grep 就能判。曾经真的违反过：三份基线文档都留着指向工单的链接，最后是评审子代理读出来的，机器本可以当场拦下。
 
 - 判的是**暂存内容**（`git show :path`）而不是工作区文件：提交的是哪一版就查哪一版，不会因工作区另有改动误报，也不会因文件已删漏报。
-- 模式要求 `.scratch/` 后紧跟字母或数字，所以 `CLAUDE.md` §Agent skills 里那句 `.scratch/<feature-slug>/` **不会命中**——那是登记"spec 放在哪"的模板，不是指向某个 spec 的引用。
+- 模式要求 `.scratch/` 后紧跟字母或数字，所以 `AGENTS.md` §Agent skills 里那句 `.scratch/<feature-slug>/` **不会命中**——那是登记"spec 放在哪"的模板，不是指向某个 spec 的引用。
 
 ### ② 前端自检
 
@@ -47,7 +47,7 @@ git config core.hooksPath   # 应输出 .githooks
 
 ### ③ 后端编译：为什么不是 `mvn test`
 
-`CLAUDE.md` §6 把「后端编译通过」列为**提交线**、把全量测试列为**功能完成后**的动作，两者不该混在一起——每次后端提交都跑 40–60s 全量测试，很快就没人肯提交了。而编译正是真漏过两次的那类失败（少传一个参数、少写一个右括号），`test-compile` 一秒就能抓住。实测：改 `chat` 模块约 **15s**。
+`AGENTS.md` §6 把「后端编译通过」列为**提交线**、把全量测试列为**功能完成后**的动作，两者不该混在一起——每次后端提交都跑 40–60s 全量测试，很快就没人肯提交了。而编译正是真漏过两次的那类失败（少传一个参数、少写一个右括号），`test-compile` 一秒就能抓住。实测：改 `chat` 模块约 **15s**。
 
 - **模块是从暂存路径推出来的**（`backend/<模块>/...`），不是写死清单：新增模块自动受保护；`-am` 带上被依赖的模块（改了 `common` 就得重编下游）。
 - hook 里给 Maven 设了 `-Dstdout.encoding=UTF-8`：这台机器控制台默认 GBK，javac 的中文错误会变成乱码，而乱码会让人下意识跳过错误段——闸拦住了却看不懂为什么，等于没拦。

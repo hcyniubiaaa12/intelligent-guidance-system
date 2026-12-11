@@ -621,7 +621,7 @@ public class GuideService {
         return array.toString();
     }
 
-    /** 证据快照（只写）：系统当时看到了什么、怎么答的，供审核回放与根因归因 */
+    /** 证据快照（业务只写）：系统当时看到了什么、怎么答的，供数据看板证据回放 */
     private String evidenceJson(RagContext context, RagAnswer answer, String rawOutput,
                                 ProfileSnapshot profile, List<ChatDTO.AlertVO> alerts,
                                 List<AgentTraceNode> agentTrace) {

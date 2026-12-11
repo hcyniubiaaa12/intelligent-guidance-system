@@ -32,5 +32,5 @@ Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
 
 ## Notes for this repo
 
-- Planning artifacts live here. **Production code and the baseline docs (`总体架构与链路设计.md`, `CLAUDE.md`, `.claude/rules/*`) must not link into `.scratch/`** — a spec is a point-in-time artifact, the baseline is not.
+- Planning artifacts live here. **Production code and the baseline docs (`总体架构与链路设计.md`, `AGENTS.md`, `.claude/rules/*`) must not link into `.scratch/`** — a spec is a point-in-time artifact, the baseline is not.
 - `.scratch/` is **not** gitignored, so specs and tickets are tracked by git. That is deliberate: planning history is part of what this repo is showing.

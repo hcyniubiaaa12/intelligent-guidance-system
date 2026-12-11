@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS `user_violation` (
 
 CREATE TABLE IF NOT EXISTS `sys_config` (
     `id`           VARCHAR(32)  NOT NULL,
-    `config_key`   VARCHAR(64)  NOT NULL COMMENT '配置键：聚合归桶阈值/升级阈值/低置信度阈值/术语人工审核开关/检索Top-K/Top-N 等',
+    `config_key`   VARCHAR(64)  NOT NULL COMMENT '配置键：低置信度阈值/术语人工审核开关/检索Top-K/Top-N/切分与父块参数等',
     `config_value` VARCHAR(255) NOT NULL COMMENT '配置值',
     `remark`       VARCHAR(255) NULL COMMENT '说明',
     `deleted`      TINYINT      NOT NULL DEFAULT 0,

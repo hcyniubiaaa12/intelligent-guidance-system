@@ -29,12 +29,12 @@ root=$(git rev-parse --show-toplevel)
 # 不会因为工作区另有改动而误报，也不会因为文件已被删而漏报。
 #
 # 模式要求 `.scratch/` 后面紧跟一个**字母或数字**（真 slug 的起手），因此
-# `CLAUDE.md` §Agent skills 里那句 `.scratch/<feature-slug>/` **不会命中**——那是登记
+# `AGENTS.md` §Agent skills 里那句 `.scratch/<feature-slug>/` **不会命中**——那是登记
 # "spec 放在哪"的模板，不是指向某个 spec 的引用；要拦的正是后者（`.scratch/session-fact-and-paging/…`）。
 scratch_hits=""
 for f in $staged; do
   case "$f" in
-    CLAUDE.md | 总体架构与链路设计.md | docs/architecture/* | .claude/rules/*)
+    AGENTS.md | 总体架构与链路设计.md | docs/architecture/* | .claude/rules/*)
       # spec 是时点产物、基线不是；口径要写成本文，不留路径
       if git show :"$f" 2>/dev/null | grep -qE '\.scratch/[A-Za-z0-9]'; then
         scratch_hits="$scratch_hits $f"
@@ -123,7 +123,7 @@ fi
 
 # ---------------------------------------------------------------- ③ 后端编译
 #
-# 为什么是编译而不是 `mvn test`：CLAUDE.md §6 把"后端编译通过"列为提交线、把全量测试列为
+# 为什么是编译而不是 `mvn test`：AGENTS.md §6 把"后端编译通过"列为提交线、把全量测试列为
 # "功能完成后"的动作，两者不该混在一起——每次后端提交都跑 40–60s 全量测试，很快就没人肯提交。
 # 而编译正是本次真漏过两次的那类失败（少传一个参数、少写一个右括号），`test-compile` 一秒就能抓住。
 #

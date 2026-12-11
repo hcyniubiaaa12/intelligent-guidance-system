@@ -1,4 +1,4 @@
-# CLAUDE.md —— 智能导诊系统 全局规范
+# AGENTS.md —— 智能导诊系统 全局规范
 
 ## 0. 规范文档路由
 
@@ -67,18 +67,23 @@ MySQL（事实）、PostgreSQL + pgvector（语义）、Elasticsearch（全文�
 
 ## 5. 开发前置（开工前必读）
 
-- 动代码前先读 `进度.md` 的**「总览」「已知坑」「下一步」**三节（`进度-施工日志.md` 只在考古时翻），再读 `CONTEXT.md` 对齐领域术语；新概念先补词表再写代码。
+- 动代码前先读 `CONTEXT.md` 对齐领域术语，再按改动范围读《总体架构与链路设计.md》及对应 `docs/architecture/` 分册；新概念先补词表再写代码。
 
 ## 6. 功能完成后的校验与关键安全边界
 
 - **自动化硬闸与回归**：
-  - 前端：`cd frontend; npm run check`（覆盖纯规则模块 + 患者端/管理端 UI 静态守卫，共 15 个 `check-*.mjs` 脚本），已接入 `.githooks/pre-commit`（需启用 `git config core.hooksPath .githooks`）同时拦截基线文档 `.scratch/` 链接、密钥与错放 `.log` 并触发后端增量编译；提交前同步过 `npm run build`。
+  - 前端：`cd frontend; npm run check`（覆盖纯规则模块 + 患者端/管理端 UI 静态守卫），已接入 `.githooks/pre-commit`（需启用 `git config core.hooksPath .githooks`）同时拦截基线文档 `.scratch/` 链接、密钥与错放 `.log` 并触发后端增量编译；提交前同步过 `npm run build`。
   - 后端：运行全量单测 `mvn -o -f backend/pom.xml -B test "-Dstdout.encoding=UTF-8"`（含 `EnumConventionTest`、`SchemaContractTest`、`AgentPromptLayoutTest` 等离线契约测试），并实测链路真实接口。
-- **手检与同步**：chunk 改动须同步 MySQL / pgvector / ES 三处与写时/删除补偿；涉及链路对齐点、参数、边界时同步更新《总体架构与链路设计.md》及对应 `docs/architecture/` 分册，功能完成后更新 `进度.md`（三节）与 `进度-施工日志.md`，并复核 `.claude/rules/` 与本文件是否过时。
+- **手检与同步**：chunk 改动须同步 MySQL / pgvector / ES 三处与写时/删除补偿；涉及链路对齐点、参数、边界时同步更新《总体架构与链路设计.md》及对应 `docs/architecture/` 分册，并复核 `.claude/rules/` 与本文件是否过时。
 - **链路 A（agent 循环与代挂写工具）**：
   - 存量库迁移须执行 `scripts/sql/agent_tool_trace_migration.sql`、`guide_record_register_source_migration.sql`、`agent_checkpoint_migration.sql` 与 `kb_parent_block_migration.sql`。
   - `register_dept` 五层防线：① 单库 ACID 关会话+写记录；② CAS=0 经 `LOCK IN SHARE MODE` 当前读区分幂等与手动抢占（绝不覆盖）；③ `committedBooking` 置位后撤写工具、禁重试/降级、豁免零检索出口闸、终答失败走确定性文案（必含原卡硬警报、禁弹 `error`）；④ 写前预检 `agent.write-tool-min-remaining-ms`（默认 `2000ms`），轨迹失败不回滚挂号；⑤ 前端 SSE 断连静默对账并原地只读收尾。
   - 双证据桶（5k 主证据 + 8k 父块背景，各自尾部截断且父块不置位主 `truncated`、不进 `alertChunks()`；历史工具结果原样回放不计入）；仅未发 `delta` 且未提交写副作用时允许降级旧链路（`meta` 单点恰好一次）；`retrievals` 计检索尝试次数；静态 system 禁动态占位符；行为改动后跑 `eval/run.mjs`（对照用 `--agent.enabled=false`）。
+
+## 7. 长期工程铁律
+
+- **存量库结构不会自动升级**：`mysql_init.sql` / `pgvector_init.sql` 的 `CREATE TABLE IF NOT EXISTS` 对老库等于空操作；改表结构后必须对存量库单独执行幂等 `ALTER`，并用 `information_schema.COLUMNS` 与脚本对账（部署清单除 §6 所列 4 份迁移外，还须涵盖 `profile_candidate_reconcile_migration.sql`、`medical_term_seed_migration.sql` 等）。
+- **逻辑删除的行仍占物理唯一键**：含 `deleted` + 物理 `UNIQUE KEY` 的表，插入/复活必须用自定义 `@Select` / `@Update`（绕开 `@TableLogic`）按物理行判存在与复活，避免逻辑删除后 INSERT 撞唯一键导致应用启动或写入崩溃（防线与白名单见 `.claude/rules/数据库设计.md` §0.1）。
 
 ## Agent skills
 
