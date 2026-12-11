@@ -108,6 +108,11 @@ export function getKbChunks(docId, page, size) {
   return http.get(`/admin/kb/docs/${docId}/chunks`, { params: { page, size } })
 }
 
+// 按父块分页查看切片分组（含父块正文与下属完整有序子块；无父块老文档返回 total=0）
+export function getKbParentBlocks(docId, page, size) {
+  return http.get(`/admin/kb/docs/${docId}/parent-blocks`, { params: { page, size } })
+}
+
 // 重新处理：先删旧切片再重建，用 MinIO 里的原文件（没有"替换文件"这个操作）
 export function reprocessKbDoc(docId) {
   return http.post(`/admin/kb/docs/${docId}/reprocess`)

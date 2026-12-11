@@ -93,7 +93,7 @@
               {{ splitSaving ? '保存中…' : '保存参数' }}
             </button>
             <button class="a-btn a-btn--ghost a-btn--sm" @click="splitOpen = false">收起</button>
-            <span class="a-panel__hint">仅对新上传文档生效（目标 ≤ 上限 ≤ 模型触发）</span>
+            <span class="a-panel__hint">仅对新上传文档生效（目标 ≤ 上限 ≤ 模型触发；父块上限 400–2000）</span>
           </div>
         </template>
       </div>
@@ -117,6 +117,29 @@
             active-text="开启"
             inactive-text="关闭"
             @change="toggleTermExtract"
+          />
+        </div>
+      </div>
+      <!-- 父子块切分开关：控制新入库文档是否按标题小节与父块上限聚合成完整上下文 -->
+      <div class="a-strip">
+        <span class="a-strip__title">父子块切分</span>
+        <span class="a-strip__desc">
+          <template v-if="parentRuleLoading">加载中…</template>
+          <template v-else-if="!parentRule">开关加载失败</template>
+          <template v-else>
+            {{ parentRule.value === 'true'
+              ? '新入库文档按小节聚合父块，保留跨页表格与上下文完整语义'
+              : '已关闭，新入库或重新处理的文档仅生成平铺切片' }}
+          </template>
+        </span>
+        <div v-if="parentRule" class="a-strip__ops">
+          <el-switch
+            :model-value="parentRule.value === 'true'"
+            :loading="parentRuleSaving"
+            inline-prompt
+            active-text="开启"
+            inactive-text="关闭"
+            @change="toggleParentRule"
           />
         </div>
       </div>
@@ -488,7 +511,21 @@
       <template #header>
         <div class="kb-drawer-hd">
           <span class="kb-drawer-hd__title" :title="chunksTitle">{{ chunksTitle }}</span>
-          <div v-if="hasAnyTableChunk" class="kb-chunk__mode" role="group" aria-label="本页表格切片默认展示方式">
+          <div v-if="hasParentBlocks" class="kb-chunk__mode" role="group" aria-label="切片展示方式">
+            <button
+              type="button"
+              class="kb-chunk__mode-btn"
+              :class="{ 'is-on': chunkViewMode === 'parent' }"
+              @click="setChunkViewMode('parent')"
+            >按父块分组</button>
+            <button
+              type="button"
+              class="kb-chunk__mode-btn"
+              :class="{ 'is-on': chunkViewMode === 'flat' }"
+              @click="setChunkViewMode('flat')"
+            >平铺子块</button>
+          </div>
+          <div v-if="hasAnyTableInView" class="kb-chunk__mode" role="group" aria-label="本页表格切片默认展示方式">
             <button
               type="button"
               class="kb-chunk__mode-btn"
@@ -504,79 +541,172 @@
           </div>
         </div>
       </template>
-      <div v-if="chunksLoading" class="a-empty">加载中…</div>
-      <div v-else-if="!chunkEntries.length" class="a-empty">
-        {{ chunkPage.total ? '本页没有切片' : '这份文档还没有切片' }}
-      </div>
-      <div v-else class="kb-chunks">
-        <div v-for="entry in chunkEntries" :key="entry.chunk.id" class="kb-chunk">
-          <div class="kb-chunk__head">
-            <span class="kb-chunk__seq">#{{ entry.chunk.seq }}</span>
-            <span class="a-tag" :class="chunkTagClass(entry.chunk.chunkType)">
-              {{ chunkTypeText(entry.chunk.chunkType) }}
-            </span>
-            <span class="kb-chunk__title">{{ entry.chunk.title || '（无标题）' }}</span>
-            <!-- 本标题下第几块：只在正文片上有值（标题片是节名本身、表格片是整块语义单元，都不占号） -->
-            <span v-if="entry.chunk.noInSection" class="kb-chunk__no">
-              第 {{ entry.chunk.noInSection }} 块 / 共 {{ entry.chunk.sectionTotal }} 块
-            </span>
-            <span v-if="!isTitleChunk(entry.chunk)" class="a-panel__hint">
-              {{ (entry.chunk.content || '').length }} 字
-            </span>
-            <!-- 含表格内容的切片可随时在「解析表格」与「原文」间切换 -->
-            <div v-if="entry.hasTable" class="kb-chunk__mode kb-chunk__mode--item" role="group" aria-label="切换本片表格展示方式">
+      <div v-if="drawerLoading" class="a-empty">加载中…</div>
+      <template v-else-if="chunkViewMode === 'parent' && hasParentBlocks">
+        <div v-if="!parentEntries.length" class="a-empty">
+          {{ parentPage.total ? '本页没有父块' : '这份文档还没有父块' }}
+        </div>
+        <div v-else class="kb-chunks">
+          <div v-for="pEntry in parentEntries" :key="pEntry.parent.id" class="kb-chunk kb-parent">
+            <div class="kb-chunk__head">
+              <span class="kb-chunk__seq">#P{{ pEntry.parent.seq }}</span>
+              <span class="a-tag">父块</span>
+              <span class="kb-chunk__title">{{ pEntry.parent.title || '（无标题）' }}</span>
+              <span class="kb-chunk__no">
+                共 {{ pEntry.parent.childCount ?? pEntry.children.length }} 个子块
+              </span>
+              <span class="a-panel__hint">{{ (pEntry.parent.content || '').length }} 字</span>
+              <div
+                v-if="pEntry.hasTable"
+                class="kb-chunk__mode kb-chunk__mode--item"
+                role="group"
+                aria-label="切换本父块表格展示方式"
+              >
+                <button
+                  type="button"
+                  class="kb-chunk__mode-btn"
+                  :class="{ 'is-on': effectiveChunkMode('parent:' + pEntry.parent.id) === 'table' }"
+                  @click="setSingleChunkMode('parent:' + pEntry.parent.id, 'table')"
+                >表格</button>
+                <button
+                  type="button"
+                  class="kb-chunk__mode-btn"
+                  :class="{ 'is-on': effectiveChunkMode('parent:' + pEntry.parent.id) === 'raw' }"
+                  @click="setSingleChunkMode('parent:' + pEntry.parent.id, 'raw')"
+                >原文</button>
+              </div>
+            </div>
+            <KbChunkContent
+              :content="pEntry.parent.content"
+              :blocks="pEntry.blocks"
+              :has-table="pEntry.hasTable"
+              :mode="effectiveChunkMode('parent:' + pEntry.parent.id)"
+            />
+            <div v-if="pEntry.children.length" class="kb-parent__foot">
               <button
                 type="button"
-                class="kb-chunk__mode-btn"
-                :class="{ 'is-on': effectiveChunkMode(entry.chunk.id) === 'table' }"
-                @click="setSingleChunkMode(entry.chunk.id, 'table')"
-              >表格</button>
-              <button
-                type="button"
-                class="kb-chunk__mode-btn"
-                :class="{ 'is-on': effectiveChunkMode(entry.chunk.id) === 'raw' }"
-                @click="setSingleChunkMode(entry.chunk.id, 'raw')"
-              >原文</button>
+                class="kb-parent__toggle"
+                @click="toggleParentChildren(pEntry.parent.id)"
+              >
+                {{ isParentExpanded(pEntry.parent.id) ? '收起' : '查看' }}下属子块（{{ pEntry.children.length }}）
+              </button>
+            </div>
+            <div v-if="isParentExpanded(pEntry.parent.id) && pEntry.children.length" class="kb-parent__children">
+              <div v-for="cEntry in pEntry.children" :key="cEntry.chunk.id" class="kb-chunk kb-chunk--child">
+                <div class="kb-chunk__head">
+                  <span class="kb-chunk__seq">#{{ cEntry.chunk.seq }}</span>
+                  <span class="a-tag" :class="chunkTagClass(cEntry.chunk.chunkType)">
+                    {{ chunkTypeText(cEntry.chunk.chunkType) }}
+                  </span>
+                  <span v-if="cEntry.chunk.noInSection" class="kb-chunk__no">
+                    第 {{ cEntry.chunk.noInSection }} 块 / 共 {{ cEntry.chunk.sectionTotal }} 块
+                  </span>
+                  <span class="a-panel__hint">{{ (cEntry.chunk.content || '').length }} 字</span>
+                  <div
+                    v-if="cEntry.hasTable"
+                    class="kb-chunk__mode kb-chunk__mode--item"
+                    role="group"
+                    aria-label="切换本子块表格展示方式"
+                  >
+                    <button
+                      type="button"
+                      class="kb-chunk__mode-btn"
+                      :class="{ 'is-on': effectiveChunkMode(cEntry.chunk.id) === 'table' }"
+                      @click="setSingleChunkMode(cEntry.chunk.id, 'table')"
+                    >表格</button>
+                    <button
+                      type="button"
+                      class="kb-chunk__mode-btn"
+                      :class="{ 'is-on': effectiveChunkMode(cEntry.chunk.id) === 'raw' }"
+                      @click="setSingleChunkMode(cEntry.chunk.id, 'raw')"
+                    >原文</button>
+                  </div>
+                </div>
+                <KbChunkContent
+                  :content="cEntry.chunk.content"
+                  :blocks="cEntry.blocks"
+                  :has-table="cEntry.hasTable"
+                  :mode="effectiveChunkMode(cEntry.chunk.id)"
+                />
+              </div>
             </div>
           </div>
-          <!-- 标题片的正文与 title 列**是同一个字符串**，再渲染一遍 body 就是两行一模一样 -->
-          <template v-if="!isTitleChunk(entry.chunk)">
-            <div v-if="entry.hasTable && effectiveChunkMode(entry.chunk.id) === 'table'" class="kb-chunk__blocks">
-              <template v-for="(blk, bi) in entry.blocks" :key="bi">
-                <div v-if="blk.type === 'table'" class="kb-mdtable-wrap">
-                  <table class="kb-mdtable">
-                    <thead v-if="blk.headers.length">
-                      <tr>
-                        <th v-for="(h, hi) in blk.headers" :key="hi">{{ h }}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="(row, ri) in blk.rows" :key="ri">
-                        <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-                <pre v-else class="kb-chunk__body">{{ blk.text }}</pre>
-              </template>
-            </div>
-            <pre v-else class="kb-chunk__body">{{ entry.chunk.content }}</pre>
-          </template>
         </div>
-      </div>
-      <!-- 分页在抽屉底部常驻：一份几百片的文档不该一屏全渲染出来（2026-10-14 起后端按页取） -->
-      <el-pagination
-        v-if="chunkPage.total > 0"
-        v-model:current-page="chunkPage.current"
-        :page-size="chunkPage.size"
-        :page-sizes="PAGE_SIZES"
-        :total="chunkPage.total"
-        :layout="PAGE_LAYOUT"
-        background
-        style="margin-top: 12px"
-        @current-change="loadChunks"
-        @size-change="onChunkSize"
-      />
+        <el-pagination
+          v-if="parentPage.total > 0"
+          v-model:current-page="parentPage.current"
+          :page-size="parentPage.size"
+          :page-sizes="PAGE_SIZES"
+          :total="parentPage.total"
+          :layout="PAGE_LAYOUT"
+          background
+          style="margin-top: 12px"
+          @current-change="loadParentBlocks"
+          @size-change="onParentSize"
+        />
+      </template>
+      <template v-else>
+        <div v-if="!chunkEntries.length" class="a-empty">
+          {{ chunkPage.total ? '本页没有切片' : '这份文档还没有切片' }}
+        </div>
+        <div v-else class="kb-chunks">
+          <div v-for="entry in chunkEntries" :key="entry.chunk.id" class="kb-chunk">
+            <div class="kb-chunk__head">
+              <span class="kb-chunk__seq">#{{ entry.chunk.seq }}</span>
+              <span class="a-tag" :class="chunkTagClass(entry.chunk.chunkType)">
+                {{ chunkTypeText(entry.chunk.chunkType) }}
+              </span>
+              <span class="kb-chunk__title">{{ entry.chunk.title || '（无标题）' }}</span>
+              <!-- 本标题下第几块：只在正文片上有值（标题片是节名本身、表格片是整块语义单元，都不占号） -->
+              <span v-if="entry.chunk.noInSection" class="kb-chunk__no">
+                第 {{ entry.chunk.noInSection }} 块 / 共 {{ entry.chunk.sectionTotal }} 块
+              </span>
+              <span v-if="entry.chunk.parentSeq" class="kb-chunk__no">
+                父块 #P{{ entry.chunk.parentSeq }}
+              </span>
+              <span v-if="!isTitleChunk(entry.chunk)" class="a-panel__hint">
+                {{ (entry.chunk.content || '').length }} 字
+              </span>
+              <!-- 含表格内容的切片可随时在「解析表格」与「原文」间切换 -->
+              <div v-if="entry.hasTable" class="kb-chunk__mode kb-chunk__mode--item" role="group" aria-label="切换本片表格展示方式">
+                <button
+                  type="button"
+                  class="kb-chunk__mode-btn"
+                  :class="{ 'is-on': effectiveChunkMode(entry.chunk.id) === 'table' }"
+                  @click="setSingleChunkMode(entry.chunk.id, 'table')"
+                >表格</button>
+                <button
+                  type="button"
+                  class="kb-chunk__mode-btn"
+                  :class="{ 'is-on': effectiveChunkMode(entry.chunk.id) === 'raw' }"
+                  @click="setSingleChunkMode(entry.chunk.id, 'raw')"
+                >原文</button>
+              </div>
+            </div>
+            <!-- 标题片的正文与 title 列**是同一个字符串**，再渲染一遍 body 就是两行一模一样 -->
+            <KbChunkContent
+              v-if="!isTitleChunk(entry.chunk)"
+              :content="entry.chunk.content"
+              :blocks="entry.blocks"
+              :has-table="entry.hasTable"
+              :mode="effectiveChunkMode(entry.chunk.id)"
+            />
+          </div>
+        </div>
+        <!-- 分页在抽屉底部常驻：一份几百片的文档不该一屏全渲染出来（2026-10-14 起后端按页取） -->
+        <el-pagination
+          v-if="chunkPage.total > 0"
+          v-model:current-page="chunkPage.current"
+          :page-size="chunkPage.size"
+          :page-sizes="PAGE_SIZES"
+          :total="chunkPage.total"
+          :layout="PAGE_LAYOUT"
+          background
+          style="margin-top: 12px"
+          @current-change="loadChunks"
+          @size-change="onChunkSize"
+        />
+      </template>
     </el-drawer>
   </section>
 </template>
@@ -589,8 +719,9 @@ import { Close, Document, QuestionFilled, UploadFilled } from '@element-plus/ico
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
 import { paramTip, paramConstraint } from '../../utils/adminParamHelp'
 import { parseChunkBlocks } from '../../utils/markdownTable'
+import KbChunkContent from './KbChunkContent.vue'
 import {
-  pageKbDocs, uploadKbDoc, getKbChunks, reprocessKbDoc, deleteKbDoc,
+  pageKbDocs, uploadKbDoc, getKbChunks, getKbParentBlocks, reprocessKbDoc, deleteKbDoc,
   listKbDepts, updateKbDept, createKbDept, pageKbTerms, toggleKbTerm, createKbTerm,
   updateKbTerm, deleteKbTerm, batchEnableKbTerms, getKbParams, saveKbParams
 } from '../../api/admin'
@@ -609,7 +740,7 @@ function switchTab(t) {
   const next = VALID_TABS.has(t) ? t : 'doc'
   tab.value = next
   if (next === 'dept' && !depts.value.length) loadDepts()
-  if (next === 'doc' && !termExtractRule.value) loadTermExtractRule()
+  if (next === 'doc' && (!termExtractRule.value || !parentRule.value)) loadDocFlags()
   if (next === 'term') {
     loadTermRule()
     loadTerms()
@@ -965,14 +1096,24 @@ async function onDelete(row) {
 // —— 查看切片 ——
 const chunksVisible = ref(false)
 const chunksLoading = ref(false)
+const parentsLoading = ref(false)
 const chunks = ref([])
+const parentBlocks = ref([])
+const hasParentBlocks = ref(false)
+const chunkViewMode = ref('parent')
+const expandedParentIds = ref({})
 const chunksTitle = ref('切片')
 /** 抽屉当前看的是哪份文档：翻页/切条数要带着它重新请求 */
 const chunksDocId = ref('')
 const chunkPage = reactive({ current: 1, size: 10, total: 0 })
+const parentPage = reactive({ current: 1, size: 10, total: 0 })
 /** 表格切片展示模式：默认解析渲染为可视化 table，支持切回原始 Markdown 文本核对 */
 const chunkTableMode = ref('table')
 const chunkViewOverrides = ref({})
+
+const drawerLoading = computed(() =>
+  chunkViewMode.value === 'parent' && hasParentBlocks.value ? parentsLoading.value : chunksLoading.value
+)
 
 function clearChunkOverrides() {
   chunkViewOverrides.value = {}
@@ -991,15 +1132,39 @@ function setSingleChunkMode(id, mode) {
   chunkViewOverrides.value = { ...chunkViewOverrides.value, [id]: mode }
 }
 
-const chunkEntries = computed(() =>
-  chunks.value.map((chunk) => {
-    const blocks = isTitleChunk(chunk) ? [] : parseChunkBlocks(chunk.content)
+function isParentExpanded(id) {
+  return Boolean(expandedParentIds.value[id])
+}
+
+function toggleParentChildren(id) {
+  expandedParentIds.value = { ...expandedParentIds.value, [id]: !expandedParentIds.value[id] }
+}
+
+function toRenderEntry(chunk) {
+  const blocks = isTitleChunk(chunk) ? [] : parseChunkBlocks(chunk.content)
+  const hasTable = blocks.some((b) => b.type === 'table')
+  return { chunk, blocks, hasTable }
+}
+
+const chunkEntries = computed(() => chunks.value.map(toRenderEntry))
+
+const parentEntries = computed(() =>
+  parentBlocks.value.map((parent) => {
+    const blocks = parseChunkBlocks(parent.content)
     const hasTable = blocks.some((b) => b.type === 'table')
-    return { chunk, blocks, hasTable }
+    const children = (parent.children || []).map(toRenderEntry)
+    return { parent, blocks, hasTable, children }
   })
 )
 
-const hasAnyTableChunk = computed(() => chunkEntries.value.some((entry) => entry.hasTable))
+const hasAnyTableInView = computed(() => {
+  if (chunkViewMode.value === 'parent' && hasParentBlocks.value) {
+    return parentEntries.value.some(
+      (p) => p.hasTable || (isParentExpanded(p.parent.id) && p.children.some((c) => c.hasTable))
+    )
+  }
+  return chunkEntries.value.some((entry) => entry.hasTable)
+})
 
 /** 片类型展示文案：后端给的是枚举编码值（小写），文案只在这里映射一次 */
 const CHUNK_TYPE_TEXT = {
@@ -1048,21 +1213,65 @@ async function loadChunks(pageNo = chunkPage.current) {
   }
 }
 
+async function loadParentBlocks(pageNo = parentPage.current) {
+  parentsLoading.value = true
+  clearChunkOverrides()
+  try {
+    const data = await getKbParentBlocks(chunksDocId.value, pageNo, parentPage.size)
+    parentBlocks.value = data.records || []
+    parentPage.total = data.total || 0
+    parentPage.current = pageNo
+    return parentPage.total
+  } catch (e) {
+    ElMessage.error(errText(e))
+    return 0
+  } finally {
+    parentsLoading.value = false
+  }
+}
+
 function onChunkSize(size) {
   // 统一下沉到 utils/pager：先改 current 再请求，否则 el-pagination 会连发两次（见那里的注释）
   applySizeChange(chunkPage, size, () => loadChunks(1))
+}
+
+function onParentSize(size) {
+  applySizeChange(parentPage, size, () => loadParentBlocks(1))
+}
+
+async function setChunkViewMode(mode) {
+  chunkViewMode.value = mode
+  if (mode === 'parent' && !parentBlocks.value.length) {
+    await loadParentBlocks(1)
+  } else if (mode === 'flat' && !chunks.value.length) {
+    await loadChunks(1)
+  }
 }
 
 async function openChunks(row) {
   chunksDocId.value = row.id
   chunksTitle.value = `${row.title} · 切片`
   chunks.value = []
+  parentBlocks.value = []
+  hasParentBlocks.value = false
+  expandedParentIds.value = {}
   chunkPage.current = 1
   chunkPage.total = 0
+  parentPage.current = 1
+  parentPage.total = 0
+  chunkViewMode.value = 'parent'
   chunkTableMode.value = 'table'
   clearChunkOverrides()
   chunksVisible.value = true
-  await loadChunks(1)
+  const parentTotal = await loadParentBlocks(1)
+  if (parentTotal > 0) {
+    hasParentBlocks.value = true
+    chunkViewMode.value = 'parent'
+  } else {
+    hasParentBlocks.value = false
+    chunkViewMode.value = 'flat'
+    await loadChunks(1)
+  }
 }
 
 /** 术语类型编码 → 中文（表格、新增 toast、编辑 toast 共用这一处，避免三份拷贝迟早对不上） */
@@ -1218,7 +1427,7 @@ const splitSummary = computed(() =>
     : '控制新入库文档的切片长度'
 )
 
-const SPLIT_KEYS = ['chunk.target.length', 'chunk.max.length', 'chunk.model.min.length']
+const SPLIT_KEYS = ['chunk.target.length', 'chunk.max.length', 'chunk.model.min.length', 'kb.parent.max_length']
 
 async function loadSplitParams() {
   if (!splitOpen.value) return
@@ -1261,19 +1470,25 @@ const termExtractRule = ref(null)
 const termExtractLoading = ref(false)
 const termExtractSaving = ref(false)
 
+const parentRule = ref(null)
+const parentRuleLoading = ref(false)
+const parentRuleSaving = ref(false)
+
 function syncKbFlags(params) {
   termRule.value = params.find((p) => p.key === 'term.manual.review') || null
   termExtractRule.value = params.find((p) => p.key === 'term.extract.enabled') || null
+  parentRule.value = params.find((p) => p.key === 'kb.parent.enabled') || null
 }
 
-async function loadKbToggle(loadingRef) {
-  loadingRef.value = true
+async function loadKbToggle(loadingRefs) {
+  const refs = Array.isArray(loadingRefs) ? loadingRefs : [loadingRefs]
+  refs.forEach((r) => { r.value = true })
   try {
     syncKbFlags(await getKbParams())
   } catch (e) {
     ElMessage.error(errText(e))
   } finally {
-    loadingRef.value = false
+    refs.forEach((r) => { r.value = false })
   }
 }
 
@@ -1299,8 +1514,8 @@ function loadTermRule() {
   return loadKbToggle(termRuleLoading)
 }
 
-function loadTermExtractRule() {
-  return loadKbToggle(termExtractLoading)
+function loadDocFlags() {
+  return loadKbToggle([termExtractLoading, parentRuleLoading])
 }
 
 function toggleTermRule(enabled) {
@@ -1314,6 +1529,13 @@ function toggleTermExtract(enabled) {
   return saveKbToggle(termExtractRule, termExtractSaving, enabled, {
     onMsg: '已开启入库术语提取',
     offMsg: '已关闭入库术语提取（加快入库）'
+  })
+}
+
+function toggleParentRule(enabled) {
+  return saveKbToggle(parentRule, parentRuleSaving, enabled, {
+    onMsg: '已开启父子块切分',
+    offMsg: '已关闭父子块切分（仅生成平铺切片）'
   })
 }
 
@@ -1398,7 +1620,7 @@ onMounted(async () => {
   if (VALID_TABS.has(initialTab) && initialTab !== 'doc') {
     switchTab(initialTab)
   } else {
-    loadTermExtractRule()
+    loadDocFlags()
   }
 })
 
@@ -1558,51 +1780,6 @@ onUnmounted(() => {
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(15, 23, 42, .06);
 }
-.kb-chunk__blocks {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.kb-mdtable-wrap {
-  width: 100%;
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--card);
-}
-.kb-mdtable {
-  width: 100%;
-  border-collapse: collapse;
-  font-family: var(--sans);
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--ink);
-}
-.kb-mdtable th,
-.kb-mdtable td {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
-  border-right: 1px solid var(--line);
-  text-align: left;
-  vertical-align: top;
-  word-break: break-word;
-}
-.kb-mdtable th:last-child,
-.kb-mdtable td:last-child {
-  border-right: none;
-}
-.kb-mdtable tbody tr:last-child td {
-  border-bottom: none;
-}
-.kb-mdtable thead th {
-  background: var(--wash);
-  color: var(--ink-2);
-  font-size: 12px;
-  font-weight: 600;
-}
-.kb-mdtable tbody tr:hover td {
-  background: var(--wash-accent);
-}
 .kb-chunk__seq {
   font-size: 11px;
   color: var(--ink-2);
@@ -1616,13 +1793,33 @@ onUnmounted(() => {
   font-size: 11px;
   color: var(--ink-2);
 }
-.kb-chunk__body {
-  margin: 0;
+.kb-parent__foot {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+}
+.kb-parent__toggle {
+  padding: 0;
+  border: none;
+  background: transparent;
   font-family: var(--sans);
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--ink-2);
-  white-space: pre-wrap;
-  word-break: break-word;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+}
+.kb-parent__toggle:hover {
+  text-decoration: underline;
+}
+.kb-parent__children {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kb-chunk--child {
+  background: var(--bg);
 }
 </style>
