@@ -44,8 +44,6 @@ public class SysConfigService {
     public static final String KEY_CHUNK_MAX_LENGTH = "chunk.max.length";
     /** 切分：模型切触发长度（字符），无标题的连续文本达到它才值得花一次模型调用 */
     public static final String KEY_CHUNK_MODEL_MIN_LENGTH = "chunk.model.min.length";
-    /** 父子块：是否开启父子块切分（默认开启） */
-    public static final String KEY_KB_PARENT_ENABLED = "kb.parent.enabled";
     /** 父子块：同一小节内聚合父块的长度上限（字符） */
     public static final String KEY_KB_PARENT_MAX_LENGTH = "kb.parent.max_length";
     /** 入库轮询间隔（秒）：定时任务扫到 running 的解析任务后，隔多久去问一次外部服务 */
@@ -92,7 +90,6 @@ public class SysConfigService {
     public static final int DEFAULT_CHUNK_TARGET_LENGTH = 400;
     public static final int DEFAULT_CHUNK_MAX_LENGTH = 800;
     public static final int DEFAULT_CHUNK_MODEL_MIN_LENGTH = 1200;
-    public static final boolean DEFAULT_KB_PARENT_ENABLED = true;
     public static final int DEFAULT_KB_PARENT_MAX_LENGTH = 1400;
     /** 入库轮询的代码侧默认值 */
     public static final int DEFAULT_INGEST_POLL_INTERVAL_SECONDS = 10;

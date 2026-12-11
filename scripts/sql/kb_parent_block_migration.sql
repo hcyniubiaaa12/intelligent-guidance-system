@@ -10,7 +10,7 @@
 -- 可重复执行：
 --   1) kb_parent_block 使用 CREATE TABLE IF NOT EXISTS；
 --   2) 补列前查 information_schema.COLUMNS，补索引前查 information_schema.STATISTICS；
---   3) 幂等写入 sys_config（kb.parent.enabled / kb.parent.max_length，不覆盖已存在配置）；
+--   3) 幂等写入 sys_config（kb.parent.max_length，不覆盖已存在配置）；
 --   4) 存量切片与种子语料 parent_id 默认 NULL，100% 向前兼容。
 -- ============================================================
 
@@ -60,6 +60,5 @@ CALL `_apply_kb_parent_block_migration`();
 DROP PROCEDURE IF EXISTS `_apply_kb_parent_block_migration`;
 
 INSERT INTO `sys_config` (`id`, `config_key`, `config_value`, `remark`) VALUES
-('c30', 'kb.parent.enabled',    'true', '父子块切分开关（关闭时仅切分子块，不生成父块上下文）'),
-('c31', 'kb.parent.max_length', '1400', '父块聚合上下文字符上限（400–2000）')
+('c30', 'kb.parent.max_length', '1400', '父块聚合上下文字符上限（400–2000）')
 ON DUPLICATE KEY UPDATE `updated_at` = `updated_at`;

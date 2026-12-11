@@ -419,6 +419,5 @@ INSERT INTO `sys_config` (`id`, `config_key`, `config_value`, `remark`) VALUES
 ('c27', 'memory.candidate.expire.days',      '30',   '档案候选：未处理自动失效天数'),
 ('c28', 'memory.block.chars',                '500',  '长期记忆：注入块总字数上限'),
 ('c29', 'term.extract.enabled',              'true', '入库术语提取开关（关闭时跳过文档切分后的术语提取以加快入库）'),
-('c30', 'kb.parent.enabled',                 'true', '父子块切分开关（关闭时仅切分子块，不生成父块上下文）'),
-('c31', 'kb.parent.max_length',              '1400', '父块聚合上下文字符上限（400–2000）')
+('c30', 'kb.parent.max_length',              '1400', '父块聚合上下文字符上限（400–2000）')
 ON DUPLICATE KEY UPDATE `updated_at` = `updated_at`;

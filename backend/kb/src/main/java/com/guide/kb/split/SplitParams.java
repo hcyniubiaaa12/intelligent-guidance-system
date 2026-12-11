@@ -21,7 +21,7 @@ public record SplitParams(int targetLength, int maxLength, int modelMinLength,
     public static final int DEFAULT_TARGET_LENGTH = 400;
     public static final int DEFAULT_MAX_LENGTH = 800;
     public static final int DEFAULT_MODEL_MIN_LENGTH = 1200;
-    public static final boolean DEFAULT_PARENT_ENABLED = SysConfigService.DEFAULT_KB_PARENT_ENABLED;
+    public static final boolean DEFAULT_PARENT_ENABLED = true;
     public static final int DEFAULT_PARENT_MAX_LENGTH = SysConfigService.DEFAULT_KB_PARENT_MAX_LENGTH;
 
     public SplitParams(int targetLength, int maxLength, int modelMinLength) {
@@ -51,7 +51,7 @@ public record SplitParams(int targetLength, int maxLength, int modelMinLength,
                 config.getInt(SysConfigService.KEY_CHUNK_TARGET_LENGTH, DEFAULT_TARGET_LENGTH),
                 config.getInt(SysConfigService.KEY_CHUNK_MAX_LENGTH, DEFAULT_MAX_LENGTH),
                 config.getInt(SysConfigService.KEY_CHUNK_MODEL_MIN_LENGTH, DEFAULT_MODEL_MIN_LENGTH),
-                config.getBoolean(SysConfigService.KEY_KB_PARENT_ENABLED, DEFAULT_PARENT_ENABLED),
+                true,
                 config.getInt(SysConfigService.KEY_KB_PARENT_MAX_LENGTH, DEFAULT_PARENT_MAX_LENGTH));
     }
 

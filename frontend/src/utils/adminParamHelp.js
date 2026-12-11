@@ -13,7 +13,6 @@ const PARAM_TIPS = {
   'chunk.target.length': '文档切分时优先靠近的目标字数',
   'chunk.max.length': '单条切片的最大字数，须大于等于目标长度',
   'chunk.model.min.length': '无标题长文达到此字数时启用智能分段，须大于等于上限',
-  'kb.parent.enabled': '开启后按标题小节与父块上限聚合父块提供完整上下文，关闭则仅生成平铺切片',
   'kb.parent.max_length': '同一小节内聚合父块的最大字数，超过则拆分为多个父块窗口',
   'term.extract.enabled': '文档切分完成时是否提取医学术语；关闭可跳过模型抽取步骤，明显缩短入库耗时',
   'term.manual.review': '开启后新提取的术语需在术语白名单页面确认才生效；关闭则提取后立即生效',

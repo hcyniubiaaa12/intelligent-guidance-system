@@ -353,13 +353,10 @@ class SysConfigAdminServiceTest {
     }
 
     @Test
-    @DisplayName("父子块切分开关与父块上限归知识库组：默认值与边界校验均生效")
+    @DisplayName("父块上限归知识库组且父子块默认生效不再暴露开关：默认值与边界校验生效")
     void kbParentConfigSpecsAndValidation() {
         List<SysConfigAdminDTO.ParamVO> kb = service.listParams(SysConfigAdminService.ParamGroup.KB);
-        SysConfigAdminDTO.ParamVO enabled = kb.stream()
-                .filter(p -> SysConfigService.KEY_KB_PARENT_ENABLED.equals(p.getKey())).findFirst().orElseThrow();
-        assertEquals("bool", enabled.getType());
-        assertEquals("true", enabled.getDefaultValue());
+        assertTrue(kb.stream().noneMatch(p -> "kb.parent.enabled".equals(p.getKey())));
 
         SysConfigAdminDTO.ParamVO maxLen = kb.stream()
                 .filter(p -> SysConfigService.KEY_KB_PARENT_MAX_LENGTH.equals(p.getKey())).findFirst().orElseThrow();
@@ -375,9 +372,7 @@ class SysConfigAdminServiceTest {
         assertEquals(1001, tooLarge.getCode());
 
         when(configMapper.selectOne(any())).thenReturn(null);
-        service.updateParams(List.of(
-                item(SysConfigService.KEY_KB_PARENT_ENABLED, "FALSE"),
-                item(SysConfigService.KEY_KB_PARENT_MAX_LENGTH, "1600")));
+        service.updateParams(List.of(item(SysConfigService.KEY_KB_PARENT_MAX_LENGTH, "1600")));
         verify(sysConfigService, never()).getInt(eq(SysConfigService.KEY_CHUNK_TARGET_LENGTH), anyInt());
         verify(sysConfigService).refresh();
     }

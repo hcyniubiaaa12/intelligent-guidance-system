@@ -10,9 +10,15 @@
       >
         {{ t.label }}
       </button>
-      <button class="a-btn" style="margin-left: auto; align-self: center" @click="openUpload">
-        上传文档
-      </button>
+      <div class="kb-tabs__actions">
+        <button type="button" class="a-btn a-btn--ghost kb-settings-btn" @click="openSettings">
+          <el-icon><Setting /></el-icon>
+          入库设置
+        </button>
+        <button type="button" class="a-btn" @click="openUpload">
+          上传文档
+        </button>
+      </div>
     </div>
 
     <!-- ============ 科室蓝本 ============ -->
@@ -62,88 +68,6 @@
 
     <!-- ============ 文档入库 ============ -->
     <template v-else-if="tab === 'doc'">
-      <!-- 切分参数条：默认折叠为摘要，按需展开两栏表单调整 -->
-      <div class="a-strip">
-        <span class="a-strip__title">切分参数</span>
-        <span class="a-strip__desc">{{ splitSummary }}</span>
-        <div class="a-strip__ops">
-          <button class="a-btn a-btn--soft a-btn--sm" @click="splitOpen = !splitOpen">
-            {{ splitOpen ? '收起参数' : '调整参数' }}
-          </button>
-        </div>
-      </div>
-      <div v-if="splitOpen" class="kb-split-body">
-        <div v-if="splitLoading" class="a-empty">加载中…</div>
-        <div v-else-if="!splitParams.length" class="a-empty">参数加载失败，将使用默认值</div>
-        <template v-else>
-          <div class="a-form-grid">
-            <div v-for="p in splitParams" :key="p.key" class="a-field">
-              <div class="a-field__label-row">
-                <label class="a-field__label">{{ p.label }}</label>
-                <el-tooltip v-if="paramTip(p)" :content="paramTip(p)" placement="top">
-                  <el-icon class="a-help"><QuestionFilled /></el-icon>
-                </el-tooltip>
-              </div>
-              <input v-model="p.value" class="a-field__input" type="number" :step="1" />
-              <div v-if="paramConstraint(p)" class="a-field__hint">{{ paramConstraint(p) }}</div>
-            </div>
-          </div>
-          <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px">
-            <button class="a-btn a-btn--sm" :disabled="splitSaving" @click="saveSplitParams">
-              {{ splitSaving ? '保存中…' : '保存参数' }}
-            </button>
-            <button class="a-btn a-btn--ghost a-btn--sm" @click="splitOpen = false">收起</button>
-            <span class="a-panel__hint">仅对后续上传或重新处理的文档生效（目标 ≤ 上限 ≤ 模型触发；父块上限 400–2000）</span>
-          </div>
-        </template>
-      </div>
-      <!-- 入库术语提取开关：允许按需跳过模型抽词以缩短文档入库耗时 -->
-      <div class="a-strip">
-        <span class="a-strip__title">术语提取</span>
-        <span class="a-strip__desc">
-          <template v-if="termExtractLoading">加载中…</template>
-          <template v-else-if="!termExtractRule">开关加载失败</template>
-          <template v-else>
-            {{ termExtractRule.value === 'true'
-              ? '文档切分完成时自动提取医学术语（开启后入库耗时较长）'
-              : '已关闭，新入库或重新处理的文档将跳过术语提取以加快入库' }}
-          </template>
-        </span>
-        <div v-if="termExtractRule" class="a-strip__ops">
-          <el-switch
-            :model-value="termExtractRule.value === 'true'"
-            :loading="termExtractSaving"
-            inline-prompt
-            active-text="开启"
-            inactive-text="关闭"
-            @change="toggleTermExtract"
-          />
-        </div>
-      </div>
-      <!-- 父子块切分开关：控制新入库文档是否按标题小节与父块上限聚合成完整上下文 -->
-      <div class="a-strip">
-        <span class="a-strip__title">父子块切分</span>
-        <span class="a-strip__desc">
-          <template v-if="parentRuleLoading">加载中…</template>
-          <template v-else-if="!parentRule">开关加载失败</template>
-          <template v-else>
-            {{ parentRule.value === 'true'
-              ? '新入库文档按小节聚合父块，保留跨页表格与上下文完整语义'
-              : '已关闭，新入库或重新处理的文档仅生成平铺切片' }}
-          </template>
-        </span>
-        <div v-if="parentRule" class="a-strip__ops">
-          <el-switch
-            :model-value="parentRule.value === 'true'"
-            :loading="parentRuleSaving"
-            inline-prompt
-            active-text="开启"
-            inactive-text="关闭"
-            @change="toggleParentRule"
-          />
-        </div>
-      </div>
-
       <div class="kb-toolbar">
         <el-select
           v-model="docQuery.deptId"
@@ -243,28 +167,6 @@
 
     <!-- ============ 术语白名单 ============ -->
     <template v-else>
-      <!-- 审核开关：紧凑控制条，拨动即保存生效 -->
-      <div class="a-strip">
-        <span class="a-strip__title">术语审核</span>
-        <span class="a-strip__desc">
-          <template v-if="termRuleLoading">加载中…</template>
-          <template v-else-if="!termRule">开关加载失败</template>
-          <template v-else>
-            {{ termRule.value === 'true' ? '新抽取术语需人工确认后生效' : '新抽取术语自动生效' }}
-          </template>
-        </span>
-        <div v-if="termRule" class="a-strip__ops">
-          <el-switch
-            :model-value="termRule.value === 'true'"
-            :loading="termRuleSaving"
-            inline-prompt
-            active-text="需确认"
-            inactive-text="直通"
-            @change="toggleTermRule"
-          />
-        </div>
-      </div>
-
       <div class="kb-toolbar">
         <el-input
           v-model="termQuery.keyword"
@@ -647,6 +549,95 @@
         />
       </template>
     </el-drawer>
+
+    <!-- 入库设置抽屉：渐进式披露收纳低频配置，不压占文档表格首屏 -->
+    <el-drawer v-model="settingsVisible" title="入库设置" size="480px" destroy-on-close>
+      <div v-if="settingsLoading && !splitParams.length" class="a-empty">加载中…</div>
+      <template v-else>
+        <div class="kb-settings-sec">
+          <div class="kb-settings-sec__head">
+            <span class="kb-settings-sec__title">切分与父块</span>
+            <span class="a-panel__hint">仅对后续上传或重新处理的文档生效</span>
+          </div>
+          <div v-if="!splitParams.length" class="a-empty">参数加载失败，将使用默认值</div>
+          <template v-else>
+            <div class="a-form-grid">
+              <div v-for="p in splitParams" :key="p.key" class="a-field">
+                <div class="a-field__label-row">
+                  <label class="a-field__label">{{ p.label }}</label>
+                  <el-tooltip v-if="paramTip(p)" :content="paramTip(p)" placement="top">
+                    <el-icon class="a-help"><QuestionFilled /></el-icon>
+                  </el-tooltip>
+                </div>
+                <input v-model="p.value" class="a-field__input" type="number" :step="1" />
+                <div v-if="paramConstraint(p)" class="a-field__hint">{{ paramConstraint(p) }}</div>
+              </div>
+            </div>
+            <div class="kb-settings-sec__foot">
+              <span class="a-panel__hint">目标 ≤ 上限 ≤ 模型触发；父块上限 400–2000</span>
+              <button class="a-btn a-btn--sm" :disabled="splitSaving" @click="saveSplitParams">
+                {{ splitSaving ? '保存中…' : '保存参数' }}
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <div class="kb-settings-sec">
+          <div class="kb-settings-sec__head">
+            <span class="kb-settings-sec__title">术语处理</span>
+            <span class="a-panel__hint">立即生效，父子块切分默认开启</span>
+          </div>
+          <div class="kb-setting-row">
+            <div class="kb-setting-row__info">
+              <div class="kb-setting-row__label">
+                入库自动提取医学术语
+                <el-tooltip v-if="termExtractRule && paramTip(termExtractRule)" :content="paramTip(termExtractRule)" placement="top">
+                  <el-icon class="a-help"><QuestionFilled /></el-icon>
+                </el-tooltip>
+              </div>
+              <div class="kb-setting-row__desc">
+                {{ termExtractRule?.value === 'false'
+                  ? '已关闭，新入库或重新处理的文档将跳过术语提取以加快入库'
+                  : '文档切分完成时自动提取医学术语（开启后入库耗时较长）' }}
+              </div>
+            </div>
+            <el-switch
+              v-if="termExtractRule"
+              :model-value="termExtractRule.value === 'true'"
+              :loading="termExtractSaving"
+              inline-prompt
+              active-text="开启"
+              inactive-text="关闭"
+              @change="toggleTermExtract"
+            />
+          </div>
+          <div class="kb-setting-row">
+            <div class="kb-setting-row__info">
+              <div class="kb-setting-row__label">
+                新抽取术语需人工确认
+                <el-tooltip v-if="termRule && paramTip(termRule)" :content="paramTip(termRule)" placement="top">
+                  <el-icon class="a-help"><QuestionFilled /></el-icon>
+                </el-tooltip>
+              </div>
+              <div class="kb-setting-row__desc">
+                {{ termRule?.value === 'true'
+                  ? '开启后新抽取术语须在术语白名单确认才生效'
+                  : '已关闭，新抽取术语提取后立即生效' }}
+              </div>
+            </div>
+            <el-switch
+              v-if="termRule"
+              :model-value="termRule.value === 'true'"
+              :loading="termRuleSaving"
+              inline-prompt
+              active-text="需确认"
+              inactive-text="直通"
+              @change="toggleTermRule"
+            />
+          </div>
+        </div>
+      </template>
+    </el-drawer>
   </section>
 </template>
 
@@ -654,7 +645,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Close, Document, QuestionFilled, UploadFilled } from '@element-plus/icons-vue'
+import { Close, Document, QuestionFilled, Setting, UploadFilled } from '@element-plus/icons-vue'
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
 import { paramTip, paramConstraint } from '../../utils/adminParamHelp'
 import { parseChunkBlocks } from '../../utils/markdownTable'
@@ -679,11 +670,7 @@ function switchTab(t) {
   const next = VALID_TABS.has(t) ? t : 'doc'
   tab.value = next
   if (next === 'dept' && !depts.value.length) loadDepts()
-  if (next === 'doc' && (!termExtractRule.value || !parentRule.value)) loadDocFlags()
-  if (next === 'term') {
-    loadTermRule()
-    loadTerms()
-  }
+  if (next === 'term') loadTerms()
 }
 
 function errText(e) {
@@ -1364,34 +1351,38 @@ async function onBatchEnable() {
   }
 }
 
-// —— 切分三档参数（KB 组里除审核开关外的那三项）——
-// 与术语审核开关同一个 GET /kb/params 端点，这里只取切分那三项——
-// 端点就绪前页面只渲染审核开关，那条"没有端点可改"的注释已作废。
-const splitOpen = ref(false)
+// —— 入库设置抽屉（切分与父块上限 + 术语提取/审核开关）——
+const settingsVisible = ref(false)
+const settingsLoading = ref(false)
 const splitParams = ref([])
-const splitLoading = ref(false)
 const splitSaving = ref(false)
-const splitSummary = computed(() =>
-  splitParams.value.length
-    ? splitParams.value.map((p) => `${p.label} ${p.value}`).join(' · ')
-    : '控制新入库文档的切片长度'
-)
-
 const SPLIT_KEYS = ['chunk.target.length', 'chunk.max.length', 'chunk.model.min.length', 'kb.parent.max_length']
 
-async function loadSplitParams() {
-  if (!splitOpen.value) return
-  splitLoading.value = true
+const termRule = ref(null)
+const termRuleSaving = ref(false)
+const termExtractRule = ref(null)
+const termExtractSaving = ref(false)
+
+function syncKbSettings(params) {
+  splitParams.value = SPLIT_KEYS.map((k) => params.find((p) => p.key === k)).filter(Boolean)
+  termRule.value = params.find((p) => p.key === 'term.manual.review') || null
+  termExtractRule.value = params.find((p) => p.key === 'term.extract.enabled') || null
+}
+
+async function loadKbSettings({ silent = false } = {}) {
+  settingsLoading.value = true
   try {
-    const params = await getKbParams()
-    // 按下标排序而不是 params 里的顺序：后端列表顺序变了不该让三档在页面上换位
-    splitParams.value = SPLIT_KEYS.map((k) => params.find((p) => p.key === k)).filter(Boolean)
+    syncKbSettings(await getKbParams())
   } catch (e) {
-    splitParams.value = []
-    ElMessage.error(errText(e))
+    if (!silent) ElMessage.error(errText(e))
   } finally {
-    splitLoading.value = false
+    settingsLoading.value = false
   }
+}
+
+function openSettings() {
+  settingsVisible.value = true
+  loadKbSettings()
 }
 
 async function saveSplitParams() {
@@ -1400,45 +1391,11 @@ async function saveSplitParams() {
   try {
     await saveKbParams(splitParams.value.map((p) => ({ key: p.key, value: String(p.value) })))
     ElMessage.success('切分参数已保存')
-    await loadSplitParams()
+    await loadKbSettings()
   } catch (e) {
     ElMessage.error(errText(e))
   } finally {
     splitSaving.value = false
-  }
-}
-
-// 展开时才拉：默认收起，不为一个折叠面板在进页面时多发一次请求
-watch(splitOpen, () => loadSplitParams())
-
-// —— 知识库开关（共用同一份参数读取与乐观切换逻辑）——
-const termRule = ref(null)
-const termRuleLoading = ref(false)
-const termRuleSaving = ref(false)
-
-const termExtractRule = ref(null)
-const termExtractLoading = ref(false)
-const termExtractSaving = ref(false)
-
-const parentRule = ref(null)
-const parentRuleLoading = ref(false)
-const parentRuleSaving = ref(false)
-
-function syncKbFlags(params) {
-  termRule.value = params.find((p) => p.key === 'term.manual.review') || null
-  termExtractRule.value = params.find((p) => p.key === 'term.extract.enabled') || null
-  parentRule.value = params.find((p) => p.key === 'kb.parent.enabled') || null
-}
-
-async function loadKbToggle(loadingRefs) {
-  const refs = Array.isArray(loadingRefs) ? loadingRefs : [loadingRefs]
-  refs.forEach((r) => { r.value = true })
-  try {
-    syncKbFlags(await getKbParams())
-  } catch (e) {
-    ElMessage.error(errText(e))
-  } finally {
-    refs.forEach((r) => { r.value = false })
   }
 }
 
@@ -1451,21 +1408,13 @@ async function saveKbToggle(targetRef, savingRef, enabled, { onMsg, offMsg }) {
   try {
     await saveKbParams([{ key, value: String(targetRef.value.value) }])
     ElMessage.success(enabled ? onMsg : offMsg)
-    syncKbFlags(await getKbParams())
+    syncKbSettings(await getKbParams())
   } catch (e) {
     targetRef.value.value = prev
     ElMessage.error(errText(e))
   } finally {
     savingRef.value = false
   }
-}
-
-function loadTermRule() {
-  return loadKbToggle(termRuleLoading)
-}
-
-function loadDocFlags() {
-  return loadKbToggle([termExtractLoading, parentRuleLoading])
 }
 
 function toggleTermRule(enabled) {
@@ -1479,13 +1428,6 @@ function toggleTermExtract(enabled) {
   return saveKbToggle(termExtractRule, termExtractSaving, enabled, {
     onMsg: '已开启入库术语提取',
     offMsg: '已关闭入库术语提取（加快入库）'
-  })
-}
-
-function toggleParentRule(enabled) {
-  return saveKbToggle(parentRule, parentRuleSaving, enabled, {
-    onMsg: '已开启父子块切分',
-    offMsg: '已关闭父子块切分（仅生成平铺切片）'
   })
 }
 
@@ -1569,9 +1511,8 @@ onMounted(async () => {
   const initialTab = route.query.tab ? String(route.query.tab) : ''
   if (VALID_TABS.has(initialTab) && initialTab !== 'doc') {
     switchTab(initialTab)
-  } else {
-    loadDocFlags()
   }
+  loadKbSettings({ silent: true })
 })
 
 onUnmounted(() => {
@@ -1580,19 +1521,84 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.kb-tabs__actions {
+  margin-left: auto;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kb-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .kb-toolbar {
   display: flex;
   align-items: center;
   gap: 10px;
   margin-bottom: 12px;
 }
-/* 切分参数展开表单容器 */
-.kb-split-body {
-  padding: 14px 16px 6px;
+/* 入库设置抽屉 */
+.kb-settings-sec {
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.kb-settings-sec:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: none;
+}
+.kb-settings-sec__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 12px;
-  background: var(--bg);
+}
+.kb-settings-sec__title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.kb-settings-sec__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+.kb-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
+  background: var(--bg);
+}
+.kb-setting-row + .kb-setting-row {
+  margin-top: 10px;
+}
+.kb-setting-row__info {
+  min-width: 0;
+  flex: 1;
+}
+.kb-setting-row__label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+.kb-setting-row__desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
 }
 /* 「待确认 N · 全部启用」：横条跟着工具栏同一套间距，按钮贴右端 */
 .kb-pending {
