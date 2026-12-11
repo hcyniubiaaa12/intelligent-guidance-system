@@ -237,9 +237,24 @@ CREATE TABLE IF NOT EXISTS `kb_doc` (
     KEY `idx_kd_dept` (`dept_id`)
 ) ENGINE=InnoDB COMMENT='知识库文档表';
 
+CREATE TABLE IF NOT EXISTS `kb_parent_block` (
+    `id`          VARCHAR(32)  NOT NULL,
+    `doc_id`      VARCHAR(32)  NOT NULL COMMENT '文档 id',
+    `seq`         INT          NOT NULL COMMENT '父块序号（从 1 连续）',
+    `title`       VARCHAR(255) NULL COMMENT '所属小节标题（无标题回落文档标题）',
+    `content`     MEDIUMTEXT   NOT NULL COMMENT '父块聚合正文（仅助理解，不写 pgvector / ES）',
+    `child_count` INT          NOT NULL DEFAULT 0 COMMENT '下属可检索子块数量（不含 title 片）',
+    `deleted`     TINYINT      NOT NULL DEFAULT 0,
+    `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_kpb_doc_seq` (`doc_id`, `seq`)
+) ENGINE=InnoDB COMMENT='知识库父块表：按小节与长度窗口聚合子块提供完整背景上下文，只存 MySQL，不建向量与 ES 索引';
+
 CREATE TABLE IF NOT EXISTS `kb_chunk` (
     `id`         VARCHAR(32) NOT NULL,
     `doc_id`     VARCHAR(32) NOT NULL COMMENT '文档 id',
+    `parent_id`  VARCHAR(32) NULL COMMENT '所属父块 id（存量切片/种子语料/标题片为 NULL）',
     `title`      VARCHAR(255) NULL COMMENT '切片标题（溯源引用）',
     `content`    TEXT        NOT NULL COMMENT '切片内容',
     `seq`        INT         NOT NULL COMMENT '切片序号',
@@ -248,7 +263,8 @@ CREATE TABLE IF NOT EXISTS `kb_chunk` (
     `created_at` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
-    KEY `idx_kc_doc` (`doc_id`)
+    KEY `idx_kc_doc` (`doc_id`),
+    KEY `idx_kc_parent` (`parent_id`)
 ) ENGINE=InnoDB COMMENT='知识片段表：MySQL 存事实，向量在 pgvector 同步';
 
 CREATE TABLE IF NOT EXISTS `medical_term` (
@@ -402,5 +418,7 @@ INSERT INTO `sys_config` (`id`, `config_key`, `config_value`, `remark`) VALUES
 ('c26', 'memory.extract.session.max',        '3',    '长期记忆：单会话最多抽取次数'),
 ('c27', 'memory.candidate.expire.days',      '30',   '档案候选：未处理自动失效天数'),
 ('c28', 'memory.block.chars',                '500',  '长期记忆：注入块总字数上限'),
-('c29', 'term.extract.enabled',              'true', '入库术语提取开关（关闭时跳过文档切分后的术语提取以加快入库）')
+('c29', 'term.extract.enabled',              'true', '入库术语提取开关（关闭时跳过文档切分后的术语提取以加快入库）'),
+('c30', 'kb.parent.enabled',                 'true', '父子块切分开关（关闭时仅切分子块，不生成父块上下文）'),
+('c31', 'kb.parent.max_length',              '1400', '父块聚合上下文字符上限（400–2000）')
 ON DUPLICATE KEY UPDATE `updated_at` = `updated_at`;

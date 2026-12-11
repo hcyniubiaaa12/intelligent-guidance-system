@@ -4,6 +4,7 @@ import com.guide.common.config.PromptProperties;
 import com.guide.common.model.ChunkHit;
 import com.guide.llm.client.ChatMsg;
 import com.guide.rag.dto.DeptOption;
+import com.guide.rag.dto.ParentContextHit;
 import com.guide.rag.dto.RagContext;
 import com.guide.rag.dto.RagRequest;
 import com.guide.rag.dto.RagTurn;
@@ -177,6 +178,28 @@ class PromptBuilderTest {
         RagContext context = new RagContext("腰部疼痛", "腰部疼痛", List.of(), 0, 0);
         assertThat(agentBuilder.build(request, context).get(0).content())
                 .doesNotContain("rag_search").doesNotContain("verdict=ASK");
+    }
+
+    @Test
+    @DisplayName("旧链路有父块背景时在注号证据后追加独立背景区，不给父块分配注号")
+    void legacyBuildAppendsParentContextsWithoutCitationNumbers() {
+        PromptProperties props = new PromptProperties();
+        props.getDiagnosis().setSystemTemplate("知识：{knowledge}\n尾{marker}");
+        PromptBuilder pb = new PromptBuilder(props);
+
+        RagRequest request = new RagRequest("胸痛", List.of(), List.of(new DeptOption("d1", "心内科", null)),
+                false, 10, 5, null, List.of(), List.of(), null);
+        RagContext context = new RagContext("胸痛", "胸痛",
+                List.of(new ChunkHit("c1", "d1", "胸痛表", "劳力性压榨痛建议心内科", 0.91)),
+                1, 0, List.of(), "", "胸痛", 0.7,
+                List.of(new ParentContextHit("p1", "doc1", "三、胸痛跨科室鉴别决策表",
+                        "劳力性压榨痛建议心内科\n\n吸气刺痛建议呼吸内科", 0.02, 1, 2)));
+
+        String sys = pb.build(request, context).get(0).content();
+
+        assertThat(sys).contains("注1（相关度 0.91）《胸痛表》：劳力性压榨痛建议心内科");
+        assertThat(sys).contains("【背景上下文（仅助理解，不作引用注号）】\n- 《三、胸痛跨科室鉴别决策表》：劳力性压榨痛建议心内科\n\n吸气刺痛建议呼吸内科");
+        assertThat(sys).doesNotContain("注2");
     }
 
     private String system(List<DeptOption> depts) {

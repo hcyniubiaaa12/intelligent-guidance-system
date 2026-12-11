@@ -173,7 +173,7 @@ public class TermExtractor {
         List<String> words = terms.stream().map(ExtractedTerm::term).distinct().toList();
         List<ChunkInput> out = new ArrayList<>(batch.size());
         for (ChunkInput chunk : batch) {
-            out.add(new ChunkInput(chunk.title(), chunk.content(), chunk.seq(), words, chunk.type()));
+            out.add(chunk.withTerms(words));
         }
         return out;
     }

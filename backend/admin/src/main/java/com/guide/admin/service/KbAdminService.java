@@ -11,6 +11,7 @@ import com.guide.common.model.LayoutBlock;
 import com.guide.kb.entity.Dept;
 import com.guide.kb.entity.KbChunk;
 import com.guide.kb.entity.KbDoc;
+import com.guide.kb.entity.KbParentBlock;
 import com.guide.kb.entity.MedicalTerm;
 import com.guide.kb.enums.DocStatus;
 import com.guide.kb.enums.TermSource;
@@ -162,19 +163,78 @@ public class KbAdminService {
         numberWithinSections(kbDocService.listChunkSkeleton(docId), noInSection, sectionTotal);
 
         IPage<KbChunk> page = kbDocService.pageChunks(docId, Math.max(1, pageNum), clamp(pageSize));
+        List<String> parentIds = page.getRecords().stream()
+                .map(KbChunk::getParentId)
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        Map<String, Integer> parentSeqs = parentIds.isEmpty()
+                ? Map.of() : kbDocService.mapParentSeqByIds(parentIds);
         List<KbAdminDTO.ChunkVO> records = new ArrayList<>(page.getRecords().size());
         for (KbChunk chunk : page.getRecords()) {
-            KbAdminDTO.ChunkVO vo = new KbAdminDTO.ChunkVO();
-            vo.setId(chunk.getId());
-            vo.setTitle(chunk.getTitle());
-            vo.setContent(chunk.getContent());
-            vo.setSeq(chunk.getSeq());
-            vo.setChunkType(chunk.getChunkType() == null ? null : chunk.getChunkType().getCode());
-            vo.setNoInSection(noInSection.get(chunk.getId()));
-            vo.setSectionTotal(sectionTotal.get(chunk.getId()));
+            records.add(toChunkVO(chunk, noInSection, sectionTotal, parentSeqs));
+        }
+        return pageVO(page.getTotal(), records);
+    }
+
+    /**
+     * 按父块分页查看切片（管理端「按父块分组」视图）：避免子块分页把同一个父块撕裂到两页。
+     * 老文档无父块时返回 {@code total = 0}，前端据此自动回落纯平铺模式。
+     */
+    public KbAdminDTO.PageVO<KbAdminDTO.ParentBlockVO> parentBlocks(String docId, long pageNum, long pageSize) {
+        kbDocService.require(docId);
+
+        IPage<KbParentBlock> page = kbDocService.pageParentBlocks(docId, Math.max(1, pageNum), clamp(pageSize));
+        List<KbParentBlock> parents = page.getRecords();
+        if (parents.isEmpty()) {
+            return pageVO(page.getTotal(), List.of());
+        }
+
+        Map<String, Integer> noInSection = new HashMap<>();
+        Map<String, Integer> sectionTotal = new HashMap<>();
+        numberWithinSections(kbDocService.listChunkSkeleton(docId), noInSection, sectionTotal);
+
+        List<String> parentIds = parents.stream().map(KbParentBlock::getId).toList();
+        Map<String, Integer> parentSeqs = parents.stream()
+                .collect(Collectors.toMap(KbParentBlock::getId, KbParentBlock::getSeq, (a, b) -> a));
+        Map<String, List<KbAdminDTO.ChunkVO>> childrenByParent = new HashMap<>();
+        for (KbChunk child : kbDocService.listChunksByParentIds(docId, parentIds)) {
+            if (child.getParentId() == null) {
+                continue;
+            }
+            childrenByParent.computeIfAbsent(child.getParentId(), k -> new ArrayList<>())
+                    .add(toChunkVO(child, noInSection, sectionTotal, parentSeqs));
+        }
+
+        List<KbAdminDTO.ParentBlockVO> records = new ArrayList<>(parents.size());
+        for (KbParentBlock parent : parents) {
+            KbAdminDTO.ParentBlockVO vo = new KbAdminDTO.ParentBlockVO();
+            vo.setId(parent.getId());
+            vo.setSeq(parent.getSeq());
+            vo.setTitle(parent.getTitle());
+            vo.setContent(parent.getContent());
+            vo.setChildCount(parent.getChildCount());
+            vo.setChildren(childrenByParent.getOrDefault(parent.getId(), List.of()));
             records.add(vo);
         }
         return pageVO(page.getTotal(), records);
+    }
+
+    private KbAdminDTO.ChunkVO toChunkVO(KbChunk chunk,
+                                         Map<String, Integer> noInSection,
+                                         Map<String, Integer> sectionTotal,
+                                         Map<String, Integer> parentSeqs) {
+        KbAdminDTO.ChunkVO vo = new KbAdminDTO.ChunkVO();
+        vo.setId(chunk.getId());
+        vo.setTitle(chunk.getTitle());
+        vo.setContent(chunk.getContent());
+        vo.setSeq(chunk.getSeq());
+        vo.setChunkType(chunk.getChunkType() == null ? null : chunk.getChunkType().getCode());
+        vo.setNoInSection(noInSection.get(chunk.getId()));
+        vo.setSectionTotal(sectionTotal.get(chunk.getId()));
+        vo.setParentId(chunk.getParentId());
+        vo.setParentSeq(chunk.getParentId() == null ? null : parentSeqs.get(chunk.getParentId()));
+        return vo;
     }
 
     /**

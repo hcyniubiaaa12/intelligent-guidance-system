@@ -13,9 +13,14 @@ import java.util.Set;
 /**
  * 当前轮证据预算（只约束本轮新检索，历史轮不计入）。
  *
- * <p>规则（spec/design）：每次最多 5 条、跨调用按 chunkId 去重、总量 7k token；
- * 超出时**只在尾部截断**并追加固定提示，不丢弃已有条目、不重排、不摘要。
- * 注号 {@code 注1..注N} 按最终纳入顺序统一分配，最终回答的 cites 与之一一对应。
+ * <p>采用**双独立预算桶**：
+ * <ul>
+ *   <li>子块证据 + 长期背景记忆主预算（默认 5,000 Token）：每次最多纳入 5 条子块、跨调用按 {@code chunkId} 去重、
+ *       超限时只在尾部截断并置位 {@code truncated}，统一分配 {@code 注1..注N}，且全量未截断进 {@code rawChunks}
+ *       供健康档案硬警报扫描；</li>
+ *   <li>父块背景上下文独立预算（默认 8,000 Token）：跨调用按 {@code parentId} 独立去重、仅作背景理解不占注号；
+ *       超限时仅截断父块本身并置位 {@code parentTruncated}，**绝不置位主 {@code truncated}**，避免阻断后续子块检索。</li>
+ * </ul>
  *
  * <p>token 估算没有引入分词器依赖：中文（CJK）按 1 token，其余按 4 字符 ≈ 1 token。
  * 它是**确定性口径**，只用于预算取舍，不用于计费。
@@ -27,23 +32,40 @@ public final class EvidenceBudget {
     /** 截断提示：一字不改，评测与测试都按它判别 */
     public static final String TRUNCATION_MARKER = "……（后续证据因上下文预算已裁剪）";
 
+    /** 父块背景预算默认上限（与主子块预算物理隔离） */
+    public static final int DEFAULT_PARENT_TOKEN_BUDGET = 8000;
+
+    /** Agent 工具消息中给模型的父块角色声明 */
+    public static final String PARENT_CONTEXT_NOTICE =
+            "以下背景上下文仅助理解，不占引用注号，不可写入 cites";
+
     /** 单次工具调用最多纳入的片段数 */
     public static final int MAX_HITS_PER_CALL = 5;
 
     private final int tokenBudget;
+    private final int parentTokenBudget;
     private final List<Entry> entries = new ArrayList<>();
     /** 本轮召回的未截断片段（按 chunkId 去重）：只服务档案硬警报检测，不进模型上下文、不进注号 */
     private final List<ChunkHit> rawChunks = new ArrayList<>();
     private final List<MemoryHit> memoryHits = new ArrayList<>();
+    private final List<ParentEntry> parentEntries = new ArrayList<>();
     private final Set<String> seenChunkIds = new HashSet<>();
     private final Set<String> seenRawChunkIds = new HashSet<>();
     private final Set<String> seenMemoryIds = new HashSet<>();
+    private final Set<String> seenParentIds = new HashSet<>();
     private int usedTokens;
+    private int usedParentTokens;
     private boolean truncated;
+    private boolean parentTruncated;
     private String lastQuery;
 
     public EvidenceBudget(int tokenBudget) {
+        this(tokenBudget, DEFAULT_PARENT_TOKEN_BUDGET);
+    }
+
+    public EvidenceBudget(int tokenBudget, int parentTokenBudget) {
         this.tokenBudget = Math.max(1, tokenBudget);
+        this.parentTokenBudget = Math.max(1, parentTokenBudget);
     }
 
     /**
@@ -130,7 +152,46 @@ public final class EvidenceBudget {
                 truncated = true;
             }
         }
-        return new CallView(result.query(), renderedHits, renderedMemory, truncated);
+
+        // 第 4 层（父块独立桶）：按 parentId 跨调用去重、独立吃 8k 父块预算；
+        // 超限只截断父块本身（parentTruncated），绝不触碰主预算 truncated。
+        List<RenderedParent> renderedParents = new ArrayList<>();
+        for (RagSearchResult.ParentContextItem parent : result.parentContexts()) {
+            if (parentTruncated) {
+                break;
+            }
+            if (parent == null || parent.content() == null || parent.content().isBlank()) {
+                continue;
+            }
+            String dedupKey = (parent.parentId() != null && !parent.parentId().isBlank())
+                    ? parent.parentId()
+                    : (parent.title() + "\u0000" + parent.content());
+            if (!seenParentIds.add(dedupKey)) {
+                continue;
+            }
+            String header = (parent.title() == null || parent.title().isBlank())
+                    ? "" : "《" + parent.title().strip() + "》：";
+            String body = parent.content();
+            int fullTokens = estimateTokens(header + body);
+            int remaining = parentTokenBudget - usedParentTokens;
+            if (fullTokens <= remaining) {
+                usedParentTokens += fullTokens;
+                parentEntries.add(new ParentEntry(parent.parentId(), parent.docId(), parent.title(),
+                        parent.score(), body));
+                renderedParents.add(new RenderedParent(parent.parentId(), parent.title(), body));
+                continue;
+            }
+            int contentBudget = remaining - estimateTokens(header) - estimateTokens(TRUNCATION_MARKER);
+            String cut = contentBudget > 0 ? truncateToTokens(body, contentBudget) : "";
+            String truncatedBody = cut + TRUNCATION_MARKER;
+            usedParentTokens = Math.max(usedParentTokens, parentTokenBudget);
+            parentEntries.add(new ParentEntry(parent.parentId(), parent.docId(), parent.title(),
+                    parent.score(), truncatedBody));
+            renderedParents.add(new RenderedParent(parent.parentId(), parent.title(), truncatedBody));
+            parentTruncated = true;
+        }
+        return new CallView(result.query(), renderedHits, renderedMemory, truncated,
+                renderedParents, parentTruncated);
     }
 
     private void addEntry(int no, RagSearchResult.RagHit hit, String content, int tokens) {
@@ -146,8 +207,16 @@ public final class EvidenceBudget {
         return truncated;
     }
 
+    public boolean isParentTruncated() {
+        return parentTruncated;
+    }
+
     public List<Entry> entries() {
         return List.copyOf(entries);
+    }
+
+    public List<ParentEntry> parentEntries() {
+        return List.copyOf(parentEntries);
     }
 
     /** 本轮全部召回片段的未截断原文（供档案硬警报检测，不进注号与证据快照 retrieved） */
@@ -163,15 +232,21 @@ public final class EvidenceBudget {
         return lastQuery;
     }
 
-    /** 导出当前轮证据预算的完整可序列化快照（用于断点暂停后精确还原注号与硬警报上下文） */
+    /** 导出当前轮证据预算的完整可序列化快照（用于断点暂停后精确还原注号、父块背景与硬警报上下文） */
     public Snapshot snapshot() {
         return new Snapshot(List.copyOf(entries), List.copyOf(rawChunks), List.copyOf(memoryHits),
-                usedTokens, truncated, lastQuery);
+                usedTokens, truncated, lastQuery,
+                List.copyOf(parentEntries), usedParentTokens, parentTruncated);
     }
 
-    /** 从快照精确还原证据预算实例 */
+    /** 从快照精确还原证据预算实例（兼容存量仅含前 6 字段的断点快照） */
     public static EvidenceBudget restore(Snapshot snapshot, int tokenBudget) {
-        EvidenceBudget budget = new EvidenceBudget(tokenBudget);
+        return restore(snapshot, tokenBudget, DEFAULT_PARENT_TOKEN_BUDGET);
+    }
+
+    /** 从快照精确还原双桶证据预算实例 */
+    public static EvidenceBudget restore(Snapshot snapshot, int tokenBudget, int parentTokenBudget) {
+        EvidenceBudget budget = new EvidenceBudget(tokenBudget, parentTokenBudget);
         if (snapshot == null) {
             return budget;
         }
@@ -209,9 +284,23 @@ public final class EvidenceBudget {
                 }
             }
         }
+        if (snapshot.parentEntries() != null) {
+            for (ParentEntry parent : snapshot.parentEntries()) {
+                if (parent == null) {
+                    continue;
+                }
+                budget.parentEntries.add(parent);
+                String key = (parent.parentId() != null && !parent.parentId().isBlank())
+                        ? parent.parentId()
+                        : (parent.title() + "\u0000" + parent.content());
+                budget.seenParentIds.add(key);
+            }
+        }
         budget.usedTokens = Math.max(0, snapshot.usedTokens());
         budget.truncated = snapshot.truncated();
         budget.lastQuery = snapshot.lastQuery();
+        budget.usedParentTokens = Math.max(0, snapshot.usedParentTokens());
+        budget.parentTruncated = snapshot.parentTruncated();
         return budget;
     }
 
@@ -289,17 +378,40 @@ public final class EvidenceBudget {
     public record RenderedHit(int no, String chunkId, String title, double score, String content) {
     }
 
-    /** 一次 rag_search 的渲染视图：写进 tool 消息，供模型阅读与引用 */
-    public record CallView(String query, List<RenderedHit> hits, List<String> memory, boolean truncated) {
+    /** 本轮已纳入的一条父块背景上下文（仅助理解，不占引用注号） */
+    public record ParentEntry(String parentId, String docId, String title, double score, String content) {
     }
 
-    /** 当前轮证据预算快照：用于断点持久化与恢复 */
+    /** 本次调用给模型看的一条父块背景 */
+    public record RenderedParent(String parentId, String title, String content) {
+    }
+
+    /** 一次 rag_search 的渲染视图：写进 tool 消息，供模型阅读与引用 */
+    public record CallView(String query, List<RenderedHit> hits, List<String> memory, boolean truncated,
+                           List<RenderedParent> parentContexts, boolean parentTruncated) {
+        public CallView(String query, List<RenderedHit> hits, List<String> memory, boolean truncated) {
+            this(query, hits, memory, truncated, List.of(), false);
+        }
+
+        public CallView {
+            parentContexts = parentContexts == null ? List.of() : List.copyOf(parentContexts);
+        }
+    }
+
+    /** 当前轮证据预算快照：用于断点持久化与恢复（新增字段缺省时自动兼容存量 JSON） */
     public record Snapshot(
             List<Entry> entries,
             List<ChunkHit> rawChunks,
             List<MemoryHit> memoryHits,
             int usedTokens,
             boolean truncated,
-            String lastQuery) {
+            String lastQuery,
+            List<ParentEntry> parentEntries,
+            int usedParentTokens,
+            boolean parentTruncated) {
+        public Snapshot(List<Entry> entries, List<ChunkHit> rawChunks, List<MemoryHit> memoryHits,
+                        int usedTokens, boolean truncated, String lastQuery) {
+            this(entries, rawChunks, memoryHits, usedTokens, truncated, lastQuery, List.of(), 0, false);
+        }
     }
 }

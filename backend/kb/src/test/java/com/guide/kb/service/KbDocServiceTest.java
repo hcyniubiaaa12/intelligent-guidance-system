@@ -7,6 +7,7 @@ import com.guide.kb.entity.KbChunk;
 import com.guide.kb.entity.KbDoc;
 import com.guide.kb.mapper.KbChunkMapper;
 import com.guide.kb.mapper.KbDocMapper;
+import com.guide.kb.mapper.KbParentBlockMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -34,14 +35,15 @@ class KbDocServiceTest {
 
     private final KbDocMapper kbDocMapper = mock(KbDocMapper.class);
     private final KbChunkMapper kbChunkMapper = mock(KbChunkMapper.class);
+    private final KbParentBlockMapper kbParentBlockMapper = mock(KbParentBlockMapper.class);
     private final DeptService deptService = mock(DeptService.class);
     private final EsChunkUtil esChunkUtil = mock(EsChunkUtil.class);
     private final PgVectorUtil pgVectorUtil = mock(PgVectorUtil.class);
     private final MinioUtil minioUtil = mock(MinioUtil.class);
     private final MedicalTermService medicalTermService = mock(MedicalTermService.class);
 
-    private final KbDocService service = new KbDocService(kbDocMapper, kbChunkMapper, deptService,
-            esChunkUtil, pgVectorUtil, minioUtil, medicalTermService);
+    private final KbDocService service = new KbDocService(kbDocMapper, kbChunkMapper, kbParentBlockMapper,
+            deptService, esChunkUtil, pgVectorUtil, minioUtil, medicalTermService);
 
     @Test
     @DisplayName("来源文档标题：一次批量查，已删除文档查不到（返回的 map 里没有它）")
@@ -68,10 +70,11 @@ class KbDocServiceTest {
 
         service.delete(DOC_ID);
 
-        InOrder order = inOrder(esChunkUtil, pgVectorUtil, kbChunkMapper, minioUtil, kbDocMapper);
+        InOrder order = inOrder(esChunkUtil, pgVectorUtil, kbChunkMapper, kbParentBlockMapper, minioUtil, kbDocMapper);
         order.verify(esChunkUtil).deleteChunks(List.of("c1", "c2"));
         order.verify(pgVectorUtil).deleteChunkVectorsByDoc(DOC_ID);
         order.verify(kbChunkMapper).delete(any());
+        order.verify(kbParentBlockMapper).delete(any());
         order.verify(minioUtil).remove("kb/" + DOC_ID + "/心内科.pdf");
         order.verify(kbDocMapper).deleteById(DOC_ID);
         // 术语是这份文档抽出的派生数据，随文档一起删；人工词 doc_id 为 NULL 不受影响
@@ -104,7 +107,7 @@ class KbDocServiceTest {
     }
 
     @Test
-    @DisplayName("没有切片时不去敲 ES 与向量库（空文档不该产生三轮无用调用）")
+    @DisplayName("没有切片时不去敲 ES 与向量库，但仍清理可能残留的孤儿父块")
     void deleteChunksNoopWhenEmpty() {
         when(kbChunkMapper.selectList(any())).thenReturn(List.of());
 
@@ -112,6 +115,8 @@ class KbDocServiceTest {
 
         verify(esChunkUtil, never()).deleteChunks(any());
         verify(pgVectorUtil, never()).deleteChunkVectorsByDoc(eq(DOC_ID));
+        verify(kbChunkMapper, never()).delete(any());
+        verify(kbParentBlockMapper).delete(any());
     }
 
     @Test

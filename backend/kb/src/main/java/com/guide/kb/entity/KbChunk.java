@@ -19,6 +19,9 @@ public class KbChunk extends BaseEntity {
     /** 合成 chunk 指向系统级「回流知识文档」容器 */
     private String docId;
 
+    /** 所属父块 id（存量切片、种子语料与 title 标题片为 null） */
+    private String parentId;
+
     private String title;
 
     private String content;

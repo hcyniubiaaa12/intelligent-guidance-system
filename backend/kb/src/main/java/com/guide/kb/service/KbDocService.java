@@ -12,10 +12,12 @@ import com.guide.common.util.MinioUtil;
 import com.guide.common.util.PgVectorUtil;
 import com.guide.kb.entity.KbChunk;
 import com.guide.kb.entity.KbDoc;
+import com.guide.kb.entity.KbParentBlock;
 import com.guide.kb.enums.DocFailType;
 import com.guide.kb.enums.DocStatus;
 import com.guide.kb.mapper.KbChunkMapper;
 import com.guide.kb.mapper.KbDocMapper;
+import com.guide.kb.mapper.KbParentBlockMapper;
 import com.guide.kb.parse.DocFormat;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,6 +50,7 @@ public class KbDocService {
 
     private final KbDocMapper kbDocMapper;
     private final KbChunkMapper kbChunkMapper;
+    private final KbParentBlockMapper kbParentBlockMapper;
     private final DeptService deptService;
     private final EsChunkUtil esChunkUtil;
     private final PgVectorUtil pgVectorUtil;
@@ -135,6 +138,33 @@ public class KbDocService {
         return kbChunkMapper.selectPage(new Page<>(pageNum, pageSize), Wrappers.<KbChunk>lambdaQuery()
                 .eq(KbChunk::getDocId, docId)
                 .orderByAsc(KbChunk::getSeq));
+    }
+
+    /** 该文档的父块**页**（管理端「查看切片 · 按父块分组」分页用） */
+    public IPage<KbParentBlock> pageParentBlocks(String docId, long pageNum, long pageSize) {
+        return kbParentBlockMapper.selectPage(new Page<>(pageNum, pageSize), Wrappers.<KbParentBlock>lambdaQuery()
+                .eq(KbParentBlock::getDocId, docId)
+                .orderByAsc(KbParentBlock::getSeq));
+    }
+
+    /** 批量取指定父块集合下的全量子块（按 seq 升序） */
+    public List<KbChunk> listChunksByParentIds(String docId, Collection<String> parentIds) {
+        if (parentIds == null || parentIds.isEmpty()) {
+            return List.of();
+        }
+        return kbChunkMapper.selectList(Wrappers.<KbChunk>lambdaQuery()
+                .eq(KbChunk::getDocId, docId)
+                .in(KbChunk::getParentId, parentIds)
+                .orderByAsc(KbChunk::getSeq));
+    }
+
+    /** 批量取「父块 id → 父块序号」（管理端平铺视图展示所属父块号用） */
+    public Map<String, Integer> mapParentSeqByIds(Collection<String> parentIds) {
+        if (parentIds == null || parentIds.isEmpty()) {
+            return Map.of();
+        }
+        return kbParentBlockMapper.selectBatchIds(parentIds).stream()
+                .collect(Collectors.toMap(KbParentBlock::getId, KbParentBlock::getSeq, (a, b) -> a));
     }
 
     /**
@@ -276,13 +306,17 @@ public class KbDocService {
         List<String> chunkIds = kbChunkMapper.selectList(Wrappers.<KbChunk>lambdaQuery()
                         .eq(KbChunk::getDocId, docId))
                 .stream().map(KbChunk::getId).toList();
-        if (chunkIds.isEmpty()) {
-            return;
+        if (!chunkIds.isEmpty()) {
+            esChunkUtil.deleteChunks(chunkIds);
+            pgVectorUtil.deleteChunkVectorsByDoc(docId);
+            kbChunkMapper.delete(Wrappers.<KbChunk>lambdaQuery().eq(KbChunk::getDocId, docId));
         }
-        esChunkUtil.deleteChunks(chunkIds);
-        pgVectorUtil.deleteChunkVectorsByDoc(docId);
-        kbChunkMapper.delete(Wrappers.<KbChunk>lambdaQuery().eq(KbChunk::getDocId, docId));
-        log.info("旧切片已清理：docId={} 切片 {} 条", docId, chunkIds.size());
+        // 即使 chunkIds 为空（如写入切片前异常中止），仍清理已落库的父块，防止孤儿父块残留
+        int removedParents = kbParentBlockMapper.delete(Wrappers.<KbParentBlock>lambdaQuery()
+                .eq(KbParentBlock::getDocId, docId));
+        if (!chunkIds.isEmpty() || removedParents > 0) {
+            log.info("旧切片已清理：docId={} 切片 {} 条 父块 {} 条", docId, chunkIds.size(), removedParents);
+        }
     }
 
     /** 该文档有没有原文件可重跑（回流容器与种子语料没有） */

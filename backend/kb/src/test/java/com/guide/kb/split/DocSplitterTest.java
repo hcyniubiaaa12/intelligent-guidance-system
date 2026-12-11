@@ -305,6 +305,80 @@ class DocSplitterTest {
         assertThat(chunks.get(1).type()).isEqualTo(LayoutBlock.BlockType.FOOTER);
     }
 
+    @Test
+    @DisplayName("父子块关闭时仅产平铺切片：parents 为空，全部 chunkParentSeqs 为 null，子块序列与 split 一致")
+    void splitWithParentsDisabledProducesNoParents() {
+        SplitParams disabled = new SplitParams(100, 200, 300, false, 1400);
+        List<LayoutBlock> blocks = List.of(
+                LayoutBlock.title("三、胸痛跨科室鉴别决策表", null),
+                LayoutBlock.table("| 胸痛特征 | 科室 |\n| --- | --- |\n| 压榨感 | 心血管内科 |", null),
+                LayoutBlock.table("| 胸痛特征 | 科室 |\n| --- | --- |\n| 呼吸加重 | 呼吸内科 |", null)
+        );
+
+        DocSplitter.SplitOutput out = splitter.splitWithParents(blocks, disabled, "鉴别手册");
+
+        assertThat(out.parents()).isEmpty();
+        assertThat(out.chunks()).isEqualTo(splitter.split(blocks, disabled, "鉴别手册"));
+        assertThat(out.chunkParentSeqs()).containsExactly(null, null, null);
+    }
+
+    @Test
+    @DisplayName("父子块开启：同小节内跨页双表格块聚合到同一父块，TITLE 片独立且不计入 childCount")
+    void splitWithParentsAggregatesCrossPageTablesInSameSection() {
+        SplitParams enabled = new SplitParams(100, 200, 300, true, 1400);
+        String tablePage0 = "| 胸痛特征 | 推荐科室 |\n| --- | --- |\n| 劳力性压榨痛 | 心血管内科 |";
+        String tablePage1 = "| 胸痛特征 | 推荐科室 |\n| --- | --- |\n| 吸气刺痛 | 呼吸内科 |";
+        List<LayoutBlock> blocks = List.of(
+                LayoutBlock.title("三、胸痛跨科室鉴别决策表", null),
+                LayoutBlock.table(tablePage0, null),
+                LayoutBlock.table(tablePage1, null),
+                LayoutBlock.title("四、急诊分流", null),
+                LayoutBlock.text("伴有冷汗血压下降者立即急诊。", null)
+        );
+
+        DocSplitter.SplitOutput out = splitter.splitWithParents(blocks, enabled, "鉴别手册");
+
+        assertThat(out.chunks()).isEqualTo(splitter.split(blocks, enabled, "鉴别手册"));
+        assertThat(out.parents()).hasSize(2);
+
+        DocSplitter.ParentDraft first = out.parents().get(0);
+        assertThat(first.seq()).isEqualTo(1);
+        assertThat(first.title()).isEqualTo("三、胸痛跨科室鉴别决策表");
+        assertThat(first.childCount()).isEqualTo(2);
+        assertThat(first.content()).isEqualTo(tablePage0 + "\n\n" + tablePage1);
+
+        DocSplitter.ParentDraft second = out.parents().get(1);
+        assertThat(second.seq()).isEqualTo(2);
+        assertThat(second.title()).isEqualTo("四、急诊分流");
+        assertThat(second.childCount()).isEqualTo(1);
+
+        // chunkParentSeqs：TITLE 为 null，非 TITLE 按顺序对应父块序号
+        assertThat(out.chunkParentSeqs()).containsExactly(null, 1, 1, null, 2);
+    }
+
+    @Test
+    @DisplayName("父子块按 parentMaxLength 窗口拆分：同小节超限拆成多个父块，单子块超限独立成 1-child 父块")
+    void splitWithParentsRespectsParentMaxLengthWindow() {
+        // 每块子块 120 字，parentMaxLength = 250：前两块 120+2+120=242 <= 250 合并，第三块溢出另起父块
+        SplitParams enabled = new SplitParams(100, 200, 300, true, 250);
+        String longBody = ("甲".repeat(119) + "。").repeat(3); // 3 块，每块 120 字
+        String singleOversizedTable = "|" + "超".repeat(298) + "|"; // 300 字，单独超 250 上限
+        List<LayoutBlock> blocks = List.of(
+                LayoutBlock.title("长小节", null),
+                LayoutBlock.text(longBody, null),
+                LayoutBlock.table(singleOversizedTable, null)
+        );
+
+        DocSplitter.SplitOutput out = splitter.splitWithParents(blocks, enabled, "文档");
+
+        assertThat(out.parents()).hasSize(3);
+        assertThat(out.parents().get(0).childCount()).isEqualTo(2);
+        assertThat(out.parents().get(1).childCount()).isEqualTo(1);
+        assertThat(out.parents().get(2).childCount()).isEqualTo(1);
+        assertThat(out.parents().get(2).content()).isEqualTo(singleOversizedTable);
+        assertThat(out.chunkParentSeqs()).containsExactly(null, 1, 1, 2, 3);
+    }
+
     /** 模型切桩：只记录调用次数并回放预设结果 */
     private static final class StubModelSplitter implements ModelSplitter {
 

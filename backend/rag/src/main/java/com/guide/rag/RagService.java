@@ -11,6 +11,7 @@ import com.guide.llm.client.ChatModel;
 import com.guide.llm.client.ChatMsg;
 import com.guide.llm.client.EmbeddingModel;
 import com.guide.llm.client.RerankModel;
+import com.guide.rag.dto.ParentContextHit;
 import com.guide.rag.dto.RagContext;
 import com.guide.rag.dto.RagRequest;
 import com.guide.rag.dto.RagTurn;
@@ -22,6 +23,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,6 +50,8 @@ public class RagService {
     /** 最近历史参与改写的条数上限（控制 token 与延迟） */
     private static final int REWRITE_HISTORY_LIMIT = 6;
     private static final int REWRITE_MAX_CHARS = 80;
+    /** 第 2/3 层父块上下文保留上限（默认 Top-3，仅作背景上下文，不占引用注号） */
+    private static final int DEFAULT_MAX_PARENT_CONTEXTS = 3;
 
     private final EmbeddingModel embeddingModel;
     private final RerankModel rerankModel;
@@ -109,21 +116,33 @@ public class RagService {
         rankedLists.add(vectorHits);
         rankedLists.add(esHits);
 
-        List<ChunkHit> fused = fillTexts(RrfFuser.fuse(rankedLists, RrfFuser.DEFAULT_K));
-        if (fused.isEmpty()) {
+        List<RrfFuser.FusedHit> fusedHits = RrfFuser.fuseWithChannels(rankedLists, RrfFuser.DEFAULT_K);
+        List<FilledChild> filled = fillTexts(fusedHits);
+        if (filled.isEmpty()) {
             log.info("检索结束：无命中（检查知识库是否有切片 / 索引是否建好）｜总耗时 {} ms",
                     System.currentTimeMillis() - start);
             return new RagContext(request.query(), query, List.of(), vectorHits.size(), esHits.size(),
-                    memoryHits, memoryText, query, request.memoryThreshold());
+                    memoryHits, memoryText, query, request.memoryThreshold(), List.of());
         }
+        List<ChunkHit> fused = filled.stream().map(FilledChild::chunk).toList();
         log.info("RRF 融合：{} 个排名列表 → 候选 {} 条（主诉双路同时命中 {} 条）｜Top3 {}",
                 rankedLists.size(), fused.size(), bothPathCount(vectorHits, esHits), rrfSummary(fused, 3));
+
+        // 第 2 层（Rerank 之前）：基于 RRF 融合后的全部有效子块按 parentId 提权聚合算分，
+        // 确保高相关父块在支撑子块被精排裁掉前拉出分差；**只有子块送入精排**。
+        List<ParentCandidate> parentCandidates = elevateParentCandidates(filled);
 
         long rerankStart = System.currentTimeMillis();
         // 精排 query 只来自主诉改写串——这是「推荐科室只由主诉决定」在检索层的结构性保证。
         // 档案等其它上下文没有召回通道，自然也无法把「与主诉无关」的切片送进前 N。
         List<ChunkHit> chunks = rerank(query, fused, request.topN());
         long rerankMs = System.currentTimeMillis() - rerankStart;
+
+        // 第 3 层：精排后执行子父内容冗余过滤（跳过单子块、全覆盖、同文父块）后取 Top-M
+        List<ParentContextHit> parentContexts = selectNonRedundantParents(parentCandidates, filled, chunks);
+        if (!parentCandidates.isEmpty()) {
+            log.info("父块提权：候选 {} 个 → 冗余过滤后入选 {} 个", parentCandidates.size(), parentContexts.size());
+        }
 
         log.info("精排完成：{} 条候选 → Top{}｜精排 {} ms｜检索总耗时 {} ms",
                 fused.size(), chunks.size(), rerankMs, System.currentTimeMillis() - start);
@@ -133,7 +152,7 @@ public class RagService {
             log.debug("  精排 #{} 正文：{}", i + 1, abbreviate(hit.content(), 200));
         }
         return new RagContext(request.query(), query, chunks, vectorHits.size(), esHits.size(),
-                memoryHits, memoryText, query, request.memoryThreshold());
+                memoryHits, memoryText, query, request.memoryThreshold(), parentContexts);
     }
 
     /**
@@ -196,25 +215,145 @@ public class RagService {
     }
 
     /**
-     * 回填切片正文（MySQL 事实源）。向量路只回 id，正文必须现取；
-     * 顺带丢弃「向量在库、元数据已删」的脏命中，保证 Prompt 里的片段都可溯源。
+     * 回填切片正文与所属父块 id（MySQL 事实源）。向量路只回 id，正文必须现取；
+     * 顺带丢弃「向量在库、元数据已删」的脏命中，保证 Prompt 里的片段与父块提权都基于有效切片。
      */
-    private List<ChunkHit> fillTexts(List<ChunkHit> fused) {
+    private List<FilledChild> fillTexts(List<RrfFuser.FusedHit> fused) {
         if (fused.isEmpty()) {
-            return fused;
+            return List.of();
         }
-        Set<String> chunkIds = fused.stream().map(ChunkHit::chunkId).collect(Collectors.toSet());
+        Set<String> chunkIds = fused.stream().map(fh -> fh.hit().chunkId()).collect(Collectors.toSet());
         Map<String, ChunkTextProvider.ChunkText> texts = chunkTextProvider.loadTexts(chunkIds);
-        List<ChunkHit> filled = new ArrayList<>(fused.size());
-        for (ChunkHit hit : fused) {
+        List<FilledChild> filled = new ArrayList<>(fused.size());
+        for (RrfFuser.FusedHit fh : fused) {
+            ChunkHit hit = fh.hit();
             ChunkTextProvider.ChunkText text = texts.get(hit.chunkId());
             if (text != null) {
-                filled.add(new ChunkHit(hit.chunkId(), hit.deptId(), text.title(), text.content(), hit.score()));
+                ChunkHit populated = new ChunkHit(hit.chunkId(), hit.deptId(), text.title(), text.content(), hit.score());
+                filled.add(new FilledChild(populated, text.parentId(), fh.channelMask()));
             } else {
                 log.warn("命中片段在 MySQL 已不存在，已丢弃：chunkId={}", hit.chunkId());
             }
         }
         return filled;
+    }
+
+    /**
+     * 第 2 层：Rerank 之前按 {@code parentId} 对 RRF 有效子块聚合提权，
+     * 公式：{@code bestChildScore * (1 + min(0.36, (hitChildCount - 1) * 0.12) + (bothChannels ? 0.10 : 0))}。
+     */
+    private List<ParentCandidate> elevateParentCandidates(List<FilledChild> filled) {
+        Map<String, ParentAccumulator> grouped = new LinkedHashMap<>();
+        for (FilledChild item : filled) {
+            String parentId = item.parentId();
+            if (parentId == null || parentId.isBlank()) {
+                continue;
+            }
+            grouped.computeIfAbsent(parentId, ParentAccumulator::new)
+                    .record(item.chunk().score(), item.channelMask());
+        }
+        if (grouped.isEmpty()) {
+            return List.of();
+        }
+        List<ParentCandidate> candidates = new ArrayList<>(grouped.size());
+        for (ParentAccumulator acc : grouped.values()) {
+            candidates.add(acc.toCandidate());
+        }
+        candidates.sort(Comparator.comparingDouble(ParentCandidate::score).reversed());
+        return candidates;
+    }
+
+    /**
+     * 第 3 层：精排产出子块 Top-N 后做子父内容冗余过滤（跳过单子块、全覆盖、同文父块），取 Top-M。
+     */
+    private List<ParentContextHit> selectNonRedundantParents(List<ParentCandidate> candidates,
+                                                             List<FilledChild> filled,
+                                                             List<ChunkHit> selectedChildren) {
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+        List<String> parentIds = candidates.stream().map(ParentCandidate::parentId).toList();
+        Map<String, ChunkTextProvider.ParentBlockText> parentTexts = chunkTextProvider.loadParentTexts(parentIds);
+        if (parentTexts == null || parentTexts.isEmpty()) {
+            return List.of();
+        }
+
+        Map<String, String> parentIdByChunkId = new HashMap<>();
+        for (FilledChild item : filled) {
+            if (item.parentId() != null && !item.parentId().isBlank()) {
+                parentIdByChunkId.put(item.chunk().chunkId(), item.parentId());
+            }
+        }
+        Map<String, Integer> selectedCountByParent = new HashMap<>();
+        Set<String> selectedNormalizedContents = new HashSet<>();
+        for (ChunkHit selected : selectedChildren) {
+            String normalized = normalizeForRedundancy(selected.content());
+            if (!normalized.isEmpty()) {
+                selectedNormalizedContents.add(normalized);
+            }
+            String pid = parentIdByChunkId.get(selected.chunkId());
+            if (pid != null) {
+                selectedCountByParent.merge(pid, 1, Integer::sum);
+            }
+        }
+
+        List<ParentContextHit> result = new ArrayList<>(DEFAULT_MAX_PARENT_CONTEXTS);
+        for (ParentCandidate candidate : candidates) {
+            ChunkTextProvider.ParentBlockText text = parentTexts.get(candidate.parentId());
+            if (text == null || text.content() == null || text.content().isBlank()) {
+                continue;
+            }
+            if (text.childCount() <= 1) {
+                continue;
+            }
+            if (selectedCountByParent.getOrDefault(candidate.parentId(), 0) >= text.childCount()) {
+                continue;
+            }
+            if (selectedNormalizedContents.contains(normalizeForRedundancy(text.content()))) {
+                continue;
+            }
+            result.add(new ParentContextHit(text.parentId(), text.docId(), text.title(), text.content(),
+                    candidate.score(), candidate.hitChildCount(), text.childCount()));
+            if (result.size() >= DEFAULT_MAX_PARENT_CONTEXTS) {
+                break;
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static String normalizeForRedundancy(String text) {
+        return text == null ? "" : text.strip();
+    }
+
+    private record FilledChild(ChunkHit chunk, String parentId, int channelMask) {
+    }
+
+    private record ParentCandidate(String parentId, double score, int hitChildCount) {
+    }
+
+    private static final class ParentAccumulator {
+        private final String parentId;
+        private double bestChildScore;
+        private int hitChildCount;
+        private int combinedChannelMask;
+
+        private ParentAccumulator(String parentId) {
+            this.parentId = parentId;
+        }
+
+        private void record(double childScore, int channelMask) {
+            if (hitChildCount == 0 || childScore > bestChildScore) {
+                bestChildScore = childScore;
+            }
+            hitChildCount++;
+            combinedChannelMask |= channelMask;
+        }
+
+        private ParentCandidate toCandidate() {
+            boolean bothChannels = Integer.bitCount(combinedChannelMask) >= 2;
+            double bonus = Math.min(0.36, (hitChildCount - 1) * 0.12) + (bothChannels ? 0.10 : 0.0);
+            return new ParentCandidate(parentId, bestChildScore * (1.0 + bonus), hitChildCount);
+        }
     }
 
     /**

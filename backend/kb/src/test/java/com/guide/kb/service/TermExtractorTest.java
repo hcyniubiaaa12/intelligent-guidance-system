@@ -51,19 +51,24 @@ class TermExtractorTest {
     }
 
     @Test
-    @DisplayName("正常输出：词与类型都落进结果，且随本批切片下发给 ES")
+    @DisplayName("正常输出：词与类型都落进结果，且随本批切片下发给 ES 并保留 parentId")
     void parsesTermsAndAppliesThemToBatchChunks() {
         when(chatModel.chat(anyList())).thenReturn(
                 "[{\"term\":\"胸闷\",\"type\":\"symptom\"},{\"term\":\"左腹部\",\"type\":\"part\"}]");
+        List<ChunkInput> input = List.of(
+                new ChunkInput("标题", "第 0 片正文：胸闷、左腹部", 1, List.of(), null, "parent-1"),
+                new ChunkInput("标题", "第 1 片正文：胸闷、左腹部", 2, List.of(), null, null));
 
-        TermExtractor.ExtractionResult result = extractor.extract(DOC_ID, chunks(2));
+        TermExtractor.ExtractionResult result = extractor.extract(DOC_ID, input);
 
         assertThat(result.terms()).containsExactly(
                 new ExtractedTerm("胸闷", TermType.SYMPTOM),
                 new ExtractedTerm("左腹部", TermType.PART));
-        // 同一批的每片都带上本批抽出的词（ES 一次写入即带 terms，不走二次更新）
+        // 同一批的每片都带上本批抽出的词（ES 一次写入即带 terms，不走二次更新），且不丢 parentId
         assertThat(result.chunks()).hasSize(2);
         assertThat(result.chunks()).allSatisfy(c -> assertThat(c.terms()).containsExactly("胸闷", "左腹部"));
+        assertThat(result.chunks().get(0).parentId()).isEqualTo("parent-1");
+        assertThat(result.chunks().get(1).parentId()).isNull();
     }
 
     @Test

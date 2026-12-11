@@ -7,6 +7,7 @@ import com.guide.common.model.MemoryHit;
 import com.guide.common.port.MemoryRecallPort;
 import com.guide.rag.RagService;
 import com.guide.rag.dto.DeptOption;
+import com.guide.rag.dto.ParentContextHit;
 import com.guide.rag.dto.RagContext;
 import com.guide.rag.dto.RagRequest;
 import com.guide.rag.dto.RagTurn;
@@ -106,7 +107,31 @@ class RagSearchToolTest {
         assertThat(json.path("query").asText()).isEqualTo("活动后胸闷");
         assertThat(json.path("results").size()).isEqualTo(5);
         assertThat(json.path("memory").get(0).asText()).isEqualTo("2型糖尿病");
+        assertFalse(json.has("backgroundContexts"));
         assertFalse(json.path("truncated").asBoolean());
+    }
+
+    @Test
+    @DisplayName("存在父块背景上下文时透传到 RagSearchResult 并在 JSON 独立分区附带说明")
+    void forwardsParentContextsWhenPresent() {
+        List<ChunkHit> chunks = List.of(new ChunkHit("c1", "d-cardio", "胸痛表", "劳力性压榨痛", 0.91));
+        List<ParentContextHit> parents = List.of(
+                new ParentContextHit("p1", "doc1", "三、胸痛跨科室鉴别决策表", "完整鉴别表正文", 0.02, 1, 2));
+        when(ragService.retrieve(any())).thenReturn(new RagContext(
+                "胸痛", "胸痛", chunks, 1, 1, List.of(), "", "胸痛", 0.7, parents));
+
+        ToolExecution execution = tool.execute(context, "{\"query\":\"胸痛\"}");
+
+        assertTrue(execution.ok());
+        assertThat(execution.ragSearch().parentContexts()).singleElement()
+                .satisfies(p -> {
+                    assertThat(p.parentId()).isEqualTo("p1");
+                    assertThat(p.content()).isEqualTo("完整鉴别表正文");
+                });
+        JsonNode json = read(execution.resultJson());
+        assertThat(json.path("backgroundNote").asText()).contains("不占引用注号");
+        assertThat(json.path("backgroundContexts").size()).isEqualTo(1);
+        assertThat(json.path("backgroundContexts").get(0).path("parentId").asText()).isEqualTo("p1");
     }
 
     private JsonNode read(String json) {

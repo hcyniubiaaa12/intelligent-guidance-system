@@ -111,7 +111,13 @@ public class SysConfigAdminService {
                     "100–8000", "超过它必走递归切；须不小于目标长度", ParamGroup.KB),
             new ParamSpec(SysConfigService.KEY_CHUNK_MODEL_MIN_LENGTH, "模型切触发长度（字）", ParamType.INT, 200, 20000,
                     String.valueOf(SysConfigService.DEFAULT_CHUNK_MODEL_MIN_LENGTH),
-                    "200–20000", "无标题的连续文本达到它才调模型切；须不小于上限", ParamGroup.KB));
+                    "200–20000", "无标题的连续文本达到它才调模型切；须不小于上限", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_KB_PARENT_ENABLED, "父子块切分开关", ParamType.BOOL, 0, 0,
+                    String.valueOf(SysConfigService.DEFAULT_KB_PARENT_ENABLED),
+                    "", "开启后按标题小节与父块上限聚合父块作为背景上下文，关闭则只生成平铺切片", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_KB_PARENT_MAX_LENGTH, "父块上限（字）", ParamType.INT, 400, 2000,
+                    String.valueOf(SysConfigService.DEFAULT_KB_PARENT_MAX_LENGTH),
+                    "400–2000", "同一小节内聚合父块的最大字数，超过则拆分为多个父块窗口", ParamGroup.KB));
 
     /** 校验通过、待写入的一项（校验阶段产出，写入阶段消费） */
     private record Resolved(ParamSpec spec, String value) {

@@ -9,6 +9,7 @@ import com.guide.common.exception.BizException;
 import com.guide.common.model.LayoutBlock;
 import com.guide.kb.entity.Dept;
 import com.guide.kb.entity.KbChunk;
+import com.guide.kb.entity.KbParentBlock;
 import com.guide.kb.entity.MedicalTerm;
 import com.guide.kb.enums.TermSource;
 import com.guide.kb.enums.TermType;
@@ -328,6 +329,67 @@ class KbAdminServiceTest {
         assertThat(num.getValue()).isEqualTo(1);
         assertThat(size.getValue()).isEqualTo(100);
         assertThat(page.getTotal()).isEqualTo(8);
+    }
+
+    @Test
+    @DisplayName("查看切片平铺视图：透传 parentId 与 parentSeq，无父块老切片不额外回查父块")
+    void chunksEnrichParentSeqWhenPresent() {
+        KbChunk c1 = chunk("c1", 1, LayoutBlock.BlockType.TEXT, "胸痛");
+        c1.setParentId("p1");
+        KbChunk c2 = chunk("c2", 2, LayoutBlock.BlockType.TEXT, "老切片");
+        stubChunks("doc1", List.of(c1, c2), 1, 10);
+        when(kbDocService.mapParentSeqByIds(List.of("p1"))).thenReturn(Map.of("p1", 3));
+
+        List<KbAdminDTO.ChunkVO> records = service.chunks("doc1", 1, 10).getRecords();
+
+        assertThat(records.get(0).getParentId()).isEqualTo("p1");
+        assertThat(records.get(0).getParentSeq()).isEqualTo(3);
+        assertThat(records.get(1).getParentId()).isNull();
+        assertThat(records.get(1).getParentSeq()).isNull();
+    }
+
+    @Test
+    @DisplayName("按父块分页查询：老文档无父块返回空列表；有父块时按 parentId 组装完整有序子块与节内序号")
+    void parentBlocksPageAssemblesOrderedChildren() {
+        Page<KbParentBlock> emptyPage = new Page<>(1, 10, 0);
+        emptyPage.setRecords(List.of());
+        when(kbDocService.pageParentBlocks("legacy-doc", 1, 10)).thenReturn(emptyPage);
+
+        KbAdminDTO.PageVO<KbAdminDTO.ParentBlockVO> legacy = service.parentBlocks("legacy-doc", 1, 10);
+        assertThat(legacy.getTotal()).isZero();
+        assertThat(legacy.getRecords()).isEmpty();
+        verify(kbDocService, never()).listChunksByParentIds(eq("legacy-doc"), any());
+
+        KbParentBlock p1 = new KbParentBlock();
+        p1.setId("p1");
+        p1.setDocId("doc1");
+        p1.setSeq(1);
+        p1.setTitle("胸痛");
+        p1.setContent("表1\n\n表2");
+        p1.setChildCount(2);
+
+        KbChunk title = chunk("t1", 1, LayoutBlock.BlockType.TITLE, "胸痛");
+        KbChunk child1 = chunk("c1", 2, LayoutBlock.BlockType.TEXT, "胸痛");
+        child1.setParentId("p1");
+        KbChunk child2 = chunk("c2", 3, LayoutBlock.BlockType.TABLE, "胸痛");
+        child2.setParentId("p1");
+
+        Page<KbParentBlock> page = new Page<>(1, 10, 1);
+        page.setRecords(List.of(p1));
+        when(kbDocService.pageParentBlocks("doc1", 1, 10)).thenReturn(page);
+        when(kbDocService.listChunkSkeleton("doc1")).thenReturn(List.of(title, child1, child2));
+        when(kbDocService.listChunksByParentIds("doc1", List.of("p1"))).thenReturn(List.of(child1, child2));
+
+        KbAdminDTO.PageVO<KbAdminDTO.ParentBlockVO> grouped = service.parentBlocks("doc1", 1, 10);
+
+        assertThat(grouped.getTotal()).isEqualTo(1);
+        KbAdminDTO.ParentBlockVO vo = grouped.getRecords().get(0);
+        assertThat(vo.getSeq()).isEqualTo(1);
+        assertThat(vo.getChildCount()).isEqualTo(2);
+        assertThat(vo.getChildren()).extracting(KbAdminDTO.ChunkVO::getId).containsExactly("c1", "c2");
+        assertThat(vo.getChildren().get(0).getNoInSection()).isEqualTo(1);
+        assertThat(vo.getChildren().get(0).getSectionTotal()).isEqualTo(1);
+        assertThat(vo.getChildren().get(0).getParentSeq()).isEqualTo(1);
     }
 
     /** 查看切片那条链路的夹具：开头无标题的一节（2 块正文）+ 两节同名标题（各自的 text 片） */

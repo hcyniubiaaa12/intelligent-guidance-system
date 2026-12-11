@@ -1,5 +1,6 @@
 package com.guide.kb.service;
 
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.guide.auth.service.SysConfigService;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
@@ -7,6 +8,8 @@ import com.guide.common.model.LayoutBlock;
 import com.guide.common.util.MinioUtil;
 import com.guide.kb.dto.ChunkInput;
 import com.guide.kb.entity.KbDoc;
+import com.guide.kb.entity.KbParentBlock;
+import com.guide.kb.mapper.KbParentBlockMapper;
 import com.guide.kb.parse.DocFormat;
 import com.guide.kb.parse.HtmlLayoutParser;
 import com.guide.kb.parse.LayoutParser;
@@ -24,7 +27,10 @@ import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.IntConsumer;
 
 /**
@@ -63,6 +69,7 @@ public class DocIngestService {
     private final SysConfigService sysConfigService;
     private final TermExtractor termExtractor;
     private final MedicalTermService medicalTermService;
+    private final KbParentBlockMapper kbParentBlockMapper;
 
     // ---------- 第一段：起手 ----------
 
@@ -131,13 +138,15 @@ public class DocIngestService {
     public int splitAndIndex(String docId, List<LayoutBlock> blocks, IntConsumer onTotal, IntConsumer onProgress) {
         KbDoc doc = kbDocService.require(docId);
         SplitParams params = SplitParams.from(sysConfigService);
-        List<ChunkInput> chunks = docSplitter.split(blocks, params, doc.getTitle());
-        if (chunks.isEmpty()) {
+        DocSplitter.SplitOutput splitOutput = docSplitter.splitWithParents(blocks, params, doc.getTitle());
+        List<ChunkInput> rawChunks = splitOutput.chunks();
+        if (rawChunks.isEmpty()) {
             throw new SplitValidationException("切分结果为空：这份文档没有可用的文字内容，请检查原件");
         }
+        List<ChunkInput> boundChunks = bindParentBlocks(docId, splitOutput);
         // 抽取在切分之后、第一批写入之前：ES 一次写入即带 terms，不走"先写空再更新"的二次写路径。
         // 耗时计入 split 阶段（不为旁路新增 ingest_task 阶段——那会立刻产生"抽取失败要不要改阶段"的无解问题）
-        List<ChunkInput> indexed = extractTerms(docId, chunks);
+        List<ChunkInput> indexed = extractTerms(docId, boundChunks);
         onTotal.accept(indexed.size());
         int done = 0;
         for (int from = 0; from < indexed.size(); from += INDEX_BATCH_SIZE) {
@@ -150,9 +159,42 @@ public class DocIngestService {
             done += batch.size();
             onProgress.accept(done);
         }
-        log.info("切分入库完成：docId={} 块 {} → 切片 {} 条（目标 {} 字 / 上限 {} 字）",
-                docId, blocks.size(), indexed.size(), params.targetLength(), params.maxLength());
+        log.info("切分入库完成：docId={} 块 {} → 父块 {} 个 / 切片 {} 条（目标 {} 字 / 上限 {} 字 / 父块开关={}）",
+                docId, blocks.size(), splitOutput.parents().size(), indexed.size(),
+                params.targetLength(), params.maxLength(), params.parentEnabled());
         return indexed.size();
+    }
+
+    /** 先校验文档仍存在，再落库父块并将生成的主键绑定回对应子块 */
+    private List<ChunkInput> bindParentBlocks(String docId, DocSplitter.SplitOutput splitOutput) {
+        List<DocSplitter.ParentDraft> parents = splitOutput.parents();
+        List<ChunkInput> chunks = splitOutput.chunks();
+        if (parents == null || parents.isEmpty()) {
+            return chunks;
+        }
+        requireDocAlive(docId);
+        Map<Integer, String> parentIdBySeq = new HashMap<>(parents.size());
+        for (DocSplitter.ParentDraft draft : parents) {
+            String parentId = IdWorker.getIdStr();
+            KbParentBlock entity = new KbParentBlock();
+            entity.setId(parentId);
+            entity.setDocId(docId);
+            entity.setSeq(draft.seq());
+            entity.setTitle(draft.title());
+            entity.setContent(draft.content());
+            entity.setChildCount(draft.childCount());
+            kbParentBlockMapper.insert(entity);
+            parentIdBySeq.put(draft.seq(), parentId);
+        }
+        List<Integer> parentSeqs = splitOutput.chunkParentSeqs();
+        List<ChunkInput> bound = new ArrayList<>(chunks.size());
+        for (int i = 0; i < chunks.size(); i++) {
+            ChunkInput chunk = chunks.get(i);
+            Integer parentSeq = i < parentSeqs.size() ? parentSeqs.get(i) : null;
+            String parentId = parentSeq == null ? null : parentIdBySeq.get(parentSeq);
+            bound.add(parentId == null ? chunk : chunk.withParentId(parentId));
+        }
+        return bound;
     }
 
     /**

@@ -20,7 +20,25 @@ public interface ChunkTextProvider {
      */
     Map<String, ChunkText> loadTexts(Collection<String> chunkIds);
 
-    /** 切片正文（标题用于溯源引用） */
-    record ChunkText(String title, String content) {
+    /**
+     * 批量读取父块正文与下属可检索子块数。
+     * 默认空实现保证不启用父块或测试桩无需改动即可向后兼容。
+     *
+     * @param parentIds 父块 id 集合
+     * @return parentId → 父块正文；已删除或不存在的 id 不出现在结果里
+     */
+    default Map<String, ParentBlockText> loadParentTexts(Collection<String> parentIds) {
+        return Map.of();
+    }
+
+    /** 切片正文（标题用于溯源引用；parentId 为所属父块 id，存量/种子/标题片为 null） */
+    record ChunkText(String title, String content, String parentId) {
+        public ChunkText(String title, String content) {
+            this(title, content, null);
+        }
+    }
+
+    /** 父块聚合正文（仅助理解，不占引用注号） */
+    record ParentBlockText(String parentId, String docId, String title, String content, int childCount) {
     }
 }

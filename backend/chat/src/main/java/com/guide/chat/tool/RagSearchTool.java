@@ -4,10 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.guide.chat.support.EvidenceBudget;
 import com.guide.common.model.ChunkHit;
 import com.guide.common.model.MemoryHit;
 import com.guide.llm.client.ToolDefinition;
 import com.guide.rag.RagService;
+import com.guide.rag.dto.ParentContextHit;
 import com.guide.rag.dto.RagContext;
 import com.guide.rag.dto.RagRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -99,11 +101,19 @@ public class RagSearchTool implements AgentTool {
             memory.add(new RagSearchResult.MemoryItem(hit.id(), hit.type(), hit.key(),
                     hit.value().strip(), hit.score()));
         }
-        RagSearchResult result = new RagSearchResult(query, hits, memory, rag);
+        List<RagSearchResult.ParentContextItem> parentContexts = new ArrayList<>();
+        for (ParentContextHit parent : rag.parentContexts()) {
+            if (parent == null || parent.content() == null || parent.content().isBlank()) {
+                continue;
+            }
+            parentContexts.add(new RagSearchResult.ParentContextItem(
+                    parent.parentId(), parent.docId(), parent.title(), parent.content(), parent.score()));
+        }
+        RagSearchResult result = new RagSearchResult(query, hits, memory, parentContexts, rag);
         String json = fullResultJson(result, false);
-        log.info("[tool={}] 检索完成：query={}｜命中 {} 条｜背景 {} 条｜候选 {}｜改写 {}｜耗时取证阈值 {}",
-                NAME, abbreviate(query, 60), hits.size(), memory.size(), rag.chunks().size(),
-                abbreviate(rag.rewrittenQuery(), 60), rag.memoryThreshold());
+        log.info("[tool={}] 检索完成：query={}｜命中 {} 条｜父块 {} 条｜背景 {} 条｜候选 {}｜改写 {}｜耗时取证阈值 {}",
+                NAME, abbreviate(query, 60), hits.size(), parentContexts.size(), memory.size(),
+                rag.chunks().size(), abbreviate(rag.rewrittenQuery(), 60), rag.memoryThreshold());
         return ToolExecution.okRag(json, result);
     }
 
@@ -127,8 +137,26 @@ public class RagSearchTool implements AgentTool {
         for (RagSearchResult.MemoryItem item : result.memory()) {
             memory.add(item.value());
         }
+        if (!result.parentContexts().isEmpty()) {
+            writeParentContexts(root, result.parentContexts());
+        }
         root.put("truncated", truncated);
         return root.toString();
+    }
+
+    /** 向工具结果 JSON 追加独立父块背景分区（轨迹与回放共用口径，空集合不写字段） */
+    public static void writeParentContexts(ObjectNode root, List<RagSearchResult.ParentContextItem> parents) {
+        if (parents == null || parents.isEmpty()) {
+            return;
+        }
+        root.put("backgroundNote", EvidenceBudget.PARENT_CONTEXT_NOTICE);
+        ArrayNode backgrounds = root.putArray("backgroundContexts");
+        for (RagSearchResult.ParentContextItem parent : parents) {
+            ObjectNode node = backgrounds.addObject();
+            node.put("parentId", parent.parentId());
+            node.put("title", parent.title());
+            node.put("content", parent.content());
+        }
     }
 
     private String abbreviate(String text, int max) {

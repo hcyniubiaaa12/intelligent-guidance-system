@@ -1051,10 +1051,44 @@ class AgentLoopServiceTest {
 
         ArgumentCaptor<ChatToolTrace> captor = ArgumentCaptor.forClass(ChatToolTrace.class);
         verify(traceMapper).insert(captor.capture());
-        // 轨迹不受 7k 截断：完整正文仍在，且 truncated=false
+        // 轨迹不受 5k 截断：完整正文仍在，且 truncated=false
         assertThat(captor.getValue().getResult()).contains(longContent + longContent);
         assertThat(captor.getValue().getResult()).contains("\"truncated\":false");
         assertThat(captor.getValue().getResult()).doesNotContain(EvidenceBudget.TRUNCATION_MARKER);
+    }
+
+    @Test
+    @DisplayName("Agent 工具循环透传父块背景分区，且父块触及 8k 上限不阻断同轮后续 rag_search")
+    void agentLoopRendersParentContextBucketWithoutBlockingChildSearch() {
+        props.setParentContextTokenBudget(12);
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(null, List.of(new ToolCall("c2", "rag_search", "{\"query\":\"心悸\"}"))));
+        model.responses.add(result(RAW_RECOMMEND, List.of()));
+
+        StubRagTool tool = stubRagTool();
+        tool.results.add(ToolExecution.okRag("{}", new RagSearchResult(
+                "胸闷",
+                List.of(hit("ch1", "胸闷", "胸闷子块正文")),
+                List.of(),
+                List.of(new RagSearchResult.ParentContextItem("p1", "doc1", "胸闷节",
+                        "这是一个很长很长的父块背景正文会超过十二个令牌", 0.02)),
+                null)));
+        tool.results.add(ToolExecution.okRag("{}", rag("心悸", hit("ch2", "心悸", "心悸子块正文"))));
+
+        RecordingEmitter emitter = new RecordingEmitter();
+        loop(model, List.of(tool)).run("u1", session(), "胸口闷心悸", List.of(), USER_MESSAGE_ID, emitter);
+
+        String secondCallPrompt = model.calls.get(1).allContents();
+        assertThat(secondCallPrompt)
+                .contains("\"backgroundContexts\"")
+                .contains("\"backgroundNote\"")
+                .contains("\"backgroundTruncated\":true")
+                .contains("\"truncated\":false");
+        // 父块截断未关闭工具，第二次 rag_search 仍携带工具并正常纳入 注2
+        assertThat(model.calls.get(1).tools()).isNotEmpty();
+        assertThat(model.calls.get(2).allContents()).contains("注2");
+        assertThat(emitter.eventNames()).contains("result", "done");
     }
 
     // —— 工具失败与证据编号 ——

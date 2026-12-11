@@ -10,6 +10,7 @@ import com.guide.llm.client.ChatModel;
 import com.guide.llm.client.EmbeddingModel;
 import com.guide.llm.client.RerankModel;
 import com.guide.rag.dto.DeptOption;
+import com.guide.rag.dto.ParentContextHit;
 import com.guide.rag.dto.RagContext;
 import com.guide.rag.dto.RagRequest;
 import com.guide.rag.spi.ChunkTextProvider;
@@ -33,6 +34,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -57,6 +59,7 @@ class RagServiceTest {
     private ChatModel chatModel;
     private PgVectorUtil pgVectorUtil;
     private EsChunkUtil esChunkUtil;
+    private ChunkTextProvider chunkTextProvider;
     private RagService ragService;
 
     @BeforeEach
@@ -66,7 +69,7 @@ class RagServiceTest {
         chatModel = mock(ChatModel.class);
         pgVectorUtil = mock(PgVectorUtil.class);
         esChunkUtil = mock(EsChunkUtil.class);
-        ChunkTextProvider chunkTextProvider = mock(ChunkTextProvider.class);
+        chunkTextProvider = mock(ChunkTextProvider.class);
 
         when(embeddingModel.embed(anyString())).thenReturn(new float[]{0.1f, 0.2f});
         when(pgVectorUtil.searchChunks(any(), anyInt())).thenReturn(List.of());
@@ -74,6 +77,9 @@ class RagServiceTest {
         // 正文回填：召回命中的 id 都当作在库（正文由回填端口给，rag 不依赖业务库）
         when(chunkTextProvider.loadTexts(any())).thenAnswer(invocation -> {
             Collection<String> ids = invocation.getArgument(0);
+            if (ids == null) {
+                return Map.of();
+            }
             Map<String, ChunkTextProvider.ChunkText> texts = new HashMap<>();
             for (String id : ids) {
                 texts.put(id, new ChunkTextProvider.ChunkText("标题" + id, "正文" + id));
@@ -233,6 +239,92 @@ class RagServiceTest {
         RagContext context = ragService.retrieve(request(MAIN));
 
         assertThat(context.memoryHits()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("父块在 Rerank 前提权排序，且只有子块送入精排（即使支撑子块被精排截掉，父块仍能胜出）")
+    void elevatesParentsBeforeRerankAndSendsOnlyChildrenToRerank() {
+        // 向量路：c3(p2, rank1), c1(p1, rank2)；ES 路：c4(other, rank1), c2(p1, rank2)
+        // p1 命中 2 个子块且覆盖向量+ES 双路：best = 1/62, score = (1/62) * (1 + 0.12 + 0.10) ≈ 0.019677
+        // p2 仅命中 1 个子块且单路：best = 1/61, score = (1/61) * 1.0 ≈ 0.016393
+        when(pgVectorUtil.searchChunks(any(), anyInt())).thenReturn(List.of(hit("c3"), hit("c1")));
+        when(esChunkUtil.searchChunks(anyString(), anyInt())).thenReturn(List.of(hit("c4"), hit("c2")));
+        when(chunkTextProvider.loadTexts(any())).thenReturn(Map.of(
+                "c1", new ChunkTextProvider.ChunkText("胸痛表", "表上半段", "p1"),
+                "c2", new ChunkTextProvider.ChunkText("胸痛表", "表下半段", "p1"),
+                "c3", new ChunkTextProvider.ChunkText("其他", "单子块较高排名", "p2"),
+                "c4", new ChunkTextProvider.ChunkText("无关", "老切片", null)));
+        when(chunkTextProvider.loadParentTexts(any())).thenReturn(Map.of(
+                "p1", new ChunkTextProvider.ParentBlockText("p1", "d1", "胸痛表", "表上半段\n\n表下半段\n\n更多行", 3),
+                "p2", new ChunkTextProvider.ParentBlockText("p2", "d1", "其他", "单子块较高排名\n\n补充说明", 2)));
+        // 精排只留 Top-1（c4 无父块，把 p1 的子块全部截掉）
+        when(rerankModel.rerank(anyString(), anyList(), anyInt()))
+                .thenReturn(List.of(new RerankModel.RerankHit(1, 0.95))); // index 1 = c4
+
+        RagRequest req = new RagRequest(MAIN, List.of(),
+                List.of(new DeptOption("d1", "心血管内科", "简介")), false, TOP_K, 1, null, List.of(), List.of(), null);
+        RagContext context = ragService.retrieve(req);
+
+        // 精排输入只包含 4 个子块，绝不包含父块正文
+        ArgumentCaptor<List<String>> rerankDocs = ArgumentCaptor.forClass(List.class);
+        verify(rerankModel).rerank(eq(MAIN), rerankDocs.capture(), eq(1));
+        assertThat(rerankDocs.getValue()).hasSize(4)
+                .noneMatch(doc -> doc.contains("更多行"))
+                .noneMatch(doc -> doc.contains("补充说明"));
+
+        // p1 在 Rerank 前已拉出分差排第 1，且未因 c1/c2 被精排裁掉而丢失
+        assertThat(context.parentContexts()).extracting(ParentContextHit::parentId)
+                .containsExactly("p1", "p2");
+        assertThat(context.parentContexts().get(0).hitChildCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("第 3 层冗余过滤：跳过单子块、全覆盖与同文父块，淘汰后由候选队列顺位补足 Top-3")
+    void filtersSingleChildFullCoverageAndDuplicateParents() {
+        when(pgVectorUtil.searchChunks(any(), anyInt())).thenReturn(List.of(
+                hit("c-single"), hit("c-full-1"), hit("c-full-2"), hit("c-same"),
+                hit("c-ok1"), hit("c-ok2"), hit("c-ok3"), hit("c-ok4")));
+        when(esChunkUtil.searchChunks(anyString(), anyInt())).thenReturn(List.of());
+
+        Map<String, ChunkTextProvider.ChunkText> texts = new HashMap<>();
+        texts.put("c-single", new ChunkTextProvider.ChunkText("单", "单正文", "p-single"));
+        texts.put("c-full-1", new ChunkTextProvider.ChunkText("全", "全1", "p-full"));
+        texts.put("c-full-2", new ChunkTextProvider.ChunkText("全", "全2", "p-full"));
+        texts.put("c-same", new ChunkTextProvider.ChunkText("同", "同文正文", "p-same"));
+        texts.put("c-ok1", new ChunkTextProvider.ChunkText("节1", "节1部分", "p-ok1"));
+        texts.put("c-ok2", new ChunkTextProvider.ChunkText("节2", "节2部分", "p-ok2"));
+        texts.put("c-ok3", new ChunkTextProvider.ChunkText("节3", "节3部分", "p-ok3"));
+        texts.put("c-ok4", new ChunkTextProvider.ChunkText("节4", "节4部分", "p-ok4"));
+        when(chunkTextProvider.loadTexts(any())).thenReturn(texts);
+
+        Map<String, ChunkTextProvider.ParentBlockText> parents = new HashMap<>();
+        parents.put("p-single", new ChunkTextProvider.ParentBlockText("p-single", "d1", "单", "单正文", 1));
+        parents.put("p-full", new ChunkTextProvider.ParentBlockText("p-full", "d1", "全", "全1\n\n全2", 2));
+        parents.put("p-same", new ChunkTextProvider.ParentBlockText("p-same", "d1", "同", "  同文正文  ", 2));
+        parents.put("p-ok1", new ChunkTextProvider.ParentBlockText("p-ok1", "d1", "节1", "节1完整上下文", 3));
+        parents.put("p-ok2", new ChunkTextProvider.ParentBlockText("p-ok2", "d1", "节2", "节2完整上下文", 3));
+        parents.put("p-ok3", new ChunkTextProvider.ParentBlockText("p-ok3", "d1", "节3", "节3完整上下文", 3));
+        parents.put("p-ok4", new ChunkTextProvider.ParentBlockText("p-ok4", "d1", "节4", "节4完整上下文", 3));
+        when(chunkTextProvider.loadParentTexts(any())).thenReturn(parents);
+
+        // 精排返回全部 8 个子块：c-full-1 与 c-full-2 都入选了 Top-N → p-full 全覆盖被跳过
+        RagRequest req = new RagRequest(MAIN, List.of(),
+                List.of(new DeptOption("d1", "心血管内科", "简介")), false, 10, 8, null, List.of(), List.of(), null);
+        RagContext context = ragService.retrieve(req);
+
+        assertThat(context.parentContexts()).extracting(ParentContextHit::parentId)
+                .containsExactly("p-ok1", "p-ok2", "p-ok3");
+    }
+
+    @Test
+    @DisplayName("老切片与种子语料 parentId 为 null 时不触发父块查询，上下文父块列表为空")
+    void legacyChunksWithoutParentIdSkipParentLookup() {
+        when(pgVectorUtil.searchChunks(any(), anyInt())).thenReturn(List.of(hit("v1")));
+
+        RagContext context = ragService.retrieve(request(MAIN));
+
+        assertThat(context.parentContexts()).isEmpty();
+        verify(chunkTextProvider, never()).loadParentTexts(any());
     }
 
     private RagRequest request(String query) {

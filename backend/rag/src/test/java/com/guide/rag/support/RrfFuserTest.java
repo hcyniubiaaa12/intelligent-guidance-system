@@ -48,6 +48,29 @@ class RrfFuserTest {
         assertThat(fused.get(0).score()).isEqualTo(1.0 / 61, org.assertj.core.data.Offset.offset(1e-9));
     }
 
+    @Test
+    @DisplayName("fuseWithChannels 记录每条子块命中的通道位掩码与双路标记")
+    void fuseWithChannelsTracksChannelMaskAndBothFlag() {
+        ChunkHit a = hit("a", 0.9);
+        ChunkHit b = hit("b", 0.8);
+        ChunkHit c = hit("c", 0.7);
+
+        List<RrfFuser.FusedHit> fused = RrfFuser.fuseWithChannels(
+                List.of(List.of(a, b), List.of(c, a)), 60);
+
+        RrfFuser.FusedHit hitA = fused.stream().filter(f -> f.hit().chunkId().equals("a")).findFirst().orElseThrow();
+        RrfFuser.FusedHit hitB = fused.stream().filter(f -> f.hit().chunkId().equals("b")).findFirst().orElseThrow();
+        RrfFuser.FusedHit hitC = fused.stream().filter(f -> f.hit().chunkId().equals("c")).findFirst().orElseThrow();
+
+        assertThat(hitA.channelMask()).isEqualTo(0b11);
+        assertThat(hitA.channelCount()).isEqualTo(2);
+        assertThat(hitA.bothChannels()).isTrue();
+        assertThat(hitB.channelMask()).isEqualTo(0b01);
+        assertThat(hitB.bothChannels()).isFalse();
+        assertThat(hitC.channelMask()).isEqualTo(0b10);
+        assertThat(hitC.bothChannels()).isFalse();
+    }
+
     private ChunkHit hit(String id, double score) {
         return new ChunkHit(id, "dept-" + id, "标题" + id, "正文" + id, score);
     }

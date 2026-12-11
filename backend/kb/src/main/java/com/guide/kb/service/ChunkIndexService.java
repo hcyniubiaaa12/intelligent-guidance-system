@@ -60,6 +60,7 @@ public class ChunkIndexService {
                 ChunkInput input = inputs.get(i);
                 KbChunk chunk = new KbChunk();
                 chunk.setDocId(docId);
+                chunk.setParentId(input.parentId());
                 chunk.setTitle(input.title());
                 chunk.setContent(input.content());
                 chunk.setSeq(input.seq());

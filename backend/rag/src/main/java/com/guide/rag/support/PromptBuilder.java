@@ -5,6 +5,7 @@ import com.guide.common.model.ChunkHit;
 import com.guide.common.model.MemoryHit;
 import com.guide.llm.client.ChatMsg;
 import com.guide.rag.dto.DeptOption;
+import com.guide.rag.dto.ParentContextHit;
 import com.guide.rag.dto.RagContext;
 import com.guide.rag.dto.RagRequest;
 import com.guide.rag.dto.RagTurn;
@@ -237,6 +238,17 @@ public class PromptBuilder {
                     .append("（相关度 ").append(String.format("%.2f", chunk.score())).append("）")
                     .append(chunk.title() == null ? "" : "《" + chunk.title() + "》")
                     .append("：").append(chunk.content()).append('\n');
+        }
+        List<ParentContextHit> parents = context.parentContexts();
+        if (!parents.isEmpty()) {
+            sb.append("\n【背景上下文（仅助理解，不作引用注号）】\n");
+            for (ParentContextHit parent : parents) {
+                sb.append("- ");
+                if (parent.title() != null && !parent.title().isBlank()) {
+                    sb.append("《").append(parent.title().strip()).append("》：");
+                }
+                sb.append(parent.content()).append('\n');
+            }
         }
         return sb.toString().stripTrailing();
     }

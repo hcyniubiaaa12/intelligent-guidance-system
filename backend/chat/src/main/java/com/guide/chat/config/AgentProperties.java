@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
  * 回滚/基线评测用启动参数 {@code --agent.enabled=false} 或改 local 配置后重启。
  *
  * <p>默认值与 spec/design 一致：最多 5 次工具、3 次检索、6 次模型往返，
- * 当前轮证据 7000 token，软 20s、硬 30s。
+ * 当前轮子块证据 5000 token、父块背景上下文 8000 token，软 20s、硬 30s。
  */
 @Data
 @Component
@@ -47,8 +47,11 @@ public class AgentProperties {
     /** 单轮最多模型往返次数（含决策调用与最终回答调用） */
     private int maxLlmRounds = 6;
 
-    /** 当前轮新检索证据的 token 预算（只约束本轮，历史不计入） */
-    private int evidenceTokenBudget = 7000;
+    /** 当前轮新检索子块证据的 token 预算（只约束本轮，历史不计入） */
+    private int evidenceTokenBudget = 5000;
+
+    /** 当前轮父块背景上下文的独立 token 预算（不挤占子块主预算，触顶不阻断后续检索） */
+    private int parentContextTokenBudget = 8000;
 
     /** 软超时：到达后注入"请收尾"，下一次调用不再带工具 */
     private long timeSoftMs = 20_000L;

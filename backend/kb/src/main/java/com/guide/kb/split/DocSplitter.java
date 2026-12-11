@@ -7,8 +7,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 切分：把版面块变成 chunk。三层**自上而下**，每层的触发条件互不重叠——
@@ -50,20 +53,108 @@ public class DocSplitter {
      * @return 切片（seq 从 1 连续编号）
      */
     public List<ChunkInput> split(List<LayoutBlock> blocks, SplitParams params, String docTitle) {
+        if (blocks == null || blocks.isEmpty()) {
+            return List.of();
+        }
         List<ChunkInput> chunks = new ArrayList<>();
         for (Piece piece : structureSplit(blocks)) {
-            // 表格与标题**整块入片、不再切**：两者都是一整个语义单元（一行症状→科室是一条知识；
-            // 一个标题就是一个小节名）。标题再被递归切会把"标题片 = 标题"这个不变量破坏掉，
-            // 超长标题（> 上限）本来就属异常数据，宁可它一片偏长，也不要变成两片都不是标题
-            if (piece.table() || piece.type() == LayoutBlock.BlockType.TITLE) {
-                chunks.add(toChunk(piece.title(), piece.text(), docTitle, piece.type()));
-                continue;
-            }
-            for (String text : splitText(piece.title(), piece.text(), params)) {
-                chunks.add(toChunk(piece.title(), text, docTitle, piece.type()));
-            }
+            chunks.addAll(pieceChunks(piece, params, docTitle));
         }
         return renumber(chunks);
+    }
+
+    /**
+     * 两层切分：先沿用三层规则产出完全一致的子块序列；开启父子块时，在**同一标题小节内**
+     * 按 {@code params.parentMaxLength()} 贪心打包相邻非标题子块为父块窗口。
+     *
+     * <p><b>TITLE 标题片不进父块（{@code parentSeq = null}）且不计入 {@code childCount}</b>：
+     * 标题片已被检索层排除出召回，若算入子块数会导致第 3 层单子块/全覆盖过滤失效。
+     */
+    public SplitOutput splitWithParents(List<LayoutBlock> blocks, SplitParams params, String docTitle) {
+        if (blocks == null || blocks.isEmpty()) {
+            return new SplitOutput(List.of(), List.of(), List.of());
+        }
+        if (!params.parentEnabled()) {
+            List<ChunkInput> flat = split(blocks, params, docTitle);
+            List<Integer> nullParents = new ArrayList<>(Collections.nCopies(flat.size(), null));
+            return new SplitOutput(List.of(), flat, Collections.unmodifiableList(nullParents));
+        }
+
+        List<ParentDraft> parents = new ArrayList<>();
+        List<ChunkInput> rawChunks = new ArrayList<>();
+        List<Integer> rawParentSeqs = new ArrayList<>();
+
+        String currentSectionTitle = null;
+        List<ChunkInput> sectionBuffer = new ArrayList<>();
+        for (Piece piece : structureSplit(blocks)) {
+            if (piece.type() == LayoutBlock.BlockType.TITLE) {
+                flushSection(parents, rawChunks, rawParentSeqs, sectionBuffer, currentSectionTitle, docTitle, params);
+                rawChunks.add(toChunk(piece.title(), piece.text(), docTitle, LayoutBlock.BlockType.TITLE));
+                rawParentSeqs.add(null);
+                currentSectionTitle = piece.title();
+            } else {
+                sectionBuffer.addAll(pieceChunks(piece, params, docTitle));
+            }
+        }
+        flushSection(parents, rawChunks, rawParentSeqs, sectionBuffer, currentSectionTitle, docTitle, params);
+
+        return new SplitOutput(List.copyOf(parents), renumber(rawChunks), Collections.unmodifiableList(rawParentSeqs));
+    }
+
+    private List<ChunkInput> pieceChunks(Piece piece, SplitParams params, String docTitle) {
+        // 表格与标题**整块入片、不再切**：两者都是一整个语义单元（一行症状→科室是一条知识；
+        // 一个标题就是一个小节名）。标题再被递归切会把"标题片 = 标题"这个不变量破坏掉，
+        // 超长标题（> 上限）本来就属异常数据，宁可它一片偏长，也不要变成两片都不是标题
+        if (piece.table() || piece.type() == LayoutBlock.BlockType.TITLE) {
+            return List.of(toChunk(piece.title(), piece.text(), docTitle, piece.type()));
+        }
+        List<ChunkInput> out = new ArrayList<>();
+        for (String text : splitText(piece.title(), piece.text(), params)) {
+            out.add(toChunk(piece.title(), text, docTitle, piece.type()));
+        }
+        return out;
+    }
+
+    private void flushSection(List<ParentDraft> parents, List<ChunkInput> rawChunks, List<Integer> rawParentSeqs,
+                              List<ChunkInput> sectionBuffer, String sectionTitle, String docTitle,
+                              SplitParams params) {
+        if (sectionBuffer.isEmpty()) {
+            return;
+        }
+        int maxLen = params.parentMaxLength();
+        List<ChunkInput> window = new ArrayList<>();
+        int windowLen = 0;
+        for (ChunkInput child : sectionBuffer) {
+            int childLen = child.content() == null ? 0 : child.content().length();
+            int sepLen = window.isEmpty() ? 0 : 2; // "\n\n"
+            if (!window.isEmpty() && windowLen + sepLen + childLen > maxLen) {
+                emitParentWindow(parents, rawChunks, rawParentSeqs, window, sectionTitle, docTitle);
+                window.clear();
+                windowLen = 0;
+                sepLen = 0;
+            }
+            window.add(child);
+            windowLen += sepLen + childLen;
+        }
+        if (!window.isEmpty()) {
+            emitParentWindow(parents, rawChunks, rawParentSeqs, window, sectionTitle, docTitle);
+        }
+        sectionBuffer.clear();
+    }
+
+    private void emitParentWindow(List<ParentDraft> parents, List<ChunkInput> rawChunks, List<Integer> rawParentSeqs,
+                                  List<ChunkInput> window, String sectionTitle, String docTitle) {
+        int parentSeq = parents.size() + 1;
+        String parentTitle = resolveTitle(sectionTitle, docTitle);
+        String content = window.stream()
+                .map(ChunkInput::content)
+                .filter(Objects::nonNull)
+                .collect(Collectors.joining("\n\n"));
+        parents.add(new ParentDraft(parentSeq, parentTitle, content, window.size()));
+        for (ChunkInput child : window) {
+            rawChunks.add(child);
+            rawParentSeqs.add(parentSeq);
+        }
     }
 
     // ---------- 第一层：结构切 ----------
@@ -310,12 +401,21 @@ public class DocSplitter {
         List<ChunkInput> out = new ArrayList<>(chunks.size());
         for (int i = 0; i < chunks.size(); i++) {
             ChunkInput chunk = chunks.get(i);
-            out.add(new ChunkInput(chunk.title(), chunk.content(), i + 1, chunk.terms(), chunk.type()));
+            out.add(new ChunkInput(chunk.title(), chunk.content(), i + 1, chunk.terms(),
+                    chunk.type(), chunk.parentId()));
         }
         return out;
     }
 
     /** 结构切的产物：一段正文（或一张表）＋它继承的标题 */
     private record Piece(String title, String text, boolean table, LayoutBlock.BlockType type) {
+    }
+
+    /** 父块草稿：等待落库分配 id */
+    public record ParentDraft(int seq, String title, String content, int childCount) {
+    }
+
+    /** 两层切分结果：父块列表、有序子块列表，以及与子块逐下标对齐的所属父块序号（无父块为 null） */
+    public record SplitOutput(List<ParentDraft> parents, List<ChunkInput> chunks, List<Integer> chunkParentSeqs) {
     }
 }

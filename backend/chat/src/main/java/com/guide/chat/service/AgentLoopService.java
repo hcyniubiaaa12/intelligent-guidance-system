@@ -204,7 +204,8 @@ public class AgentLoopService {
                         mustRetrieve, terminalToolMode));
         EvidenceBudget.Snapshot evSnap = checkpointService != null
                 ? checkpointService.readEvidence(checkpoint.getEvidenceStateJson()) : null;
-        EvidenceBudget evidence = EvidenceBudget.restore(evSnap, properties.getEvidenceTokenBudget());
+        EvidenceBudget evidence = EvidenceBudget.restore(evSnap,
+                properties.getEvidenceTokenBudget(), properties.getParentContextTokenBudget());
         CheckpointService.TurnStateSnapshot tsSnap = checkpointService != null
                 ? checkpointService.readTurnState(checkpoint.getTurnStateJson()) : null;
 
@@ -303,7 +304,8 @@ public class AgentLoopService {
                 contextBuilder.baseMessages(sessionId, prepared.request(), userMessageId, mustRetrieve,
                         terminalToolMode));
         AgentToolContext toolContext = new AgentToolContext(userId, sessionId, prepared.request());
-        EvidenceBudget evidence = new EvidenceBudget(properties.getEvidenceTokenBudget());
+        EvidenceBudget evidence = new EvidenceBudget(
+                properties.getEvidenceTokenBudget(), properties.getParentContextTokenBudget());
         List<GuideService.AgentTraceNode> traces = new ArrayList<>();
         TurnState state = new TurnState(clock.getAsLong(), clock, 0L, "");
         LoopContext ctx = new LoopContext(
@@ -1381,7 +1383,7 @@ public class AgentLoopService {
         return new TimedToolExecution(result, latency);
     }
 
-    /** 把工具结果渲染成给模型看的 JSON（含注号前缀与截断标记） */
+    /** 把工具结果渲染成给模型看的 JSON（含注号前缀、独立父块背景区与截断标记） */
     private String callViewJson(EvidenceBudget.CallView view) {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("query", view.query());
@@ -1396,6 +1398,19 @@ public class AgentLoopService {
         }
         ArrayNode memory = root.putArray("memory");
         view.memory().forEach(memory::add);
+        if (!view.parentContexts().isEmpty()) {
+            root.put("backgroundNote", EvidenceBudget.PARENT_CONTEXT_NOTICE);
+            ArrayNode backgrounds = root.putArray("backgroundContexts");
+            for (EvidenceBudget.RenderedParent parent : view.parentContexts()) {
+                ObjectNode node = backgrounds.addObject();
+                node.put("parentId", parent.parentId());
+                node.put("title", parent.title());
+                node.put("content", parent.content());
+            }
+            if (view.parentTruncated()) {
+                root.put("backgroundTruncated", true);
+            }
+        }
         root.put("truncated", view.truncated());
         return root.toString();
     }
@@ -1414,6 +1429,7 @@ public class AgentLoopService {
         }
         ArrayNode memory = root.putArray("memory");
         result.memory().forEach(item -> memory.add(item.value()));
+        RagSearchTool.writeParentContexts(root, result.parentContexts());
         root.put("truncated", false);
         return root.toString();
     }

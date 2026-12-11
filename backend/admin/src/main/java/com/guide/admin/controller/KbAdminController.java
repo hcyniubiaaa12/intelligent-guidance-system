@@ -73,6 +73,14 @@ public class KbAdminController {
         return Result.ok(kbAdminService.chunks(docId, page, size));
     }
 
+    /** 按父块分页查看切片分组（含父块正文与下属完整有序子块） */
+    @GetMapping("/docs/{docId}/parent-blocks")
+    public Result<KbAdminDTO.PageVO<KbAdminDTO.ParentBlockVO>> parentBlocks(@PathVariable String docId,
+                                                                            @RequestParam(defaultValue = "1") long page,
+                                                                            @RequestParam(defaultValue = "10") long size) {
+        return Result.ok(kbAdminService.parentBlocks(docId, page, size));
+    }
+
     /** 重新处理（先删旧切片再重建，用 MinIO 里的原文件） */
     @PostMapping("/docs/{docId}/reprocess")
     public Result<KbAdminDTO.IngestVO> reprocess(@PathVariable String docId) {

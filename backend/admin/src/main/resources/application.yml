@@ -83,7 +83,8 @@ agent:
   max-tool-calls: ${AGENT_MAX_TOOL_CALLS:5}
   max-retrievals: ${AGENT_MAX_RETRIEVALS:3}
   max-llm-rounds: ${AGENT_MAX_LLM_ROUNDS:6}
-  evidence-token-budget: ${AGENT_EVIDENCE_TOKEN_BUDGET:7000}
+  evidence-token-budget: ${AGENT_EVIDENCE_TOKEN_BUDGET:5000}
+  parent-context-token-budget: ${AGENT_PARENT_CONTEXT_TOKEN_BUDGET:8000}
   time-soft-ms: ${AGENT_TIME_SOFT_MS:20000}
   time-hard-ms: ${AGENT_TIME_HARD_MS:30000}
   write-tool-min-remaining-ms: ${AGENT_WRITE_TOOL_MIN_REMAINING_MS:2000}

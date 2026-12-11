@@ -96,6 +96,24 @@ public final class KbAdminDTO {
 
         /** 所在节里 text 片的**总数**，与 {@link #noInSection} 配成「第 k 块 / 共 N 块」 */
         private Integer sectionTotal;
+
+        /** 所属父块 id（存量、种子与标题片为 null） */
+        private String parentId;
+
+        /** 所属父块序号（平铺视图辅助展示所属父块） */
+        private Integer parentSeq;
+    }
+
+    /** 父块（「查看切片 · 按父块分组」抽屉）：展示完整聚合上下文及其下属有序子块 */
+    @Getter
+    @Setter
+    public static class ParentBlockVO {
+        private String id;
+        private Integer seq;
+        private String title;
+        private String content;
+        private Integer childCount;
+        private List<ChunkVO> children;
     }
 
     /**

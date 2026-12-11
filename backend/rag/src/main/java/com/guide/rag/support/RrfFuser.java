@@ -26,13 +26,23 @@ public final class RrfFuser {
      * @return 融合后按 RRF 分数降序的候选片段
      */
     public static List<ChunkHit> fuse(List<List<ChunkHit>> rankedLists, int k) {
+        return fuseWithChannels(rankedLists, k).stream().map(FusedHit::hit).toList();
+    }
+
+    /**
+     * 带命中通道掩码的 RRF 融合：记录每条子块命中的通道（第 r 路对应 bit r），供父块提权判定多路命中。
+     */
+    public static List<FusedHit> fuseWithChannels(List<List<ChunkHit>> rankedLists, int k) {
         int rrfK = k <= 0 ? DEFAULT_K : k;
         Map<String, ChunkHit> firstSeen = new LinkedHashMap<>();
         Map<String, Double> scores = new HashMap<>();
-        for (List<ChunkHit> list : rankedLists) {
+        Map<String, Integer> masks = new HashMap<>();
+        for (int listIdx = 0; listIdx < rankedLists.size(); listIdx++) {
+            List<ChunkHit> list = rankedLists.get(listIdx);
             if (list == null) {
                 continue;
             }
+            int bit = 1 << Math.min(30, listIdx);
             for (int i = 0; i < list.size(); i++) {
                 ChunkHit hit = list.get(i);
                 if (hit == null || hit.chunkId() == null) {
@@ -40,16 +50,27 @@ public final class RrfFuser {
                 }
                 firstSeen.putIfAbsent(hit.chunkId(), hit);
                 scores.merge(hit.chunkId(), 1.0 / (rrfK + i + 1), Double::sum);
+                masks.merge(hit.chunkId(), bit, (a, b) -> a | b);
             }
         }
-        List<ChunkHit> fused = new ArrayList<>(firstSeen.size());
+        List<FusedHit> fused = new ArrayList<>(firstSeen.size());
         for (Map.Entry<String, ChunkHit> entry : firstSeen.entrySet()) {
+            String chunkId = entry.getKey();
             ChunkHit hit = entry.getValue();
-            fused.add(new ChunkHit(hit.chunkId(), hit.deptId(), hit.title(), hit.content(),
-                    scores.get(hit.chunkId())));
+            int mask = masks.getOrDefault(chunkId, 0);
+            ChunkHit scoredHit = new ChunkHit(hit.chunkId(), hit.deptId(), hit.title(), hit.content(),
+                    scores.get(chunkId));
+            fused.add(new FusedHit(scoredHit, mask, Integer.bitCount(mask)));
         }
         // 稳定排序：分数相同保持先出现的在前
-        fused.sort(Comparator.comparingDouble(ChunkHit::score).reversed());
+        fused.sort(Comparator.comparingDouble((FusedHit fh) -> fh.hit().score()).reversed());
         return fused;
+    }
+
+    /** 融合后的子块及其命中通道元数据 */
+    public record FusedHit(ChunkHit hit, int channelMask, int channelCount) {
+        public boolean bothChannels() {
+            return channelCount >= 2;
+        }
     }
 }
