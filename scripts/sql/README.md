@@ -1,6 +1,6 @@
 # SQL 初始化与增量脚本
 
-对应《数据库设计.md》v1.6。双库分工：MySQL 管事实，pgvector 管语义。
+对应《数据库设计.md》v1.7。双库分工：MySQL 管事实，pgvector 管语义。
 
 ## 1. MySQL 初始化（新库执行）
 
@@ -8,7 +8,7 @@
 mysql -uroot -p < scripts/sql/mysql_init.sql
 ```
 
-包含当前全部 **20 张业务表**与初始数据（`admin` 默认账号与 **27 条** `sys_config` 默认配置）。
+包含当前全部 **21 张业务表**与初始数据（`admin` 默认账号与 **29 条** `sys_config` 默认配置）。
 
 - **枚举约定**：状态与类型列统一存英文小写编码值（如 `ongoing` / `pending` / `add` / `remove`），Java 侧经 MyBatis-Plus `@EnumValue` 映射；布尔语义字段保持 `tinyint(0/1)`。
 - **全表 `CREATE TABLE IF NOT EXISTS`**：新环境建库一次到位；**已有存量库重跑本文件不会修改已存在的表结构**。
@@ -17,6 +17,12 @@ mysql -uroot -p < scripts/sql/mysql_init.sql
 ### 存量库增量迁移脚本
 
 若存量库此前已初始化旧版本表结构，上线新版本前按需执行对应幂等脚本：
+
+- **2026-12-11（知识库父子块切分与背景上下文）**：建 `kb_parent_block`、补 `kb_chunk.parent_id` 与索引，并写入 `kb.parent.enabled` / `kb.parent.max_length` 配置：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/kb_parent_block_migration.sql
+```
 
 - **2026-12-10（患者端 Agent 断点暂停与恢复）**：补建 `chat_checkpoint` 断点表：
 

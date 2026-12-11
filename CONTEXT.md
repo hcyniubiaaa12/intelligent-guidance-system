@@ -140,6 +140,18 @@ _Avoid_: 让模型起标题（原文里根本不存在，溯源就退化成"模�
 解析服务返回的文档结构单元，每块带**类型**（`title` / `text`），字号、页号、阅读顺序号与 markdown 形态；表格块另有 `numCol` + 单元格网格坐标。类型最终随切片写入 `kb_chunk.chunk_type`；历史、非外部识别来源和未映射类型统一为 `unknown`。
 _Avoid_: 与「切片（chunk）」混用（版面块的粒度由**解析器**定、是解析的产物；chunk 的粒度由**切分参数**定、是切分的产物。切分层的输入是版面块，输出是 chunk）
 
+**父块（Parent Block / kb_parent_block）**:
+知识库入库开启父子块切分后，在**同一标题小节内**按父块上限（`kb.parent.max_length`，默认 1400 字）将相邻可检索子块聚合打包成的完整背景单元，仅存储在 MySQL `kb_parent_block`（不写 pgvector 与 ES）。用途是检索精排前提权后作为背景上下文供模型理解完整小节或跨页续行上下文；**不占引用注号、不进精排、不写进证据快照 `retrieved`**。存量文档与种子语料没有父块。
+_Avoid_: 把父块写入 pgvector / ES（向量库和全文索引只存子块）；把标题片（`chunk_type=title`）计入 `child_count`（标题片已排除出召回，计入会导致单子块/全覆盖冗余过滤失真）
+
+**子块（Child Chunk / kb_chunk）**:
+知识库最小检索与溯源证据单元（即 `kb_chunk`），由三层切分策略产出并三写入库（MySQL + pgvector + ES）。`parent_id` 可空指向所属父块（存量切片、种子语料与标题片为 `NULL`）。**只有子块送入 `RerankModel` 精排并分配 `注1..注N` 与 `cites` 溯源编号**。
+_Avoid_: 把父块当作可引用的子块注号来源；在术语提取或重排时弄丢子块的 `parent_id`
+
+**背景上下文（Parent Context）**:
+在线检索在 RRF 融合之后、Rerank **之前**按子块所属 `parent_id` 聚合提权（公式 `bestChildRrfScore * (1 + min(0.36, (hitChildCount - 1) * 0.12) + (bothChannels ? 0.10 : 0))`）并在精排后经过单子块/全覆盖/同文冗余过滤选出的 Top-M（默认 3）父块正文。只作为模型理解背景展示（旧链路挂在知识段末尾独立分区，Agent 链路独立占 `8,000` Token 背景桶，不挤占子块 `5,000` Token 主预算且不阻断后续 `rag_search`）。
+_Avoid_: 把背景上下文计入 `注1..注N` 或 `cites`；让父块参与 Rerank 精排或触发主证据预算截断标志
+
 **入库任务（ingest_task）**:
 一次文档处理运行的记录——阶段（解析/切分/向量化/入库）、进度、失败原因、异步句柄，以及外部解析服务的任务号（`external_job_id`）。一个文档 N 次运行（首次 + 历次重新入库）就有 N 行。
 _Avoid_: 与「文档状态」混用（`kb_doc.status` 是文档的**当前态**、一个文档一行；任务表是**每次运行**的记录。列表展示读文档，重试与排查读任务）
