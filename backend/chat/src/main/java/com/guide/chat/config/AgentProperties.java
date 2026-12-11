@@ -50,6 +50,9 @@ public class AgentProperties {
     /** 当前轮新检索子块证据的 token 预算（只约束本轮，历史不计入） */
     private int evidenceTokenBudget = 5000;
 
+    /** Agent 链路是否启用父块背景上下文（可在不重切文档的前提下独立关闭用于对比评测） */
+    private boolean parentContextEnabled = true;
+
     /** 当前轮父块背景上下文的独立 token 预算（不挤占子块主预算，触顶不阻断后续检索） */
     private int parentContextTokenBudget = 8000;
 

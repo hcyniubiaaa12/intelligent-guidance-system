@@ -32,6 +32,9 @@ public final class EvidenceBudget {
     /** 截断提示：一字不改，评测与测试都按它判别 */
     public static final String TRUNCATION_MARKER = "……（后续证据因上下文预算已裁剪）";
 
+    /** 父块背景预算触顶截断提示语；与主预算严格隔离 */
+    public static final String PARENT_TRUNCATION_MARKER = "……（后续背景上下文因预算已裁剪）";
+
     /** 父块背景预算默认上限（与主子块预算物理隔离） */
     public static final int DEFAULT_PARENT_TOKEN_BUDGET = 8000;
 
@@ -163,9 +166,7 @@ public final class EvidenceBudget {
             if (parent == null || parent.content() == null || parent.content().isBlank()) {
                 continue;
             }
-            String dedupKey = (parent.parentId() != null && !parent.parentId().isBlank())
-                    ? parent.parentId()
-                    : (parent.title() + "\u0000" + parent.content());
+            String dedupKey = parentDedupKey(parent.parentId(), parent.title(), parent.content());
             if (!seenParentIds.add(dedupKey)) {
                 continue;
             }
@@ -181,9 +182,9 @@ public final class EvidenceBudget {
                 renderedParents.add(new RenderedParent(parent.parentId(), parent.title(), body));
                 continue;
             }
-            int contentBudget = remaining - estimateTokens(header) - estimateTokens(TRUNCATION_MARKER);
+            int contentBudget = remaining - estimateTokens(header) - estimateTokens(PARENT_TRUNCATION_MARKER);
             String cut = contentBudget > 0 ? truncateToTokens(body, contentBudget) : "";
-            String truncatedBody = cut + TRUNCATION_MARKER;
+            String truncatedBody = cut + PARENT_TRUNCATION_MARKER;
             usedParentTokens = Math.max(usedParentTokens, parentTokenBudget);
             parentEntries.add(new ParentEntry(parent.parentId(), parent.docId(), parent.title(),
                     parent.score(), truncatedBody));
@@ -290,10 +291,7 @@ public final class EvidenceBudget {
                     continue;
                 }
                 budget.parentEntries.add(parent);
-                String key = (parent.parentId() != null && !parent.parentId().isBlank())
-                        ? parent.parentId()
-                        : (parent.title() + "\u0000" + parent.content());
-                budget.seenParentIds.add(key);
+                budget.seenParentIds.add(parentDedupKey(parent.parentId(), parent.title(), parent.content()));
             }
         }
         budget.usedTokens = Math.max(0, snapshot.usedTokens());
@@ -302,6 +300,10 @@ public final class EvidenceBudget {
         budget.usedParentTokens = Math.max(0, snapshot.usedParentTokens());
         budget.parentTruncated = snapshot.parentTruncated();
         return budget;
+    }
+
+    private static String parentDedupKey(String parentId, String title, String content) {
+        return (parentId != null && !parentId.isBlank()) ? parentId : (title + "\u0000" + content);
     }
 
     /**

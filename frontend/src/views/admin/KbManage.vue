@@ -93,7 +93,7 @@
               {{ splitSaving ? '保存中…' : '保存参数' }}
             </button>
             <button class="a-btn a-btn--ghost a-btn--sm" @click="splitOpen = false">收起</button>
-            <span class="a-panel__hint">仅对新上传文档生效（目标 ≤ 上限 ≤ 模型触发；父块上限 400–2000）</span>
+            <span class="a-panel__hint">仅对后续上传或重新处理的文档生效（目标 ≤ 上限 ≤ 模型触发；父块上限 400–2000）</span>
           </div>
         </template>
       </div>
@@ -547,41 +547,23 @@
           {{ parentPage.total ? '本页没有父块' : '这份文档还没有父块' }}
         </div>
         <div v-else class="kb-chunks">
-          <div v-for="pEntry in parentEntries" :key="pEntry.parent.id" class="kb-chunk kb-parent">
-            <div class="kb-chunk__head">
-              <span class="kb-chunk__seq">#P{{ pEntry.parent.seq }}</span>
-              <span class="a-tag">父块</span>
-              <span class="kb-chunk__title">{{ pEntry.parent.title || '（无标题）' }}</span>
-              <span class="kb-chunk__no">
-                共 {{ pEntry.parent.childCount ?? pEntry.children.length }} 个子块
-              </span>
-              <span class="a-panel__hint">{{ (pEntry.parent.content || '').length }} 字</span>
-              <div
-                v-if="pEntry.hasTable"
-                class="kb-chunk__mode kb-chunk__mode--item"
-                role="group"
-                aria-label="切换本父块表格展示方式"
-              >
-                <button
-                  type="button"
-                  class="kb-chunk__mode-btn"
-                  :class="{ 'is-on': effectiveChunkMode('parent:' + pEntry.parent.id) === 'table' }"
-                  @click="setSingleChunkMode('parent:' + pEntry.parent.id, 'table')"
-                >表格</button>
-                <button
-                  type="button"
-                  class="kb-chunk__mode-btn"
-                  :class="{ 'is-on': effectiveChunkMode('parent:' + pEntry.parent.id) === 'raw' }"
-                  @click="setSingleChunkMode('parent:' + pEntry.parent.id, 'raw')"
-                >原文</button>
-              </div>
-            </div>
-            <KbChunkContent
-              :content="pEntry.parent.content"
-              :blocks="pEntry.blocks"
-              :has-table="pEntry.hasTable"
-              :mode="effectiveChunkMode('parent:' + pEntry.parent.id)"
-            />
+          <KbChunkCard
+            v-for="pEntry in parentEntries"
+            :key="pEntry.parent.id"
+            card-class="kb-parent"
+            :seq-text="'#P' + pEntry.parent.seq"
+            tag-text="父块"
+            :show-title="true"
+            :title="pEntry.parent.title"
+            :meta-badges="['共 ' + (pEntry.parent.childCount ?? pEntry.children.length) + ' 个子块']"
+            :char-count="(pEntry.parent.content || '').length"
+            :content="pEntry.parent.content"
+            :blocks="pEntry.blocks"
+            :has-table="pEntry.hasTable"
+            :mode="effectiveChunkMode('parent:' + pEntry.parent.id)"
+            toggle-aria-label="切换本父块表格展示方式"
+            @update:mode="setSingleChunkMode('parent:' + pEntry.parent.id, $event)"
+          >
             <div v-if="pEntry.children.length" class="kb-parent__foot">
               <button
                 type="button"
@@ -592,45 +574,26 @@
               </button>
             </div>
             <div v-if="isParentExpanded(pEntry.parent.id) && pEntry.children.length" class="kb-parent__children">
-              <div v-for="cEntry in pEntry.children" :key="cEntry.chunk.id" class="kb-chunk kb-chunk--child">
-                <div class="kb-chunk__head">
-                  <span class="kb-chunk__seq">#{{ cEntry.chunk.seq }}</span>
-                  <span class="a-tag" :class="chunkTagClass(cEntry.chunk.chunkType)">
-                    {{ chunkTypeText(cEntry.chunk.chunkType) }}
-                  </span>
-                  <span v-if="cEntry.chunk.noInSection" class="kb-chunk__no">
-                    第 {{ cEntry.chunk.noInSection }} 块 / 共 {{ cEntry.chunk.sectionTotal }} 块
-                  </span>
-                  <span class="a-panel__hint">{{ (cEntry.chunk.content || '').length }} 字</span>
-                  <div
-                    v-if="cEntry.hasTable"
-                    class="kb-chunk__mode kb-chunk__mode--item"
-                    role="group"
-                    aria-label="切换本子块表格展示方式"
-                  >
-                    <button
-                      type="button"
-                      class="kb-chunk__mode-btn"
-                      :class="{ 'is-on': effectiveChunkMode(cEntry.chunk.id) === 'table' }"
-                      @click="setSingleChunkMode(cEntry.chunk.id, 'table')"
-                    >表格</button>
-                    <button
-                      type="button"
-                      class="kb-chunk__mode-btn"
-                      :class="{ 'is-on': effectiveChunkMode(cEntry.chunk.id) === 'raw' }"
-                      @click="setSingleChunkMode(cEntry.chunk.id, 'raw')"
-                    >原文</button>
-                  </div>
-                </div>
-                <KbChunkContent
-                  :content="cEntry.chunk.content"
-                  :blocks="cEntry.blocks"
-                  :has-table="cEntry.hasTable"
-                  :mode="effectiveChunkMode(cEntry.chunk.id)"
-                />
-              </div>
+              <KbChunkCard
+                v-for="cEntry in pEntry.children"
+                :key="cEntry.chunk.id"
+                card-class="kb-chunk--child"
+                :seq-text="'#' + cEntry.chunk.seq"
+                :tag-text="chunkTypeText(cEntry.chunk.chunkType)"
+                :tag-class="chunkTagClass(cEntry.chunk.chunkType)"
+                :meta-badges="cEntry.chunk.noInSection
+                  ? ['第 ' + cEntry.chunk.noInSection + ' 块 / 共 ' + cEntry.chunk.sectionTotal + ' 块']
+                  : []"
+                :char-count="(cEntry.chunk.content || '').length"
+                :content="cEntry.chunk.content"
+                :blocks="cEntry.blocks"
+                :has-table="cEntry.hasTable"
+                :mode="effectiveChunkMode(cEntry.chunk.id)"
+                toggle-aria-label="切换本子块表格展示方式"
+                @update:mode="setSingleChunkMode(cEntry.chunk.id, $event)"
+              />
             </div>
-          </div>
+          </KbChunkCard>
         </div>
         <el-pagination
           v-if="parentPage.total > 0"
@@ -650,48 +613,24 @@
           {{ chunkPage.total ? '本页没有切片' : '这份文档还没有切片' }}
         </div>
         <div v-else class="kb-chunks">
-          <div v-for="entry in chunkEntries" :key="entry.chunk.id" class="kb-chunk">
-            <div class="kb-chunk__head">
-              <span class="kb-chunk__seq">#{{ entry.chunk.seq }}</span>
-              <span class="a-tag" :class="chunkTagClass(entry.chunk.chunkType)">
-                {{ chunkTypeText(entry.chunk.chunkType) }}
-              </span>
-              <span class="kb-chunk__title">{{ entry.chunk.title || '（无标题）' }}</span>
-              <!-- 本标题下第几块：只在正文片上有值（标题片是节名本身、表格片是整块语义单元，都不占号） -->
-              <span v-if="entry.chunk.noInSection" class="kb-chunk__no">
-                第 {{ entry.chunk.noInSection }} 块 / 共 {{ entry.chunk.sectionTotal }} 块
-              </span>
-              <span v-if="entry.chunk.parentSeq" class="kb-chunk__no">
-                父块 #P{{ entry.chunk.parentSeq }}
-              </span>
-              <span v-if="!isTitleChunk(entry.chunk)" class="a-panel__hint">
-                {{ (entry.chunk.content || '').length }} 字
-              </span>
-              <!-- 含表格内容的切片可随时在「解析表格」与「原文」间切换 -->
-              <div v-if="entry.hasTable" class="kb-chunk__mode kb-chunk__mode--item" role="group" aria-label="切换本片表格展示方式">
-                <button
-                  type="button"
-                  class="kb-chunk__mode-btn"
-                  :class="{ 'is-on': effectiveChunkMode(entry.chunk.id) === 'table' }"
-                  @click="setSingleChunkMode(entry.chunk.id, 'table')"
-                >表格</button>
-                <button
-                  type="button"
-                  class="kb-chunk__mode-btn"
-                  :class="{ 'is-on': effectiveChunkMode(entry.chunk.id) === 'raw' }"
-                  @click="setSingleChunkMode(entry.chunk.id, 'raw')"
-                >原文</button>
-              </div>
-            </div>
-            <!-- 标题片的正文与 title 列**是同一个字符串**，再渲染一遍 body 就是两行一模一样 -->
-            <KbChunkContent
-              v-if="!isTitleChunk(entry.chunk)"
-              :content="entry.chunk.content"
-              :blocks="entry.blocks"
-              :has-table="entry.hasTable"
-              :mode="effectiveChunkMode(entry.chunk.id)"
-            />
-          </div>
+          <KbChunkCard
+            v-for="entry in chunkEntries"
+            :key="entry.chunk.id"
+            :seq-text="'#' + entry.chunk.seq"
+            :tag-text="chunkTypeText(entry.chunk.chunkType)"
+            :tag-class="chunkTagClass(entry.chunk.chunkType)"
+            :show-title="true"
+            :title="entry.chunk.title"
+            :meta-badges="flatChunkBadges(entry.chunk)"
+            :char-count="isTitleChunk(entry.chunk) ? null : (entry.chunk.content || '').length"
+            :show-body="!isTitleChunk(entry.chunk)"
+            :content="entry.chunk.content"
+            :blocks="entry.blocks"
+            :has-table="entry.hasTable"
+            :mode="effectiveChunkMode(entry.chunk.id)"
+            toggle-aria-label="切换本片表格展示方式"
+            @update:mode="setSingleChunkMode(entry.chunk.id, $event)"
+          />
         </div>
         <!-- 分页在抽屉底部常驻：一份几百片的文档不该一屏全渲染出来（2026-10-14 起后端按页取） -->
         <el-pagination
@@ -719,7 +658,7 @@ import { Close, Document, QuestionFilled, UploadFilled } from '@element-plus/ico
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
 import { paramTip, paramConstraint } from '../../utils/adminParamHelp'
 import { parseChunkBlocks } from '../../utils/markdownTable'
-import KbChunkContent from './KbChunkContent.vue'
+import KbChunkCard from './KbChunkCard.vue'
 import {
   pageKbDocs, uploadKbDoc, getKbChunks, getKbParentBlocks, reprocessKbDoc, deleteKbDoc,
   listKbDepts, updateKbDept, createKbDept, pageKbTerms, toggleKbTerm, createKbTerm,
@@ -1192,6 +1131,17 @@ function chunkTagClass(type) {
   if (type === 'table') return 'a-tag--ok'
   if (ANOMALY_TYPES.has(type)) return 'a-tag--warn'
   return 'a-tag--plain' // 正文 / 图片 / 公式 / 代码：安静的灰底
+}
+
+function flatChunkBadges(chunk) {
+  const badges = []
+  if (chunk.noInSection) {
+    badges.push(`第 ${chunk.noInSection} 块 / 共 ${chunk.sectionTotal} 块`)
+  }
+  if (chunk.parentSeq) {
+    badges.push(`父块 #P${chunk.parentSeq}`)
+  }
+  return badges
 }
 
 function isTitleChunk(c) {
@@ -1714,19 +1664,6 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 14px;
 }
-.kb-chunk {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 12px;
-  background: var(--card);
-}
-.kb-chunk__head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 8px;
-}
 .kb-drawer-hd {
   display: flex;
   align-items: center;
@@ -1755,9 +1692,6 @@ onUnmounted(() => {
   background: var(--wash);
   flex-shrink: 0;
 }
-.kb-chunk__mode--item {
-  margin-left: auto;
-}
 .kb-chunk__mode-btn {
   height: 24px;
   padding: 0 10px;
@@ -1779,19 +1713,6 @@ onUnmounted(() => {
   color: var(--accent);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(15, 23, 42, .06);
-}
-.kb-chunk__seq {
-  font-size: 11px;
-  color: var(--ink-2);
-}
-.kb-chunk__title {
-  font-size: 13px;
-  color: var(--ink);
-  font-weight: 700;
-}
-.kb-chunk__no {
-  font-size: 11px;
-  color: var(--ink-2);
 }
 .kb-parent__foot {
   margin-top: 8px;
@@ -1818,8 +1739,5 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-.kb-chunk--child {
-  background: var(--bg);
 }
 </style>

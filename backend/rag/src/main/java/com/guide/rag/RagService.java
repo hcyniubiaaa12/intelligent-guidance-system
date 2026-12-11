@@ -128,9 +128,11 @@ public class RagService {
         log.info("RRF 融合：{} 个排名列表 → 候选 {} 条（主诉双路同时命中 {} 条）｜Top3 {}",
                 rankedLists.size(), fused.size(), bothPathCount(vectorHits, esHits), rrfSummary(fused, 3));
 
-        // 第 2 层（Rerank 之前）：基于 RRF 融合后的全部有效子块按 parentId 提权聚合算分，
+        // 第 2 层（Rerank 之前）：仅当请求启用父块背景时，基于 RRF 融合后的有效子块按 parentId 提权聚合算分，
         // 确保高相关父块在支撑子块被精排裁掉前拉出分差；**只有子块送入精排**。
-        List<ParentCandidate> parentCandidates = elevateParentCandidates(filled);
+        List<ParentCandidate> parentCandidates = request.includeParentContexts()
+                ? elevateParentCandidates(filled)
+                : List.of();
 
         long rerankStart = System.currentTimeMillis();
         // 精排 query 只来自主诉改写串——这是「推荐科室只由主诉决定」在检索层的结构性保证。
@@ -139,8 +141,12 @@ public class RagService {
         long rerankMs = System.currentTimeMillis() - rerankStart;
 
         // 第 3 层：精排后执行子父内容冗余过滤（跳过单子块、全覆盖、同文父块）后取 Top-M
-        List<ParentContextHit> parentContexts = selectNonRedundantParents(parentCandidates, filled, chunks);
-        if (!parentCandidates.isEmpty()) {
+        List<ParentContextHit> parentContexts = request.includeParentContexts()
+                ? selectNonRedundantParents(parentCandidates, filled, chunks)
+                : List.of();
+        if (!request.includeParentContexts()) {
+            log.info("父块提权已按开关关闭：仅返回精排子块");
+        } else if (!parentCandidates.isEmpty()) {
             log.info("父块提权：候选 {} 个 → 冗余过滤后入选 {} 个", parentCandidates.size(), parentContexts.size());
         }
 

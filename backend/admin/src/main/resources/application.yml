@@ -72,6 +72,9 @@ guide:
   # 离线入库（链路 B）：扫描节拍固定，轮询间隔与解析总超时走 sys_config（运行时可调）
   ingest:
     scan-interval-ms: ${GUIDE_INGEST_SCAN_MS:5000}
+  # 旧链路 RAG 检索开关（A/B 评测或平滑回退：不改提示词配置文件与文档切片即可独立关父块背景）
+  rag:
+    legacy-parent-context-enabled: ${GUIDE_LEGACY_PARENT_CONTEXT_ENABLED:true}
 
 # agent 工具循环（链路 A）：配置文件参数，不进 sys_config、不占管理端白名单，改后需重启。
 # 回滚/基线评测：启动参数 --agent.enabled=false 或改 application-local.yml 后重启。
@@ -84,6 +87,7 @@ agent:
   max-retrievals: ${AGENT_MAX_RETRIEVALS:3}
   max-llm-rounds: ${AGENT_MAX_LLM_ROUNDS:6}
   evidence-token-budget: ${AGENT_EVIDENCE_TOKEN_BUDGET:5000}
+  parent-context-enabled: ${AGENT_PARENT_CONTEXT_ENABLED:true}
   parent-context-token-budget: ${AGENT_PARENT_CONTEXT_TOKEN_BUDGET:8000}
   time-soft-ms: ${AGENT_TIME_SOFT_MS:20000}
   time-hard-ms: ${AGENT_TIME_HARD_MS:30000}

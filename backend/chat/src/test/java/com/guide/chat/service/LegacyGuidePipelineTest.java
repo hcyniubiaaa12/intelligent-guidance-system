@@ -231,6 +231,20 @@ class LegacyGuidePipelineTest {
         assertEquals(3, request.topK());
         assertEquals(3, request.topN());
         assertFalse(request.forceConclusion());
+        assertTrue(request.includeParentContexts());
+    }
+
+    @Test
+    @DisplayName("旧链路关闭 legacyParentContextEnabled 时向 RagService 传入 includeParentContexts=false")
+    void runDisablesParentContextsWhenLegacySwitchIsOff() {
+        modelReturns(RAW_INFO);
+        pipeline.setLegacyParentContextEnabled(false);
+
+        pipeline.run("u1", session(0), "指南怎么写", List.of(), new CapturingEmitter());
+
+        ArgumentCaptor<RagRequest> captor = ArgumentCaptor.forClass(RagRequest.class);
+        verify(ragService).retrieve(captor.capture());
+        assertFalse(captor.getValue().includeParentContexts());
     }
 
     /** 模型原始输出灌进本轮：streamAnswer 把它推给 onDelta 并原样返回 */

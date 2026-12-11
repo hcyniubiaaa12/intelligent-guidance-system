@@ -81,7 +81,7 @@ public class RagSearchTool implements AgentTool {
                 template.forceConclusion(), template.topK(), template.topN(), template.profileText(),
                 template.parts(), template.preferences(), template.memoryRecallPort(),
                 template.memoryThreshold(), template.memoryBlockChars(), template.memoryPreferenceMax(),
-                template.memoryBackgroundMaxItems());
+                template.memoryBackgroundMaxItems(), template.includeParentContexts());
 
         RagContext rag = ragService.retrieve(request);
         List<RagSearchResult.RagHit> hits = new ArrayList<>();
@@ -123,7 +123,12 @@ public class RagSearchTool implements AgentTool {
      * @param truncated 是否被当前轮证据预算截断；轨迹里恒为 false（保存完整结果）
      */
     public String fullResultJson(RagSearchResult result, boolean truncated) {
-        ObjectNode root = objectMapper.createObjectNode();
+        return serializeResultJson(objectMapper, result, truncated);
+    }
+
+    /** 完整结果 JSON（轨迹与工具消息共用结构）：不传独立父块截断状态 */
+    public static String serializeResultJson(ObjectMapper mapper, RagSearchResult result, boolean truncated) {
+        ObjectNode root = mapper.createObjectNode();
         root.put("query", result.query());
         ArrayNode results = root.putArray("results");
         for (RagSearchResult.RagHit hit : result.hits()) {
@@ -137,15 +142,19 @@ public class RagSearchTool implements AgentTool {
         for (RagSearchResult.MemoryItem item : result.memory()) {
             memory.add(item.value());
         }
-        if (!result.parentContexts().isEmpty()) {
-            writeParentContexts(root, result.parentContexts());
-        }
+        writeParentContexts(root, result.parentContexts());
         root.put("truncated", truncated);
         return root.toString();
     }
 
     /** 向工具结果 JSON 追加独立父块背景分区（轨迹与回放共用口径，空集合不写字段） */
     public static void writeParentContexts(ObjectNode root, List<RagSearchResult.ParentContextItem> parents) {
+        writeParentContexts(root, parents, false);
+    }
+
+    /** 向工具结果 JSON 追加独立父块背景分区（空集合不写任何背景字段，可选带出截断标记） */
+    public static void writeParentContexts(ObjectNode root, List<RagSearchResult.ParentContextItem> parents,
+                                           boolean parentTruncated) {
         if (parents == null || parents.isEmpty()) {
             return;
         }
@@ -156,6 +165,9 @@ public class RagSearchTool implements AgentTool {
             node.put("parentId", parent.parentId());
             node.put("title", parent.title());
             node.put("content", parent.content());
+        }
+        if (parentTruncated) {
+            root.put("backgroundTruncated", true);
         }
     }
 

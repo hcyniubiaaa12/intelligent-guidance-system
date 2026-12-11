@@ -23,6 +23,7 @@ import com.guide.rag.dto.RagRequest;
 import com.guide.rag.support.AnswerParser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -62,6 +63,21 @@ public class LegacyGuidePipeline {
     private final GuideTurnSupport turnSupport;
 
     /**
+     * 旧链路是否附带父块背景上下文（可在不重建文档的前提下独立开关，默认 true）。
+     * 非 final 以保持 9 参构造器对既有单测完全兼容。
+     */
+    @Value("${guide.rag.legacy-parent-context-enabled:true}")
+    private boolean legacyParentContextEnabled = true;
+
+    public boolean isLegacyParentContextEnabled() {
+        return legacyParentContextEnabled;
+    }
+
+    public void setLegacyParentContextEnabled(boolean legacyParentContextEnabled) {
+        this.legacyParentContextEnabled = legacyParentContextEnabled;
+    }
+
+    /**
      * 执行旧链路单轮（规则门槛之后）。
      *
      * @param userId  当前用户（读档案 / 记忆用）
@@ -75,7 +91,8 @@ public class LegacyGuidePipeline {
         String sessionId = session.getId();
         Prepared prepared = prepare(userId, session, content, parts);
         logPrepared(prepared);
-        RagContext context = ragService.retrieve(prepared.request());
+        RagRequest retrieveRequest = prepared.request().withIncludeParentContexts(legacyParentContextEnabled);
+        RagContext context = ragService.retrieve(retrieveRequest);
 
         // 流式生成：闸门分流——自然语言进气泡，结论 JSON 截留待解析
         StreamGate gate = new StreamGate(AnswerParser.MARKER);

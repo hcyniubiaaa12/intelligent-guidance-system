@@ -134,6 +134,20 @@ class RagSearchToolTest {
         assertThat(json.path("backgroundContexts").get(0).path("parentId").asText()).isEqualTo("p1");
     }
 
+    @Test
+    @DisplayName("透传父块开关：context.ragRequest().includeParentContexts() 为 false 时传给 RagService")
+    void forwardsIncludeParentContextsFlagToRagService() {
+        AgentToolContext disabled = new AgentToolContext("u1", "s1",
+                context.ragRequest().withIncludeParentContexts(false));
+        when(ragService.retrieve(any())).thenReturn(new RagContext("胸痛", "胸痛", List.of(), 0, 0));
+
+        tool.execute(disabled, "{\"query\":\"胸痛\"}");
+
+        ArgumentCaptor<RagRequest> captor = ArgumentCaptor.forClass(RagRequest.class);
+        verify(ragService).retrieve(captor.capture());
+        assertFalse(captor.getValue().includeParentContexts());
+    }
+
     private JsonNode read(String json) {
         try {
             return JSON.readTree(json);

@@ -23,6 +23,7 @@ class EvidenceBudgetTest {
         AgentProperties props = new AgentProperties();
         assertThat(props.getEvidenceTokenBudget()).isEqualTo(5000);
         assertThat(props.getParentContextTokenBudget()).isEqualTo(8000);
+        assertThat(props.isParentContextEnabled()).isTrue();
         assertThat(EvidenceBudget.DEFAULT_PARENT_TOKEN_BUDGET).isEqualTo(8000);
     }
 
@@ -42,7 +43,9 @@ class EvidenceBudgetTest {
 
         assertThat(v1.parentTruncated()).isTrue();
         assertThat(v1.parentContexts()).singleElement()
-                .satisfies(p -> assertThat(p.content()).contains(EvidenceBudget.TRUNCATION_MARKER));
+                .satisfies(p -> assertThat(p.content())
+                        .contains(EvidenceBudget.PARENT_TRUNCATION_MARKER)
+                        .doesNotContain(EvidenceBudget.TRUNCATION_MARKER));
         // 关键：主预算截断标记保持 false，不会阻断后续 rag_search
         assertThat(v1.truncated()).isFalse();
         assertThat(budget.isTruncated()).isFalse();

@@ -47,7 +47,8 @@ public record RagRequest(
         double memoryThreshold,
         int memoryBlockChars,
         int memoryPreferenceMax,
-        int memoryBackgroundMaxItems) {
+        int memoryBackgroundMaxItems,
+        boolean includeParentContexts) {
 
     public static final int DEFAULT_TOP_K = 20;
     public static final int DEFAULT_TOP_N = 5;
@@ -55,6 +56,29 @@ public record RagRequest(
     public static final int DEFAULT_MEMORY_BLOCK_CHARS = 500;
     public static final int DEFAULT_MEMORY_PREFERENCE_MAX = 5;
     public static final int DEFAULT_MEMORY_BACKGROUND_MAX_ITEMS = 3;
+
+    /**
+     * 兼容构造：不关心父块背景开关的调用方（测试 / 回放）走这里，默认开启父块背景。
+     */
+    public RagRequest(
+            String query,
+            List<RagTurn> history,
+            List<DeptOption> deptOptions,
+            boolean forceConclusion,
+            int topK,
+            int topN,
+            String profileText,
+            List<String> parts,
+            List<String> preferences,
+            MemoryRecallPort memoryRecallPort,
+            double memoryThreshold,
+            int memoryBlockChars,
+            int memoryPreferenceMax,
+            int memoryBackgroundMaxItems) {
+        this(query, history, deptOptions, forceConclusion, topK, topN, profileText, parts,
+                preferences, memoryRecallPort, memoryThreshold, memoryBlockChars,
+                memoryPreferenceMax, memoryBackgroundMaxItems, true);
+    }
 
     /**
      * 兼容构造：不关心记忆块字数的调用方（测试 / 只读回放）走这里，取默认 500。
@@ -74,7 +98,17 @@ public record RagRequest(
             double memoryThreshold) {
         this(query, history, deptOptions, forceConclusion, topK, topN, profileText, parts,
                 preferences, memoryRecallPort, memoryThreshold, DEFAULT_MEMORY_BLOCK_CHARS,
-                DEFAULT_MEMORY_PREFERENCE_MAX, DEFAULT_MEMORY_BACKGROUND_MAX_ITEMS);
+                DEFAULT_MEMORY_PREFERENCE_MAX, DEFAULT_MEMORY_BACKGROUND_MAX_ITEMS, true);
+    }
+
+    /** 按独立管道开关返回副本，便于旧链路与 Agent 链路分别开关父块背景上下文 */
+    public RagRequest withIncludeParentContexts(boolean enabled) {
+        if (this.includeParentContexts == enabled) {
+            return this;
+        }
+        return new RagRequest(query, history, deptOptions, forceConclusion, topK, topN, profileText,
+                parts, preferences, memoryRecallPort, memoryThreshold, memoryBlockChars,
+                memoryPreferenceMax, memoryBackgroundMaxItems, enabled);
     }
 
     public RagRequest {

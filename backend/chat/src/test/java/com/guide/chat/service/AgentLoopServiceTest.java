@@ -1160,6 +1160,38 @@ class AgentLoopServiceTest {
         assertThat(emitter.eventNames()).contains("result", "done");
     }
 
+    @Test
+    @DisplayName("agent.parent-context-enabled=false 时向 rag_search 上下文透传 includeParentContexts=false")
+    void agentParentContextToggleControlsToolRequest() {
+        props.setParentContextEnabled(false);
+        FakeChatModel model = new FakeChatModel();
+        model.responses.add(result(null, List.of(new ToolCall("c1", "rag_search", "{\"query\":\"胸闷\"}"))));
+        model.responses.add(result(RAW_INFO, List.of()));
+        final boolean[] observed = { true };
+        AgentTool capturingTool = new AgentTool() {
+            @Override
+            public String name() {
+                return "rag_search";
+            }
+
+            @Override
+            public ToolDefinition definition() {
+                return stubRagTool().definition();
+            }
+
+            @Override
+            public ToolExecution execute(AgentToolContext context, String argumentsJson) {
+                observed[0] = context.ragRequest().includeParentContexts();
+                return ToolExecution.okRag("{}", rag("胸闷", hit("c1", "标题", "正文")));
+            }
+        };
+        RecordingEmitter emitter = new RecordingEmitter();
+
+        loop(model, List.of(capturingTool)).run("u1", session(), "胸口闷", List.of(), USER_MESSAGE_ID, emitter);
+
+        assertFalse(observed[0]);
+    }
+
     // —— 夹具 ——
 
     private AgentLoopService loop(FakeChatModel model, List<AgentTool> tools) {

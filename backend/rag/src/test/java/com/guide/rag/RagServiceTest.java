@@ -327,6 +327,20 @@ class RagServiceTest {
         verify(chunkTextProvider, never()).loadParentTexts(any());
     }
 
+    @Test
+    @DisplayName("管道开关关闭（includeParentContexts=false）时不查父块、父块列表为空（用于 A/B 对比）")
+    void retrieveSkipsParentLookupWhenIncludeParentContextsIsDisabled() {
+        when(pgVectorUtil.searchChunks(any(), anyInt())).thenReturn(List.of(hit("c1")));
+        when(chunkTextProvider.loadTexts(any())).thenReturn(Map.of(
+                "c1", new ChunkTextProvider.ChunkText("标题", "正文", "p1")));
+
+        RagContext context = ragService.retrieve(request(MAIN).withIncludeParentContexts(false));
+
+        assertThat(context.chunks()).hasSize(1);
+        assertThat(context.parentContexts()).isEmpty();
+        verify(chunkTextProvider, never()).loadParentTexts(any());
+    }
+
     private RagRequest request(String query) {
         return request(query, List.of(), null, false);
     }

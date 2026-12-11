@@ -277,7 +277,9 @@ public class AgentLoopService {
 
         LoopContext ctx = new LoopContext(
                 userId, session, content, parts, checkpoint.getUserMessageId(), mustRetrieve,
-                terminalToolMode, prepared, messages, new AgentToolContext(userId, sessionId, prepared.request()),
+                terminalToolMode, prepared, messages,
+                new AgentToolContext(userId, sessionId,
+                        prepared.request().withIncludeParentContexts(properties.isParentContextEnabled())),
                 evidence, traces, state,
                 tsSnap == null || tsSnap.resultsBySignature() == null
                         ? new LinkedHashMap<>() : new LinkedHashMap<>(tsSnap.resultsBySignature()),
@@ -303,7 +305,8 @@ public class AgentLoopService {
         List<ChatMsg> messages = new ArrayList<>(
                 contextBuilder.baseMessages(sessionId, prepared.request(), userMessageId, mustRetrieve,
                         terminalToolMode));
-        AgentToolContext toolContext = new AgentToolContext(userId, sessionId, prepared.request());
+        AgentToolContext toolContext = new AgentToolContext(userId, sessionId,
+                prepared.request().withIncludeParentContexts(properties.isParentContextEnabled()));
         EvidenceBudget evidence = new EvidenceBudget(
                 properties.getEvidenceTokenBudget(), properties.getParentContextTokenBudget());
         List<GuideService.AgentTraceNode> traces = new ArrayList<>();
@@ -1399,17 +1402,10 @@ public class AgentLoopService {
         ArrayNode memory = root.putArray("memory");
         view.memory().forEach(memory::add);
         if (!view.parentContexts().isEmpty()) {
-            root.put("backgroundNote", EvidenceBudget.PARENT_CONTEXT_NOTICE);
-            ArrayNode backgrounds = root.putArray("backgroundContexts");
-            for (EvidenceBudget.RenderedParent parent : view.parentContexts()) {
-                ObjectNode node = backgrounds.addObject();
-                node.put("parentId", parent.parentId());
-                node.put("title", parent.title());
-                node.put("content", parent.content());
-            }
-            if (view.parentTruncated()) {
-                root.put("backgroundTruncated", true);
-            }
+            List<RagSearchResult.ParentContextItem> renderedParents = view.parentContexts().stream()
+                    .map(p -> new RagSearchResult.ParentContextItem(p.parentId(), null, p.title(), p.content(), 0.0))
+                    .toList();
+            RagSearchTool.writeParentContexts(root, renderedParents, view.parentTruncated());
         }
         root.put("truncated", view.truncated());
         return root.toString();
@@ -1417,21 +1413,7 @@ public class AgentLoopService {
 
     /** 工具完整结果 JSON（轨迹用）：保留全部正文，truncated 恒为 false */
     private String fullRagResultJson(com.guide.chat.tool.RagSearchResult result) {
-        ObjectNode root = objectMapper.createObjectNode();
-        root.put("query", result.query());
-        ArrayNode results = root.putArray("results");
-        for (com.guide.chat.tool.RagSearchResult.RagHit hit : result.hits()) {
-            ObjectNode node = results.addObject();
-            node.put("chunkId", hit.chunkId());
-            node.put("title", hit.title());
-            node.put("score", hit.score());
-            node.put("content", hit.content());
-        }
-        ArrayNode memory = root.putArray("memory");
-        result.memory().forEach(item -> memory.add(item.value()));
-        RagSearchTool.writeParentContexts(root, result.parentContexts());
-        root.put("truncated", false);
-        return root.toString();
+        return RagSearchTool.serializeResultJson(objectMapper, result, false);
     }
 
     /**
