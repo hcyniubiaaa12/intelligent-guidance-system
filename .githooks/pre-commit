@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# 提交前的三道闸：① 基线文档不许链进 .scratch/ ② 前端纯规则自检 ③ 后端编译。
+# 提交前的四道闸：① 基线文档不许链进 .scratch/ ② 前端纯规则自检 ③ 后端编译 ④ 密钥与临时文件守卫。
 #
 # 为什么要有这道闸：断言脚本与编译本身都是常驻的，但没有任何东西会自动触发它们——
 # 一个"记得跑才跑"的守卫，在没人记得跑的那天就等于不存在。本仓库没有 CI，所以闸只能落在本地 hook。
@@ -45,8 +45,44 @@ done
 if [ -n "$scratch_hits" ]; then
   echo "" >&2
   echo "✗ 基线文档不许链进 .scratch/（规则见 docs/agents/issue-tracker.md）：$scratch_hits" >&2
-  echo "  spec 是时点产物、基线文档不是。把结论写成本文，别留指向 .scratch/ 的路径。" >&2
+  echo "  spec 是时点产物、基线不是。把结论写成本文，别留指向 .scratch/ 的路径。" >&2
   echo "  确认是误报才绕过：git commit --no-verify" >&2
+  exit 1
+fi
+
+# ---------------------------------------------------------------- ④ 密钥与临时文件防误提交
+secret_files=""
+secret_key_hits=""
+bad_logs=""
+for f in $staged; do
+  case "$f" in
+    *.example) ;;
+    application-local.yml | */application-local.yml | .env | */.env | .env.* | */.env.*)
+      secret_files="$secret_files $f"
+      ;;
+    *.yml | *.yaml | *.properties)
+      if git show :"$f" 2>/dev/null | grep -qE 'sk-[A-Za-z0-9]{16,}'; then
+        secret_key_hits="$secret_key_hits $f"
+      fi
+      ;;
+  esac
+  case "$f" in
+    temp/*) ;;
+    *.log)
+      bad_logs="$bad_logs $f"
+      ;;
+  esac
+done
+if [ -n "$secret_files" ] || [ -n "$secret_key_hits" ]; then
+  echo "" >&2
+  [ -n "$secret_files" ] && echo "✗ 禁止提交本地私密配置文件：$secret_files" >&2
+  [ -n "$secret_key_hits" ] && echo "✗ 暂存配置疑似包含明文 API Key（sk-...）：$secret_key_hits" >&2
+  echo "  请仅提交 *.example 占位符模板（见 AGENTS.md §4）。" >&2
+  exit 1
+fi
+if [ -n "$bad_logs" ]; then
+  echo "" >&2
+  echo "✗ 临时日志文件须放入 temp/，禁止提交到仓库其它位置：$bad_logs" >&2
   exit 1
 fi
 

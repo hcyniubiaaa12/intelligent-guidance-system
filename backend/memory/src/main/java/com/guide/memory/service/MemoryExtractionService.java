@@ -57,7 +57,7 @@ public class MemoryExtractionService {
      * 规则预筛：最后一条患者消息命中自我陈述、偏好、健康事实、否定或停药线索时才调用模型。
      */
     private static final Pattern PREFILTER = Pattern.compile(
-            "我|喜欢|希望|有|做过|吃|过敏|不能|记得|讲|说|停药|停了|不吃|不过敏|没过敏|没做|记错|填错");
+            "我|喜欢|希望|不要|别|有|做过|吃|过敏|不能|记得|讲|说|停药|停了|不吃|不过敏|没过敏|没做|记错|填错");
 
     private final MemorySettingService memorySettingService;
     private final SessionActivityPort sessionActivityPort;

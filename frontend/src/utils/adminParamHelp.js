@@ -3,10 +3,10 @@
  * 后端 remark 偏技术口径，页面上只展示简短易懂的说明；未登记的键自动回落到 p.remark。
  */
 const PARAM_TIPS = {
-  'retrieve.top-k': '每次检索初筛的候选切片数，越大覆盖越广',
-  'retrieve.top-n': '精排后最终提供给模型参考的切片数',
-  'guide.ask.max-rounds': '信息不足时最多追问轮数，超限后直接给出建议',
-  'guide.low-confidence.threshold': '低于此值计入低置信度盲区，不参与采纳率统计',
+  'retrieve.top.k': '每次检索初筛的候选切片数，越大覆盖越广',
+  'retrieve.top.n': '精排后最终提供给模型参考的切片数',
+  'chat.ask.max.rounds': '信息不足时最多追问轮数，超限后直接给出建议',
+  'guide.low.confidence': '低于此值计入低置信度盲区，不参与采纳率统计',
   'profile.tag.max': '健康档案每类标签最多可选条数',
   'profile.text.max': '健康档案单个补充项的字数上限',
   'profile.text.total.max': '健康档案全部补充项的总字数上限',

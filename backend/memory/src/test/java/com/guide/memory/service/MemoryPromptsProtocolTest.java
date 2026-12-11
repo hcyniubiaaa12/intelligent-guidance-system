@@ -55,7 +55,9 @@ class MemoryPromptsProtocolTest {
                 .contains("拿不准")
                 .contains("已停药")
                 .contains("明确否认")
-                .contains("只读");
+                .contains("只读")
+                .contains("否定性健康/背景事实")
+                .contains("避雷约束");
     }
 
     @Test

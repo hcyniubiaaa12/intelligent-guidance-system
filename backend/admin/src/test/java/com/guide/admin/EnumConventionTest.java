@@ -14,6 +14,7 @@ import com.guide.chat.enums.CheckpointStatus;
 import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.RegisterSource;
 import com.guide.chat.enums.SessionStatus;
+import com.guide.chat.enums.ToolTraceStatus;
 import com.guide.common.model.LayoutBlock;
 import com.guide.feedback.enums.FilterAction;
 import com.guide.kb.enums.DocFailType;
@@ -30,8 +31,17 @@ import com.guide.memory.enums.MemoryStatus;
 import com.guide.memory.enums.MemoryType;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,10 +53,10 @@ import static org.junit.jupiter.api.Assertions.fail;
  */
 class EnumConventionTest {
 
-    /** 全部需要入库装载的枚举（新增枚举时同步登记） */
+    /** 全部需要入库装载的枚举（新增枚举时同步登记；allEnumValueEnumsAreRegistered 会自动兜底抓漏） */
     private static final List<Class<? extends Enum<?>>> ENUM_TYPES = List.of(
             UserRole.class, UserStatus.class, SensitiveWordType.class, ViolationLevel.class,
-            SessionStatus.class, MessageRole.class, RegisterSource.class,
+            SessionStatus.class, MessageRole.class, RegisterSource.class, ToolTraceStatus.class,
             CheckpointStatus.class, CheckpointStage.class,
             DocStatus.class, DocFailType.class, TermType.class, TermSource.class,
             FilterAction.class,
@@ -90,6 +100,69 @@ class EnumConventionTest {
             }
             assertEquals(1, annotated, type.getSimpleName() + " 必须且只能有一个 @EnumValue 字段");
         }
+    }
+
+    @Test
+    void allEnumValueEnumsAreRegistered() throws Exception {
+        Set<Class<?>> discovered = new HashSet<>();
+        Path backendDir = repoRoot().resolve("backend");
+        try (Stream<Path> walk = Files.walk(backendDir)) {
+            List<Path> candidates = walk
+                    .filter(Files::isRegularFile)
+                    .filter(p -> p.toString().replace('\\', '/').contains("/src/main/java/"))
+                    .filter(p -> p.toString().endsWith(".java"))
+                    .toList();
+            for (Path javaFile : candidates) {
+                String src = Files.readString(javaFile, StandardCharsets.UTF_8);
+                if (!src.contains("@EnumValue")) {
+                    continue;
+                }
+                String normalized = javaFile.toString().replace('\\', '/');
+                int idx = normalized.indexOf("/src/main/java/");
+                String fqcn = normalized.substring(idx + "/src/main/java/".length(), normalized.length() - 5)
+                        .replace('/', '.');
+                Class<?> topLevel = Class.forName(fqcn, false, getClass().getClassLoader());
+                collectEnumValueClasses(topLevel, discovered);
+            }
+        }
+
+        Set<Class<?>> registered = new HashSet<>(ENUM_TYPES);
+        assertEquals(ENUM_TYPES.size(), registered.size(), "ENUM_TYPES 存在重复登记的枚举");
+
+        List<String> missing = new ArrayList<>();
+        for (Class<?> enumType : discovered) {
+            if (!registered.contains(enumType)) {
+                missing.add(enumType.getName());
+            }
+        }
+        assertTrue(missing.isEmpty(),
+                "发现未登记到 EnumConventionTest.ENUM_TYPES 的 @EnumValue 枚举: " + missing);
+    }
+
+    private static void collectEnumValueClasses(Class<?> clazz, Set<Class<?>> out) {
+        if (clazz.isEnum()) {
+            for (Field field : clazz.getDeclaredFields()) {
+                if (field.isAnnotationPresent(EnumValue.class)) {
+                    out.add(clazz);
+                    break;
+                }
+            }
+        }
+        for (Class<?> nested : clazz.getDeclaredClasses()) {
+            collectEnumValueClasses(nested, out);
+        }
+    }
+
+    private static Path repoRoot() {
+        Path dir = Paths.get("").toAbsolutePath();
+        while (dir != null) {
+            if (Files.isDirectory(dir.resolve("backend"))
+                    && Files.exists(dir.resolve("scripts/sql/mysql_init.sql"))) {
+                return dir;
+            }
+            dir = dir.getParent();
+        }
+        throw new IllegalStateException("无法定位仓库根目录");
     }
 
     /** 反射读取 @EnumValue 标注字段的编码值 */

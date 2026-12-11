@@ -121,4 +121,18 @@ class MemoryExtractValidatorTest {
                 "长".repeat(MemoryExtractValidator.MAX_RETRIEVAL_TEXT_LENGTH + 1))).isNull();
         assertThat(MemoryExtractValidator.cleanRetrievalText("  血糖高  ")).isEqualTo("血糖高");
     }
+
+    @Test
+    @DisplayName("负向/避雷类沟通偏好：直接保留或正向改写均可通过 preference add 校验")
+    void allowsNegativePreferenceConstraints() {
+        String dialogue = "患者：我不喜欢语速慢点，别用太多专业术语\n助手：好的，我会调整";
+        List<MemoryAdd> kept = MemoryExtractValidator.validAdds(List.of(
+                new MemoryAdd(MemoryType.PREFERENCE, "语速", "不喜欢语速慢点", "我不喜欢语速慢点", OK, null),
+                new MemoryAdd(MemoryType.PREFERENCE, "回答方式", "语速不要太慢", "我不喜欢语速慢点", OK, null),
+                new MemoryAdd(MemoryType.PREFERENCE, "表达", "少用专业术语", "别用太多专业术语", OK, null)
+        ), MIN, dialogue);
+
+        assertThat(kept).extracting(MemoryAdd::value)
+                .containsExactly("不喜欢语速慢点", "语速不要太慢", "少用专业术语");
+    }
 }
