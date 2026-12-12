@@ -35,6 +35,14 @@ export function modifyRegister(data) {
 }
 
 /**
+ * 当前发言限制（页面加载 / 窗口聚焦时查一次）。
+ * resolve = { muted, muteUntil, remainingSeconds, message }；未禁言时 remainingSeconds=0、message=null
+ */
+export function getRestriction() {
+  return http.get('/chat/restriction')
+}
+
+/**
  * 主动暂停当前正在运行或流式输出的导诊轮次；由服务端落库暂停断点并经 SSE 通知。
  */
 export function pauseTurn(sessionId) {

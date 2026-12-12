@@ -23,6 +23,7 @@ import com.guide.chat.support.EvidenceAlertExtractor;
 import com.guide.chat.tool.RecentVisitsTool;
 import com.guide.chat.tool.RegisterDeptTool;
 import com.guide.common.api.ErrorCode;
+import com.guide.common.config.PromptProperties;
 import com.guide.common.exception.BizException;
 import com.guide.common.util.TextUtil;
 import com.guide.kb.entity.Dept;
@@ -76,13 +77,15 @@ public class RecordService {
     private final ObjectMapper objectMapper;
     private final ChatToolTraceMapper toolTraceMapper;
     private final ChatCheckpointMapper checkpointMapper;
+    private final String legacyWarning;
 
     @Autowired
     public RecordService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
                          GuideRecordMapper guideRecordMapper, DeptService deptService,
                          AnswerParser answerParser, ChunkTextProvider chunkTextProvider,
                          ObjectMapper objectMapper, ChatToolTraceMapper toolTraceMapper,
-                         ChatCheckpointMapper checkpointMapper) {
+                         ChatCheckpointMapper checkpointMapper, PromptProperties prompts) {
+        this.legacyWarning = prompts.getChat().getWarnReply();
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.guideRecordMapper = guideRecordMapper;
@@ -100,7 +103,7 @@ public class RecordService {
                   AnswerParser answerParser, ChunkTextProvider chunkTextProvider,
                   ObjectMapper objectMapper, ChatToolTraceMapper toolTraceMapper) {
         this(sessionMapper, messageMapper, guideRecordMapper, deptService, answerParser,
-                chunkTextProvider, objectMapper, toolTraceMapper, null);
+                chunkTextProvider, objectMapper, toolTraceMapper, null, new PromptProperties());
     }
 
     /** 兼容旧单测夹具：不传 toolTraceMapper 与 checkpointMapper 时跳过卡片与断点回放 */
@@ -109,7 +112,7 @@ public class RecordService {
                   AnswerParser answerParser, ChunkTextProvider chunkTextProvider,
                   ObjectMapper objectMapper) {
         this(sessionMapper, messageMapper, guideRecordMapper, deptService, answerParser,
-                chunkTextProvider, objectMapper, null, null);
+                chunkTextProvider, objectMapper, null);
     }
 
     /** 我的会话列表（主区按天分组 + 归档区平铺，天与会话都最新在前） */
@@ -190,7 +193,7 @@ public class RecordService {
                 questionNo = ++no;
                 questions.add(new RecordDTO.QuestionAnchor(questionNo, message.getContent(), message.getCreatedAt()));
             }
-            replay.add(new RecordDTO.MessageItem(roleCode(message.getRole()), message.getContent(),
+            replay.add(new RecordDTO.MessageItem(roleCode(message), message.getContent(),
                     message.getCreatedAt(), questionNo));
         }
 
@@ -729,7 +732,12 @@ public class RecordService {
         return status == null ? SessionStatus.ONGOING.getCode() : status.getCode();
     }
 
-    private String roleCode(MessageRole role) {
+    private String roleCode(ChatMessage message) {
+        MessageRole role = message.getRole();
+        // 旧版把警告存成 ai。仅在读侧兼容与固定话术完全相同的整条回复，不回写历史。
+        if (role == MessageRole.AI && legacyWarning != null && legacyWarning.equals(message.getContent())) {
+            return MessageRole.NOTICE.getCode();
+        }
         return role == null ? MessageRole.AI.getCode() : role.getCode();
     }
 

@@ -21,6 +21,7 @@ public final class UserRiskDTO {
     @Setter
     public static class WordHitVO {
         private String word;
+        /** 命中时的词类型，按 filter_log.action 映射，保留转类之前的历史语义。 */
         private String type;
         /** 命中词次 */
         private long count;

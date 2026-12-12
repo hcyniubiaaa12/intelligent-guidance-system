@@ -59,8 +59,9 @@ class SensitiveGuardTest {
         prompts = new PromptProperties();
         prompts.getChat().setBlockedReply("请描述您的症状，我来帮您分诊。");
         prompts.getChat().setWarnReply("请注意用语。");
-        prompts.getChat().setMuteReply("您的发言已被临时限制 {minutes} 分钟。");
-        guard = new SensitiveGuard(wordMapper, termService, eventPublisher, prompts,
+        prompts.getChat().setMuteReply("因多次发送不当内容，暂时无法发言。");
+        when(wordMapper.incrementHitCount(any())).thenReturn(1);
+        guard = new SensitiveGuard(wordMapper, termService, new SensitiveHitRecorder(wordMapper, eventPublisher), prompts,
                 hitCounter, violationStore, violationService);
 
         when(wordMapper.selectList(any())).thenReturn(List.of(word("w1", "骂人的话", SensitiveWordType.BANNED),
@@ -85,15 +86,17 @@ class SensitiveGuardTest {
     @DisplayName("禁言期内直接拦下：不查词库、不计命中（禁言期发言不该继续累计）")
     void mutedUserShortCircuits() {
         when(violationStore.muteUntil(USER)).thenReturn(Optional.of(LocalDateTime.now().plusMinutes(20)));
-        when(violationStore.remainingMinutes(any())).thenReturn(20L);
+        when(violationStore.remainingSeconds(any())).thenReturn(1200L);
 
         SensitiveGuard.GuardResult result = guard.check(USER, SESSION, "骂人的话");
 
         assertEquals(SensitiveGuard.GuardResult.Action.MUTED, result.action());
-        assertEquals("您的发言已被临时限制 20 分钟。", result.reply());
+        assertEquals("因多次发送不当内容，暂时无法发言。", result.muteMessage());
+        assertEquals(1200L, result.remainingSeconds());
+        assertTrue(!result.justMuted(), "进来时已在禁言期，不能算本轮刚触发");
         verify(wordMapper, never()).selectList(any());
         verify(eventPublisher, never()).publishEvent(any());
-        verify(wordMapper, never()).update(any(), any());
+        verify(wordMapper, never()).incrementHitCount(any());
     }
 
     @Test
@@ -120,7 +123,7 @@ class SensitiveGuardTest {
 
         assertEquals(SensitiveGuard.GuardResult.Action.PASS, result.action());
         verify(eventPublisher, never()).publishEvent(any());
-        verify(wordMapper, never()).update(any(), any());
+        verify(wordMapper, never()).incrementHitCount(any());
     }
 
     @Test
@@ -170,6 +173,19 @@ class SensitiveGuardTest {
     }
 
     @Test
+    @DisplayName("禁止词计数未更新时不发对应日志，仍拦截，下一词次独立记账")
+    void failedHitDoesNotBlockOtherHitsOrWeakenGuard() {
+        when(wordMapper.incrementHitCount("w1")).thenReturn(0);
+
+        SensitiveGuard.GuardResult result = guard.check(USER, SESSION, "骂人的话，广告");
+
+        assertEquals(SensitiveGuard.GuardResult.Action.BLOCKED, result.action());
+        ArgumentCaptor<SensitiveHitEvent> event = ArgumentCaptor.forClass(SensitiveHitEvent.class);
+        verify(eventPublisher).publishEvent(event.capture());
+        assertEquals("w2", event.getValue().wordId());
+    }
+
+    @Test
     @DisplayName("处置提示透传：拦截时也带上警告话术（拦截话术讲下一步，警告讲后果）")
     void noticeIsPassedThrough() {
         when(violationService.apply(any(), any(), any(), anyInt(), anyInt()))
@@ -183,18 +199,20 @@ class SensitiveGuardTest {
     }
 
     @Test
-    @DisplayName("本轮跨过禁言线：立即改为禁言，返回禁言话术而不是拦截话术")
-    void crossingMuteLineReturnsMuteReply() {
+    @DisplayName("本轮跨过禁言线：立即改为禁言，返回禁言状态而不是拦截话术")
+    void crossingMuteLineReturnsMuteState() {
         LocalDateTime until = LocalDateTime.now().plusMinutes(60);
         when(violationService.apply(any(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new SensitiveViolationService.Outcome(true, until, null, 30));
-        when(violationStore.remainingMinutes(until)).thenReturn(60L);
+        when(violationStore.remainingSeconds(until)).thenReturn(3600L);
 
         SensitiveGuard.GuardResult result = guard.check(USER, SESSION, "骂人的话");
 
         assertEquals(SensitiveGuard.GuardResult.Action.MUTED, result.action());
         assertEquals(until, result.muteUntil());
-        assertTrue(result.reply().contains("60 分钟"));
+        assertEquals(3600L, result.remainingSeconds());
+        assertTrue(result.justMuted(), "本轮刚跨过禁言线，调用方要保留这条患者发言");
+        assertEquals("因多次发送不当内容，暂时无法发言。", result.muteMessage());
     }
 
     @Test

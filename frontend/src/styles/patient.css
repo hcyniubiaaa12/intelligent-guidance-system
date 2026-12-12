@@ -282,18 +282,30 @@
   color: var(--ink-3);
 }
 
-/* 处置提示（敏感词累计触发的警告/禁言话术）：独立一泡 + 危险色左侧描边，
-   与「导诊助手」的直排正文区分开——别让它看起来像分诊结论 */
-.p-notice {
-  align-self: flex-start;
-  max-width: 88%;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--alert);
-  border-radius: var(--r-sm);
-  padding: 12px 16px;
-  font-size: 13.5px;
-  line-height: 1.85;
+/* 共用头像列 + 正文列。用语提醒只标红身份，不与医疗硬警报争夺正文层级。 */
+.p-ai, .p-notice { display: flex; gap: 12px; }
+.p-ai__ava, .p-notice__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-top: 4px;
+  border-radius: var(--r-full);
+}
+.p-ai__ava { background: var(--leaf-soft); color: var(--leaf-deep); }
+.p-ai__bd, .p-notice__body { flex: 1; min-width: 0; }
+.p-notice__icon { background: var(--alert-soft); color: var(--alert); }
+.p-notice__body {
+  font-size: 14px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.p-notice__label {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .06em;
   color: var(--alert);
 }
 
@@ -775,6 +787,51 @@
 .p-composer__box:focus-within {
   border-color: var(--leaf);
   box-shadow: var(--sh-primary);
+}
+/* 禁言态：整块输入区换成禁用条（不另画一套外框，复用输入卡尺寸与圆角） */
+.p-composer__box--muted {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 16px;
+  background: var(--rail);
+  border-color: var(--line);
+  box-shadow: none;
+}
+.p-mute__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-full);
+  background: var(--alert-soft);
+  color: var(--alert);
+}
+.p-mute__body { flex: 1; min-width: 0; }
+.p-mute__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.p-mute__title { font-size: 14px; font-weight: 600; color: var(--ink); }
+.p-mute__time {
+  flex: none;
+  min-width: 52px;
+  text-align: right;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--alert);
+  font-variant-numeric: tabular-nums;
+}
+.p-mute__desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 .p-composer__input {
   display: block;

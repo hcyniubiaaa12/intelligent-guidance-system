@@ -109,7 +109,7 @@ public class UserRiskService {
             UserRiskDTO.WordHitVO vo = new UserRiskDTO.WordHitVO();
             SensitiveWord word = words.get(hit.wordId());
             vo.setWord(word == null ? "(词条已删除)" : word.getWord());
-            vo.setType(word == null ? typeOf(hit) : word.getType().getCode());
+            vo.setType(typeOf(hit));
             vo.setCount(hit.hitCount());
             vo.setLastAt(hit.lastAt());
             return vo;
@@ -141,7 +141,7 @@ public class UserRiskService {
                 .collect(Collectors.toMap(SensitiveWord::getId, Function.identity(), (a, b) -> a));
     }
 
-    /** 词条已删除时至少保留类型（blocked → banned / watched → watch），不让明细缺一列 */
+    /** 按命中时的动作显示类型，观察词转为禁止词后，旧命中仍归观察。 */
     private static String typeOf(SensitiveHitQueryService.WordHit hit) {
         return hit.action() == FilterAction.BLOCKED ? "banned" : "watch";
     }

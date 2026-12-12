@@ -57,10 +57,15 @@ public class UserViolationService {
                 : Optional.empty();
     }
 
-    /** 剩余禁言分钟数（向上取整，至少 1；不足一分钟时返回 1 而不是 0） */
-    public long remainingMinutes(LocalDateTime until) {
-        long minutes = Duration.between(LocalDateTime.now(), until).toMinutes();
-        return Math.max(1, minutes);
+    /**
+     * 剩余禁言秒数（向上取整，至少 1；不足一秒时返回 1 而不是 0）。
+     *
+     * <p>界面按秒倒计时，用 {@code toSeconds()} 截断会让「还剩 4 分 59.5 秒」显示成 4:59——
+     * 比真实剩余少一秒，前端提前停表。先转毫秒再向上取整，避免这个边界。
+     */
+    public long remainingSeconds(LocalDateTime until) {
+        long millis = Duration.between(LocalDateTime.now(), until).toMillis();
+        return Math.max(1, (millis + 999) / 1000);
     }
 
     /** 管理端立即解除禁言：返回是否本来就处于禁言中（用于前端提示语义） */

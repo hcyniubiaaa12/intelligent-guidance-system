@@ -32,7 +32,9 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -87,6 +89,7 @@ class ChatServiceTest {
     private ChatSessionMapper sessionMapper;
     private ChatMessageMapper messageMapper;
     private GuideService guideService;
+    private SensitiveGuard sensitiveGuard;
     private RagService ragService;
     private SufficiencyRule sufficiencyRule;
     private SysConfigService sysConfigService;
@@ -106,7 +109,7 @@ class ChatServiceTest {
         messageMapper = mock(ChatMessageMapper.class);
         guideService = mock(GuideService.class);
         ragService = mock(RagService.class);
-        SensitiveGuard sensitiveGuard = mock(SensitiveGuard.class);
+        sensitiveGuard = mock(SensitiveGuard.class);
         sufficiencyRule = mock(SufficiencyRule.class);
         deptService = mock(DeptService.class);
         medicalTermService = mock(MedicalTermService.class);
@@ -210,6 +213,88 @@ class ChatServiceTest {
         assertEquals(MessageRole.USER, captor.getAllValues().get(0).getRole());
         assertEquals("P1事故要记录什么", captor.getAllValues().get(0).getContent());
         assertEquals("s1234567890", captor.getAllValues().get(0).getSessionId());
+    }
+
+    @Test
+    @DisplayName("禁止词跨警告线：患者发言 → 固定引导 → 独立系统提示，不进导诊")
+    void blockedWarningFollowsReply() {
+        when(sensitiveGuard.check(anyString(), any(), anyString()))
+                .thenReturn(SensitiveGuard.GuardResult.blocked("禁止词", "请描述症状。", "请注意用语。"));
+
+        chatService.stream("u1", req("禁止词"));
+
+        ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(messageMapper, times(3)).insert(saved.capture());
+        assertEquals(List.of(MessageRole.USER, MessageRole.AI, MessageRole.NOTICE),
+                saved.getAllValues().stream().map(ChatMessage::getRole).toList());
+        assertEquals("请注意用语。", saved.getValue().getContent());
+        verify(ragService, never()).retrieve(any());
+    }
+
+    @Test
+    @DisplayName("观察词跨警告线：提示跟在患者发言后，后续追问仍独立落库")
+    void watchWarningPrecedesQuestion() {
+        when(sensitiveGuard.check(anyString(), any(), anyString()))
+                .thenReturn(SensitiveGuard.GuardResult.watched("观察词", "请注意用语。"));
+        when(sufficiencyRule.noSignal("观察词")).thenReturn(true);
+
+        chatService.stream("u1", req("观察词"));
+
+        ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(messageMapper, times(3)).insert(saved.capture());
+        assertEquals(List.of(MessageRole.USER, MessageRole.NOTICE, MessageRole.QUESTION),
+                saved.getAllValues().stream().map(ChatMessage::getRole).toList());
+    }
+
+    @Test
+    @DisplayName("本轮刚触发禁言：保留患者这条发言，不再生成助手回复，也不进导诊")
+    void freshMuteSavesUserWithoutAssistantReply() {
+        sendMuted(true);
+
+        ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(messageMapper, times(1)).insert(saved.capture());
+        assertEquals(MessageRole.USER, saved.getValue().getRole());
+        assertEquals("骂人的话", saved.getValue().getContent());
+        verify(ragService, never()).retrieve(any());
+        verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("已在禁言期的重试：不重复落库无回复的孤儿消息")
+    void alreadyMutedRetryDoesNotPersist() {
+        sendMuted(false);
+
+        verify(messageMapper, never()).insert(any(ChatMessage.class));
+        verify(ragService, never()).retrieve(any());
+    }
+
+    @Test
+    @DisplayName("发言限制查询：与入口校验共用截止时间，返回剩余秒数与说明")
+    void restrictionReportsActiveMute() {
+        LocalDateTime until = LocalDateTime.now().plusMinutes(5);
+        when(sensitiveGuard.currentMute("u1")).thenReturn(Optional.of(
+                new SensitiveGuard.MuteState(until, 300, "因多次发送不当内容，暂时无法发言。")));
+
+        ChatDTO.RestrictionVO active = chatService.restriction("u1");
+        assertTrue(active.muted());
+        assertEquals(300, active.remainingSeconds());
+        assertEquals("因多次发送不当内容，暂时无法发言。", active.message());
+        assertEquals(until.toString(), active.muteUntil());
+
+        when(sensitiveGuard.currentMute("u2")).thenReturn(Optional.empty());
+        ChatDTO.RestrictionVO none = chatService.restriction("u2");
+        assertFalse(none.muted());
+        assertEquals(0, none.remainingSeconds());
+        assertNull(none.message());
+    }
+
+    private void sendMuted(boolean justMuted) {
+        LocalDateTime until = LocalDateTime.now().plusMinutes(5);
+        when(sensitiveGuard.check(anyString(), any(), anyString())).thenReturn(
+                SensitiveGuard.GuardResult.muted(
+                        new SensitiveGuard.MuteState(until, 300, "因多次发送不当内容，暂时无法发言。"),
+                        justMuted));
+        chatService.stream("u1", req("骂人的话"));
     }
 
     @Test

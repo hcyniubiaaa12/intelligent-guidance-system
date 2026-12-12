@@ -10,7 +10,7 @@ import org.apache.ibatis.annotations.Update;
 /**
  * 敏感词库。
  *
- * <p>下面两个方法是**仅有的自定义 SQL**，它们绕开 MyBatis-Plus 的逻辑删除——这是刻意的：
+ * <p>物理查重和复活刻意绕开 MyBatis-Plus 的逻辑删除：
  * `deleted` 是逻辑标志，而 **`uk_sw_word` 是物理唯一键，它不认这个标志**。
  * 只按"逻辑存在"判重，删过的词就会在下次 INSERT 时撞键。
  *
@@ -20,6 +20,16 @@ import org.apache.ibatis.annotations.Update;
  */
 @Mapper
 public interface SensitiveWordMapper extends BaseMapper<SensitiveWord> {
+
+    /** 只更新目标列，避免管理操作把并发增加的命中数覆盖回旧值。 */
+    @Update("UPDATE sensitive_word SET enabled = 1 - enabled WHERE id = #{id} AND deleted = 0")
+    int toggleEnabled(@Param("id") String id);
+
+    @Update("UPDATE sensitive_word SET type = 'banned' WHERE id = #{id} AND deleted = 0")
+    int convertToBanned(@Param("id") String id);
+
+    @Update("UPDATE sensitive_word SET hit_count = hit_count + 1 WHERE id = #{id} AND deleted = 0")
+    int incrementHitCount(@Param("id") String id);
 
     /**
      * 物理存在性：**把逻辑删除的行也算作存在**（唯一键就是这么看的）。

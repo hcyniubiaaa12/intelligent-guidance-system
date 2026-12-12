@@ -149,7 +149,7 @@ class PromptPropertiesTest {
         p.getChat().setTemplateQuestionRepeat("qr");
         p.getChat().setBlockedReply("b");
         p.getChat().setWarnReply("w");
-        p.getChat().setMuteReply("{minutes}");
+        p.getChat().setMuteReply("m");
         p.getSplit().setSystem("{separator}{target}{max}");
         p.getSplit().setUserTemplate("{text}");
         p.getTermExtract().setSystem("t");

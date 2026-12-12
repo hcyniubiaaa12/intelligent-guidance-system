@@ -142,8 +142,19 @@
                   </div>
                 </div>
 
-                <!-- 处置提示（敏感词累计触发的警告）：单独成泡，视觉上与诊断结论区分开 -->
-                <div v-else-if="m.type === 'notice'" class="p-notice">{{ m.content }}</div>
+                <!-- 系统提示沿用头像列与正文列，不挂导诊助手的身份或复制操作。 -->
+                <div v-else-if="m.type === 'notice'" class="p-notice" role="status">
+                  <span class="p-notice__icon" aria-hidden="true">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 3 4 6v5c0 5 3.5 8.2 8 10 4.5-1.8 8-5 8-10V6z" />
+                      <path d="M12 8v4m0 3h.01" />
+                    </svg>
+                  </span>
+                  <div class="p-notice__body">
+                    <div class="p-notice__label">系统提示</div>
+                    {{ m.content }}
+                  </div>
+                </div>
 
                 <!-- 推荐卡（签名元素 · 链路 A 结论单）：只有最新一张能继续挂号；回放时已代挂未改科仍可点「修改科室」 -->
                 <ConclusionCard
@@ -199,9 +210,25 @@
               <button class="p-error__retry" @click="openSession(openFailure.id, openFailure.mode)">重新加载</button>
             </div>
           </div>
-          <footer v-else-if="!opening && !isReplay" class="p-composer" :class="{ 'is-waiting': partStage === 'awaiting' }">
+          <footer v-else-if="!opening && !isReplay" class="p-composer" :class="{ 'is-waiting': partStage === 'awaiting' && !mute }">
             <button v-if="hasNewReply && !followingBottom" type="button" class="p-composer__newreply" @click="scrollToBottom(true)">↓ 有新回复</button>
-            <div class="p-composer__box">
+            <!-- 禁言态：整块输入区换成禁用条，倒计时到期自动恢复；不在对话流里反复生成禁言回复 -->
+            <div v-if="mute" class="p-composer__box p-composer__box--muted">
+              <span class="p-mute__icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="10" width="16" height="10" rx="2" />
+                  <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+                </svg>
+              </span>
+              <div class="p-mute__body" role="status">
+                <div class="p-mute__head">
+                  <span class="p-mute__title">暂时限制发言</span>
+                  <span class="p-mute__time" aria-live="off" :aria-label="`剩余 ${muteText}`">{{ muteText }}</span>
+                </div>
+                <p class="p-mute__desc">{{ mute.message }}</p>
+              </div>
+            </div>
+            <div v-else class="p-composer__box">
               <textarea
                 ref="inputEl"
                 v-model="draft"
@@ -329,12 +356,13 @@ import { useRouter } from 'vue-router'
 import { useUserStore } from '../../stores/user'
 import { useChatStore } from '../../stores/chat'
 import { logout as apiLogout } from '../../api/auth'
-import { pauseTurn } from '../../api/chat'
+import { pauseTurn, getRestriction } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { copyToClipboard } from '../../utils/clipboard'
 import { pickedLabel } from '../../utils/bodyMap'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
+import { formatCountdown, MUTE_TICK_MS, normalizeRestriction } from '../../utils/muteState'
 import {
   isResumeText,
   normalizeCheckpoint,
@@ -445,6 +473,75 @@ watch(mapOpen, (open) => {
  */
 const partsSubmitted = ref(false)
 
+// 发言限制（临时禁言）：服务端给剩余秒数，前端按本地时钟递减；到期再查一次确认，不自行放行。
+const mute = ref(null) // { message } | null
+const muteLeft = ref(0)
+const muteText = computed(() => formatCountdown(muteLeft.value))
+let muteDeadline = 0
+let muteTimer = null
+let muteRetryTimer = null
+let muteSeq = 0
+
+function clearMuteTimers() {
+  if (muteTimer) {
+    clearInterval(muteTimer)
+    muteTimer = null
+  }
+  if (muteRetryTimer) {
+    clearTimeout(muteRetryTimer)
+    muteRetryTimer = null
+  }
+}
+
+function stopMute() {
+  clearMuteTimers()
+  mute.value = null
+  muteLeft.value = 0
+}
+
+function startMuteCountdown(seconds, message) {
+  clearMuteTimers()
+  mute.value = { message: message || '' }
+  muteLeft.value = Math.max(1, Math.ceil(seconds))
+  muteDeadline = Date.now() + muteLeft.value * 1000
+  muteTimer = setInterval(() => {
+    const left = Math.max(0, Math.ceil((muteDeadline - Date.now()) / 1000))
+    muteLeft.value = left
+    if (left > 0) return
+    // 倒计时归零只代表本地时间到了：必须回查服务端，防止客户端时钟偏差提前放行。
+    clearInterval(muteTimer)
+    muteTimer = null
+    refreshRestriction(true)
+  }, MUTE_TICK_MS)
+}
+
+function applyRestriction(payload) {
+  const next = normalizeRestriction(payload)
+  if (!next.active) {
+    stopMute()
+    return
+  }
+  startMuteCountdown(next.seconds, next.message)
+}
+
+async function refreshRestriction(retry = false) {
+  if (user.isGuest) return
+  const seq = ++muteSeq
+  try {
+    const data = await getRestriction()
+    if (seq !== muteSeq) return
+    applyRestriction(data)
+  } catch {
+    if (seq !== muteSeq) return
+    // 到期时确认失败：保持禁用态，稍后再查；聚焦/加载时的失败保持现状（后端入口仍会拦）。
+    if (retry) muteRetryTimer = setTimeout(() => refreshRestriction(true), 5000)
+  }
+}
+
+function onWindowFocus() {
+  refreshRestriction()
+}
+
 /** 空声明：开新咨询、重选、归档当前会话三处都要用，字面量只写这一处（登出靠组件卸载，不必清） */
 function emptyParts() {
   return { locations: [], sentence: '' }
@@ -549,8 +646,8 @@ function toReplayEntries(d) {
   const prefix = `r-${d.session?.id || activeSessionId.value || 'replay'}`
   const out = (d.messages || []).map((m, i) => ({
     id: `${prefix}-${i}`,
-    // 追问与资料回答在回放里也要保持各自的定性（否则同一条消息实时看是「· 资料」、历史里变成普通回复）
-    type: m.role === 'user' ? 'user' : m.role === 'question' ? 'question' : m.role === 'info' ? 'info' : 'ai',
+    // 系统提示、追问和资料回答都按服务端定性展示，未知角色保留普通回复兜底。
+    type: ['user', 'question', 'info', 'notice'].includes(m.role) ? m.role : 'ai',
     content: m.content,
     qNo: m.role === 'user' ? m.questionNo : undefined
   }))
@@ -870,7 +967,7 @@ function send(text) {
   // 游客态：闸只在**点击路径**上（工单 05）。按钮本身不禁用——灰按钮会让人以为"我哪里没填对"，
   // 真正的原因必须在他试图发送时告诉他。这里不动草稿、不跳转、不发请求。
   // 注意顺序：`partStage === 'awaiting'` 那条仍是硬拦截（等待态按钮本来就禁用，这条兜 Enter 旁路）。
-  if (!content || chat.streaming || partStage.value === 'awaiting') return
+  if (!content || chat.streaming || partStage.value === 'awaiting' || mute.value) return
   if (user.isGuest) {
     nudgeLogin()
     return
@@ -909,7 +1006,7 @@ function send(text) {
 
 /** 从已暂停位置继续回答（可由气泡内「继续回答」按钮触发，或由输入「继续」短指令路由至此） */
 function resumeFromCheckpoint(checkpointId = chat.activeCheckpoint?.checkpointId, resumeText = '') {
-  if (!checkpointId || chat.streaming || user.isGuest) return
+  if (!checkpointId || chat.streaming || user.isGuest || mute.value) return
   const targetId = String(checkpointId)
   let bubble = chat.entries.find((e) => e.type === 'ai' && e.checkpointId === targetId)
   if (!bubble) {
@@ -984,6 +1081,7 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
   let announced = false
   let turnErrored = false
   let turnPaused = false
+  let turnMuted = false
   // 占位气泡的响应式引用：续跑时原地复用已有暂停气泡；普通轮新建空占位气泡。
   let bubble = reuseBubble || chat.pushEntry({ type: 'ai', content: '' })
   bubble.paused = false
@@ -1086,6 +1184,16 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
           scrollToBottom()
         },
 
+        // 进入禁言：本轮不再生成助手回复，直接把输入区换成禁用态并开始倒计时。
+        // 刚触发的那条患者发言已在 send() 里先行展示；随后的 done 会收走空助手占位。
+        onMuted: (payload) => {
+          turnMuted = true
+          // 让在途的 restriction 查询失效：否则聚焦时发出的旧响应（禁言前）可能把刚触发的禁用态清掉
+          ++muteSeq
+          applyRestriction(payload)
+          scrollToBottom()
+        },
+
         onPaused: (payload) => {
           turnPaused = true
           turnCtl.paused = true
@@ -1165,9 +1273,12 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
         // 出结论**不再**把门禁摆回等待态（工单 05）：归零门禁的唯一时机是挂号成功那一刻。
         onDone: () => {
           if (turnErrored || turnPaused) return
+          // 禁止词的 notice 后直接 done，没有后续正文，收回本轮预留的空助手行。
+          if (bubble.type === 'ai' && !bubble.content) chat.removeEntry(bubble)
           chat.clearCheckpoint()
           bubble.paused = false
-          markPartsDelivered()
+          // 禁言轮没有进入导诊，部位声明未被后端采纳：保留未提交状态，解除后首条发言仍能带上。
+          if (!turnMuted) markPartsDelivered()
           flushPendingTools()
           endTurn(bubble.content ? `助手已回复：${bubble.content.slice(0, 40)}` : '')
         },
@@ -1446,15 +1557,22 @@ onMounted(() => {
     partStage.value = saved.partStage
     nextTick(autoGrow)
   }
+
+  // 页面加载与窗口重新聚焦都回查发言限制：管理员解除禁言、另一标签页触发禁言都能同步过来。
+  if (!user.isGuest) refreshRestriction()
+  window.addEventListener('focus', onWindowFocus)
 })
 
 onBeforeUnmount(() => {
   ++openSeq
+  ++muteSeq
   clearPauseTimer()
+  clearMuteTimers()
   turnAbort?.abort()
   marksRO?.disconnect()
   clearTimeout(copiedTimer)
   clearTimeout(loginNudgeTimer)
+  window.removeEventListener('focus', onWindowFocus)
 })
 </script>
 
@@ -1512,24 +1630,6 @@ onBeforeUnmount(() => {
   box-shadow: var(--sh-raised);
   z-index: 2;
 }
-
-/* 助手消息的骨架（**消息流本身在共享件 §3.1 里**，这里只补本页要的头像列）：
-   30px 圆头像 + 右侧「标签 + 正文 + 复制」。追问 / 资料 / 普通回复共用这一套，
-   三者的区别只在标签文字与那根竖线——换皮不许把它们抹平。 */
-.p-ai { display: flex; gap: 12px; }
-.p-ai__ava {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  margin-top: 4px;
-  border-radius: var(--r-full);
-  background: var(--leaf-soft);
-  color: var(--leaf-deep);
-}
-.p-ai__bd { flex: 1; min-width: 0; }
 
 /* 流式等待：首字到达前的轻提示（随 agent status 阶段更新），随 delta 填充自动消失 */
 .p-ai__wait {

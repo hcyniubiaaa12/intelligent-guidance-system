@@ -33,7 +33,8 @@ public class SensitiveWordAdminService {
         Page<SensitiveWord> page = wordMapper.selectPage(PageUtil.page(current, size),
                 Wrappers.<SensitiveWord>lambdaQuery()
                         .eq(typeEnum != null, SensitiveWord::getType, typeEnum)
-                        .orderByDesc(SensitiveWord::getCreatedAt));
+                        .orderByDesc(SensitiveWord::getCreatedAt)
+                        .orderByDesc(SensitiveWord::getId));
         return PageUtil.of(page, this::toVO);
     }
 
@@ -111,16 +112,16 @@ public class SensitiveWordAdminService {
 
     /** 启用/停用切换（停用词不参与入口校验） */
     public void toggleEnabled(String id) {
-        SensitiveWord entity = require(id);
-        entity.setEnabled(entity.getEnabled() == 1 ? 0 : 1);
-        wordMapper.updateById(entity);
+        if (wordMapper.toggleEnabled(id) != 1) {
+            throw new BizException(ErrorCode.SENSITIVE_WORD_NOT_FOUND);
+        }
     }
 
     /** 观察词一键转禁止词（管理端约定操作） */
     public void convertToBanned(String id) {
-        SensitiveWord entity = require(id);
-        entity.setType(SensitiveWordType.BANNED);
-        wordMapper.updateById(entity);
+        if (wordMapper.convertToBanned(id) != 1) {
+            throw new BizException(ErrorCode.SENSITIVE_WORD_NOT_FOUND);
+        }
     }
 
     public void delete(String id) {

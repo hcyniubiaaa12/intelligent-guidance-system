@@ -12,7 +12,6 @@ import com.guide.common.config.PromptProperties;
 import com.guide.kb.service.MedicalTermService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -41,7 +40,7 @@ public class SensitiveGuard {
 
     private final SensitiveWordMapper sensitiveWordMapper;
     private final MedicalTermService medicalTermService;
-    private final ApplicationEventPublisher eventPublisher;
+    private final SensitiveHitRecorder hitRecorder;
     private final PromptProperties prompts;
     private final SensitiveHitCounter hitCounter;
     private final UserViolationService userViolationService;
@@ -54,11 +53,12 @@ public class SensitiveGuard {
 
         // ⓪ 禁言期内：直接拦下，不匹配词库、不计违规。
         // 为什么禁言期不计违规：否则用户随便发几句就会把自己再禁一次，禁言期滚动延长、永远出不来
-        Optional<LocalDateTime> muted = userViolationService.muteUntil(userId);
+        Optional<MuteState> muted = currentMute(userId);
         if (muted.isPresent()) {
-            long minutes = userViolationService.remainingMinutes(muted.get());
-            log.info("入口校验：用户处于禁言期（至 {}，约剩 {} 分钟），本轮不进入导诊", muted.get(), minutes);
-            return GuardResult.muted(muted.get(), renderMuteReply(minutes));
+            MuteState state = muted.get();
+            log.info("入口校验：用户处于禁言期（至 {}，约剩 {} 秒），本轮不进入导诊",
+                    state.until(), state.remainingSeconds());
+            return GuardResult.muted(state, false);
         }
 
         List<SensitiveWord> words = sensitiveWordMapper.selectList(Wrappers.<SensitiveWord>lambdaQuery()
@@ -110,10 +110,12 @@ public class SensitiveGuard {
         SensitiveViolationService.Outcome outcome =
                 violationService.apply(userId, rule, before, bannedHits.size(), watchHits.size());
         if (outcome.muted()) {
-            long minutes = userViolationService.remainingMinutes(outcome.muteUntil());
+            MuteState state = new MuteState(outcome.muteUntil(),
+                    userViolationService.remainingSeconds(outcome.muteUntil()),
+                    prompts.getChat().getMuteReply());
             log.info("入口校验：禁止词累计跨过禁言线（{} 次），禁言至 {}，本轮不进入导诊",
-                    outcome.hitCount(), outcome.muteUntil());
-            return GuardResult.muted(outcome.muteUntil(), renderMuteReply(minutes));
+                    outcome.hitCount(), state.until());
+            return GuardResult.muted(state, true);
         }
         if (!bannedHits.isEmpty()) {
             log.info("入口校验：命中禁止词 {} 个 {}，拦截", bannedHits.size(),
@@ -126,35 +128,40 @@ public class SensitiveGuard {
         return GuardResult.watched(watchHits.get(0).getWord(), outcome.notice());
     }
 
-    /** 禁言话术：把 {minutes} 替换成实际分钟数（漏了占位符会被 PromptProperties 启动校验拦住） */
-    private String renderMuteReply(long minutes) {
-        return PromptProperties.render(prompts.getChat().getMuteReply(),
-                PromptProperties.PLACEHOLDER_MINUTES, String.valueOf(minutes));
+    /**
+     * 当前发言限制（供患者端页面加载 / 聚焦时查询）。
+     * 只读 {@code user.mute_until}：到期判断与入口校验共用同一事实源，不在前端另算。
+     */
+    public Optional<MuteState> currentMute(String userId) {
+        return userViolationService.muteUntil(userId)
+                .map(until -> new MuteState(until,
+                        userViolationService.remainingSeconds(until),
+                        prompts.getChat().getMuteReply()));
     }
 
     /** 命中次数累加 + 旁路日志事件；任何失败都不影响主流程 */
     private void recordHit(String userId, String sessionId, SensitiveWord word, String action) {
         try {
-            sensitiveWordMapper.update(null, Wrappers.<SensitiveWord>lambdaUpdate()
-                    .setSql("hit_count = hit_count + 1")
-                    .eq(SensitiveWord::getId, word.getId()));
-            eventPublisher.publishEvent(new SensitiveHitEvent(userId, sessionId, word.getId(), action));
+            hitRecorder.record(new SensitiveHitEvent(userId, sessionId, word.getId(), action));
         } catch (Exception e) {
-            log.warn("敏感词命中留痕失败（不影响导诊）：{}", e.getMessage());
+            log.warn("敏感词命中留痕失败（不影响导诊）：wordId={}, action={}", word.getId(), action, e);
         }
     }
 
     /**
      * 入口校验结果。
      *
-     * @param action    本轮动作
-     * @param word      触发词（放行时为 null）
-     * @param reply     要发给患者的话术（拦截与禁言才有；调用方落库并出气泡）
-     * @param notice    处置提示（警告）——**不阻断本轮**，作为额外一条气泡发出，可为 null
-     * @param muteUntil 禁言截止（action=MUTED 才有）
+     * @param action           本轮动作
+     * @param word             触发词（放行时为 null）
+     * @param reply            要发给患者的话术：拦截时为固定引导；禁言时是输入栏禁用态的说明
+     *                         （**不再作为助手气泡发出**）
+     * @param notice           处置提示（警告）——**不阻断本轮**，作为额外一条气泡发出，可为 null
+     * @param muteUntil        禁言截止（action=MUTED 才有）
+     * @param remainingSeconds 剩余秒数（action=MUTED 才有，向上取整）
+     * @param justMuted        本轮是否刚跨过禁言线（false = 进来时已在禁言期）
      */
     public record GuardResult(Action action, String word, String reply, String notice,
-                              LocalDateTime muteUntil) {
+                              MuteState mute, boolean justMuted) {
 
         public enum Action {
             /** 放行 */
@@ -167,20 +174,44 @@ public class SensitiveGuard {
             MUTED
         }
 
+        /** 当前禁言状态（仅 action=MUTED 时有值） */
+        public MuteState muteState() {
+            return action == Action.MUTED ? mute : null;
+        }
+
+        /** 禁言截止时间（仅 action=MUTED 时有值） */
+        public LocalDateTime muteUntil() {
+            return muteState() == null ? null : mute.until();
+        }
+
+        /** 剩余秒数（仅 action=MUTED 时有值） */
+        public long remainingSeconds() {
+            return muteState() == null ? 0 : mute.remainingSeconds();
+        }
+
+        /** 禁言时给输入栏的说明文案（不是对话气泡） */
+        public String muteMessage() {
+            return muteState() == null ? null : mute.message();
+        }
+
         static GuardResult pass() {
-            return new GuardResult(Action.PASS, null, null, null, null);
+            return new GuardResult(Action.PASS, null, null, null, null, false);
         }
 
         static GuardResult watched(String word, String notice) {
-            return new GuardResult(Action.WATCHED, word, null, notice, null);
+            return new GuardResult(Action.WATCHED, word, null, notice, null, false);
         }
 
         static GuardResult blocked(String word, String reply, String notice) {
-            return new GuardResult(Action.BLOCKED, word, reply, notice, null);
+            return new GuardResult(Action.BLOCKED, word, reply, notice, null, false);
         }
 
-        static GuardResult muted(LocalDateTime until, String reply) {
-            return new GuardResult(Action.MUTED, null, reply, null, until);
+        static GuardResult muted(MuteState state, boolean justMuted) {
+            return new GuardResult(Action.MUTED, null, null, null, state, justMuted);
         }
+    }
+
+    /** 禁言状态快照：截止时间、服务端计算的剩余秒数与输入栏说明 */
+    public record MuteState(LocalDateTime until, long remainingSeconds, String message) {
     }
 }

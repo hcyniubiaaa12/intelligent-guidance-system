@@ -1,7 +1,8 @@
 // SSE 客户端（链路 A 对话流）：fetch + ReadableStream 手写解析
 // 为什么不用 EventSource：它无法携带 Authorization 头，也不支持 POST 请求体。
 // 事件协议（见后端 SseEvents）：session → delta → (question | info | result) → done，异常走 error，
-// notice（处置提示/警告）可出现在任意位置且不改变主流程；每条的 data 均为 JSON；
+// notice（处置提示/警告）可出现在任意位置且不改变主流程；muted（进入禁言）是终态分支，
+// 只发 session → muted → done，前端把输入区换成禁用态。每条的 data 均为 JSON；
 // error 之后后端还会补一个 done，前端以 error 收尾即可。
 import { onUnauthorized } from './authRedirect'
 import { buildChatBody } from './chatBody'
@@ -17,6 +18,7 @@ const HANDLER = {
   info: 'onInfo',
   result: 'onResult',
   notice: 'onNotice',
+  muted: 'onMuted',
   meta: 'onMeta',
   paused: 'onPaused',
   done: 'onDone',

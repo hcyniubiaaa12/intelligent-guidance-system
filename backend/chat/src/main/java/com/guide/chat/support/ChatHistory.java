@@ -10,10 +10,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 文本历史装载（旧链路与 agent 单轮共用同一口径）。
+ * 文本历史装载（旧链路）。
  *
- * <p>agent 本工单只沿用现有文本历史：最近 {@value #HISTORY_LIMIT} 条（不含刚落的当前用户消息），
- * question/info/ai 一律映射为 assistant。全量工具回放留给工单 04，这里不读 chat_tool_trace。
+ * <p>最近 {@value #HISTORY_LIMIT} 条，不含刚落的当前用户消息，保留跟在其后的 notice。
+ * question/info/ai/notice 一律映射为 assistant。这里不读 chat_tool_trace。
  */
 public final class ChatHistory {
 
@@ -29,9 +29,17 @@ public final class ChatHistory {
                 .orderByAsc(ChatMessage::getCreatedAt)
                 .orderByAsc(ChatMessage::getId));
         List<RagTurn> history = new ArrayList<>();
-        int end = Math.max(0, rows.size() - 1);
-        int from = Math.max(0, end - HISTORY_LIMIT);
-        for (ChatMessage row : rows.subList(from, end)) {
+        // 观察词警告可能紧跟本轮患者发言。只排除最后一条 USER，保留独立提醒。
+        int current = rows.size() - 1;
+        while (current >= 0 && rows.get(current).getRole() == MessageRole.NOTICE) {
+            current--;
+        }
+        int from = Math.max(0, rows.size() - 1 - HISTORY_LIMIT);
+        for (int i = from; i < rows.size(); i++) {
+            if (i == current) {
+                continue;
+            }
+            ChatMessage row = rows.get(i);
             String role = row.getRole() == MessageRole.USER ? "user" : "assistant";
             history.add(new RagTurn(role, row.getContent()));
         }

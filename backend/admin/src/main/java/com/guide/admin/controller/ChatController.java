@@ -48,6 +48,12 @@ public class ChatController {
         return Result.ok(new ChatDTO.PauseVO(chatService.pause(currentUserId(), request.sessionId())));
     }
 
+    /** 当前发言限制（页面加载 / 窗口聚焦时查一次，用于输入区禁用态与倒计时） */
+    @GetMapping("/restriction")
+    public Result<ChatDTO.RestrictionVO> restriction() {
+        return Result.ok(chatService.restriction(currentUserId()));
+    }
+
     /** 挂号页科室列表（仅启用科室） */
     @GetMapping("/depts")
     public Result<List<ChatDTO.DeptVO>> depts() {

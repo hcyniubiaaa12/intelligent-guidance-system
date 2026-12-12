@@ -44,8 +44,19 @@ public class ChatDTO {
     public record PauseReq(@NotBlank(message = "缺少会话标识") String sessionId) {
     }
 
-    /** 暂停当前流式导诊响应 */
+    /** 暂停当前导诊响应 */
     public record PauseVO(boolean paused) {
+    }
+
+    /**
+     * 当前发言限制（患者端页面加载 / 窗口聚焦时查询）。
+     *
+     * @param muted            是否处于临时禁言
+     * @param muteUntil        禁言截止时间（ISO 文本，仅用于展示/排障）
+     * @param remainingSeconds 剩余秒数（向上取整）；未禁言为 0
+     * @param message          输入区禁用态的说明文案；未禁言为 null
+     */
+    public record RestrictionVO(boolean muted, String muteUntil, long remainingSeconds, String message) {
     }
 
     /** 挂号确认：recordId 为后续埋点/挂号的唯一凭证 */

@@ -12,6 +12,7 @@ import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
+import com.guide.common.config.PromptProperties;
 import com.guide.common.exception.BizException;
 import com.guide.kb.entity.Dept;
 import com.guide.kb.service.DeptService;
@@ -73,6 +74,28 @@ class RecordServiceTest {
         // 科室名解析：两个用到的科室
         when(deptService.getById("d-neuro")).thenReturn(dept("d-neuro", "神经内科", "门诊楼 4 层 A 区"));
         when(deptService.getById("d-digest")).thenReturn(dept("d-digest", "消化内科", "门诊楼 3 层 A 区"));
+    }
+
+    @Test
+    @DisplayName("新系统提示按角色回放，旧警告仅精确识别 AI 的整句固定话术，不改原消息或患者书签")
+    void noticeReplayPreservesUserAndAssistantRoles() {
+        PromptProperties prompts = new PromptProperties();
+        prompts.getChat().setWarnReply("请注意用语。");
+        ObjectMapper mapper = new ObjectMapper();
+        RecordService records = new RecordService(sessionMapper, messageMapper, recordMapper, deptService,
+                new AnswerParser(mapper), chunkTextProvider, mapper, null, null, prompts);
+        when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(10, 9, 0), SessionStatus.ONGOING, 0));
+        ChatMessage old = message("s1", MessageRole.AI, "请注意用语。", at(10, 9, 1));
+        when(messageMapper.selectList(any())).thenReturn(List.of(
+                message("s1", MessageRole.USER, "请注意用语。", at(10, 9, 0)), old,
+                message("s1", MessageRole.NOTICE, "其他版本的提醒", at(10, 9, 2)),
+                message("s1", MessageRole.AI, "请注意用语。请描述症状。", at(10, 9, 3))));
+
+        RecordDTO.SessionDetailVO detail = records.sessionDetail(ME, "s1");
+        assertEquals(List.of("user", "notice", "notice", "ai"),
+                detail.messages().stream().map(RecordDTO.MessageItem::role).toList());
+        assertEquals(1, detail.questions().size());
+        assertEquals(MessageRole.AI, old.getRole());
     }
 
     @Test
@@ -893,7 +916,7 @@ class RecordServiceTest {
         com.guide.chat.mapper.ChatCheckpointMapper cpMapper = mock(com.guide.chat.mapper.ChatCheckpointMapper.class);
         ObjectMapper objectMapper = new ObjectMapper();
         RecordService withCp = new RecordService(sessionMapper, messageMapper, recordMapper, deptService,
-                new AnswerParser(objectMapper), chunkTextProvider, objectMapper, null, cpMapper);
+                new AnswerParser(objectMapper), chunkTextProvider, objectMapper, null, cpMapper, new PromptProperties());
 
         when(sessionMapper.selectById("s1")).thenReturn(session("s1", ME, at(10, 9, 0), SessionStatus.ONGOING, 0));
         ChatMessage u1 = message("s1", MessageRole.USER, "胸闷三天", at(10, 9, 0));
@@ -922,7 +945,7 @@ class RecordServiceTest {
         com.guide.chat.mapper.ChatCheckpointMapper cpMapper = mock(com.guide.chat.mapper.ChatCheckpointMapper.class);
         ObjectMapper objectMapper = new ObjectMapper();
         RecordService withCp = new RecordService(sessionMapper, messageMapper, recordMapper, deptService,
-                new AnswerParser(objectMapper), chunkTextProvider, objectMapper, null, cpMapper);
+                new AnswerParser(objectMapper), chunkTextProvider, objectMapper, null, cpMapper, new PromptProperties());
 
         when(sessionMapper.selectById("s-closed")).thenReturn(session("s-closed", ME, at(10, 9, 0), SessionStatus.CLOSED, 0));
         when(messageMapper.selectList(any())).thenReturn(List.of());
