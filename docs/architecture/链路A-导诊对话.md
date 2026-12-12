@@ -35,7 +35,7 @@
 ```
 
 **对齐点**：
-- SSE 事件协议五态：`delta`（对话流）→ `result`（结论卡片）→ `done`（收尾）→ `error`（兜底）；外加 `session`（建流即发，回传本轮流所属会话 id **+ `firstTurn`：本轮是否该会话的首条主诉**——2026-10-14 加，前端据此对齐"是不是新的一次就诊"，**别拿 `sessionId` 有没有自己推**；注意事件在请求之后才回来，所以它**管不了同一轮请求体**）与两种**定性标记**：`question`（追问）、`info`（资料回答）；`notice`（处置提示）见 6.6。**agent 开启时另发 `status` / `tool_call` / `tool_result` / `meta`**，见下节「agent 工具循环」
+- SSE 事件协议五态：`delta`（对话流）→ `result`（结论卡片）→ `done`（收尾）→ `error`（兜底）；外加 `session`（建流即发，回传本轮流所属会话 id **+ `firstTurn`：本轮是否该会话的首条主诉**——2026-10-14 加，前端据此对齐"是不是新的一次就诊"，**别拿 `sessionId` 有没有自己推**；注意事件在请求之后才回来，所以它**管不了同一轮请求体**）与三种**定性标记**：`question`（追问）、`info`（资料回答）、`muted`（进入禁言，输入区禁用态，见 6.6）；`notice`（处置提示）见 6.6。**agent 开启时另发 `status` / `tool_call` / `tool_result` / `meta`**，见下节「agent 工具循环」
 - **定性依据是模型显式声明的 verdict，不是"有没有 JSON"**（2026-09-30 改，此前是个真缺陷）：结论 JSON 必须带 `verdict`，取值 `RECOMMEND`（出结论）/ `ASK`（追问）/ `INFO`（资料回答）。模型没按协议收尾（无分隔符 / JSON 不可用 / 声明了结论却没给 dept）一律降级为 **未声明**——当普通回答发给患者 + 打 WARN，**不占追问轮次、不动会话状态**
   - 为什么必须显式：旧判据把**异常当业务**——模型漏协议、JSON 畸形、答了资料却给不出科室，全被伪装成一句"追问"。症状是患者看到一段**完整回答**被贴上「追问」标签、追问轮次还白涨（真实踩过：上传文档后问"P1 事故要记录什么"，两轮答复都不是问句却都记成了追问），而系统侧一点异常信号都没有——那次能查出来全靠日志里 `输出 == 可见`（有 JSON 时闸门会截留，两者不该相等）这个巧合
 - **资料回答（`info`）不是追问，也不是结论**（2026-09-30 加）：患者问的是知识库内容而不是描述症状时（问文档里写了什么、流程怎么走），系统如实复述检索到的片段作答。三条硬语义：**不推荐科室**（无 result、不进 guide_record）、**不占询问轮次**（它不需要患者补信息，吃轮次等于偷走分诊的追问机会）、**不推进会话状态**（`has_result` 不动，会话照旧可续聊）。前端标签「分诊助理 · 资料」，患者必须能一眼看出这不是分诊结论
@@ -43,7 +43,7 @@
 - **为什么 ASK 不顺手给一张低置信度结论卡**（2026-09-30 定案）：`ChatSession.continuable() = ONGOING && has_result=0`，而出结论卡就会置 `has_result=1` ⇒ **本会话立刻不可续聊**，患者再补一句就跑到新会话里去了，多轮追问机制等于废掉。要"边问边给建议"得先改会话状态机（`has_result` 从"出过结论"改成"结论已定稿"），那是另一件事，不在本轮
   > **2026-10-14 更新**：会话边界已改口径（`continuable() = ONGOING`，挂号才结束），"出卡即不可续聊"这个前提消失了。但**仍然不给 ASK 补卡**，理由换了两条：① 一条会话可以有多张卡，而前端只有**最后一张**能挂号——补出来的低置信度卡会把患者原本要挂的那张挡掉；② 看板准确率按**患者实际挂号的那张**计，没挂号卡会进盲区榜而不是准确率，补卡只会让盲区榜多一条噪音。原定案里"要改状态机"的那件事已经做完，结论不变、理由不同
   - **2026-10-14：那件"另一件事"已定案**（用户拍板"挂号才结束，出结论之后仍可继续询问"）——就是上面那条改口径。改完，"边问边给建议"在**同一会话内**天然成立；这也是当初不做低置信度结论卡的正当理由（现在仍然不做：结论后的补充不该逼出一张兜底卡）。
-- **`notice` 必须独立成事件、不能塞进 `delta`**：`delta` 的语义是"同一个气泡的增量"，提示混进去会和紧随其后的答案粘成一段话，前端再也拆不开。前端收到 `notice` 时另起一泡，并把后续 `delta` 落到新气泡（见 `.claude/rules/前端设计方案-患者端.md` §3.1）
+- **`notice` 必须独立成事件、不能塞进 `delta`**：`delta` 的语义是"同一个气泡的增量"，提示混进去会和紧随其后的答案粘成一段话，前端再也拆不开。前端收到 `notice` 时独立显示「系统提示」，后续 `delta` 落到新气泡，若直接收到 `done` 则移除空占位。新警告以 `chat_message.role=notice` 落库。回放时，旧版 `ai` 消息仅在整条内容与当前警告话术完全相同时按提示展示，不修改原记录（见 `.claude/rules/前端设计方案-患者端.md` §3）。
 - **SSE 客户端形态（实现定案）**：前端用 `fetch` + `ReadableStream` 手写解析，**不用 EventSource**——EventSource 既不能带 `Authorization` 头也不支持 POST 请求体。事件名与载荷见 `chat/dto/SseEvents`，`streamAnswer` 的分流闸门保证结论 JSON 不进入气泡
 - **推荐卡的「判断依据」= 注号 + 切片标题 + 证据原文（截断 400 字）**（2026-09-26 改，起因见下）：
   - **只列模型真正引用的注**，不列"召回了但没用上"的——全列会让人以为系统参考了 5 条，而实际只用了 2 条
@@ -84,7 +84,7 @@
 - **预算**：工具 ≤5 次、检索 ≤3 次、模型往返 ≤6 次；软超时 20s 注入收尾提示且下一次调用不带工具，硬超时 30s 终止。工具异常 / 未知工具 / 参数非法一律写 `status=error` 轨迹并把错误结果回给模型；终答漏写协议（`verdict=UNKNOWN`）走下方「协议漏写三道防线」，不再直接弹 `error`。
 - **工具轨迹**：`chat_tool_trace` 每执行一个工具一行（`seq` 同轮从 1、`message_id` 挂用户消息、`tool_call_id`、参数、**完整结果**、`status=ok/error/budget`、耗时）。结论轮的证据快照另写 `agent_trace` 摘要（不含结果正文）。
 - **SSE 新事件**：`status`（analyzing / tool / answering）、`tool_call`、`tool_result`（含可选 `payload`：`recent_visits` 命中非空记录时透出 `{"visits":[...]}` 供前端渲染「近期就诊速览卡」；`register_dept` 代挂成功时透出轻量代挂卡载荷 `{recordId, deptId, deptName, location, registerSource, modifiable, isTop1, alerts}` 供前端渲染「代挂成功卡」并同步更新对应结论卡状态；`rag_search` 一律为 `null`）、`meta`（llmCalls / toolCalls / retrievals / promptTokens / completionTokens / **promptCacheHitTokens**（可空，由 `DeepSeekChatModel` 解析 `usage.prompt_cache_hit_tokens` 或 `prompt_tokens_details.cached_tokens`，按轮累加并随轮末 INFO 日志输出）/ latencyMs / fallback / parseOk）。旧八事件语义不变；前端消费 `status` 展示面向患者的暖心阶段文案（`utils/agentStatus.js`，`register_dept` 显示「正在为您办理挂号…」，绝不暴露思维链或原始工具名），其余未知/未订阅事件静默忽略。
-- **全量上下文回放（2026-12-01，工单 04）**：从第二轮起，agent 每次模型调用回放本会话**全部**内容：`chat_message` 的 user/ai/question/info 文本 + `chat_tool_trace` 的 assistant `tool_calls` 与 `tool` 结果，按「用户消息 → 该轮工具轨迹（seq） → 该轮回复」重建（`SessionReplay`）；`tool_calls`/`tool` 永远成对，`tool_call_id` 缺失时按「轨迹 id → messageId+seq」合成稳定 id。历史工具结果**原样回放**：不截断、不摘要、不压缩、不做整轮丢弃、无总上下文预算，也**不计入当前轮 5k+8k 预算、不参与当前轮注号**。旧链路仍用 `HISTORY_LIMIT=8`。超出模型窗口首版不裁剪——由模型 API 报错走失败矩阵（注意：当前实现里首次调用失败会先重试一次、未输出则降级旧链路，与 spec 写的"直接 error+done"有出入，已知偏差）。
+- **全量上下文回放（2026-12-01，工单 04）**：从第二轮起，agent 每次模型调用回放本会话**全部**内容：`chat_message` 的 user/ai/question/info/notice 文本（含系统提示，排除本轮用户消息） + `chat_tool_trace` 的 assistant `tool_calls` 与 `tool` 结果，按「用户消息 → 该轮工具轨迹（seq） → 该轮回复」重建（`SessionReplay`）；`tool_calls`/`tool` 永远成对，`tool_call_id` 缺失时按「轨迹 id → messageId+seq」合成稳定 id。历史工具结果**原样回放**：不截断、不摘要、不压缩、不做整轮丢弃、无总上下文预算，也**不计入当前轮 5k+8k 预算、不参与当前轮注号**。旧链路仍用 `HISTORY_LIMIT=8`。超出模型窗口首版不裁剪——由模型 API 报错走失败矩阵（注意：当前实现里首次调用失败会先重试一次、未输出则降级旧链路，与 spec 写的"直接 error+done"有出入，已知偏差）。
 - **`recent_visits` 工具（2026-12-02，工单 05；2026-12-03 起排除已归档会话；2026-12-04 补轻量速览卡与回放）**：只读**本人**最近未归档的已挂号导诊记录（`guide_record` join `chat_session`，`chat_session.user_id = 服务端注入的当前用户`、`cs.archived = 0`（患者收进「已归档」的会话不再参与复诊参考，取回主区后恢复可见）、`actual_dept_id IS NOT NULL`、两表 `deleted=0`，按 `created_at DESC` 取 1–3 条，默认 2）；返回所属会话 `sessionId`、时间、推荐科室、实际科室、是否采纳推荐，**不含医生、号源、时段**；模型参数传不进 userId（`AgentToolContext.userId()` 服务端注入）。无记录（含全部归档）返回空结果 `count=0` 正常回答、前端不画空卡；命中非空记录时，实时经 `tool_result.payload`、历史回放经 `RecordService.sessionDetail` 读取 `chat_tool_trace` 重建 `visitCards`（同轮按 `message_id` 去重、零改表结构），在对应回复气泡正下方渲染轻量「近期就诊速览卡」，点击条目可直接跳转对应历史会话回放（跳转接口再次校验本人归属）。不对科室名做硬编码过滤。
 - **`register_dept` 受控写工具与五层安全防线（2026-12-04）**：
   - **服务端强裁决与医疗安全红线**：`RegisterDeptTool`（`NAME="register_dept"`）常驻 `ToolRegistry`，仅接收可选字符串 `dept_name`（缺省默认 Top1），完全忽略模型可能虚构的 `recordId`/`deptId`/`userId`/`sessionId`，由 `GuideService.confirmAgentRegister` 按服务端上下文严格裁决：① 会话归属本人且处于 `ongoing`；② 锚定本会话最新 `guide_record`（无结论卡拒挂 `NO_CONCLUSION_CARD`）；③ `low_confidence == 1` 硬拒绝（`LOW_CONFIDENCE`，引导患者点击结论卡自选）；④ 解析 `rec_top3` 快照精确匹配（未传取 Top1，传了非 Top3 科室名硬拒绝 `OUT_OF_TOP3` 并返回 Top3 清单）；⑤ 目标科室存在且 `enabled == 1`（否则 `DEPT_DISABLED`）。**正常置信度且存在健康档案硬警报时允许代挂**，同时抽取原结论卡证据快照中的全部硬警报（`level == "hard"`）随工具结果与 SSE `tool_result.payload` 透出，由模型回复与后端兜底文案逐条复述。旧链路（`agent.enabled=false`）不提供代挂工具，模板与逻辑逐字不动。
@@ -211,8 +211,8 @@
 ### 6.3 落点
 
 - 链路：chat 模块入口前置；词库校验实时查表（或本地缓存 + 更新失效，不存 Redis）
-- 埋点：拦截/观察事件旁路落库，不阻塞主流程
-- 管理端：用户管理页"敏感词库管理"tab（词/类型/命中次数/状态；观察词可一键转禁止词）
+- 每条发言按命中的不同词条各记一次。`SensitiveHitRecorder` 为每个词次开启独立事务，原子递增 `sensitive_word.hit_count` 并同步发布事件写 `filter_log`。任一步失败该词次整体回滚，事务外记录异常，保留当轮入口判定并继续处理其他命中。
+- 管理端「敏感词库」显示全站累计命中。启停、观察词转禁止词只更新目标列，保留历史累计。账号管理的近 N 分钟触发按用户与命中时的动作统计。
 - 核心取舍：**宁可少拦（词典保守），不能误杀（白名单优先）**——误杀一次正常主诉，患者即流失
 
 ### 6.4 管理端新增用户管理职责
@@ -300,7 +300,9 @@ ES 不允许原地修改字段类型，`putMapping` 对已存在的 `medical_ter
 | 禁止词达警告线 | 写 `user_violation(level=warn)` + 对话内 `notice` 提示 | **本轮仍拦下**（命中禁止词本就拦截，见 6.1）；`notice` 是附加提示，不等于放行 |
 | 禁止词达禁言线 | 写 `user.mute_until` + `user_violation(level=mute)` | **本轮即拦下**，此后每次发言先判禁言 |
 | 观察词达警告线 | 写 `user_violation(level=warn)` + `notice` 提示 | 不阻断；观察词**永不**禁言 |
-| 禁言期内发言 | 返回禁言话术（含剩余分钟） | 拦下，且**不匹配词库、不计违规** |
+| 禁言期内发言 | 前端输入区已是禁用态；后端仍返回 `muted` 事件 | 拦下，且**不匹配词库、不计违规**，不再生成助手回复 |
+
+**发言限制的状态同步**：禁言不是一条聊天消息，而是用户级的持续状态。患者端在页面加载、窗口重新聚焦时查 `GET /api/chat/restriction`，实时轮次里刚跨过禁言线时收 SSE `muted` 事件；两者都带**服务端算好的剩余秒数**（`muted` 另带截止时间与 `chat.mute-reply` 说明文案）。前端按本地时钟递减，归零后**再查一次**接口确认才恢复输入——不拿客户端时钟直接放行。管理端「立即解除禁言」清 `user.mute_until` 后，患者端下次聚焦即恢复。禁言期间后端入口校验照常执行（纵深防御），但不重复落库旧标签页的重试消息。
 
 判定优先级：禁言 > 警告（跨过禁言线就不再补一条警告，用户已经在被处置）；禁止词 > 观察词（一次只处置一次，按更重的一侧留痕）。
 
@@ -315,6 +317,6 @@ ES 不允许原地修改字段类型，`putMapping` 对已存在的 `medical_ter
 
 **计数从哪来（依赖方向）**：计数读 `filter_log`，而它是 feedback 的表，依赖方向是 feedback → chat 单向。chat 声明读端口 `chat/port/SensitiveHitCounter`、feedback 实现，与 rag 的 `ChunkTextProvider` 同一套路——chat 拿到窗口计数却不依赖任何业务模块。
 
-**话术**：警告与禁言话术走 `prompts.yml`（`chat.warn-reply` / `chat.mute-reply`，后者必含 `{minutes}`，缺失会被启动校验拦住），与拦截话术同一套机制；出口是独立的 `notice` SSE 事件（见链路 A 对齐点）。
+**话术**由 `prompts.yml` 提供。警告用 `chat.warn-reply`，通过独立的 `notice` 事件发送。禁止词警告排在固定引导之后，观察词警告排在患者发言与正常回复之间。拦截话术仍走 `delta`；**禁言话术不再作为助手气泡发出**——`chat.mute-reply` 是输入区禁用态的说明文案（不含占位符），剩余时间由界面倒计时单独展示。
 
 ---

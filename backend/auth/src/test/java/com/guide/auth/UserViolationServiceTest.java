@@ -80,10 +80,11 @@ class UserViolationServiceTest {
     }
 
     @Test
-    @DisplayName("剩余分钟数向上取整，不足一分钟也返回 1（话术里不能出现「0 分钟」）")
-    void remainingMinutesNeverZero() {
-        assertEquals(1, service.remainingMinutes(LocalDateTime.now().plusSeconds(3)));
-        assertTrue(service.remainingMinutes(LocalDateTime.now().plusMinutes(59)) >= 58);
+    @DisplayName("剩余秒数向上取整，不足一秒也返回 1（倒计时不能从 0 开始）")
+    void remainingSecondsNeverZero() {
+        assertEquals(1, service.remainingSeconds(LocalDateTime.now().plusNanos(300_000_000)));
+        assertEquals(2, service.remainingSeconds(LocalDateTime.now().plusNanos(1_300_000_000)));
+        assertTrue(service.remainingSeconds(LocalDateTime.now().plusMinutes(59)) >= 3538);
     }
 
     @Test

@@ -21,6 +21,7 @@
         <el-button type="primary" size="small" @click="openAdd">添加词条</el-button>
         <el-button size="small" @click="openImport">批量导入</el-button>
         <el-button size="small" @click="exportWords">导出备份</el-button>
+        <el-button size="small" :icon="Refresh" :loading="wordLoading" @click="loadWords()">刷新</el-button>
       </div>
     </div>
 
@@ -176,7 +177,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="hitCount" label="累计命中" width="90" />
+        <el-table-column prop="hitCount" label="全站累计命中" width="126" />
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
             <el-tag :type="row.enabled ? 'success' : 'info'" effect="plain" size="small">
@@ -252,8 +253,7 @@
 
     <!-- 违规明细抽屉：窗口内触发了哪些词（各几次）+ 被处置过什么 -->
     <el-drawer v-model="detailVisible" :title="detailTitle" size="640px" destroy-on-close>
-      <div v-if="detailLoading" class="a-empty">加载中…</div>
-      <template v-else-if="detail">
+      <div v-if="detail" v-loading="detailLoading">
         <div class="a-strip">
           <span class="a-strip__title">近 {{ detail.windowMinutes }} 分钟</span>
           <span class="a-strip__desc">
@@ -300,14 +300,15 @@
             <template #default="{ row }">{{ fmtDateTime(row.occurredAt) }}</template>
           </el-table-column>
         </el-table>
-      </template>
+      </div>
+      <div v-else-if="detailLoading" class="a-empty">加载中…</div>
       <div v-else class="a-empty">加载失败</div>
     </el-drawer>
   </section>
 </template>
 
 <script setup>
-import { computed, ref, reactive, onMounted } from 'vue'
+import { computed, ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { QuestionFilled, Refresh, Search } from '@element-plus/icons-vue'
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
@@ -321,7 +322,38 @@ import {
 const tab = ref('user')
 
 function switchTab(t) {
+  if (t === tab.value) return
   tab.value = t
+  refreshActive()
+}
+
+// 患者可能在另一个窗口发言。只重取当前列表和已打开的明细，不覆盖未保存的规则。
+function refreshActive() {
+  if (tab.value === 'word') {
+    loadWords()
+  } else {
+    loadUsers()
+    if (detailVisible.value && detailUser.value) openDetail(detailUser.value, { preserve: true })
+  }
+}
+
+// 聚焦、翻页和手动刷新可能同时发起请求。各个视图只接收自己的最后一次响应。
+function useLatestRequest(request, apply) {
+  const loading = ref(false)
+  let sequence = 0
+  async function load(...args) {
+    const seq = ++sequence
+    loading.value = true
+    try {
+      const data = await request(...args)
+      if (seq === sequence) apply(data)
+    } catch (e) {
+      if (seq === sequence) ElMessage.error(errText(e))
+    } finally {
+      if (seq === sequence) loading.value = false
+    }
+  }
+  return { loading, load }
 }
 
 function fmtDate(s) {
@@ -395,23 +427,16 @@ async function saveRules() {
 
 // —— 账号管理 ——
 const users = ref([])
-const userLoading = ref(false)
 const userPage = reactive({ current: 1, size: 10, total: 0 })
 const userQuery = ref('')
-
-async function loadUsers(pageNo = userPage.current) {
-  userLoading.value = true
-  try {
-    const data = await pageUsers({ current: pageNo, size: userPage.size, keyword: userQuery.value || undefined })
+const { loading: userLoading, load: loadUsers } = useLatestRequest(
+  (current = userPage.current) => pageUsers({ current, size: userPage.size, keyword: userQuery.value || undefined }),
+  (data) => {
     users.value = data.records
     userPage.current = data.current
     userPage.total = data.total
-  } catch (e) {
-    ElMessage.error(errText(e))
-  } finally {
-    userLoading.value = false
   }
-}
+)
 
 /** 切换每页条数：回到第 1 页再拉一次（账号与词库各一份） */
 function onUserSize(size) {
@@ -458,29 +483,33 @@ async function unmute(u) {
 
 // —— 违规明细 ——
 const detailVisible = ref(false)
-const detailLoading = ref(false)
 const detail = ref(null)
 const detailUser = ref(null)
 const detailTitle = computed(() => (detailUser.value ? `${detailUser.value.username} · 违规明细` : '违规明细'))
+const { loading: detailLoading, load: loadDetail } = useLatestRequest(
+  getUserViolations,
+  (data) => { detail.value = data }
+)
 
-async function openDetail(u) {
+function openDetail(u, { preserve = false } = {}) {
+  const sameUser = detailUser.value?.id === u.id
   detailUser.value = u
-  detail.value = null
+  if (!sameUser || !preserve) detail.value = null
   detailVisible.value = true
-  detailLoading.value = true
-  try {
-    detail.value = await getUserViolations(u.id)
-  } catch (e) {
-    ElMessage.error(errText(e))
-  } finally {
-    detailLoading.value = false
-  }
+  loadDetail(u.id)
 }
 
 // —— 敏感词库 ——
 const words = ref([])
-const wordLoading = ref(false)
 const wordPage = reactive({ current: 1, size: 10, total: 0 })
+const { loading: wordLoading, load: loadWords } = useLatestRequest(
+  (current = wordPage.current) => pageWords({ current, size: wordPage.size }),
+  (data) => {
+    words.value = data.records
+    wordPage.current = data.current
+    wordPage.total = data.total
+  }
+)
 const addVisible = ref(false)
 const importVisible = ref(false)
 const wordForm = reactive({ word: '', type: 'banned' })
@@ -497,20 +526,6 @@ function openImport() {
   importText.value = ''
   importType.value = 'banned'
   importVisible.value = true
-}
-
-async function loadWords(pageNo = wordPage.current) {
-  wordLoading.value = true
-  try {
-    const data = await pageWords({ current: pageNo, size: wordPage.size })
-    words.value = data.records
-    wordPage.current = data.current
-    wordPage.total = data.total
-  } catch (e) {
-    ElMessage.error(errText(e))
-  } finally {
-    wordLoading.value = false
-  }
 }
 
 /** 切换每页条数：回到第 1 页再拉一次 */
@@ -602,9 +617,11 @@ async function exportWords() {
 
 onMounted(() => {
   loadRules()
-  loadUsers(1)
-  loadWords(1)
+  refreshActive()
+  window.addEventListener('focus', refreshActive)
 })
+
+onBeforeUnmount(() => window.removeEventListener('focus', refreshActive))
 </script>
 
 <style scoped>

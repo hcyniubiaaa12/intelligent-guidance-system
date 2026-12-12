@@ -33,7 +33,7 @@ public interface SessionActivityPort {
      */
     List<IdleSession> findIdleSessions(Duration idleFor, int maxExtractCount, int limit);
 
-    /** 一条对话消息（role 为 chat 的入库编码：user / ai / question / info） */
+    /** 一条对话消息（role 为 chat 的入库编码：user / ai / question / info / notice） */
     record DialogueTurn(String role, String content, LocalDateTime createdAt) {
     }
 

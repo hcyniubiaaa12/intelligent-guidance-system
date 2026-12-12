@@ -123,6 +123,21 @@ class AgentContextBuilderTest {
     }
 
     @Test
+    @DisplayName("观察词提醒跟在本轮患者发言后：两条链路都保留提示，不重复当前输入")
+    void noticeAfterCurrentUserIsNotTheCurrentInput() {
+        when(messageMapper.selectList(any())).thenReturn(List.of(
+                msg("m1", MessageRole.USER, "旧问题"),
+                msg("m2", MessageRole.AI, "旧回答"),
+                msg(CURRENT, MessageRole.USER, "当前问题"),
+                msg("m4", MessageRole.NOTICE, "请注意用语。")));
+
+        assertThat(ChatHistory.load(messageMapper, SESSION_ID)).extracting(turn -> turn.content())
+                .containsExactly("旧问题", "旧回答", "请注意用语。");
+        assertThat(builder.replay(SESSION_ID, CURRENT)).extracting(ChatMsg::content)
+                .containsExactly("旧问题", "旧回答", "请注意用语。");
+    }
+
+    @Test
     @DisplayName("旧链路历史窗口保持不变：HISTORY_LIMIT=8，只读最近 8 条并排除当前用户消息")
     void legacyHistoryWindowStaysAtEight() {
         List<ChatMessage> rows = new ArrayList<>();

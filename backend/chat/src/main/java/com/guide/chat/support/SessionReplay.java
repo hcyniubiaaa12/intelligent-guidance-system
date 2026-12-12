@@ -85,7 +85,7 @@ public final class SessionReplay {
                     appendTraces(out, turnTraces);
                 }
             } else {
-                // ai / question / info 都是系统发出的文本，回放为 assistant
+                // ai / question / info / notice 都是系统发出的文本，回放为 assistant
                 out.add(ChatMsg.assistant(text(row.getContent())));
             }
         }

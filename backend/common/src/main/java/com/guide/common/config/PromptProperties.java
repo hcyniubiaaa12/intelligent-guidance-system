@@ -41,8 +41,6 @@ public class PromptProperties {
     /** agent 动态背景里的「当前会话最新结论卡」可代挂摘要（可选；为空时整段消失） */
     public static final String PLACEHOLDER_LATEST_CARD = "{latest_card}";
     public static final String PLACEHOLDER_DIALOGUE = "{dialogue}";
-    /** 禁言话术里的剩余分钟数 */
-    public static final String PLACEHOLDER_MINUTES = "{minutes}";
     /** 模型切（链路 B）的片段分隔符——与结论分隔符同理，是代码侧协议常量 */
     public static final String PLACEHOLDER_SEPARATOR = "{separator}";
     /** 模型切的目标长度 */
@@ -165,7 +163,7 @@ public class PromptProperties {
         private String blockedReply;
         /** 敏感词累计触发的警告（不阻断本轮，另起一条气泡） */
         private String warnReply;
-        /** 禁言提示：必含 {minutes} */
+        /** 禁言输入区禁用态的说明文案；剩余时间由界面倒计时单独展示 */
         private String muteReply;
     }
 
@@ -261,7 +259,7 @@ public class PromptProperties {
         require(chat.getTemplateQuestionRepeat(), "prompts.chat.template-question-repeat", List.of());
         require(chat.getBlockedReply(), "prompts.chat.blocked-reply", List.of());
         require(chat.getWarnReply(), "prompts.chat.warn-reply", List.of());
-        require(chat.getMuteReply(), "prompts.chat.mute-reply", List.of(PLACEHOLDER_MINUTES));
+        require(chat.getMuteReply(), "prompts.chat.mute-reply", List.of());
         require(split.getSystem(), "prompts.split.system",
                 List.of(PLACEHOLDER_SEPARATOR, PLACEHOLDER_TARGET, PLACEHOLDER_MAX));
         require(split.getUserTemplate(), "prompts.split.user-template", List.of(PLACEHOLDER_TEXT));

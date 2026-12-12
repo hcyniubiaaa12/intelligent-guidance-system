@@ -26,7 +26,7 @@ import java.util.List;
  * agent 的上下文组装：每次模型调用前重建完整消息列表。
  *
  * <p><b>本轮起为全量回放</b>（工单 04）：不再使用旧链路的 8 条文本窗口，而是读本会话**全部**
- * {@code chat_message}（user / ai / question / info）与 {@code chat_tool_trace}，
+ * {@code chat_message}（user / ai / question / info / notice）与 {@code chat_tool_trace}，
  * 按「用户消息 → 该轮工具轨迹（assistant.tool_calls + tool 结果，按 seq）→ 该轮回复」重建
  * （{@link SessionReplay}）。历史工具结果逐字回放，不截断、不摘要、不做窗口裁剪；
  * 只有当前轮新检索的证据受 {@code EvidenceBudget} 的 7k 预算与注号约束。

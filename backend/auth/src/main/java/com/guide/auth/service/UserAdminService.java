@@ -34,7 +34,8 @@ public class UserAdminService {
                                 .like(User::getUsername, keyword)
                                 .or()
                                 .like(User::getNickname, keyword))
-                        .orderByDesc(User::getCreatedAt));
+                        .orderByDesc(User::getCreatedAt)
+                        .orderByDesc(User::getId));
         return PageUtil.of(page, this::toVO);
     }
 

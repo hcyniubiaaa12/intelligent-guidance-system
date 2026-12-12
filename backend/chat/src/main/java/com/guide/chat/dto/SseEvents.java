@@ -2,7 +2,8 @@ package com.guide.chat.dto;
 
 /**
  * SSE 事件协议载荷（链路 A）：session → delta → (question | info | result) → done，异常走 error。
- * notice（处置提示）可出现在任意位置，不改变主流程形态。
+ * notice（处置提示）可出现在任意位置，不改变主流程形态；muted（进入禁言）是终态分支，
+ * 只发 session → muted → done，不再生成助手回复。
  * 形态见 `docs/architecture/链路A-导诊对话.md` 对齐点；前端按事件名分发渲染。
  */
 public final class SseEvents {
@@ -17,6 +18,7 @@ public final class SseEvents {
     public static final String INFO = "info";
     public static final String RESULT = "result";
     public static final String NOTICE = "notice";
+    public static final String MUTED = "muted";
     public static final String DONE = "done";
     public static final String ERROR = "error";
 
@@ -64,11 +66,21 @@ public final class SseEvents {
     }
 
     /**
-     * 处置提示（敏感词累计触发的警告 / 禁言话术）：
+     * 处置提示（敏感词累计触发的警告）：
      * 前端**单独成一条气泡**——混进回答的 delta 里会被读成诊断结论的一部分。
      * 注意它本身不是拦截开关：禁止词命中本就拦下本轮（观察词命中不拦，见 SensitiveGuard）。
      */
     public record NoticeEvent(String sessionId, String content) {
+    }
+
+    /**
+     * 发言限制（临时禁言）：本轮不进入导诊，前端把输入区切换为禁用态并倒计时。
+     *
+     * <p>载荷带**剩余秒数**而不是让前端解析文案或自行比较时钟：服务端是唯一事实源，
+     * 前端按本地时钟递减，到期再查 {@code GET /api/chat/restriction} 确认。
+     * {@code message} 是输入栏的说明文案（{@code prompts.chat.mute-reply}），不是助手气泡。
+     */
+    public record MutedEvent(String sessionId, String muteUntil, long remainingSeconds, String message) {
     }
 
     /** 收尾（正常结束；error 时也可能收到 done 以便前端收尾） */

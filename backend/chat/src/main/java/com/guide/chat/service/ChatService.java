@@ -150,6 +150,14 @@ public class ChatService {
         return emitter;
     }
 
+    /** 当前发言限制（患者端页面加载 / 窗口聚焦时查询；与入口校验共用 user.mute_until） */
+    public ChatDTO.RestrictionVO restriction(String userId) {
+        return sensitiveGuard.currentMute(userId)
+                .map(mute -> new ChatDTO.RestrictionVO(true, mute.until().toString(),
+                        mute.remainingSeconds(), mute.message()))
+                .orElseGet(() -> new ChatDTO.RestrictionVO(false, null, 0, null));
+    }
+
     /**
      * 挂号科室范围（患者端挂号页）：**全部启用科室（含零切片科室）**。
      *
@@ -272,16 +280,27 @@ public class ChatService {
 
         // ① 敏感词入口前置校验（先于断点恢复分流、用户消息落库与信息充足性判定）
         SensitiveGuard.GuardResult guard = sensitiveGuard.check(userId, sessionId, content);
-        if (guard.action() == SensitiveGuard.GuardResult.Action.BLOCKED
-                || guard.action() == SensitiveGuard.GuardResult.Action.MUTED) {
+        if (guard.action() == SensitiveGuard.GuardResult.Action.MUTED) {
+            // 刚跨过禁言线的那条发言保留（患者能看到自己刚说的话）；已在禁言期的重试不落库，
+            // 否则旧标签页每点一次发送就多一条无回复的孤儿消息。
+            if (guard.justMuted() && StringUtils.hasText(content)) {
+                turnSupport.saveMessage(sessionId, MessageRole.USER, content);
+            }
+            log.info("入口校验：用户处于禁言期（至 {}，约剩 {} 秒），本轮不进入导诊",
+                    guard.muteUntil(), guard.remainingSeconds());
+            // 不再把禁言话术当助手气泡发给患者——输入区换成禁用态 + 倒计时，
+            // 结构化载荷让前端不必解析自然语言，也不会重复生成一条助手回复。
+            turnSupport.send(emitter, SseEvents.MUTED, new SseEvents.MutedEvent(sessionId,
+                    guard.muteUntil() == null ? null : guard.muteUntil().toString(),
+                    guard.remainingSeconds(), guard.muteMessage()));
+            turnSupport.send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(sessionId, false));
+            return true;
+        }
+        if (guard.action() == SensitiveGuard.GuardResult.Action.BLOCKED) {
             if (StringUtils.hasText(content)) {
                 turnSupport.saveMessage(sessionId, MessageRole.USER, content);
             }
-            // 拦截与禁言同构：都返回固定话术、都不调模型不进导诊，差别只在话术由谁给
-            boolean muted = guard.action() == SensitiveGuard.GuardResult.Action.MUTED;
-            log.info("入口校验：{}", muted
-                    ? "用户处于禁言期（至 " + guard.muteUntil() + "），本轮不进入导诊"
-                    : "命中禁止词「" + guard.word() + "」，拦截并返回固定引导（未调模型）");
+            log.info("入口校验：命中禁止词「{}」，拦截并返回固定引导（未调模型）", guard.word());
             turnSupport.saveMessage(sessionId, MessageRole.AI, guard.reply());
             turnSupport.emitText(emitter, sessionId, guard.reply());
             // 跨过警告线时补一条处置提示：拦截话术说"请描述症状"，警告说"注意用语"，两件事都要说到
@@ -291,19 +310,19 @@ public class ChatService {
         }
         log.info("入口校验：{}", guard.action() == SensitiveGuard.GuardResult.Action.WATCHED
                 ? "命中观察词「" + guard.word() + "」，放行并留痕" : "通过（无禁止词命中）");
-        // 警告不阻断本轮：先提示，再照常走导诊（观察词本就要放行）
-        emitNotice(emitter, sessionId, guard.notice());
 
         // ①.5 断点恢复 / 补充打断分流（置于规则硬门槛之前，避免「继续」被拦截且不落重复 USER 消息）
         if (agentProperties.isEnabled() && checkpointService != null) {
             if (explicitResume != null) {
                 log.info("断点续跑（显式按钮）：checkpointId={}", explicitResume.getId());
+                emitNotice(emitter, sessionId, guard.notice());
                 return executeResume(userId, session, explicitResume, emitter);
             }
             ChatCheckpoint paused = checkpointService.findLatestPaused(sessionId);
             if (paused != null) {
                 if (checkpointService.isPureResumeIntent(content)) {
                     log.info("断点续跑（自然语言指令）：checkpointId={}", paused.getId());
+                    emitNotice(emitter, sessionId, guard.notice());
                     return executeResume(userId, session, paused, emitter);
                 }
                 if (checkpointService.tryDiscardPaused(paused.getId(), sessionId)
@@ -317,6 +336,8 @@ public class ChatService {
 
         // 用户消息 id 是工具轨迹的轮次锚点（chat_tool_trace.message_id），agent 路径要用
         ChatMessage userMessage = turnSupport.saveMessage(sessionId, MessageRole.USER, content);
+        // 观察词先落患者发言，再提示、再正常回答，保证回放顺序与实时气泡一致。
+        emitNotice(emitter, sessionId, guard.notice());
 
         // ② 规则硬门槛：确定性无效输入 / 首条主诉过于笼统 → 模板追问，不调模型
         int askMaxRounds = sysConfigService.getInt(SysConfigService.KEY_ASK_MAX_ROUNDS, 3);
@@ -509,7 +530,7 @@ public class ChatService {
         if (notice == null || notice.isBlank()) {
             return;
         }
-        turnSupport.saveMessage(sessionId, MessageRole.AI, notice);
+        turnSupport.saveMessage(sessionId, MessageRole.NOTICE, notice);
         turnSupport.send(emitter, SseEvents.NOTICE, new SseEvents.NoticeEvent(sessionId, notice));
     }
 

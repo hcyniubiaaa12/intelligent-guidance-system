@@ -132,24 +132,19 @@ class SensitiveWordAdminServiceTest {
     }
 
     @Test
-    void toggleFlipsEnabled() {
-        SensitiveWord entity = new SensitiveWord();
-        entity.setId("w1");
-        entity.setEnabled(1);
-        when(wordMapper.selectById("w1")).thenReturn(entity);
+    void managementChangesNeverWriteBackStaleHitCounts() {
+        when(wordMapper.toggleEnabled("w1")).thenReturn(1);
+        when(wordMapper.convertToBanned("w2")).thenReturn(1);
         service.toggleEnabled("w1");
-        assertEquals(0, entity.getEnabled());
-        verify(wordMapper).updateById(entity);
+        service.convertToBanned("w2");
+        verify(wordMapper).toggleEnabled("w1");
+        verify(wordMapper).convertToBanned("w2");
+        verify(wordMapper, never()).updateById(any(SensitiveWord.class));
     }
 
     @Test
-    void convertToBannedChangesType() {
-        SensitiveWord entity = new SensitiveWord();
-        entity.setId("w2");
-        entity.setType(SensitiveWordType.WATCH);
-        when(wordMapper.selectById("w2")).thenReturn(entity);
-        service.convertToBanned("w2");
-        assertEquals(SensitiveWordType.BANNED, entity.getType());
-        verify(wordMapper).updateById(entity);
+    void deletedWordCannotBeToggledOrConverted() {
+        assertThrows(BizException.class, () -> service.toggleEnabled("deleted"));
+        assertThrows(BizException.class, () -> service.convertToBanned("deleted"));
     }
 }

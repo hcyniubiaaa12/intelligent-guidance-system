@@ -172,4 +172,27 @@ check('物理隔离与 401 单入口：患者端禁止 import admin/element-plus
   assert.match(sseJs, /onUnauthorized\s*\(/, 'sse.js 必须调用 onUnauthorized()')
 })
 
+check('系统提示：回放保留 notice 定性，流结束清掉空助手占位', () => {
+  const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
+  assert.match(chat, /v-else-if="m\.type === 'notice'"[^>]*class="p-notice"/)
+  assert.match(chat, /class="p-notice__label">系统提示</)
+  assert.match(chat, /\['user', 'question', 'info', 'notice'\]\.includes\(m\.role\)/)
+  const done = chat.match(/onDone:\s*\(\)\s*=>\s*\{([\s\S]*?)\n\s*\},/)
+  assert.ok(done, '必须保留 done 收尾入口')
+  assert.match(done[1], /if \(turnErrored \|\| turnPaused\) return/)
+  assert.match(done[1], /if \(bubble\.type === 'ai' && !bubble\.content\) chat\.removeEntry\(bubble\)/)
+  assert.match(chat, /mute\.value\) return/)
+  assert.match(chat, /<p class="p-mute__desc">\{\{ mute\.message \}\}<\/p>/)
+})
+
+check('禁言态：输入区换成禁用条，倒计时只信服务端并保留回查入口', () => {
+  const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
+  assert.match(chat, /v-if="mute"[^>]*class="p-composer__box p-composer__box--muted"/)
+  assert.match(chat, /class="p-mute__title">暂时限制发言</)
+  assert.match(chat, /\{\{ muteText \}\}/)
+  assert.match(chat, /onMuted:\s*\(payload\)\s*=>/)
+  assert.match(chat, /refreshRestriction\(true\)/)
+  assert.match(chat, /getRestriction/)
+})
+
 console.log(`\n✓ 患者端 UI 静态守卫 ${count} 项检查全部通过`)
