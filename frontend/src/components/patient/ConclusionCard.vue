@@ -90,25 +90,7 @@
       </button>
     </div>
 
-    <!-- 签名部件：三步陪伴带。**只在实时对话且尚未挂号时出现**——回放或已挂号时，
-         "接下来我陪您走这三步"已成为过去式 -->
-    <div v-if="!replay && !card.booked" class="p-band">
-      <div class="p-band__hd">接下来我陪您走这三步</div>
-      <div class="p-band__row">
-        <span class="p-band__n p-band__n--now">
-          <span class="p-band__dot"></span><span class="p-band__t">① 拿到结论</span>
-        </span>
-        <span class="p-band__link"></span>
-        <span class="p-band__n">
-          <span class="p-band__dot"></span><span class="p-band__t">② 去挂号</span>
-        </span>
-        <span class="p-band__link"></span>
-        <span class="p-band__n">
-          <span class="p-band__dot"></span><span class="p-band__t">③ 确认完成</span>
-        </span>
-      </div>
-    </div>
-
+    <!-- 进度提示只在页面顶部那一处（.p-steps）；卡内不再重复"三步陪伴带"，避免同一条流程讲两遍。 -->
     <button
       v-if="!replay && !card.booked"
       class="p-btn p-card__go"

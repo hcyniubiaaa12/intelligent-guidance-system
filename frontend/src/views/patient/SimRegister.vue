@@ -118,25 +118,17 @@
       </template>
     </main>
 
-    <!-- 步进流程条：未完成时第 2 步高亮当前态，锁定成功态三步全部完成 -->
-    <nav class="p-steps">
-      <span class="p-steps__item p-steps__item--done"><span class="p-steps__no">✓</span>导诊结论</span>
-      <span class="p-steps__link" />
-      <span
-        class="p-steps__item"
-        :class="done ? 'p-steps__item--done' : 'p-steps__item--now'"
-        :aria-current="!done ? 'step' : undefined"
-      >
-        <span class="p-steps__no">{{ done ? '✓' : '2' }}</span>{{ mode === 'modify' ? '修改科室' : '挂号' }}
-      </span>
-      <span class="p-steps__link" />
-      <span
-        class="p-steps__item"
-        :class="{ 'p-steps__item--done': done }"
-        :aria-current="done ? 'step' : undefined"
-      >
-        <span class="p-steps__no">{{ done ? '✓' : '3' }}</span>确认完成
-      </span>
+    <!-- 进度条与对话页同一份定义（utils/guideStage 的 GUIDE_STEPS / stepState），不再各写一套措辞与判据。
+         挂号页处在「去挂号」这一步：锁定成功后三步全部完成（第 3 步也转 ✓）。 -->
+    <nav class="p-steps p-steps--bottom" aria-label="就诊进度">
+      <template v-for="(s, i) in steps" :key="s.n">
+        <span v-if="i" class="p-steps__link" aria-hidden="true" />
+        <span
+          class="p-steps__item"
+          :class="{ 'p-steps__item--now': stepState(s.n, stepOpts) === 'now', 'p-steps__item--done': stepState(s.n, stepOpts) === 'done' }"
+          :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined"
+        ><span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>{{ s.label }}</span>
+      </template>
     </nav>
   </div>
 </template>
@@ -153,11 +145,15 @@ import {
   getRegisterSubmitState,
   registerSourceLabel
 } from '../../utils/registerState'
+import { GUIDE_STEPS, stepState } from '../../utils/guideStage'
 import '../../styles/patient.css'
 
 const route = useRoute()
 const router = useRouter()
 const chat = useChatStore()
+
+// 挂号页恒在「去挂号」这一步（GUIDE_STEPS 第 3 步）；文案与判据与对话页同源，不再各写一套。
+const steps = GUIDE_STEPS
 
 // recordId 是挂号与改科的唯一凭证：由对话页结论卡 / 代挂成功卡 / 历史回放跳转时带上
 const recordId = typeof route.query.recordId === 'string' ? route.query.recordId.trim() : ''
@@ -170,6 +166,8 @@ const loading = ref(false)
 const submitting = ref(false)
 const booked = ref(null)
 const done = ref(false)
+// 进度：挂号页恒在当前第 3 步，done=true 表示走完（三步全 ✓）。stepState 与对话页同一份判据。
+const stepOpts = computed(() => ({ current: 3, complete: done.value }))
 const justModified = ref(false)
 const error = ref(null) // { message, action: 'reload' | '' }
 
