@@ -331,7 +331,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .p-map__box { container-type: inline-size; overflow: hidden; }
-.p-overlay--tall .p-map__box { height: calc(100vh - 40px); height: calc(100dvh - 40px); }
+/* 居中卡片：不再钉死满屏高（那样在 1440×900 上是 h=860 的面板，读起来像贴边而不是"一张卡"）。
+   让盒子随内容定高、只设上限，浮层 flex 已把盒子水平垂直居中；上限留够上下对称呼吸区，
+   矮视口仍由 .p-map__fig 内滚兜底（图高 clamp 已按视口收敛）。 */
+.p-overlay--tall .p-map__box { max-height: calc(100vh - 72px); max-height: calc(100dvh - 72px); }
 .p-map__box .p-overlay__head { align-items: center; flex: none; padding: 16px 22px; }
 .p-map__box .p-overlay__title { font-size: 19px; font-weight: 600; color: var(--ink); letter-spacing: 0; }
 .p-map__box .p-overlay__sub { font-size: 12.5px; color: var(--ink-2); }

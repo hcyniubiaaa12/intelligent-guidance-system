@@ -40,7 +40,20 @@
           </div>
         </header>
 
-        <!-- 对话区：有消息时＝对话流＋流程条＋底部输入；空状态时＝欢迎块＋输入框＋免责一起居中 -->
+        <!-- 常驻进度条：整页唯一一处流程提示，从首屏起就在，当前步高亮（判据见 utils/guideStage）。
+             结论卡里不再重复"三步陪伴带"——进度只此一处。 -->
+        <nav class="p-steps p-steps--top" aria-label="就诊进度">
+          <template v-for="(s, i) in steps" :key="s.n">
+            <span v-if="i" class="p-steps__link" aria-hidden="true" />
+            <span
+              class="p-steps__item"
+              :class="{ 'p-steps__item--now': s.n === step, 'p-steps__item--done': s.n < step }"
+              :aria-current="s.n === step ? 'step' : undefined"
+            ><span class="p-steps__no">{{ s.n < step ? '✓' : s.n }}</span>{{ s.label }}</span>
+          </template>
+        </nav>
+
+        <!-- 对话区：有消息时＝对话流＋底部输入；空状态时＝欢迎块＋输入框＋免责一起居中 -->
         <div class="p-chat__main" :class="{ 'is-empty': isEmpty }">
           <main ref="threadEl" class="p-thread p-chat__thread" @scroll.passive="onThreadScroll">
             <!-- 空状态：一张还没填的导诊卡 -->
@@ -50,7 +63,6 @@
               :part-label="partLabel"
               :locations="parts.locations"
               @pick-part="mapOpen = true"
-              @quick="onQuickPick"
               @rechoose="rechooseParts"
             />
             <p v-else-if="opening && isEmpty" class="p-empty" role="status">正在打开就诊记录…</p>
@@ -189,15 +201,6 @@
               </template>
             </template>
           </main>
-
-          <!-- 步进流程条：① 导诊结论 → ② 挂号 → ③ 确认完成（空状态时还没有任何步骤，不显示） -->
-          <nav v-if="!isEmpty" class="p-steps">
-            <span class="p-steps__item" :class="(hasConclusion || isBooked) ? 'p-steps__item--done' : 'p-steps__item--now'" :aria-current="!(hasConclusion || isBooked) ? 'step' : undefined"><span class="p-steps__no">{{ (hasConclusion || isBooked) ? '✓' : '1' }}</span>导诊结论</span>
-            <span class="p-steps__link" />
-            <span class="p-steps__item" :class="isBooked ? 'p-steps__item--done' : { 'p-steps__item--now': hasConclusion }" :aria-current="!isBooked && hasConclusion ? 'step' : undefined"><span class="p-steps__no">{{ isBooked ? '✓' : '2' }}</span>挂号</span>
-            <span class="p-steps__link" />
-            <span class="p-steps__item" :class="{ 'p-steps__item--done': isBooked }" :aria-current="isBooked ? 'step' : undefined"><span class="p-steps__no">{{ isBooked ? '✓' : '3' }}</span>确认完成</span>
-          </nav>
 
 <!-- 输入区：一整块「书写区」——上面写字，下面一行小字＋发送。
              看历史时换成只读条——一次会话 = 一次就诊，翻旧账不能往里写字。
@@ -344,9 +347,9 @@
       <!-- ---------- 健康档案（选填）：浮层。自带加载与保存，页面只管开关 ---------- -->
       <HealthProfileOverlay v-model:open="profileOpen" />
 
-      <!-- ---------- 人体图选部位：浮层。外壳与档案共用浮层语言，页面只管开关、预选与提交 ---------- -->
+      <!-- ---------- 人体图选部位：浮层。外壳与档案共用浮层语言，页面只管开关与提交 ---------- -->
       <!-- 重开时带上已提交的声明（locations + feelings），把上次选的部位与感觉回显出来 -->
-      <BodyMapOverlay v-model:open="mapOpen" :preset="mapPreset" :initial="parts" @submit="onPartsSubmit" />
+      <BodyMapOverlay v-model:open="mapOpen" :initial="parts" @submit="onPartsSubmit" />
     </div>
   </div>
 </template>
@@ -362,6 +365,7 @@ import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { copyToClipboard } from '../../utils/clipboard'
 import { pickedLabel, replaceDeclaredSentence } from '../../utils/bodyMap'
+import { guideStep, GUIDE_STEPS } from '../../utils/guideStage'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import { formatCountdown, MUTE_TICK_MS, normalizeRestriction } from '../../utils/muteState'
 import {
@@ -450,20 +454,6 @@ function nudgeLogin() {
 const parts = ref(emptyParts())
 const partStage = ref('awaiting') // 'awaiting' | 'locked'
 const mapOpen = ref(false)
-/** 快捷词带来的预选（{ region, word } | null）：交给覆盖层，**只在打开那一刻生效，用过即清** */
-const mapPreset = ref(null)
-/**
- * 预选是**一次性**的：快捷词点一次只服务紧接着打开的那一次图，浮层一关就作废。
- *
- * 为什么必须清（2026-10-14 探针抓到的真缺陷）：`mapPreset` 曾经设了就不清，而覆盖层每次打开都
- * 无条件应用它 —— 于是用过一次快捷词之后，**之后每次手动开图都会被重新预选那个词**。声明还带不
- * 出去的时候看不出来（顶多图上多亮一块），声明真能送到模型之后它就变成了**错误的位置事实**
- * （实测：第 2 次就诊只想点「皮肤」，声明却成了「腰、皮肤」）。
- * 清在「浮层关闭」而不是「提交」：点了快捷词又关掉浮层，那个预选同样不该留到下一次。
- */
-watch(mapOpen, (open) => {
-  if (!open) mapPreset.value = null
-})
 /**
  * 这份声明是不是**已经跟着某条消息发出去了**。
  *
@@ -574,12 +564,6 @@ function rechooseParts() {
   partsSubmitted.value = false
   draft.value = ''
   nextTick(() => inputEl.value?.focus())
-}
-
-/** 快捷词（草案 06）：带着预选打开图——必填变成省事，而不是一道拦路的关卡 */
-function onQuickPick(pick) {
-  mapPreset.value = { region: pick.region, word: pick.word }
-  mapOpen.value = true
 }
 
 /** 输入框随内容长高（120px 封顶后自己滚）——别让一段长主诉挤在一条缝里写 */
@@ -930,6 +914,9 @@ const isBooked = computed(() =>
     shown.value.some((e) => e.type === 'booking' || (e.type === 'card' && e.card?.booked))
   )
 )
+// 整页进度：一处常驻（顶部 .p-steps 渲染），步号来自 utils/guideStage 的纯判据。
+const step = computed(() => guideStep({ hasConclusion: hasConclusion.value, isBooked: isBooked.value }))
+const steps = GUIDE_STEPS
 
 const followingBottom = ref(true)
 const hasNewReply = ref(false)

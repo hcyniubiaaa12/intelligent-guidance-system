@@ -584,59 +584,9 @@
   color: var(--apricot-deep);
 }
 
-/* ---------- §3.3 三步陪伴带（签名部件）----------
-   结论卡里的**邀请**：出现一次、不带百分比、不随滚动常驻。
-   全局位置指示只有一个 —— §3.4 的步进条。两者若读起来像重复，先削陪伴带。*/
-.p-band {
-  margin-top: 16px;
-  padding: 16px 20px;
-  background: var(--leaf-soft);
-  border-radius: var(--r-md);
-}
-.p-band__hd {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--leaf-deep);
-}
-.p-band__row {
-  display: flex;
-  align-items: flex-start;
-  margin-top: 12px;
-}
-.p-band__n {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-.p-band__dot {
-  width: 12px;
-  height: 12px;
-  border-radius: var(--r-full);
-  background: var(--surface);
-  border: 2px solid var(--leaf-line);
-}
-.p-band__n--now .p-band__dot {
-  background: var(--leaf);
-  border-color: var(--leaf);
-  box-shadow: 0 0 0 4px var(--leaf-glow);
-}
-.p-band__t {
-  font-size: 12px;
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-.p-band__n--now .p-band__t {
-  color: var(--leaf-deep);
-  font-weight: 600;
-}
-.p-band__link {
-  flex: 1;
-  height: 2px;
-  margin: 4px 8px 0;
-  background: var(--leaf-line);
-}
+/* ---------- §3.3（原「三步陪伴带」已移除）----------
+   同一进度全端只呈现一处：§3.4 的步进条（对话页顶部、挂号页底部），不再在结论卡里
+   重复一条措辞不同的陪伴带——重复是隐藏的复杂度来源（改文案要改两处、患者以为是两套流程）。 */
 
 /* ---------- 按钮 ---------- */
 .p-btn {
@@ -718,7 +668,6 @@
   gap: 0;
   padding: 12px 16px;
   background: var(--surface);
-  border-top: 1px solid var(--line);
   font-family: var(--sans);
   font-size: 12px;
   letter-spacing: .04em;
@@ -755,6 +704,11 @@
   background: var(--leaf);
   color: var(--on-accent);
 }
+/* 同一步进条在不同页面贴的边不同：对话页在**顶部**（向下分一条线），
+   挂号页在**底部**（向上分一条线）。基线不自带 border，用位置修饰类各加一条——
+   仍是共享类里的一份定义（不用 `.p-chat .p-steps` 之类跨页面根名，避免被判"重写页面根类"）。 */
+.p-steps--top { border-bottom: 1px solid var(--line); }
+.p-steps--bottom { border-top: 1px solid var(--line); }
 
 /* ---------- §3.5 输入区（书写卡）---------- */
 .p-composer {
@@ -933,8 +887,6 @@
   .p-steps { padding: 10px 12px; letter-spacing: 0; }
   .p-steps__item { gap: 4px; }
   .p-steps__link { width: 12px; margin: 0 5px; }
-  .p-band { padding: 12px; }
-  .p-band__link { margin-left: 4px; margin-right: 4px; }
   .p-card { padding: 16px; }
   .p-bar__name { width: 88px; }
   .p-prof__ghead { flex-wrap: wrap; }
@@ -1138,8 +1090,9 @@
 }
 /* 宽体变体：宽表单类浮层（健康档案）用它 */
 .p-overlay--wide .p-overlay__box { max-width: 560px; }
-/* 超宽变体：人体图覆盖层的正反两面并列展示 */
-.p-overlay--xl .p-overlay__box { max-width: 960px; }
+/* 超宽变体：人体图覆盖层正反两面并列。收到 860px 让"图 + 右栏"收紧成一张居中卡，
+   消除原 960px 时图与右栏之间那片空场（spec patient-flow-guidance §B）。 */
+.p-overlay--xl .p-overlay__box { max-width: 860px; }
 /* 小册变体：健康档案的三页导航（左栏书签 + 右栏内容）。
    定高而不是 max-height——两栏布局要靠一条稳定的底边把保存条钉住，
    高度随内容变会让"保存条在哪"每次打开都不一样。 */
