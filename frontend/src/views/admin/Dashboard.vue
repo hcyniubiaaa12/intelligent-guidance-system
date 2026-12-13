@@ -116,6 +116,14 @@
             <el-icon><Refresh /></el-icon>
             {{ refreshing ? '刷新中…' : '刷新' }}
           </button>
+          <button
+            class="a-btn a-btn--soft a-btn--sm"
+            :disabled="exporting"
+            @click="openExportDialog"
+          >
+            <el-icon><Download /></el-icon>
+            {{ exporting ? '导出中…' : '导出 Excel' }}
+          </button>
         </div>
         <div class="a-chips" style="margin: 0">
           <button
@@ -225,6 +233,91 @@
         <EvidenceReplay :evidence="evidenceDetail.evidence || ''" />
       </template>
     </el-drawer>
+
+    <!-- 导诊记录 Excel 导出弹窗（方案 A：数据范围 + 时间窗口 + 预检护栏） -->
+    <el-dialog v-model="exportDialogVisible" title="导出导诊记录（Excel）" width="480px" destroy-on-close>
+      <div class="d-export-form">
+        <div class="d-export-sec">
+          <div class="d-export-sec__title">1. 数据范围（默认跟随当前筛选）</div>
+          <el-radio-group v-model="exportForm.filter">
+            <el-radio v-for="opt in FILTERS" :key="opt.key" :value="opt.key">
+              {{ opt.label }}
+            </el-radio>
+          </el-radio-group>
+        </div>
+
+        <div class="d-export-sec">
+          <div class="d-export-sec__title">2. 时间窗口（单次最大跨度 90 天）</div>
+          <div class="d-export-chips">
+            <button
+              v-for="opt in EXPORT_RANGES"
+              :key="opt.key"
+              type="button"
+              class="a-chip"
+              :class="{ 'a-chip--on': exportForm.rangeMode === opt.key }"
+              @click="exportForm.rangeMode = opt.key"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+          <el-date-picker
+            v-if="exportForm.rangeMode === 'custom'"
+            v-model="exportForm.dateRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            :disabled-date="disableFutureDate"
+            style="width: 100%; margin-top: 10px"
+          />
+        </div>
+
+        <div
+          class="d-export-box"
+          :class="{ 'd-export-box--warn': Boolean(exportPreviewError || exportCountInfo?.exceeded) }"
+        >
+          <template v-if="exportForm.rangeMode === 'custom' && (!exportForm.dateRange || exportForm.dateRange.length !== 2)">
+            <div class="d-export-box__sub">请选择开始日期和结束日期。</div>
+          </template>
+          <template v-else-if="exportCountLoading">
+            <div class="d-export-box__sub">正在统计预计导出条数…</div>
+          </template>
+          <template v-else-if="exportPreviewError">
+            <div class="d-export-box__row d-export-box__row--warn">{{ exportPreviewError }}</div>
+          </template>
+          <template v-else-if="exportCountInfo">
+            <div class="d-export-box__row">
+              <span>预计导出条数</span>
+              <strong :class="exportCountInfo.exceeded ? 'd-export-num--warn' : 'd-export-num'">
+                {{ exportCountInfo.count.toLocaleString() }} 条 / 上限 {{ exportCountInfo.maxRows.toLocaleString() }} 条
+              </strong>
+            </div>
+            <div v-if="exportCountInfo.exceeded" class="d-export-box__sub d-export-box__sub--warn">
+              超过单次同步导出上限，请缩小时间范围或筛选条件。
+            </div>
+            <div v-else-if="exportCountInfo.count === 0" class="d-export-box__sub">
+              当前筛选与时间窗口内暂无可导出的导诊记录。
+            </div>
+            <div v-else class="d-export-box__sub">
+              文件名：<span class="d-export-file">{{ EXPORT_FILENAME }}</span>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <template #footer>
+        <el-button :disabled="exporting" @click="exportDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="exporting"
+          :disabled="!canConfirmExport"
+          @click="confirmExport"
+        >
+          确认导出
+        </el-button>
+      </template>
+    </el-dialog>
   </template>
 </template>
 
@@ -232,9 +325,15 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { Download, Refresh } from '@element-plus/icons-vue'
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
-import { getDashboardOverview, getGuideRecordEvidence, pageGuideRecords } from '../../api/admin'
+import {
+  countExportGuideRecords,
+  exportGuideRecords,
+  getDashboardOverview,
+  getGuideRecordEvidence,
+  pageGuideRecords
+} from '../../api/admin'
 import EvidenceReplay from './EvidenceReplay.vue'
 
 const route = useRoute()
@@ -261,6 +360,26 @@ const loadError = ref('')
 const evidenceVisible = ref(false)
 const evidenceLoading = ref(false)
 const evidenceDetail = ref(null)
+
+const EXPORT_FILENAME = '导诊记录导出.xlsx'
+const EXPORT_MAX_DAYS = 90
+const EXPORT_RANGES = [
+  { key: '7', label: '近 7 天' },
+  { key: '30', label: '近 30 天' },
+  { key: '90', label: '近 90 天' },
+  { key: 'custom', label: '自定义日期' }
+]
+const exportDialogVisible = ref(false)
+const exportForm = reactive({
+  filter: 'all',
+  rangeMode: '7',
+  dateRange: []
+})
+const exportCountLoading = ref(false)
+const exportCountInfo = ref(null)
+const exportPreviewError = ref('')
+const exporting = ref(false)
+let exportCountSeq = 0
 
 function errText(e) {
   return e?.message || '操作失败，请稍后重试'
@@ -409,6 +528,122 @@ async function openEvidence(row) {
   }
 }
 
+function fmtIsoDate(date) {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function defaultCustomRange() {
+  const end = new Date()
+  const start = new Date()
+  start.setDate(end.getDate() - 6)
+  return [fmtIsoDate(start), fmtIsoDate(end)]
+}
+
+function disableFutureDate(date) {
+  const endOfToday = new Date()
+  endOfToday.setHours(23, 59, 59, 999)
+  return date.getTime() > endOfToday.getTime()
+}
+
+function customRangeSpanDays(range) {
+  if (!Array.isArray(range) || range.length !== 2 || !range[0] || !range[1]) return null
+  const [sy, sm, sd] = range[0].split('-').map(Number)
+  const [ey, em, ed] = range[1].split('-').map(Number)
+  return Math.floor((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86400000) + 1
+}
+
+function buildExportParams() {
+  if (exportForm.rangeMode === 'custom') {
+    const [startDate, endDate] = exportForm.dateRange || []
+    return { filter: exportForm.filter, startDate, endDate }
+  }
+  return { filter: exportForm.filter, days: Number(exportForm.rangeMode) || 7 }
+}
+
+const canConfirmExport = computed(() => {
+  if (exporting.value || exportCountLoading.value || exportPreviewError.value) return false
+  if (exportForm.rangeMode === 'custom' && exportForm.dateRange?.length !== 2) return false
+  return Boolean(exportCountInfo.value && exportCountInfo.value.count > 0 && !exportCountInfo.value.exceeded)
+})
+
+async function refreshExportCount() {
+  exportCountSeq += 1
+  const seq = exportCountSeq
+  exportPreviewError.value = ''
+  exportCountInfo.value = null
+
+  if (exportForm.rangeMode === 'custom') {
+    const span = customRangeSpanDays(exportForm.dateRange)
+    if (span === null) {
+      exportCountLoading.value = false
+      return
+    }
+    if (span <= 0) {
+      exportCountLoading.value = false
+      exportPreviewError.value = '开始日期不能晚于结束日期'
+      return
+    }
+    if (span > EXPORT_MAX_DAYS) {
+      exportCountLoading.value = false
+      exportPreviewError.value = `单次导出时间跨度不能超过 ${EXPORT_MAX_DAYS} 天`
+      return
+    }
+  }
+
+  exportCountLoading.value = true
+  try {
+    const data = await countExportGuideRecords(buildExportParams())
+    if (seq !== exportCountSeq || !exportDialogVisible.value) return
+    exportCountInfo.value = data
+  } catch (e) {
+    if (seq !== exportCountSeq || !exportDialogVisible.value) return
+    exportPreviewError.value = errText(e)
+  } finally {
+    if (seq === exportCountSeq) exportCountLoading.value = false
+  }
+}
+
+function openExportDialog() {
+  exportForm.filter = activeFilter.value
+  exportForm.rangeMode = [7, 30, 90].includes(days.value) ? String(days.value) : '7'
+  if (!exportForm.dateRange?.length) {
+    exportForm.dateRange = defaultCustomRange()
+  }
+  exportDialogVisible.value = true
+}
+
+async function confirmExport() {
+  if (!canConfirmExport.value) return
+  exporting.value = true
+  try {
+    const blob = await exportGuideRecords(buildExportParams())
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = EXPORT_FILENAME
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    exportDialogVisible.value = false
+    ElMessage.success(`导出成功：${EXPORT_FILENAME}`)
+  } catch (e) {
+    ElMessage.error(errText(e))
+  } finally {
+    exporting.value = false
+  }
+}
+
+watch(
+  () => [exportDialogVisible.value, exportForm.filter, exportForm.rangeMode, exportForm.dateRange],
+  ([visible]) => {
+    if (visible) refreshExportCount()
+  }
+)
+
 watch(days, () => {
   loadOverview()
 })
@@ -445,5 +680,64 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.d-export-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 12.5px;
+}
+.d-export-sec__title {
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+.d-export-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.d-export-box {
+  padding: 12px 14px;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.d-export-box--warn {
+  background: var(--coral-soft);
+  border-color: var(--coral);
+}
+.d-export-box__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ink);
+}
+.d-export-box__row--warn {
+  color: var(--coral);
+  font-weight: 500;
+}
+.d-export-num {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.d-export-num--warn {
+  color: var(--coral);
+  font-variant-numeric: tabular-nums;
+}
+.d-export-box__sub {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.d-export-box__sub--warn {
+  color: var(--coral);
+}
+.d-export-file {
+  font-family: var(--mono);
+  color: var(--ink);
 }
 </style>

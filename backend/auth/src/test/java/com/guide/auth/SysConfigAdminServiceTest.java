@@ -80,26 +80,14 @@ class SysConfigAdminServiceTest {
     }
 
     @Test
-    @DisplayName("术语审核开关归知识库页：链路参数共 7 项，开关出现在知识库分组")
-    void termReviewSwitchMovesToKnowledgeBaseGroup() {
+    @DisplayName("链路参数共 7 项，知识库分组包含 4 项切分与父块参数")
+    void linkAndKbGroupSizesAndKeys() {
         List<SysConfigAdminDTO.ParamVO> link = service.listParams(SysConfigAdminService.ParamGroup.LINK);
-        assertEquals(7, link.size(), "LLM 配置页搬走术语审核开关并移除聚合阈值后应剩 7 项");
-        assertTrue(link.stream().noneMatch(p -> SysConfigService.KEY_TERM_MANUAL_REVIEW.equals(p.getKey())),
-                "审核开关不该再挂在 LLM 配置页的分组里");
+        assertEquals(7, link.size());
 
         List<SysConfigAdminDTO.ParamVO> kb = service.listParams(SysConfigAdminService.ParamGroup.KB);
-        SysConfigAdminDTO.ParamVO termReview = kb.stream()
-                .filter(p -> SysConfigService.KEY_TERM_MANUAL_REVIEW.equals(p.getKey())).findFirst().orElseThrow();
-        assertEquals("bool", termReview.getType());
-        assertEquals("true", termReview.getDefaultValue());
-        // 切分参数也在这个分组（知识库页），本轮不给它们单独开页面
+        assertEquals(4, kb.size());
         assertTrue(kb.stream().anyMatch(p -> SysConfigService.KEY_CHUNK_TARGET_LENGTH.equals(p.getKey())));
-        SysConfigAdminDTO.ParamVO termExtract = kb.stream()
-                .filter(p -> SysConfigService.KEY_TERM_EXTRACT_ENABLED.equals(p.getKey())).findFirst().orElseThrow();
-        assertEquals("bool", termExtract.getType());
-        assertEquals("true", termExtract.getDefaultValue());
-        assertTrue(link.stream().noneMatch(p -> SysConfigService.KEY_TERM_EXTRACT_ENABLED.equals(p.getKey())),
-                "入库术语提取开关应归知识库页，不该挂在 LLM 配置页");
     }
 
     @Test
@@ -246,22 +234,6 @@ class SysConfigAdminServiceTest {
     }
 
     @Test
-    @DisplayName("开关只接受 true/false，且归一为小写存储")
-    void booleanIsNormalized() {
-        when(configMapper.selectOne(any())).thenReturn(null);
-
-        service.updateParams(update(SysConfigService.KEY_TERM_MANUAL_REVIEW, "TRUE").getItems());
-
-        ArgumentCaptor<SysConfig> captor = ArgumentCaptor.forClass(SysConfig.class);
-        verify(configMapper).insert(captor.capture());
-        assertEquals("true", captor.getValue().getConfigValue());
-
-        BizException e = assertThrows(BizException.class,
-                () -> service.updateParams(update(SysConfigService.KEY_TERM_MANUAL_REVIEW, "开").getItems()));
-        assertEquals(1001, e.getCode());
-    }
-
-    @Test
     @DisplayName("空值被拒：参数不允许删除式清空")
     void rejectsBlankValue() {
         BizException e = assertThrows(BizException.class,
@@ -335,21 +307,6 @@ class SysConfigAdminServiceTest {
         service.updateParams(update(SysConfigService.KEY_RETRIEVE_TOP_N, "5").getItems());
 
         verify(configMapper).insert(any(SysConfig.class));
-    }
-
-    @Test
-    @DisplayName("入库术语提取开关可独立在知识库组保存为 false / true，且不触发切分长度跨项校验")
-    void termExtractSwitchCanToggleCleanly() {
-        when(configMapper.selectOne(any())).thenReturn(null);
-
-        service.updateParams(update(SysConfigService.KEY_TERM_EXTRACT_ENABLED, "false").getItems());
-
-        ArgumentCaptor<SysConfig> captor = ArgumentCaptor.forClass(SysConfig.class);
-        verify(configMapper).insert(captor.capture());
-        assertEquals(SysConfigService.KEY_TERM_EXTRACT_ENABLED, captor.getValue().getConfigKey());
-        assertEquals("false", captor.getValue().getConfigValue());
-        verify(sysConfigService, never()).getInt(eq(SysConfigService.KEY_CHUNK_TARGET_LENGTH), anyInt());
-        verify(sysConfigService).refresh();
     }
 
     @Test

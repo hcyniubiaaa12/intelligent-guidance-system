@@ -32,7 +32,7 @@ public final class DashboardDTO {
         /** 附注文案（环比等），null 表示不显示 */
         private String note;
         private Boolean warn;
-        /** 点击卡片跳转的管理端路由（如 /admin/terms），不可点击为 null */
+        /** 点击卡片跳转的管理端路由（如 /admin/kb），不可点击为 null */
         private String link;
     }
 
@@ -95,6 +95,15 @@ public final class DashboardDTO {
         private String tone;
         /** 是否存有可查看的证据快照 JSON */
         private Boolean hasEvidence;
+    }
+
+    /** 导诊记录导出预检条数 */
+    @Getter
+    @Setter
+    public static class ExportCountVO {
+        private Long count;
+        private Integer maxRows;
+        private Boolean exceeded;
     }
 
     /** 单条导诊记录的证据回放详情（按需加载） */

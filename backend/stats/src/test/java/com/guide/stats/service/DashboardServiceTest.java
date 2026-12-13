@@ -1,5 +1,6 @@
 package com.guide.stats.service;
 
+import com.alibaba.excel.EasyExcel;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.guide.chat.entity.ChatMessage;
@@ -13,7 +14,6 @@ import com.guide.common.util.PageUtil;
 import com.guide.kb.entity.Dept;
 import com.guide.kb.mapper.DeptMapper;
 import com.guide.kb.mapper.KbDocMapper;
-import com.guide.kb.mapper.MedicalTermMapper;
 import com.guide.kb.service.KbDocService;
 import com.guide.stats.dto.DashboardDTO;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,9 +21,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -48,7 +52,6 @@ class DashboardServiceTest {
     private DeptMapper deptMapper;
     private KbDocMapper kbDocMapper;
     private KbDocService kbDocService;
-    private MedicalTermMapper medicalTermMapper;
     private DashboardService service;
 
     @BeforeEach
@@ -58,9 +61,8 @@ class DashboardServiceTest {
         deptMapper = mock(DeptMapper.class);
         kbDocMapper = mock(KbDocMapper.class);
         kbDocService = mock(KbDocService.class);
-        medicalTermMapper = mock(MedicalTermMapper.class);
         service = new DashboardService(guideRecordMapper, chatMessageMapper, deptMapper,
-                kbDocMapper, kbDocService, medicalTermMapper);
+                kbDocMapper, kbDocService);
     }
 
     private static Map<String, Object> convRow(long total, long registered) {
@@ -106,9 +108,6 @@ class DashboardServiceTest {
         when(guideRecordMapper.selectCount(any()))
                 .thenReturn(3L)
                 .thenReturn(30L);
-        when(medicalTermMapper.selectCount(any()))
-                .thenReturn(5L)
-                .thenReturn(20L);
         when(kbDocMapper.selectCount(any()))
                 .thenReturn(2L)
                 .thenReturn(10L);
@@ -140,23 +139,9 @@ class DashboardServiceTest {
 
         DashboardDTO.KpiVO kbTodo = overview.getKpis().get(3);
         assertThat(kbTodo.getLabel()).isEqualTo("知识库待处理");
-        assertThat(kbTodo.getValue()).isEqualTo("7 项");
-        assertThat(kbTodo.getWarn()).isTrue();
-        assertThat(kbTodo.getNote()).isEqualTo("待确认术语 5 · 入库失败文档 2");
-        assertThat(kbTodo.getLink()).isEqualTo("/admin/terms");
-    }
-
-    @Test
-    @DisplayName("知识库待处理仅有失败文档时，跳转路由指向知识库文档管理")
-    void kbTodoLinkPointsToDocTabWhenOnlyFailedDocsExist() {
-        when(guideRecordMapper.selectMaps(any())).thenReturn(List.of());
-        when(guideRecordMapper.selectCount(any())).thenReturn(0L);
-        when(medicalTermMapper.selectCount(any())).thenReturn(0L).thenReturn(5L);
-        when(kbDocMapper.selectCount(any())).thenReturn(2L).thenReturn(6L);
-
-        DashboardDTO.KpiVO kbTodo = service.overview(7).getKpis().get(3);
-
         assertThat(kbTodo.getValue()).isEqualTo("2 项");
+        assertThat(kbTodo.getWarn()).isTrue();
+        assertThat(kbTodo.getNote()).isEqualTo("入库失败文档 2 份，请检查或重新处理");
         assertThat(kbTodo.getLink()).isEqualTo("/admin/kb");
     }
 
@@ -170,7 +155,6 @@ class DashboardServiceTest {
                 .thenReturn(List.of(adoptRow(0, 0, 0, 0)))
                 .thenReturn(List.of());
         when(guideRecordMapper.selectCount(any())).thenReturn(0L);
-        when(medicalTermMapper.selectCount(any())).thenReturn(0L);
         when(kbDocMapper.selectCount(any())).thenReturn(0L);
 
         DashboardDTO.OverviewVO empty = service.overview(7);
@@ -209,7 +193,6 @@ class DashboardServiceTest {
                 .thenReturn(List.of(dayRow))
                 .thenReturn(List.of());
         when(guideRecordMapper.selectCount(any())).thenReturn(0L);
-        when(medicalTermMapper.selectCount(any())).thenReturn(0L);
         when(kbDocMapper.selectCount(any())).thenReturn(0L);
 
         List<DashboardDTO.TrendVO> trend = service.overview(3).getTrend();
@@ -234,7 +217,6 @@ class DashboardServiceTest {
                 .thenReturn(List.of())
                 .thenReturn(List.of(deptCountRow("d1", 6L), deptCountRow("d2", 2L)));
         when(guideRecordMapper.selectCount(any())).thenReturn(0L);
-        when(medicalTermMapper.selectCount(any())).thenReturn(0L);
         when(kbDocMapper.selectCount(any())).thenReturn(0L);
         when(deptMapper.selectList(any())).thenReturn(List.of(dept("d1", "心血管内科"), dept("d2", "呼吸内科")));
         when(kbDocService.countChunksByDept()).thenReturn(Map.of("d1", 18L));
@@ -368,6 +350,193 @@ class DashboardServiceTest {
                 .isInstanceOf(BizException.class)
                 .extracting(e -> ((BizException) e).getCode())
                 .isEqualTo(ErrorCode.RECORD_NOT_FOUND.getCode());
+    }
+
+    @Test
+    @DisplayName("导出预检：支持预设天数与自定义日期区间，校验超限标记与非法参数")
+    void countExportRecordsValidatesWindowAndOverflow() {
+        when(guideRecordMapper.selectCount(any()))
+                .thenReturn(42L)
+                .thenReturn(10_001L);
+
+        DashboardDTO.ExportCountVO normal = service.countExportRecords("blind", 7, null, null);
+        assertThat(normal.getCount()).isEqualTo(42L);
+        assertThat(normal.getMaxRows()).isEqualTo(DashboardService.EXPORT_MAX_ROWS);
+        assertThat(normal.getExceeded()).isFalse();
+
+        LocalDate today = LocalDate.now();
+        DashboardDTO.ExportCountVO overflow = service.countExportRecords("all", null, today.minusDays(2), today);
+        assertThat(overflow.getCount()).isEqualTo(10_001L);
+        assertThat(overflow.getExceeded()).isTrue();
+
+        assertThatThrownBy(() -> service.countExportRecords("all", null, today, null))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
+
+        assertThatThrownBy(() -> service.countExportRecords("all", null, today, today.minusDays(1)))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
+
+        assertThatThrownBy(() -> service.countExportRecords("all", null, today.minusDays(90), today))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
+
+        assertThatThrownBy(() -> service.countExportRecords("all", 91, null, null))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
+    }
+
+    @Test
+    @DisplayName("导出拦截：0 条或超过 10,000 条直接拒绝，正常条数返回导出计划")
+    void prepareExportEnforcesGuards() {
+        when(guideRecordMapper.selectCount(any()))
+                .thenReturn(0L)
+                .thenReturn(10_001L)
+                .thenReturn(128L);
+
+        assertThatThrownBy(() -> service.prepareExport("all", 7, null, null))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
+
+        assertThatThrownBy(() -> service.prepareExport("all", 30, null, null))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
+
+        DashboardService.ExportPlan plan = service.prepareExport("BLIND", 7, null, null);
+        assertThat(plan.filter()).isEqualTo("blind");
+        assertThat(plan.total()).isEqualTo(128L);
+    }
+
+    @Test
+    @DisplayName("流式导出 Excel：验证 7 列表头、完整主诉、挂号方式中文与公式注入转义")
+    void writeExportStreamsSevenColumnsWithSanitization() {
+        GuideRecord r1 = guideRecord("g1", "s1", "d1", "d1", RegisterSource.AGENT,
+                0.88, 1, 1, LocalDateTime.of(2026, 12, 13, 17, 12, 48));
+        GuideRecord r2 = guideRecord("g2", "s2", "d1", "d2", RegisterSource.AGENT_MODIFIED,
+                0.74, 0, 1, LocalDateTime.of(2026, 12, 13, 16, 45, 19));
+        GuideRecord r3 = guideRecord("g3", "s3", "d2", "d1", RegisterSource.MANUAL,
+                0.53, 0, 0, LocalDateTime.of(2026, 12, 13, 15, 20, 7));
+        GuideRecord r4 = guideRecord("g4", "s4", "d1", null, null,
+                null, null, null, LocalDateTime.of(2026, 12, 13, 14, 3, 52));
+        GuideRecord r5 = guideRecord("g5", "s5", "d1", null, null,
+                0.42, null, null, LocalDateTime.of(2026, 12, 13, 11, 1, 2));
+
+        String longComplaint = "连续三天晚饭后右上腹隐痛并伴随轻微恶心反酸，弯腰或平躺时加重，无发热黄疸，想问该挂消化内科还是肝胆外科";
+        when(guideRecordMapper.selectList(any())).thenReturn(List.of(r1, r2, r3, r4, r5));
+        when(chatMessageMapper.selectList(any())).thenReturn(List.of(
+                userMsg("s1", longComplaint),
+                userMsg("s2", "=1+1 恶意表达式"),
+                userMsg("s3", "+86 联系方式"),
+                userMsg("s4", "-cmd|calc"),
+                userMsg("s5", "\t@SUM(A1:A2)")
+        ));
+        when(deptMapper.selectList(any())).thenReturn(List.of(dept("d1", "消化内科"), dept("d2", "心血管内科")));
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        DashboardService.ExportPlan plan = new DashboardService.ExportPlan(
+                "all", LocalDateTime.of(2026, 12, 7, 0, 0), null, 5);
+        service.writeExport(plan, out);
+
+        List<Map<Integer, String>> rows = EasyExcel.read(new ByteArrayInputStream(out.toByteArray()))
+                .headRowNumber(0)
+                .sheet()
+                .doReadSync();
+
+        assertThat(rows).hasSize(6);
+        Map<Integer, String> header = rows.get(0);
+        assertThat(header).containsEntry(0, "时间")
+                .containsEntry(1, "主诉摘要")
+                .containsEntry(2, "推荐科室")
+                .containsEntry(3, "置信度")
+                .containsEntry(4, "实际科室")
+                .containsEntry(5, "挂号方式")
+                .containsEntry(6, "结果");
+        assertThat(header).hasSize(7);
+
+        Map<Integer, String> row1 = rows.get(1);
+        assertThat(row1.get(0)).isEqualTo("2026-12-13 17:12:48");
+        assertThat(row1.get(1)).isEqualTo(longComplaint);
+        assertThat(row1.get(2)).isEqualTo("消化内科");
+        assertThat(row1.get(3)).isEqualTo("88%");
+        assertThat(row1.get(4)).isEqualTo("消化内科");
+        assertThat(row1.get(5)).isEqualTo("代挂");
+        assertThat(row1.get(6)).isEqualTo("top-1 命中");
+
+        assertThat(rows.get(2).get(1)).isEqualTo("'=1+1 恶意表达式");
+        assertThat(rows.get(2).get(5)).isEqualTo("代挂·已改");
+        assertThat(rows.get(2).get(6)).isEqualTo("top-3 命中");
+
+        assertThat(rows.get(3).get(1)).isEqualTo("'+86 联系方式");
+        assertThat(rows.get(3).get(5)).isEqualTo("自挂");
+        assertThat(rows.get(3).get(6)).isEqualTo("未命中");
+
+        assertThat(rows.get(4).get(1)).isEqualTo("'-cmd|calc");
+        assertThat(rows.get(4).get(3)).isEqualTo("—");
+        assertThat(rows.get(4).get(4)).isEqualTo("—");
+        assertThat(rows.get(4).get(5)).isEqualTo("—");
+        assertThat(rows.get(4).get(6)).isEqualTo("未反馈");
+
+        assertThat(rows.get(5).get(1)).isEqualTo("'@SUM(A1:A2)");
+    }
+
+    @Test
+    @DisplayName("流式导出游标分批：超过单批 500 条时自动带 (created_at, id) 键集游标续拉")
+    void writeExportPaginatesWithKeysetCursorAcrossBatches() {
+        List<GuideRecord> batch1 = new ArrayList<>(DashboardService.EXPORT_BATCH_SIZE);
+        LocalDateTime base = LocalDateTime.of(2026, 12, 13, 12, 0, 0);
+        for (int i = 0; i < DashboardService.EXPORT_BATCH_SIZE; i++) {
+            batch1.add(guideRecord("id_" + i, "s_" + i, "d1", null, null, 0.8, null, null, base.minusSeconds(i)));
+        }
+        GuideRecord lastRow = guideRecord("id_tail", "s_tail", "d1", null, null, 0.8, null, null, base.minusHours(2));
+
+        when(guideRecordMapper.selectList(any()))
+                .thenReturn(batch1)
+                .thenReturn(List.of(lastRow));
+        when(deptMapper.selectList(any())).thenReturn(List.of(dept("d1", "消化内科")));
+        when(chatMessageMapper.selectList(any())).thenReturn(List.of());
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        DashboardService.ExportPlan plan = new DashboardService.ExportPlan("all", base.minusDays(7), null, 501);
+        service.writeExport(plan, out);
+
+        ArgumentCaptor<QueryWrapper<GuideRecord>> captor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(guideRecordMapper, times(2)).selectList(captor.capture());
+        assertThat(captor.getAllValues().get(1).getSqlSegment()).contains("created_at").contains("id");
+
+        List<Map<Integer, String>> rows = EasyExcel.read(new ByteArrayInputStream(out.toByteArray()))
+                .headRowNumber(0)
+                .sheet()
+                .doReadSync();
+        assertThat(rows).hasSize(DashboardService.EXPORT_BATCH_SIZE + 2);
+    }
+
+    private static GuideRecord guideRecord(String id, String sessionId, String recDeptId, String actualDeptId,
+                                           RegisterSource source, Double confidence, Integer top1, Integer top3,
+                                           LocalDateTime createdAt) {
+        GuideRecord record = new GuideRecord();
+        record.setId(id);
+        record.setSessionId(sessionId);
+        record.setRecDeptId(recDeptId);
+        record.setActualDeptId(actualDeptId);
+        record.setRegisterSource(source);
+        record.setConfidence(confidence);
+        record.setTop1Hit(top1);
+        record.setTop3Hit(top3);
+        record.setCreatedAt(createdAt);
+        return record;
+    }
+
+    private static ChatMessage userMsg(String sessionId, String content) {
+        ChatMessage m = new ChatMessage();
+        m.setSessionId(sessionId);
+        m.setContent(content);
+        return m;
     }
 
     private static String weekLabel(DayOfWeek dayOfWeek) {

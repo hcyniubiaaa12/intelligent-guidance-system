@@ -9,7 +9,6 @@ import com.guide.chat.event.SensitiveHitEvent;
 import com.guide.chat.port.SensitiveHitCounter;
 import com.guide.chat.support.SensitiveTextNormalizer;
 import com.guide.common.config.PromptProperties;
-import com.guide.kb.service.MedicalTermService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -25,9 +24,6 @@ import java.util.Optional;
  * <p>医院导诊的敏感词与通用内容审核不同：部位/症状名词（胸、腹、下体等）是分诊核心信息，不能拦；
  * 真正要拦的是过激言论与辱骂。「疼死了」「要死了」是真实痛苦表达，不拦。
  *
- * <p>判定口径（对齐 6.1 的"白名单优先、宁可少拦"）：命中的禁止词**本身**是医学术语白名单里的词 →
- * 放行（防误杀）；否则拦截。这样既不会因主诉里出现"胸"而漏掉脏话，也不会因词库里混入部位词而误杀主诉。
- *
  * <p>词库实时查表（表小且带索引），不缓存不落 Redis——管理端增删停用即时生效。
  *
  * <p>分工：本类只做「入口判定 + 命中落库 + 触发处置」；阈值口径在 {@link SensitiveViolationService}，
@@ -39,7 +35,6 @@ import java.util.Optional;
 public class SensitiveGuard {
 
     private final SensitiveWordMapper sensitiveWordMapper;
-    private final MedicalTermService medicalTermService;
     private final SensitiveHitRecorder hitRecorder;
     private final PromptProperties prompts;
     private final SensitiveHitCounter hitCounter;
@@ -83,13 +78,6 @@ public class SensitiveGuard {
             }
             if (word.getType() == SensitiveWordType.WATCH) {
                 watchHits.add(word);
-                continue;
-            }
-            if (medicalTermService.isTerm(word.getWord())) {
-                // 白名单优先：该词本身是医学术语（部位/症状），防误杀放行。
-                // 精确匹配，不能用子串——白名单含「心/头/手」等单字，子串判定会让「黑心医院」漏拦。
-                // 也不计命中：它本就不该在词库里，记了会污染命中统计与阈值判定
-                log.debug("入口校验：禁止词「{}」在医学术语白名单内，放行且不计命中", word.getWord());
                 continue;
             }
             bannedHits.add(word);

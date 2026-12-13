@@ -7,7 +7,6 @@ import com.guide.auth.service.UserViolationService;
 import com.guide.chat.event.SensitiveHitEvent;
 import com.guide.chat.port.SensitiveHitCounter;
 import com.guide.common.config.PromptProperties;
-import com.guide.kb.service.MedicalTermService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,7 +39,6 @@ class SensitiveGuardTest {
     private static final String SESSION = "s1";
 
     private SensitiveWordMapper wordMapper;
-    private MedicalTermService termService;
     private ApplicationEventPublisher eventPublisher;
     private SensitiveHitCounter hitCounter;
     private UserViolationService violationStore;
@@ -51,7 +49,6 @@ class SensitiveGuardTest {
     @BeforeEach
     void setUp() {
         wordMapper = mock(SensitiveWordMapper.class);
-        termService = mock(MedicalTermService.class);
         eventPublisher = mock(ApplicationEventPublisher.class);
         hitCounter = mock(SensitiveHitCounter.class);
         violationStore = mock(UserViolationService.class);
@@ -61,7 +58,7 @@ class SensitiveGuardTest {
         prompts.getChat().setWarnReply("请注意用语。");
         prompts.getChat().setMuteReply("因多次发送不当内容，暂时无法发言。");
         when(wordMapper.incrementHitCount(any())).thenReturn(1);
-        guard = new SensitiveGuard(wordMapper, termService, new SensitiveHitRecorder(wordMapper, eventPublisher), prompts,
+        guard = new SensitiveGuard(wordMapper, new SensitiveHitRecorder(wordMapper, eventPublisher), prompts,
                 hitCounter, violationStore, violationService);
 
         when(wordMapper.selectList(any())).thenReturn(List.of(word("w1", "骂人的话", SensitiveWordType.BANNED),
@@ -112,18 +109,6 @@ class SensitiveGuardTest {
         verify(eventPublisher).publishEvent(event.capture());
         assertEquals(SensitiveHitEvent.BLOCKED, event.getValue().action());
         assertEquals("w1", event.getValue().wordId());
-    }
-
-    @Test
-    @DisplayName("禁止词本身在医学术语白名单里：放行，且不计命中（防误杀，也防污染统计）")
-    void whitelistedBannedWordPassesWithoutCounting() {
-        when(termService.isTerm("骂人的话")).thenReturn(true);
-
-        SensitiveGuard.GuardResult result = guard.check(USER, SESSION, "骂人的话");
-
-        assertEquals(SensitiveGuard.GuardResult.Action.PASS, result.action());
-        verify(eventPublisher, never()).publishEvent(any());
-        verify(wordMapper, never()).incrementHitCount(any());
     }
 
     @Test

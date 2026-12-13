@@ -26,7 +26,6 @@ import com.guide.common.config.PromptProperties;
 import com.guide.common.event.TurnCompletedEvent;
 import com.guide.common.util.CancelToken;
 import com.guide.kb.service.DeptService;
-import com.guide.kb.service.MedicalTermService;
 import com.guide.llm.client.ChatModel;
 import com.guide.llm.client.ChatMsg;
 import com.guide.llm.client.ChatTurnResult;
@@ -108,7 +107,6 @@ class ChatServiceCheckpointTest {
         GuideService guideService = mock(GuideService.class);
         SensitiveGuard sensitiveGuard = mock(SensitiveGuard.class);
         DeptService deptService = mock(DeptService.class);
-        MedicalTermService medicalTermService = mock(MedicalTermService.class);
         RecommendableDepts recommendableDepts = mock(RecommendableDepts.class);
         SysConfigService sysConfigService = mock(SysConfigService.class);
         HealthProfileService healthProfileService = mock(HealthProfileService.class);
@@ -128,7 +126,7 @@ class ChatServiceCheckpointTest {
         prompts.getAgent().setTerminalToolRules("TOOL_RULES");
         prompts.getAgent().setRepairInstruction("补判JSON");
 
-        realRule = new SufficiencyRule(medicalTermService, prompts);
+        realRule = new SufficiencyRule(prompts);
         activeTurnRegistry = new ActiveTurnRegistry();
         checkpointService = new CheckpointService(checkpointMapper, JSON);
         scriptedModel = new ScriptedModel();
@@ -241,7 +239,7 @@ class ChatServiceCheckpointTest {
                 traceService, contextBuilder, promptBuilder, answerParser, legacyPipeline, turnSupport, JSON,
                 activeTurnRegistry, checkpointService, System::currentTimeMillis);
         chatService = new ChatService(sessionMapper, messageMapper, guideService, sensitiveGuard,
-                realRule, deptService, medicalTermService, sysConfigService, executor, eventPublisher,
+                realRule, deptService, sysConfigService, executor, eventPublisher,
                 legacyPipeline, agentLoopService, props, turnSupport, activeTurnRegistry, checkpointService);
     }
 

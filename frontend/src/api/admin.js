@@ -137,41 +137,7 @@ export function createKbDept(data) {
   return http.post('/admin/kb/depts', data)
 }
 
-// 术语白名单（含停用）：source = llm_extract / manual，与 keyword、enabled 组合。
-// 「待确认」= source=llm_extract + enabled=false，两个条件都要带——只用 enabled=false
-// 会把管理员故意停用的人工词也算进去，那个数字会骗人
-export function pageKbTerms(params) {
-  return http.get('/admin/kb/terms', { params })
-}
-
-// 批量启用待确认术语：ids 是当前待确认清单的 id，上限 500（后端拦）。
-// 只对「模型抽取且未生效」的行生效，人工词与人工停用的词会被跳过——返回值是**实际**启用条数
-export function batchEnableKbTerms(ids) {
-  return http.post('/admin/kb/terms/batch-enable', { ids })
-}
-
-
-export function toggleKbTerm(termId) {
-  return http.post(`/admin/kb/terms/${termId}/toggle`)
-}
-
-// 新增术语：默认人工维护、启用并立即进入入口判定（校验与判重在 kb，前端只透传后端文案）
-export function createKbTerm(data) {
-  return http.post('/admin/kb/terms', data)
-}
-
-// 编辑术语：只改词面与类型；启用状态走 toggle、来源保持原值（规则同样在 kb）
-export function updateKbTerm(termId, data) {
-  return http.put(`/admin/kb/terms/${termId}`, data)
-}
-
-// 删除术语：逻辑删除（不是停用），同词重新新增即恢复；历史导诊记录读证据快照、不受影响
-export function deleteKbTerm(termId) {
-  return http.delete(`/admin/kb/terms/${termId}`)
-}
-
-// —— 知识库页参数（sys_config 的 KB 组：切分三档 + 术语人工审核开关）——
-// 审核开关与术语列表同页：抽出了什么 / 要不要我确认，是一件事的两半
+// —— 知识库页参数（sys_config 的 KB 组：切分三档与父块上限）——
 export function getKbParams() {
   return http.get('/admin/kb/params')
 }
@@ -194,4 +160,29 @@ export function pageGuideRecords(params) {
 // 单条导诊记录的证据快照（按需加载）
 export function getGuideRecordEvidence(id) {
   return http.get(`/admin/dashboard/records/${id}/evidence`)
+}
+
+// 导诊记录导出预检条数
+export function countExportGuideRecords(params) {
+  return http.get('/admin/dashboard/records/export/count', { params })
+}
+
+// 导诊记录流式导出（responseType: blob；若后端校验失败返回 JSON，显式解析错误文案）
+export async function exportGuideRecords(params) {
+  const blob = await http.get('/admin/dashboard/records/export', {
+    params,
+    responseType: 'blob',
+    timeout: 60000
+  })
+  if (blob instanceof Blob && blob.type.includes('application/json')) {
+    let message = '导出失败，请稍后重试'
+    try {
+      const parsed = JSON.parse(await blob.text())
+      if (parsed?.message) message = parsed.message
+    } catch {
+      // 解析失败保留通用错误提示
+    }
+    throw new Error(message)
+  }
+  return blob
 }

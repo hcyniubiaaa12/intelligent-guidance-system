@@ -115,57 +115,8 @@ public class KbAdminController {
         return Result.ok();
     }
 
-    /** 术语白名单（含停用；enabled 不传即全部；source = llm_extract / manual，不传即全部来源） */
-    @GetMapping("/terms")
-    public Result<KbAdminDTO.PageVO<KbAdminDTO.TermVO>> terms(@RequestParam(defaultValue = "1") long page,
-                                                              @RequestParam(defaultValue = "10") long size,
-                                                              @RequestParam(required = false) String keyword,
-                                                              @RequestParam(required = false) Boolean enabled,
-                                                              @RequestParam(required = false) String source) {
-        return Result.ok(kbAdminService.terms(keyword, enabled, source, page, size));
-    }
-
     /**
-     * 批量启用待确认术语（模型抽取且未生效）；body {@code { ids: [] }}，上限 500。
-     * 返回**实际**启用条数——前端拿它做 toast，而不是回显请求条数（人工词会被跳过）。
-     */
-    @PostMapping("/terms/batch-enable")
-    public Result<Integer> batchEnableTerms(@RequestBody(required = false) KbAdminDTO.TermBatchEnableReq req) {
-        return Result.ok(kbAdminService.batchEnable(req == null ? null : req.getIds()));
-    }
-
-    /** 新增术语：默认人工维护、立即生效（领域规则在 kb，含物理判重与复活） */
-    @PostMapping("/terms")
-    public Result<KbAdminDTO.TermVO> createTerm(@Valid @RequestBody KbAdminDTO.TermReq request) {
-        return Result.ok(kbAdminService.createTerm(request));
-    }
-
-    /** 编辑术语：只改词面与类型；来源与启停状态保持原值（领域规则在 kb） */
-    @PutMapping("/terms/{termId}")
-    public Result<KbAdminDTO.TermVO> updateTerm(@PathVariable String termId,
-                                                @Valid @RequestBody KbAdminDTO.TermReq request) {
-        return Result.ok(kbAdminService.updateTerm(termId, request));
-    }
-
-    /** 启用/停用术语：立即刷新内存白名单（chat 入口的防误杀闸门） */
-    @PostMapping("/terms/{termId}/toggle")
-    public Result<KbAdminDTO.TermVO> toggleTerm(@PathVariable String termId) {
-        return Result.ok(kbAdminService.toggleTerm(termId));
-    }
-
-    /** 删除术语：逻辑删除，同词新增即恢复（领域规则在 kb） */
-    @DeleteMapping("/terms/{termId}")
-    public Result<Void> deleteTerm(@PathVariable String termId) {
-        kbAdminService.deleteTerm(termId);
-        return Result.ok();
-    }
-
-    /**
-     * 知识库页参数（KB 组）：切分参数 + **术语人工审核开关**。
-     *
-     * <p>与敏感词页「处置规则与词库同页」同一判据：审核开关决定"抽出的词要不要我确认"，
-     * 而待确认列表就在本页——把它留在 LLM 配置页，等于让管理员在两个不相关的页面之间来回找。
-     * 形状照抄 {@code SensitiveWordAdminController} 的那组，不另造 DTO。
+     * 知识库页参数（KB 组）：切分与父块长度参数。
      */
     @GetMapping("/params")
     public Result<List<SysConfigAdminDTO.ParamVO>> params() {

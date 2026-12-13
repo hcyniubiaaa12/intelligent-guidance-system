@@ -1,7 +1,6 @@
 package com.guide.chat.service;
 
 import com.guide.common.config.PromptProperties;
-import com.guide.kb.service.MedicalTermService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -14,33 +13,21 @@ import java.util.regex.Pattern;
  *
  * <p>两类拦法：
  * <ol>
- *   <li><b>确定性无效输入</b>（{@link #noSignal}）：语气词、寒暄（中英文）、说不出、纯符号。**不区分轮次**——
+ *   <li><b>确定性无效输入</b>（{@link #noSignal}）：语气词、寒暄（中英文）、说不出、纯符号。不区分轮次——
  *       这类输入在任何上下文下都不含分诊信息，拦掉省一次模型调用。</li>
- *   <li><b>首条主诉过于笼统</b>（{@link #tooVague}）：过短且未命中术语（如"我不舒服"）。
- *       只有自由陈述才要求它自带"部位 + 症状"。</li>
+ *   <li><b>首条主诉过于笼统</b>（{@link #tooVague}）：单字主诉（如「疼」）或明确无具体部位/症状的
+ *       笼统短句（如「我不舒服」「帮我看看」）；明确症状短词（如「胸痛」「发烧」）及挂号意图直接放行。</li>
  * </ol>
  *
  * <p><b>应答轮（追问之后）刻意不叠加内容门槛</b>：追问的回答天然是短句、且大量用口语
- * （"三天了""左边，按压更疼""还拉肚子""没有发烧"），而术语白名单是书面词形
- * （没有"疼/肚子/发烧/拉肚子"这类别名），拿"未命中术语"当闸门会系统性误杀有效回答。
- * 应答轮的语义判断交给持有完整历史的第二层（判定与生成合并为一次 LLM 调用，由 PromptBuilder 承担）。
+ * （"三天了""左边，按压更疼""还拉肚子""没有发烧"），应答轮的语义判断交给持有完整历史的第二层。
  */
 @Service
 @RequiredArgsConstructor
 public class SufficiencyRule {
 
-    /** 过短阈值：低于此长度且不含任何医学术语，判为信息不足（仅首条主诉） */
-    private static final int MIN_CHARS = 6;
-
     /**
-     * 确定性无效输入词表：整条消息（去尾部标点、**大小写与空白归一**后）**精确等于**其中一项时判为无效。
-     *
-     * <p>必须整条精确匹配、不能子串——否则"没有发烧""不知道怎么说"这类有效回答会被误杀。
-     * 也刻意不收"没有/是的/对/好的/行"等否定与确认应答：它们在追问上下文里正是有效回答。
-     *
-     * <p>英文只收**呼叫与问候**（hello/hi/hey/good morning…），理由与中文那批完全一样：
-     * 患者可能先用一句招呼开场、还没说症状。同样**不收 yes/no/ok/thanks**——对应中文的
-     * "是的/没有/好的"，是应答不是寒暄，按既有约定一律放行交给模型。
+     * 确定性无效输入词表：整条消息（去尾部标点、大小写与空白归一后）精确等于其中一项时判为无效。
      */
     private static final Set<String> NOISE_WORDS = Set.of(
             // 语气词 / 无实义应答
@@ -53,10 +40,18 @@ public class SufficiencyRule {
             "不知道", "不知道啊", "不清楚", "不明白", "不晓得", "说不好", "我也说不清",
             "随便", "都行", "都可以", "你看着办", "你说呢");
 
+    /**
+     * 首条过于笼统短句：整条归一后精确匹配才拦，避免误伤「我肚子不舒服」「头有点疼」等真实主诉。
+     */
+    private static final Set<String> VAGUE_PHRASES = Set.of(
+            "不舒服", "我不舒服", "难受", "我难受", "有点难受", "有点不舒服",
+            "身体不舒服", "浑身不舒服", "不太舒服", "帮我看看", "看看病", "看病",
+            "挂什么科", "看什么科", "去什么科", "我生病了", "生病了");
+
     /** 尾部标点/符号/空白：判无效前先剥掉，避免"在吗？"这类变体漏判 */
     private static final Pattern TRAILING_NOISE = Pattern.compile("[\\p{P}\\p{S}\\s]+$");
 
-    /** 连续空白折叠："hi   there" 与 "hi there" 应当同判（英文短语有空格，中文没有） */
+    /** 连续空白折叠："hi   there" 与 "hi there" 应当同判 */
     private static final Pattern INNER_SPACES = Pattern.compile("\\s+");
 
     /**
@@ -65,7 +60,6 @@ public class SufficiencyRule {
      */
     private static final Pattern BOOKING_INTENT = Pattern.compile("挂个?号|代挂|约个?号|挂个?\\p{IsHan}{1,4}科");
 
-    private final MedicalTermService medicalTermService;
     private final PromptProperties prompts;
 
     /**
@@ -80,15 +74,9 @@ public class SufficiencyRule {
         if (text.isEmpty() || NOISE_WORDS.contains(text)) {
             return true;
         }
-        // 只含数字的（如"38.5"）不算无效——体温这类答案是有效信息，故用 isLetterOrDigit
         return text.codePoints().noneMatch(Character::isLetterOrDigit);
     }
 
-    /**
-     * 归一：剥掉尾部标点符号 → 折叠内部连续空白 → 转小写。
-     * 转小写是为了让 "Hello"/"HI!" 与词表里的 "hello"/"hi" 同判（中文不受影响）；
-     * 折叠空白是因为英文短语带空格，"hi   there" 不该因为多打了个空格就漏判。
-     */
     private String normalize(String content) {
         String text = TRAILING_NOISE.matcher(content).replaceAll("").trim();
         return INNER_SPACES.matcher(text).replaceAll(" ").toLowerCase(Locale.ROOT);
@@ -102,16 +90,20 @@ public class SufficiencyRule {
         return BOOKING_INTENT.matcher(content.trim()).find();
     }
 
-    /** 是否为过于笼统的首条主诉：过短且未命中术语（明确挂号意愿除外） */
+    /** 是否为过于笼统的首条主诉：单字或明确笼统短句（明确挂号意愿除外） */
     public boolean tooVague(String content) {
         if (content == null) {
             return true;
         }
-        String text = content.trim();
-        if (isBookingIntent(text)) {
+        String raw = content.trim();
+        if (isBookingIntent(raw)) {
             return false;
         }
-        return text.length() < MIN_CHARS && !medicalTermService.matches(text);
+        String text = normalize(raw);
+        if (text.isEmpty() || text.codePointCount(0, text.length()) < 2) {
+            return true;
+        }
+        return VAGUE_PHRASES.contains(text);
     }
 
     /** 模板追问话术：来自 prompts.yml 的 prompts.chat.template-question */

@@ -42,6 +42,7 @@
         <springdoc.version>2.5.0</springdoc.version>
         <!-- Tika 2.x 与 Spring Boot 3.2 同代；只引 html 模块，见 kb/pom.xml 的说明 -->
         <tika.version>2.9.4</tika.version>
+        <easyexcel.version>4.0.3</easyexcel.version>
     </properties>
 
     <dependencyManagement>
@@ -124,6 +125,11 @@
                 <groupId>org.springdoc</groupId>
                 <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
                 <version>${springdoc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.alibaba</groupId>
+                <artifactId>easyexcel</artifactId>
+                <version>${easyexcel.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

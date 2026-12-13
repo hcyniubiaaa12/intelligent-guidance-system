@@ -19,8 +19,6 @@ import com.guide.common.model.LayoutBlock;
 import com.guide.feedback.enums.FilterAction;
 import com.guide.kb.enums.DocFailType;
 import com.guide.kb.enums.DocStatus;
-import com.guide.kb.enums.TermSource;
-import com.guide.kb.enums.TermType;
 import com.guide.memory.enums.CandidateField;
 import com.guide.memory.enums.CandidateOp;
 import com.guide.memory.enums.CandidateRelation;
@@ -58,7 +56,7 @@ class EnumConventionTest {
             UserRole.class, UserStatus.class, SensitiveWordType.class, ViolationLevel.class,
             SessionStatus.class, MessageRole.class, RegisterSource.class, ToolTraceStatus.class,
             CheckpointStatus.class, CheckpointStage.class,
-            DocStatus.class, DocFailType.class, TermType.class, TermSource.class,
+            DocStatus.class, DocFailType.class,
             FilterAction.class,
             IngestStage.class, IngestStatus.class,
             // 健康档案：性别入库（male/female）、标签词表类别（chronic/medication/allergy/surgery）。

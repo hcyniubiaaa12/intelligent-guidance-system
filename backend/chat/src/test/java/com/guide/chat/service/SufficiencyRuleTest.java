@@ -1,29 +1,24 @@
 package com.guide.chat.service;
 
 import com.guide.common.config.PromptProperties;
-import com.guide.kb.service.MedicalTermService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
- * 规则硬门槛单测：无效输入全轮次拦、应答轮有效短回答不被误杀、首条门槛口径不变。
+ * 规则硬门槛单测：无效输入全轮次拦、应答轮有效短回答不被误杀、首条笼统门槛与放行口径。
  */
 class SufficiencyRuleTest {
 
     private static final String QUESTION = "请补充一下部位、感觉和持续时间。";
     private static final String QUESTION_REPEAT = "我还是没听到症状相关的信息，可以这样说：胸口闷三天了。";
 
-    private final MedicalTermService terms = mock(MedicalTermService.class);
-
     private SufficiencyRule rule() {
         PromptProperties prompts = new PromptProperties();
         prompts.getChat().setTemplateQuestion(QUESTION);
         prompts.getChat().setTemplateQuestionRepeat(QUESTION_REPEAT);
-        return new SufficiencyRule(terms, prompts);
+        return new SufficiencyRule(prompts);
     }
 
     @Test
@@ -92,7 +87,7 @@ class SufficiencyRuleTest {
     }
 
     @Test
-    @DisplayName("口语短回答不算无效：白名单未命中也不拦（应答轮放行给模型）")
+    @DisplayName("口语短回答不算无效（应答轮放行给模型）")
     void keepsColloquialShortAnswers() {
         SufficiencyRule rule = rule();
         assertThat(rule.noSignal("三天了")).isFalse();
@@ -103,15 +98,20 @@ class SufficiencyRuleTest {
     }
 
     @Test
-    @DisplayName("首条门槛：过短且未命中术语才拦，命中术语或字数够都放行")
+    @DisplayName("首条门槛：单字与笼统短句拦截，具体短主诉（胸痛/发烧/我肚子不舒服）直接放行")
     void firstTurnGate() {
         SufficiencyRule rule = rule();
-        when(terms.matches("我肚子不舒服")).thenReturn(true);
 
+        assertThat(rule.tooVague(null)).isTrue();
+        assertThat(rule.tooVague("疼")).isTrue();
         assertThat(rule.tooVague("我不舒服")).isTrue();
+        assertThat(rule.tooVague("我不舒服！")).isTrue();
+        assertThat(rule.tooVague("帮我看看")).isTrue();
+
+        assertThat(rule.tooVague("胸痛")).isFalse();
+        assertThat(rule.tooVague("发烧")).isFalse();
         assertThat(rule.tooVague("我肚子不舒服")).isFalse();
         assertThat(rule.tooVague("最近总是胸口发闷还有点喘不上气")).isFalse();
-        assertThat(rule.tooVague(null)).isTrue();
     }
 
     @Test
@@ -127,7 +127,6 @@ class SufficiencyRuleTest {
         assertThat(rule.tooVague("帮我代挂")).isFalse();
         assertThat(rule.tooVague("帮我挂骨科")).isFalse();
 
-        // 无关短句仍维持既有拦截口径
         assertThat(rule.noSignal("你好")).isTrue();
         assertThat(rule.tooVague("疼")).isTrue();
         assertThat(rule.tooVague("我不舒服")).isTrue();

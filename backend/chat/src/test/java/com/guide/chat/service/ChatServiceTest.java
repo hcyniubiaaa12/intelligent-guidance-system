@@ -19,7 +19,6 @@ import com.guide.common.port.MemoryRecallPort;
 import com.guide.kb.entity.Dept;
 import com.guide.memory.service.MemoryInjectionService;
 import com.guide.kb.service.DeptService;
-import com.guide.kb.service.MedicalTermService;
 import com.guide.rag.RagService;
 import com.guide.rag.dto.DeptOption;
 import com.guide.rag.dto.RagContext;
@@ -95,7 +94,6 @@ class ChatServiceTest {
     private SysConfigService sysConfigService;
     private HealthProfileService healthProfileService;
     private DeptService deptService;
-    private MedicalTermService medicalTermService;
     private RecommendableDepts recommendableDepts;
     private MemoryInjectionService memoryInjectionService;
     private ApplicationEventPublisher eventPublisher;
@@ -112,7 +110,6 @@ class ChatServiceTest {
         sensitiveGuard = mock(SensitiveGuard.class);
         sufficiencyRule = mock(SufficiencyRule.class);
         deptService = mock(DeptService.class);
-        medicalTermService = mock(MedicalTermService.class);
         recommendableDepts = mock(RecommendableDepts.class);
         sysConfigService = mock(SysConfigService.class);
         healthProfileService = mock(HealthProfileService.class);
@@ -157,7 +154,7 @@ class ChatServiceTest {
                 ragService, new AnswerParser(new ObjectMapper()), healthProfileService,
                 memoryInjectionService, recommendableDepts, sysConfigService, turnSupport);
         chatService = new ChatService(sessionMapper, messageMapper, guideService, sensitiveGuard,
-                sufficiencyRule, deptService, medicalTermService, sysConfigService, executor, eventPublisher,
+                sufficiencyRule, deptService, sysConfigService, executor, eventPublisher,
                 legacyGuidePipeline, agentLoopService, agentProperties, turnSupport);
     }
 
@@ -704,23 +701,9 @@ class ChatServiceTest {
     }
 
     @Test
-    @DisplayName("医疗/症状类术语命中：mustRetrieve=true 传给 agent 循环（安全下限的输入）")
-    void agentReceivesMustRetrieveWhenMedicalTermMatches() {
-        agentProperties.setEnabled(true);
-        when(medicalTermService.matches("胸口闷三天，活动后加重")).thenReturn(true);
-
-        chatService.stream("u1", req("胸口闷三天，活动后加重"));
-
-        verify(agentLoopService).run(eq("u1"), any(), eq("胸口闷三天，活动后加重"), any(), any(),
-                eq(true), any());
-    }
-
-    @Test
-    @DisplayName("部位声明非空：即使主诉未命中术语白名单，mustRetrieve 仍为 true（工单 03 入口补强）")
+    @DisplayName("部位声明非空：mustRetrieve 为 true（工单 03 入口补强）")
     void agentReceivesMustRetrieveWhenPartsDeclared() {
         agentProperties.setEnabled(true);
-        // 口语「腰疼」不在书面术语表里，但患者已在人体图上标明部位 → 仍属医疗主诉
-        when(medicalTermService.matches("腰疼好几天了")).thenReturn(false);
 
         chatService.stream("u1", req("腰疼好几天了", null, List.of("腰部")));
 
@@ -734,7 +717,6 @@ class ChatServiceTest {
         agentProperties.setEnabled(true);
         ChatSession asked = ongoingSession(1);
         when(sessionMapper.selectById("s1234567890")).thenReturn(asked);
-        when(medicalTermService.matches("两天了，一阵一阵")).thenReturn(false);
 
         chatService.stream("u1", req("两天了，一阵一阵", "s1234567890", List.of("腰部")));
 
@@ -748,7 +730,7 @@ class ChatServiceTest {
         com.guide.common.config.PromptProperties prompts = new com.guide.common.config.PromptProperties();
         prompts.getChat().setTemplateQuestion(TEMPLATE);
         prompts.getChat().setTemplateQuestionRepeat(TEMPLATE_REPEAT);
-        SufficiencyRule realRule = new SufficiencyRule(medicalTermService, prompts);
+        SufficiencyRule realRule = new SufficiencyRule(prompts);
         SensitiveGuard sensitiveGuard = mock(SensitiveGuard.class);
         when(sensitiveGuard.check(anyString(), any(), anyString())).thenReturn(SensitiveGuard.GuardResult.pass());
         ThreadPoolTaskExecutor syncExecutor = mock(ThreadPoolTaskExecutor.class);
@@ -758,14 +740,13 @@ class ChatServiceTest {
         }).when(syncExecutor).execute(any(Runnable.class));
 
         agentProperties.setEnabled(true);
-        when(medicalTermService.matches("帮我挂号")).thenReturn(false);
 
         GuideTurnSupport turnSupport = new GuideTurnSupport(sessionMapper, messageMapper, new ObjectMapper());
         LegacyGuidePipeline legacyGuidePipeline = new LegacyGuidePipeline(messageMapper, guideService,
                 ragService, new AnswerParser(new ObjectMapper()), healthProfileService,
                 memoryInjectionService, recommendableDepts, sysConfigService, turnSupport);
         ChatService serviceWithRealRule = new ChatService(sessionMapper, messageMapper, guideService,
-                sensitiveGuard, realRule, deptService, medicalTermService, sysConfigService, syncExecutor,
+                sensitiveGuard, realRule, deptService, sysConfigService, syncExecutor,
                 eventPublisher, legacyGuidePipeline, agentLoopService, agentProperties, turnSupport);
 
         serviceWithRealRule.stream("u1", req("帮我挂号"));
