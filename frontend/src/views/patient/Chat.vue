@@ -345,7 +345,8 @@
       <HealthProfileOverlay v-model:open="profileOpen" />
 
       <!-- ---------- 人体图选部位：浮层。外壳与档案共用浮层语言，页面只管开关、预选与提交 ---------- -->
-      <BodyMapOverlay v-model:open="mapOpen" :preset="mapPreset" @submit="onPartsSubmit" />
+      <!-- 重开时带上已提交的声明（locations + feelings），把上次选的部位与感觉回显出来 -->
+      <BodyMapOverlay v-model:open="mapOpen" :preset="mapPreset" :initial="parts" @submit="onPartsSubmit" />
     </div>
   </div>
 </template>
@@ -360,7 +361,7 @@ import { pauseTurn, getRestriction } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { copyToClipboard } from '../../utils/clipboard'
-import { pickedLabel } from '../../utils/bodyMap'
+import { pickedLabel, replaceDeclaredSentence } from '../../utils/bodyMap'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import { formatCountdown, MUTE_TICK_MS, normalizeRestriction } from '../../utils/muteState'
 import {
@@ -544,7 +545,7 @@ function onWindowFocus() {
 
 /** 空声明：开新咨询、重选、归档当前会话三处都要用，字面量只写这一处（登出靠组件卸载，不必清） */
 function emptyParts() {
-  return { locations: [], sentence: '' }
+  return { locations: [], sentence: '', feelings: [] }
 }
 
 /** 空状态三格里的 ① 部位显示什么（锁定后是回执的一部分） */
@@ -552,14 +553,15 @@ const partLabel = computed(() => pickedLabel(parts.value.locations))
 
 /** 覆盖层交回来的结果：句子落进输入框，声明单独存着，门禁随之解除 */
 function onPartsSubmit(result) {
-  parts.value = { locations: result.locations, sentence: result.sentence }
+  const previous = parts.value
+  // feelings 留着只为重开人体图时回显；请求体与门禁仍只认 locations
+  parts.value = { locations: result.locations, sentence: result.sentence, feelings: result.feelings || [] }
   partStage.value = 'locked'
   partsSubmitted.value = false // 新一轮声明：还没发出去过（含「说不清在哪儿」出口——出口也是完成声明）
-  if (result.sentence) {
-    const now = draft.value.trim()
-    // 输入框里已有患者自己写的话（如从"说不清"出来又重选过）就接在后面，不覆盖——
-    // 可编辑文本被静默顶掉属于不可接受的数据丢失
-    draft.value = now ? `${result.sentence}${now}` : result.sentence
+  // 重选部位时**替换**上次注入的声明句，而不是在草稿前面再叠一句（回显让"原样再确认"成为常路径）
+  const nextDraft = replaceDeclaredSentence(draft.value, previous.sentence, result.sentence)
+  if (nextDraft !== draft.value) {
+    draft.value = nextDraft
     nextTick(autoGrow)
   }
   // 浮层关闭后统一恢复入口焦点，避免提交时的输入框聚焦与它相互抢焦点。
@@ -1547,13 +1549,14 @@ onMounted(() => {
     }
   }
 
-  // 草稿还原：`parts` 是 `{ locations, sentence }`，而 store 只存 locations——
-  // `sentence` 只用于"选完部位那一次把句子拼进输入框"，已经拼进去了，不必还原；
-  // 还原后声明句子留空不会影响门禁（门禁只看 `partStage`）与请求体（只看 locations）。
+  // 草稿还原：`parts` 是 `{ locations, sentence, feelings }`，而 store 只存 locations——
+  // `sentence` 只用于"选完部位那一次把句子拼进输入框"，已经拼进 draft 了，不必还原；
+  // `feelings` 只在重开人体图时回显，登录往返这一趟丢了不影响门禁（门禁只看 `partStage`）
+  // 与请求体（只看 locations）。
   const saved = chat.consumeGuestDraft()
   if (saved) {
     draft.value = saved.draft
-    parts.value = { locations: saved.parts, sentence: '' }
+    parts.value = { locations: saved.parts, sentence: '', feelings: [] }
     partStage.value = saved.partStage
     nextTick(autoGrow)
   }

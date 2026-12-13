@@ -120,9 +120,14 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import HumanBodyFigure from './HumanBodyFigure.vue'
-import { PARTS, GLOBAL_WORDS, FEELINGS, SIDES, NO_LOCATION_HINT, regionById, regionOfWord, sentence, sideLabel, declarationLocations, visibleWords, regionHasWords, landingWord, faceOfRegion, pickedWordsOf, sideOfRegion, setRegionSide, clickOutcome, emptyState, selectWord, selectFeeling, removeWord, removeFeeling, clearAll } from '../../utils/bodyMap'
+import { PARTS, GLOBAL_WORDS, FEELINGS, SIDES, NO_LOCATION_HINT, regionById, regionOfWord, sentence, sideLabel, declarationLocations, visibleWords, regionHasWords, landingWord, faceOfRegion, pickedWordsOf, sideOfRegion, setRegionSide, clickOutcome, emptyState, selectWord, selectFeeling, removeWord, removeFeeling, clearAll, stateFromLocations } from '../../utils/bodyMap'
 
-const props = defineProps({ open: { type: Boolean, default: false }, preset: { type: Object, default: null } })
+const props = defineProps({
+  open: { type: Boolean, default: false },
+  preset: { type: Object, default: null },
+  /** 上次已提交的声明（{ locations, feelings }）：重开时回显，避免患者看到空白图 */
+  initial: { type: Object, default: null }
+})
 const emit = defineEmits(['update:open', 'submit'])
 const FACES = [{ id: 'front', label: '正面' }, { id: 'back', label: '背面' }]
 // 词表由人体图自己持有（`PARTS`）：**不调后端、没有加载态**——它跟术语表没有关系，
@@ -242,10 +247,15 @@ function toggleSection(key) { mobileOpen.value = { ...mobileOpen.value, [key]: !
 function clearState() { state.value = clearAll(); mobileOpen.value = { location: true, side: false, feeling: false } }
 function fill() {
   if (!canFill.value) return
-  emit('submit', { locations: declarationLocations(state.value.picked, state.value.sides), sentence: sentence(state.value.picked, state.value.feelings, state.value.sides) })
+  emit('submit', {
+    locations: declarationLocations(state.value.picked, state.value.sides),
+    sentence: sentence(state.value.picked, state.value.feelings, state.value.sides),
+    // 感觉单独带出去：页面存着它，重开时才能把「疼 / 胀」也一起回显
+    feelings: [...state.value.feelings]
+  })
   close()
 }
-function giveUp() { emit('submit', { locations: [], sentence: '' }); close() }
+function giveUp() { emit('submit', { locations: [], sentence: '', feelings: [] }); close() }
 function close() { emit('update:open', false) }
 function focusables() {
   return [...dialogEl.value?.querySelectorAll('button:not([disabled]), [tabindex="0"], input:not([disabled]), textarea:not([disabled]), select:not([disabled])') || []]
@@ -301,6 +311,8 @@ watch(() => props.open, async open => {
     mobileOpen.value = { location: true, side: false, feeling: false }
     const preset = props.preset
     if (preset?.word) state.value = { ...state.value, view: faceOfRegion(preset.region), act: preset.region || null, picked: [preset.word] }
+    // 快捷词是一次性预选，优先于回显；否则把上次已提交的声明还原出来
+    else if (props.initial) state.value = stateFromLocations(props.initial.locations, props.initial.feelings)
     await nextTick()
     if (seq === openSeq && props.open) titleEl.value?.focus({ preventScroll: true })
   } else {

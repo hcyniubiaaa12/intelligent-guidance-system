@@ -208,6 +208,51 @@ export function pickedLabel(picked = [], sides = {}) {
 }
 
 /**
+ * 重选部位时，把草稿开头**上一次注入的那句声明**换掉，而不是再叠一句。
+ *
+ * 为什么要这条：覆盖层会回显上次的选择，患者很可能原样再确认一次；若仍按"新句子拼在最前面"
+ * 处理，草稿会变成「腹部疼，腹部疼，两天了」。声明句是程序写进去的前缀，替换它不碰患者正文。
+ *
+ *   oldSentence 为空            ⇒ 维持原行为：新声明拼在最前面（首次声明 / 游客草稿没存句子的路径）
+ *   草稿以 oldSentence 开头      ⇒ 用新声明替换该前缀；新声明为空（走了"说不清"）⇒ 整段撤掉
+ *   草稿不以 oldSentence 开头    ⇒ 患者已经改过开头，原文不动（不再二次注入，免出现两段矛盾声明）
+ */
+export function replaceDeclaredSentence(draft = '', oldSentence = '', newSentence = '') {
+  const text = typeof draft === 'string' ? draft : ''
+  if (oldSentence && text.startsWith(oldSentence)) return newSentence + text.slice(oldSentence.length)
+  if (newSentence && !oldSentence) return text ? newSentence + text : newSentence
+  return text
+}
+
+/**
+ * `declarationLocations` 的反向（连同感觉）：把已提交的声明还原成覆盖层的选择态。
+ *
+ * 用途是**重开人体图时回显上次的选择**（患者点了"人体图选部位"，不该看到一张空白图）。
+ * 只认能落到图上的词：认不出的词跳过；方位只认左/右/两侧前缀；`act` 取第一个能落到图上的区域
+ * （多块时先编辑它，其余的点一下就能切过去）。
+ */
+export function stateFromLocations(locations = [], feelings = []) {
+  const picked = []
+  const sides = {}
+  for (const raw of normalizeWords(locations)) {
+    const m = raw.match(/^(两侧|左|右)(.+)$/)
+    const word = m ? m[2] : raw
+    if (!PARTS.includes(word) || picked.includes(word)) continue
+    picked.push(word)
+    const region = regionOfWord(word)
+    if (region && m) sides[region.id] = m[1]
+  }
+  const actRegion = picked.map(regionOfWord).find(Boolean) || null
+  return {
+    view: actRegion ? faceOfRegion(actRegion.id) : 'front',
+    act: actRegion ? actRegion.id : null,
+    picked,
+    sides,
+    feelings: (Array.isArray(feelings) ? feelings : []).filter((f) => FEELINGS.includes(f))
+  }
+}
+
+/**
  * `declarationLocations` 的**反向**：把已声明的部位串拆回「区域 → 方位」。
  *
  * 用途是**回放 / 回执**——锁定回执手里只有 `locations`，要按当时那份声明把图重新点亮。

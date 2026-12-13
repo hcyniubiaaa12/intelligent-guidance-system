@@ -19,6 +19,7 @@ import {
   regionById, regionOfWord, isGlobalWord, visibleWords, regionHasWords, landingWord,
   faceOfRegion, pickedWordsOf, sideOfRegion, sideOfWord, setRegionSide, clickOutcome, sidesOfLocations,
   emptyState, selectWord, selectFeeling, removeWord, clearAll,
+  stateFromLocations, replaceDeclaredSentence,
   PARTS, REGIONS, GLOBAL_WORDS, QUICK_PICKS, NO_LOCATION_HINT
 } from '../src/utils/bodyMap.js'
 
@@ -83,6 +84,40 @@ eq(regionsOfLocations(['左下肢']), ['leg'], '「下肢」与「腿」同属�
 eq(regionsOfLocations(['背']), ['back'], '背部区域')
 eq(regionsOfLocations(['皮肤']), [], '全身性词没有对应图块')
 eq(regionsOfLocations([]), [], '空声明 ⇒ 不点亮任何区域')
+
+/* ---------- ①c 重开人体图：已提交声明 → 覆盖层选择态（回显） ---------- */
+
+eq(stateFromLocations(['左腹部']),
+  { view: 'front', act: 'abd', picked: ['腹部'], sides: { abd: '左' }, feelings: [] },
+  '★ 重开时回显上次的部位与方位（不是一张空白图）')
+eq(stateFromLocations(['腰']).view, 'back', '背/腰回显时切到背面那张图')
+eq(stateFromLocations(['两侧上肢', '左腿'], ['疼']).picked, ['上肢', '腿'], '多块原样还原')
+eq(stateFromLocations(['两侧上肢', '左腿'], ['疼']).sides, { arm: '两侧', leg: '左' }, '每块的方位各自还原')
+eq(stateFromLocations(['两侧上肢', '左腿'], ['疼']).feelings, ['疼'], '感觉一并还原（重开不丢已选感觉）')
+eq(stateFromLocations(['皮肤']),
+  { view: 'front', act: null, picked: ['皮肤'], sides: {}, feelings: [] },
+  '全身词没有对应图块：词留着，act 为空')
+eq(stateFromLocations([]), emptyState(), '没声明 ⇒ 与"什么都没选"完全一致')
+eq(stateFromLocations(['认不出的词']), emptyState(), '认不出的词跳过，不抛')
+eq(stateFromLocations(['腹部'], ['不存在的感觉']).feelings, [], '认不出的感觉跳过')
+eq(stateFromLocations(['说不上来']), emptyState(), '感觉词不会被当成部位词')
+
+const restored = stateFromLocations(['左上腹', '两侧上肢'], ['胀'])
+eq(declarationLocations(restored.picked, restored.sides), ['左上腹', '两侧上肢'], '声明 → 状态 → 声明 往返不变')
+eq(sentence(restored.picked, restored.feelings, restored.sides), '左上腹、两侧上肢胀，',
+  '重开后再确认，拼出的句子与上次一致（不会退化成"不舒服"）')
+
+/* ---------- ①d 重选部位时的草稿拼接（不叠第二句声明） ---------- */
+
+eq(replaceDeclaredSentence('', '', '腹部疼，'), '腹部疼，', '首次声明：拼在开头')
+eq(replaceDeclaredSentence('两天了，一阵一阵的', '', '腹部疼，'), '腹部疼，两天了，一阵一阵的', '首次声明带着已有文字：拼在最前面')
+eq(replaceDeclaredSentence('左上腹疼，两天了', '左上腹疼，', '两侧上肢胀，'), '两侧上肢胀，两天了',
+  '★ 重选后：替换旧声明，患者写的正文原样保留')
+eq(replaceDeclaredSentence('左上腹疼，两天了', '左上腹疼，', '左上腹疼，'), '左上腹疼，两天了',
+  '原样再确认一次 ⇒ 不产生重复声明')
+eq(replaceDeclaredSentence('左上腹疼，两天了', '左上腹疼，', ''), '两天了', '改走"说不清" ⇒ 撤掉旧声明，正文留下')
+eq(replaceDeclaredSentence('我自己改过开头，两天了', '左上腹疼，', '两侧上肢胀，'),
+  '我自己改过开头，两天了', '患者已改过开头 ⇒ 不再二次注入（避免两段互相矛盾的声明）')
 
 /* ---------- ③ 区域表与快捷入口的结构性不变式 ---------- */
 
