@@ -6,7 +6,7 @@
  *
  * 用法：node scripts/check-guide-stage.mjs
  */
-import { guideStep, GUIDE_STEPS } from '../src/utils/guideStage.js'
+import { guideStep, stepState, GUIDE_STEPS } from '../src/utils/guideStage.js'
 
 let passed = 0
 const failures = []
@@ -29,6 +29,18 @@ eq(seq, [1, 2, 3], '描述→出结论→挂号 步号单调递增')
 
 eq(GUIDE_STEPS.map(s => s.n), [1, 2, 3], '三步且编号连续')
 eq(GUIDE_STEPS.every(s => !/分诊|陪诊|模拟挂号/.test(s.label)), true, '步名只用权威称谓')
+
+// stepState：某一步该渲染成 done / now / todo。钉住"走完最后一步也要转 ✓"。
+const opt = (current, complete = false) => ({ current, complete })
+eq(stepState(1, opt(1)), 'now', '当前=1 时第 1 步是当前')
+eq(stepState(2, opt(1)), 'todo', '当前=1 时第 2 步未开始')
+eq(stepState(1, opt(2)), 'done', '当前=2 时第 1 步已完成')
+eq(stepState(3, opt(2)), 'todo', '当前=2 时第 3 步未开始')
+// ★ 关键回归：走到第 3 步但未走完时它是 now（不该提前 ✓）
+eq(stepState(3, opt(3)), 'now', '当前=3 未走完时「去挂号」是当前步')
+// complete=true ⇒ 三步全 done，没有"当前步"（挂号成功后「去挂号」必须转 ✓）
+eq([1, 2, 3].map(n => stepState(n, opt(3, true))), ['done', 'done', 'done'], '走完：三步全部 done（末步也转 ✓）')
+eq([1, 2, 3].map(n => stepState(n, opt(2, true))), ['done', 'done', 'done'], 'complete 优先于 current：任意 current 走完都全 done')
 
 if (failures.length) {
   console.error(`\n✗ ${failures.length} 条失败（${passed} 条通过）：\n`)

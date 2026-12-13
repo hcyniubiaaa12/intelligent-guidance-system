@@ -19,6 +19,24 @@ export function guideStep({ hasConclusion = false, isBooked = false } = {}) {
   return 1
 }
 
+/**
+ * 某一步在进度条里的呈现态：`'done'`（已完成，显示 ✓）/ `'now'`（当前步）/ `'todo'`（未开始）。
+ *
+ * 为什么要这一步而不直接把步号塞模板：进度条过去靠「步号比当前小 ⇒ 完成」渲染 ✓，
+ * 于是走到最后一步（挂号）时它只是"当前"，永远不会变成 ✓——可挂号恰恰是**全流程走完**，
+ * 这一步应该完成。`complete=true` 表示旅程结束，此时没有"当前步"，三步全 done。
+ *
+ * 两页各自的入参：
+ *   对话页  current=guideStep(...)，complete=isBooked（本轮已挂号即走完）
+ *   挂号页  current=3（恒在「去挂号」这一步），complete=done（锁定成功后走完）
+ */
+export function stepState(n, { current, complete = false } = {}) {
+  if (complete) return 'done'
+  if (n < current) return 'done'
+  if (n === current) return 'now'
+  return 'todo'
+}
+
 /** 步号 → 权威称谓文案（导诊/挂号一套，禁分诊/陪诊/模拟挂号，见 check-patient-ui 守卫） */
 export const GUIDE_STEPS = Object.freeze([
   { n: 1, label: '描述情况' },

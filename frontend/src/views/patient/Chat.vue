@@ -41,15 +41,16 @@
         </header>
 
         <!-- 常驻进度条：整页唯一一处流程提示，从首屏起就在，当前步高亮（判据见 utils/guideStage）。
-             结论卡里不再重复"三步陪伴带"——进度只此一处。 -->
+             结论卡里不再重复"三步陪伴带"——进度只此一处。本轮挂上号即走完：三步全部转 ✓，
+             「去挂号」不会停在"当前步"亮着不变绿。 -->
         <nav class="p-steps p-steps--top" aria-label="就诊进度">
           <template v-for="(s, i) in steps" :key="s.n">
             <span v-if="i" class="p-steps__link" aria-hidden="true" />
             <span
               class="p-steps__item"
-              :class="{ 'p-steps__item--now': s.n === step, 'p-steps__item--done': s.n < step }"
-              :aria-current="s.n === step ? 'step' : undefined"
-            ><span class="p-steps__no">{{ s.n < step ? '✓' : s.n }}</span>{{ s.label }}</span>
+              :class="{ 'p-steps__item--now': stepState(s.n, stepOpts) === 'now', 'p-steps__item--done': stepState(s.n, stepOpts) === 'done' }"
+              :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined"
+            ><span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>{{ s.label }}</span>
           </template>
         </nav>
 
@@ -365,7 +366,7 @@ import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { copyToClipboard } from '../../utils/clipboard'
 import { pickedLabel, replaceDeclaredSentence } from '../../utils/bodyMap'
-import { guideStep, GUIDE_STEPS } from '../../utils/guideStage'
+import { guideStep, stepState, GUIDE_STEPS } from '../../utils/guideStage'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import { formatCountdown, MUTE_TICK_MS, normalizeRestriction } from '../../utils/muteState'
 import {
@@ -914,8 +915,12 @@ const isBooked = computed(() =>
     shown.value.some((e) => e.type === 'booking' || (e.type === 'card' && e.card?.booked))
   )
 )
-// 整页进度：一处常驻（顶部 .p-steps 渲染），步号来自 utils/guideStage 的纯判据。
-const step = computed(() => guideStep({ hasConclusion: hasConclusion.value, isBooked: isBooked.value }))
+// 整页进度：一处常驻（顶部 .p-steps 渲染），步号与完成态来自 utils/guideStage 的纯判据。
+// complete=isBooked：本轮已挂号即走完，三步全转 ✓（「去挂号」不再停在"当前步"）。
+const stepOpts = computed(() => ({
+  current: guideStep({ hasConclusion: hasConclusion.value, isBooked: isBooked.value }),
+  complete: isBooked.value
+}))
 const steps = GUIDE_STEPS
 
 const followingBottom = ref(true)

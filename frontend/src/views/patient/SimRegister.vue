@@ -118,16 +118,16 @@
       </template>
     </main>
 
-    <!-- 进度条与对话页同一份定义（utils/guideStage 的 GUIDE_STEPS），不再各写一套措辞。
-         挂号页处在「去挂号」这一步：选科室/提交期间第 3 步为当前，锁定成功后三步全部完成。 -->
+    <!-- 进度条与对话页同一份定义（utils/guideStage 的 GUIDE_STEPS / stepState），不再各写一套措辞与判据。
+         挂号页处在「去挂号」这一步：锁定成功后三步全部完成（第 3 步也转 ✓）。 -->
     <nav class="p-steps p-steps--bottom" aria-label="就诊进度">
       <template v-for="(s, i) in steps" :key="s.n">
         <span v-if="i" class="p-steps__link" aria-hidden="true" />
         <span
           class="p-steps__item"
-          :class="{ 'p-steps__item--now': s.n === step, 'p-steps__item--done': s.n < step || done }"
-          :aria-current="s.n === step && !done ? 'step' : undefined"
-        ><span class="p-steps__no">{{ s.n < step || done ? '✓' : s.n }}</span>{{ s.label }}</span>
+          :class="{ 'p-steps__item--now': stepState(s.n, stepOpts) === 'now', 'p-steps__item--done': stepState(s.n, stepOpts) === 'done' }"
+          :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined"
+        ><span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>{{ s.label }}</span>
       </template>
     </nav>
   </div>
@@ -145,16 +145,15 @@ import {
   getRegisterSubmitState,
   registerSourceLabel
 } from '../../utils/registerState'
-import { GUIDE_STEPS } from '../../utils/guideStage'
+import { GUIDE_STEPS, stepState } from '../../utils/guideStage'
 import '../../styles/patient.css'
 
 const route = useRoute()
 const router = useRouter()
 const chat = useChatStore()
 
-// 挂号页恒在「去挂号」这一步（GUIDE_STEPS 第 3 步）；文案与对话页同源，不再各写一套。
+// 挂号页恒在「去挂号」这一步（GUIDE_STEPS 第 3 步）；文案与判据与对话页同源，不再各写一套。
 const steps = GUIDE_STEPS
-const step = 3
 
 // recordId 是挂号与改科的唯一凭证：由对话页结论卡 / 代挂成功卡 / 历史回放跳转时带上
 const recordId = typeof route.query.recordId === 'string' ? route.query.recordId.trim() : ''
@@ -167,6 +166,8 @@ const loading = ref(false)
 const submitting = ref(false)
 const booked = ref(null)
 const done = ref(false)
+// 进度：挂号页恒在当前第 3 步，done=true 表示走完（三步全 ✓）。stepState 与对话页同一份判据。
+const stepOpts = computed(() => ({ current: 3, complete: done.value }))
 const justModified = ref(false)
 const error = ref(null) // { message, action: 'reload' | '' }
 
