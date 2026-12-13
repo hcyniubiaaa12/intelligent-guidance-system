@@ -72,7 +72,7 @@ public class ChunkIndexService {
                 writtenVectorIds.add(chunk.getId());
 
                 docs.add(new EsChunkUtil.ChunkDoc(chunk.getId(), deptId, input.title(), input.content(),
-                        input.type().getCode(), termsForEs(input.terms())));
+                        input.type().getCode()));
                 saved.add(chunk);
             }
             esChunkUtil.indexChunks(docs);
@@ -110,29 +110,6 @@ public class ChunkIndexService {
         esChunkUtil.deleteChunk(chunkId);
         pgVectorUtil.deleteChunkVector(chunkId);
         chunkMapper.deleteById(chunkId);
-    }
-
-    /**
-     * ES 写入前的单字过滤：**只此一处实现**，种子语料与上传文档自动一致。
-     *
-     * <p>为什么不改 {@code SeedCorpus}：语料里的词是给 ES 用的（它们是切片正文里真实出现的词），
-     * 过滤是写入侧的职责——把规则放在写入侧，任何来源都走同一条路，不会有人漏改。
-     *
-     * <p>单字为什么必须挡：{@code medical_terms} 参与关键词打分后，一个「胸」会命中半库切片，
-     * 把真正相关的正文片挤出 Top-K。这与白名单入口的 2 字下限是同一个数
-     * （{@link MedicalTermService#MIN_TERM_LENGTH}）——那里管入口判定，这里管检索打分。
-     */
-    private List<String> termsForEs(List<String> terms) {
-        if (terms == null || terms.isEmpty()) {
-            return List.of();
-        }
-        return terms.stream()
-                .filter(term -> term != null && !term.isBlank()
-                        && term.strip().codePointCount(0, term.strip().length())
-                        >= MedicalTermService.MIN_TERM_LENGTH)
-                .map(String::strip)
-                .distinct()
-                .toList();
     }
 
     /**

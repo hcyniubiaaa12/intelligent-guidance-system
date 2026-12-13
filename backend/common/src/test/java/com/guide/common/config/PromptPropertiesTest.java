@@ -152,8 +152,6 @@ class PromptPropertiesTest {
         p.getChat().setMuteReply("m");
         p.getSplit().setSystem("{separator}{target}{max}");
         p.getSplit().setUserTemplate("{text}");
-        p.getTermExtract().setSystem("t");
-        p.getTermExtract().setUserTemplate("{text}");
         p.getMemoryReconcile().setSystem("mr");
         p.getMemoryReconcile().setUserTemplate("{dialogue}{memories}{profile}");
         p.getMemoryMerge().setSystem("mm");

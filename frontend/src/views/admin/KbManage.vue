@@ -317,7 +317,7 @@ import { parseChunkBlocks } from '../../utils/markdownTable'
 import KbChunkCard from './KbChunkCard.vue'
 import {
   pageKbDocs, uploadKbDoc, getKbChunks, getKbParentBlocks, reprocessKbDoc, deleteKbDoc,
-  listKbDepts, getKbParams
+  listKbDepts
 } from '../../api/admin'
 
 const route = useRoute()
@@ -343,19 +343,6 @@ async function loadDepts() {
     depts.value = await listKbDepts()
   } catch (e) {
     ElMessage.error(errText(e))
-  }
-}
-
-// —— 术语提取开关口径（仅用于 split 阶段进度文案展示）——
-const termExtractEnabled = ref(true)
-
-async function loadTermExtractFlag() {
-  try {
-    const params = await getKbParams()
-    const item = (params || []).find((p) => p.key === 'term.extract.enabled')
-    if (item) termExtractEnabled.value = item.value !== 'false'
-  } catch {
-    // 读取失败时保留默认值，不阻断文档列表
   }
 }
 
@@ -448,10 +435,7 @@ function progressOf(row) {
     return { text: `解析中 ${pct}%`, ratio: pct, tone: '' }
   }
   if (task.stage === 'split') {
-    return {
-      text: termExtractEnabled.value ? '正在切分与提取术语' : '正在切分文档',
-      ratio: null
-    }
+    return { text: '正在切分文档', ratio: null }
   }
   if (task.stage === 'embed') {
     const total = task.total || 0
@@ -771,7 +755,6 @@ onMounted(async () => {
     docQuery.deptId = resolveDeptId(route.query.deptId)
   }
   await loadDocs()
-  loadTermExtractFlag()
 })
 
 onUnmounted(() => {

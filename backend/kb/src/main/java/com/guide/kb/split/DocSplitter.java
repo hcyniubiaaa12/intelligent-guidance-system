@@ -392,7 +392,7 @@ public class DocSplitter {
     }
 
     private ChunkInput toChunk(String title, String text, String docTitle, LayoutBlock.BlockType type) {
-        return new ChunkInput(resolveTitle(title, docTitle), text, 0, List.of(),
+        return new ChunkInput(resolveTitle(title, docTitle), text, 0,
                 type == null ? LayoutBlock.BlockType.UNKNOWN : type);
     }
 
@@ -401,7 +401,7 @@ public class DocSplitter {
         List<ChunkInput> out = new ArrayList<>(chunks.size());
         for (int i = 0; i < chunks.size(); i++) {
             ChunkInput chunk = chunks.get(i);
-            out.add(new ChunkInput(chunk.title(), chunk.content(), i + 1, chunk.terms(),
+            out.add(new ChunkInput(chunk.title(), chunk.content(), i + 1,
                     chunk.type(), chunk.parentId()));
         }
         return out;

@@ -109,7 +109,7 @@ class SchemaContractTest {
         // 新增表若同时带 deleted 与不含 deleted 的唯一键，必须补物理查重防线并同步登记到此处
         Set<String> expectedRisky = Set.of(
                 "user", "sensitive_word", "sys_config",
-                "user_health_profile", "health_tag", "medical_term"
+                "user_health_profile", "health_tag"
         );
         assertEquals(expectedRisky, riskyTables,
                 "含 deleted + 物理唯一键的表集合发生变化，请核对物理查重防线（countIncludingDeleted）");
@@ -118,8 +118,7 @@ class SchemaContractTest {
         List<Path> guardedMappers = List.of(
                 root.resolve("backend/auth/src/main/java/com/guide/auth/mapper/SensitiveWordMapper.java"),
                 root.resolve("backend/auth/src/main/java/com/guide/auth/mapper/UserHealthProfileMapper.java"),
-                root.resolve("backend/auth/src/main/java/com/guide/auth/mapper/HealthTagMapper.java"),
-                root.resolve("backend/kb/src/main/java/com/guide/kb/mapper/MedicalTermMapper.java")
+                root.resolve("backend/auth/src/main/java/com/guide/auth/mapper/HealthTagMapper.java")
         );
         for (Path mapper : guardedMappers) {
             String src = Files.readString(mapper, StandardCharsets.UTF_8);

@@ -20,7 +20,6 @@ import com.guide.common.event.TurnCompletedEvent;
 import com.guide.common.exception.BizException;
 import com.guide.kb.entity.Dept;
 import com.guide.kb.service.DeptService;
-import com.guide.kb.service.MedicalTermService;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -63,7 +62,6 @@ public class ChatService {
     private final SensitiveGuard sensitiveGuard;
     private final SufficiencyRule sufficiencyRule;
     private final DeptService deptService;
-    private final MedicalTermService medicalTermService;
     private final SysConfigService sysConfigService;
     private final ThreadPoolTaskExecutor chatSseExecutor;
     private final ApplicationEventPublisher eventPublisher;
@@ -77,13 +75,13 @@ public class ChatService {
     public ChatService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
                        GuideService guideService, SensitiveGuard sensitiveGuard,
                        SufficiencyRule sufficiencyRule, DeptService deptService,
-                       MedicalTermService medicalTermService, SysConfigService sysConfigService,
+                       SysConfigService sysConfigService,
                        @Qualifier(ChatExecutorConfig.CHAT_SSE_EXECUTOR) ThreadPoolTaskExecutor chatSseExecutor,
                        ApplicationEventPublisher eventPublisher,
                        LegacyGuidePipeline legacyGuidePipeline, AgentLoopService agentLoopService,
                        AgentProperties agentProperties, GuideTurnSupport turnSupport) {
         this(sessionMapper, messageMapper, guideService, sensitiveGuard, sufficiencyRule, deptService,
-                medicalTermService, sysConfigService, chatSseExecutor, eventPublisher, legacyGuidePipeline,
+                sysConfigService, chatSseExecutor, eventPublisher, legacyGuidePipeline,
                 agentLoopService, agentProperties, turnSupport, new ActiveTurnRegistry(), null);
     }
 
@@ -91,7 +89,7 @@ public class ChatService {
     public ChatService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
                        GuideService guideService, SensitiveGuard sensitiveGuard,
                        SufficiencyRule sufficiencyRule, DeptService deptService,
-                       MedicalTermService medicalTermService, SysConfigService sysConfigService,
+                       SysConfigService sysConfigService,
                        @Qualifier(ChatExecutorConfig.CHAT_SSE_EXECUTOR) ThreadPoolTaskExecutor chatSseExecutor,
                        ApplicationEventPublisher eventPublisher,
                        LegacyGuidePipeline legacyGuidePipeline, AgentLoopService agentLoopService,
@@ -103,7 +101,6 @@ public class ChatService {
         this.sensitiveGuard = sensitiveGuard;
         this.sufficiencyRule = sufficiencyRule;
         this.deptService = deptService;
-        this.medicalTermService = medicalTermService;
         this.sysConfigService = sysConfigService;
         this.chatSseExecutor = chatSseExecutor;
         this.eventPublisher = eventPublisher;
@@ -362,7 +359,7 @@ public class ChatService {
 
         // ③④⑤⑥ 检索 → 流式生成 → 解析 → verdict 分流。
         if (agentProperties.isEnabled()) {
-            boolean mustRetrieve = medicalTermService.matches(content) || !parts.isEmpty();
+            boolean mustRetrieve = !parts.isEmpty();
             AgentLoopService.clearLastOutcome();
             agentLoopService.run(userId, session, content, parts, userMessage.getId(),
                     mustRetrieve, emitter);

@@ -13,7 +13,6 @@ import com.guide.common.util.PageUtil;
 import com.guide.kb.entity.Dept;
 import com.guide.kb.mapper.DeptMapper;
 import com.guide.kb.mapper.KbDocMapper;
-import com.guide.kb.mapper.MedicalTermMapper;
 import com.guide.kb.service.KbDocService;
 import com.guide.stats.dto.DashboardDTO;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,7 +47,6 @@ class DashboardServiceTest {
     private DeptMapper deptMapper;
     private KbDocMapper kbDocMapper;
     private KbDocService kbDocService;
-    private MedicalTermMapper medicalTermMapper;
     private DashboardService service;
 
     @BeforeEach
@@ -58,9 +56,8 @@ class DashboardServiceTest {
         deptMapper = mock(DeptMapper.class);
         kbDocMapper = mock(KbDocMapper.class);
         kbDocService = mock(KbDocService.class);
-        medicalTermMapper = mock(MedicalTermMapper.class);
         service = new DashboardService(guideRecordMapper, chatMessageMapper, deptMapper,
-                kbDocMapper, kbDocService, medicalTermMapper);
+                kbDocMapper, kbDocService);
     }
 
     private static Map<String, Object> convRow(long total, long registered) {
@@ -106,9 +103,6 @@ class DashboardServiceTest {
         when(guideRecordMapper.selectCount(any()))
                 .thenReturn(3L)
                 .thenReturn(30L);
-        when(medicalTermMapper.selectCount(any()))
-                .thenReturn(5L)
-                .thenReturn(20L);
         when(kbDocMapper.selectCount(any()))
                 .thenReturn(2L)
                 .thenReturn(10L);
@@ -140,23 +134,9 @@ class DashboardServiceTest {
 
         DashboardDTO.KpiVO kbTodo = overview.getKpis().get(3);
         assertThat(kbTodo.getLabel()).isEqualTo("知识库待处理");
-        assertThat(kbTodo.getValue()).isEqualTo("7 项");
-        assertThat(kbTodo.getWarn()).isTrue();
-        assertThat(kbTodo.getNote()).isEqualTo("待确认术语 5 · 入库失败文档 2");
-        assertThat(kbTodo.getLink()).isEqualTo("/admin/terms");
-    }
-
-    @Test
-    @DisplayName("知识库待处理仅有失败文档时，跳转路由指向知识库文档管理")
-    void kbTodoLinkPointsToDocTabWhenOnlyFailedDocsExist() {
-        when(guideRecordMapper.selectMaps(any())).thenReturn(List.of());
-        when(guideRecordMapper.selectCount(any())).thenReturn(0L);
-        when(medicalTermMapper.selectCount(any())).thenReturn(0L).thenReturn(5L);
-        when(kbDocMapper.selectCount(any())).thenReturn(2L).thenReturn(6L);
-
-        DashboardDTO.KpiVO kbTodo = service.overview(7).getKpis().get(3);
-
         assertThat(kbTodo.getValue()).isEqualTo("2 项");
+        assertThat(kbTodo.getWarn()).isTrue();
+        assertThat(kbTodo.getNote()).isEqualTo("入库失败文档 2 份，请检查或重新处理");
         assertThat(kbTodo.getLink()).isEqualTo("/admin/kb");
     }
 
@@ -170,7 +150,6 @@ class DashboardServiceTest {
                 .thenReturn(List.of(adoptRow(0, 0, 0, 0)))
                 .thenReturn(List.of());
         when(guideRecordMapper.selectCount(any())).thenReturn(0L);
-        when(medicalTermMapper.selectCount(any())).thenReturn(0L);
         when(kbDocMapper.selectCount(any())).thenReturn(0L);
 
         DashboardDTO.OverviewVO empty = service.overview(7);
@@ -209,7 +188,6 @@ class DashboardServiceTest {
                 .thenReturn(List.of(dayRow))
                 .thenReturn(List.of());
         when(guideRecordMapper.selectCount(any())).thenReturn(0L);
-        when(medicalTermMapper.selectCount(any())).thenReturn(0L);
         when(kbDocMapper.selectCount(any())).thenReturn(0L);
 
         List<DashboardDTO.TrendVO> trend = service.overview(3).getTrend();
@@ -234,7 +212,6 @@ class DashboardServiceTest {
                 .thenReturn(List.of())
                 .thenReturn(List.of(deptCountRow("d1", 6L), deptCountRow("d2", 2L)));
         when(guideRecordMapper.selectCount(any())).thenReturn(0L);
-        when(medicalTermMapper.selectCount(any())).thenReturn(0L);
         when(kbDocMapper.selectCount(any())).thenReturn(0L);
         when(deptMapper.selectList(any())).thenReturn(List.of(dept("d1", "心血管内科"), dept("d2", "呼吸内科")));
         when(kbDocService.countChunksByDept()).thenReturn(Map.of("d1", 18L));

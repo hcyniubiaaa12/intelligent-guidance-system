@@ -168,7 +168,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Fold, Expand, ArrowUp, ArrowDown, DataAnalysis, OfficeBuilding,
-  Collection, PriceTag, User, Filter, Setting, TopRight
+  Collection, User, Filter, Setting, TopRight
 } from '@element-plus/icons-vue'
 import { useUserStore } from '../../stores/user'
 import { logout as apiLogout } from '../../api/auth'
@@ -217,7 +217,6 @@ const navs = [
   { path: '/admin/dashboard', label: '数据看板', icon: DataAnalysis },
   { path: '/admin/depts', label: '科室管理', icon: OfficeBuilding },
   { path: '/admin/kb', label: '知识库管理', icon: Collection },
-  { path: '/admin/terms', label: '术语管理', icon: PriceTag },
   { path: '/admin/users', label: '用户管理', icon: User },
   { path: '/admin/sensitive-words', label: '敏感词库', icon: Filter },
   {

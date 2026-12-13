@@ -14,12 +14,9 @@ import com.guide.common.exception.BizException;
 import com.guide.common.util.PageUtil;
 import com.guide.kb.entity.Dept;
 import com.guide.kb.entity.KbDoc;
-import com.guide.kb.entity.MedicalTerm;
 import com.guide.kb.enums.DocStatus;
-import com.guide.kb.enums.TermSource;
 import com.guide.kb.mapper.DeptMapper;
 import com.guide.kb.mapper.KbDocMapper;
-import com.guide.kb.mapper.MedicalTermMapper;
 import com.guide.kb.service.KbDocService;
 import com.guide.stats.dto.DashboardDTO;
 import lombok.RequiredArgsConstructor;
@@ -40,7 +37,7 @@ import java.util.Set;
 /**
  * 数据看板聚合（stats）：导诊运行、Agent 效能与知识库健康度实时只读聚合。
  *
- * <p>跨模块只读：guide_record / chat_message（chat）、dept / kb_doc / medical_term / 切片计数（kb）。
+ * <p>跨模块只读：guide_record / chat_message（chat）、dept / kb_doc / 切片计数（kb）。
  * 不建汇总表、不写任何业务表。
  */
 @Slf4j
@@ -60,7 +57,6 @@ public class DashboardService {
     private final DeptMapper deptMapper;
     private final KbDocMapper kbDocMapper;
     private final KbDocService kbDocService;
-    private final MedicalTermMapper medicalTermMapper;
 
     /** 看板首屏：4 张 KPI + 每日挂号转化趋势 + 热门科室分布 Top-8 */
     public DashboardDTO.OverviewVO overview(int days) {
@@ -204,19 +200,14 @@ public class DashboardService {
     }
 
     private DashboardDTO.KpiVO kbTodoKpi() {
-        long pendingTerms = medicalTermMapper.selectCount(Wrappers.<MedicalTerm>lambdaQuery()
-                .eq(MedicalTerm::getSource, TermSource.LLM_EXTRACT)
-                .eq(MedicalTerm::getEnabled, 0));
-        long allLlmTerms = medicalTermMapper.selectCount(Wrappers.<MedicalTerm>lambdaQuery()
-                .eq(MedicalTerm::getSource, TermSource.LLM_EXTRACT));
         long failedDocs = kbDocMapper.selectCount(Wrappers.<KbDoc>lambdaQuery()
                 .eq(KbDoc::getStatus, DocStatus.FAILED));
         long allDocs = kbDocMapper.selectCount(Wrappers.<KbDoc>lambdaQuery());
 
-        long pendingTotal = pendingTerms + failedDocs;
-        String link = (failedDocs > 0 && pendingTerms == 0) ? "/admin/kb" : "/admin/terms";
-        return countKpi("知识库待处理", "项", pendingTotal, allLlmTerms + allDocs,
-                "待确认术语 " + pendingTerms + " · 入库失败文档 " + failedDocs, link);
+        String note = failedDocs > 0
+                ? "入库失败文档 " + failedDocs + " 份，请检查或重新处理"
+                : "暂无入库失败文档";
+        return countKpi("知识库待处理", "项", failedDocs, allDocs, note, "/admin/kb");
     }
 
     private DashboardDTO.KpiVO countKpi(String label, String unit, long count, long base, String note, String link) {

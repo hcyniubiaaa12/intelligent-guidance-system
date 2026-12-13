@@ -6,10 +6,8 @@ import com.guide.kb.entity.Dept;
 import com.guide.kb.entity.KbDoc;
 import com.guide.kb.mapper.DeptMapper;
 import com.guide.kb.mapper.KbDocMapper;
-import com.guide.kb.mapper.MedicalTermMapper;
 import com.guide.kb.service.ChunkIndexService;
 import com.guide.kb.service.DeptService;
-import com.guide.kb.service.MedicalTermService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -24,7 +22,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -45,22 +42,6 @@ class SeedDataRunnerTest {
 
     private final SeedDataRunner runner = new SeedDataRunner(deptMapper, kbDocMapper,
             chunkIndexService, esChunkUtil, deptService);
-
-    @Test
-    @DisplayName("启动装载不再依赖术语表：术语全被逻辑删除后重启也不会撞唯一键")
-    void doesNotDependOnMedicalTermTable() {
-        // 外部行为：装载器跑完，科室照常补建，而**术语表一次都没被读过或写过**。
-        // 反过来（"空表就重新灌种子"）在术语全被逻辑删除后重启会 INSERT 撞 uk_mt_term_type，
-        // 把整个应用启动带崩——这条断言就是防止那个判据被写回来。
-        when(deptService.findByName(anyString())).thenReturn(null);
-        MedicalTermMapper termMapper = mock(MedicalTermMapper.class);
-        MedicalTermService termService = mock(MedicalTermService.class);
-
-        runner.run(null);
-
-        verify(deptMapper, times(SeedCorpus.DEPTS.size())).insert(any(Dept.class));
-        verifyNoInteractions(termMapper, termService);
-    }
 
     @Test
     @DisplayName("科室表非空但缺新科室：只有缺失的那个被补建并建文档（整表判存在会把它漏掉）")

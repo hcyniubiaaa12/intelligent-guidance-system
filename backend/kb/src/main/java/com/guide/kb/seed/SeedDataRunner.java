@@ -29,11 +29,7 @@ import java.util.List;
  * 走 kb 唯一写入口，直写 MySQL 事实 + pgvector 向量 + ES 全文，
  * 与链路 B 上传流水线共用同一套写入代码（差的是解析/切分与异步编排）。
  *
- * <p>种子**只装科室语料**。术语白名单不在此灌入——它由管理端人工维护（{@code medical_term} 是唯一生效源），
- * 空表是合法状态：新库从初始化脚本建起来后术语表就是空的，由管理员逐个新增。
- * 这也关闭了《数据库设计.md》§0.1 那条坑——曾经"表空就灌种子"的判据用 {@code selectCount}（带
- * {@code deleted=0}），术语全被逻辑删除后重启会重新 INSERT 并撞物理唯一键 {@code uk_mt_term_type}，
- * 导致 Spring Boot 启动失败。启动路径从此不读术语表。
+ * <p>种子**只装科室语料**。
  */
 @Slf4j
 @Component
@@ -95,7 +91,7 @@ public class SeedDataRunner implements ApplicationRunner {
         List<ChunkInput> inputs = new ArrayList<>();
         for (int i = 0; i < seedDept.chunks().size(); i++) {
             SeedCorpus.SeedChunk chunk = seedDept.chunks().get(i);
-            inputs.add(new ChunkInput(chunk.title(), chunk.content(), i + 1, chunk.terms()));
+            inputs.add(new ChunkInput(chunk.title(), chunk.content(), i + 1));
         }
         chunkIndexService.indexChunks(doc.getId(), dept.getId(), inputs);
         log.info("科室语料入库：{}（{} 条切片）", dept.getName(), inputs.size());

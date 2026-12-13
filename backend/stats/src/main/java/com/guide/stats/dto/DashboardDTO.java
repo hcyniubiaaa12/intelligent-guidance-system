@@ -32,7 +32,7 @@ public final class DashboardDTO {
         /** 附注文案（环比等），null 表示不显示 */
         private String note;
         private Boolean warn;
-        /** 点击卡片跳转的管理端路由（如 /admin/terms），不可点击为 null */
+        /** 点击卡片跳转的管理端路由（如 /admin/kb），不可点击为 null */
         private String link;
     }
 

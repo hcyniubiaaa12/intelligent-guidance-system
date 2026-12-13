@@ -8,7 +8,7 @@
 mysql -uroot -p < scripts/sql/mysql_init.sql
 ```
 
-包含当前全部 **21 张业务表**与初始数据（`admin` 默认账号与 **28 条** `sys_config` 默认配置）。
+包含当前全部 **20 张业务表**与初始数据（`admin` 默认账号与 **26 条** `sys_config` 默认配置）。
 
 - **枚举约定**：状态与类型列统一存英文小写编码值（如 `ongoing` / `pending` / `add` / `remove`），Java 侧经 MyBatis-Plus `@EnumValue` 映射；布尔语义字段保持 `tinyint(0/1)`。
 - **全表 `CREATE TABLE IF NOT EXISTS`**：新环境建库一次到位；**已有存量库重跑本文件不会修改已存在的表结构**。
@@ -34,14 +34,6 @@ mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/agent_checkpoint_m
 
 ```bash
 mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/profile_candidate_reconcile_migration.sql
-```
-
-### 可选：基础医学术语白名单种子
-
-新环境若只跑启动种子语料、尚未经链路 B 上传文档，可按需导入 75 条基础部位/症状词（幂等 `INSERT IGNORE`，`source=manual`）：
-
-```bash
-mysql -uroot -p --default-character-set=utf8mb4 < scripts/sql/medical_term_seed_migration.sql
 ```
 
 ## 2. PostgreSQL + pgvector 初始化（后执行）

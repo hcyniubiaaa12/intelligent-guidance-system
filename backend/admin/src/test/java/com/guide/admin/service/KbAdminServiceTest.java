@@ -10,12 +10,8 @@ import com.guide.common.model.LayoutBlock;
 import com.guide.kb.entity.Dept;
 import com.guide.kb.entity.KbChunk;
 import com.guide.kb.entity.KbParentBlock;
-import com.guide.kb.entity.MedicalTerm;
-import com.guide.kb.enums.TermSource;
-import com.guide.kb.enums.TermType;
 import com.guide.kb.service.DeptService;
 import com.guide.kb.service.KbDocService;
-import com.guide.kb.service.MedicalTermService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -40,12 +36,11 @@ class KbAdminServiceTest {
 
     private final KbDocService kbDocService = mock(KbDocService.class);
     private final DeptService deptService = mock(DeptService.class);
-    private final MedicalTermService medicalTermService = mock(MedicalTermService.class);
     private final IngestPipeline ingestPipeline = mock(IngestPipeline.class);
     private final IngestTaskService ingestTaskService = mock(IngestTaskService.class);
 
     private final KbAdminService service = new KbAdminService(kbDocService, deptService,
-            medicalTermService, ingestPipeline, ingestTaskService);
+            ingestPipeline, ingestTaskService);
 
     @Test
     @DisplayName("科室蓝本：文档数与切片数分别来自两处统计，缺的补 0（不是 null）")
@@ -62,204 +57,6 @@ class KbAdminServiceTest {
         assertThat(depts.get(1).getDocCount()).isZero();
         assertThat(depts.get(1).getChunkCount()).isZero();
         assertThat(depts.get(1).getEnabled()).isZero();
-    }
-
-    @Test
-    @DisplayName("术语白名单：枚举按 code 出（前端认小写编码值，不认大写常量名）")
-    void termsUseEnumCodes() {
-        Page<MedicalTerm> page = new Page<>(1, 10);
-        page.setTotal(1);
-        page.setRecords(List.of(term("t1", "反酸", TermType.SYMPTOM, TermSource.LLM_EXTRACT, 0)));
-        when(medicalTermService.page(any(), any(), any(), anyLong(), anyLong())).thenReturn(page);
-
-        KbAdminDTO.TermVO row = service.terms(null, null, null, 1, 10).getRecords().get(0);
-
-        assertThat(row.getType()).isEqualTo("symptom");
-        assertThat(row.getSource()).isEqualTo("llm_extract");
-        assertThat(row.getEnabled()).isZero();
-    }
-
-    @Test
-    @DisplayName("术语列表：来源文档 id 批量换成标题；已删除文档查不到标题 → 前端显示「文档已删除」")
-    void termsAttachSourceDocumentTitle() {
-        MedicalTerm withDoc = term("t1", "反酸", TermType.SYMPTOM, TermSource.LLM_EXTRACT, 0);
-        withDoc.setDocId("doc-1");
-        MedicalTerm deletedDoc = term("t2", "胸闷", TermType.SYMPTOM, TermSource.LLM_EXTRACT, 0);
-        deletedDoc.setDocId("doc-gone");
-        Page<MedicalTerm> page = new Page<>(1, 10);
-        page.setTotal(2);
-        page.setRecords(List.of(withDoc, deletedDoc));
-        when(medicalTermService.page(any(), any(), any(), anyLong(), anyLong())).thenReturn(page);
-        when(kbDocService.titlesByIds(any())).thenReturn(Map.of("doc-1", "呼吸内科分诊知识"));
-
-        List<KbAdminDTO.TermVO> rows = service.terms(null, null, null, 1, 10).getRecords();
-
-        // 来源文档只查一次（批量），不逐行
-        verify(kbDocService).titlesByIds(any());
-        assertThat(rows.get(0).getDocId()).isEqualTo("doc-1");
-        assertThat(rows.get(0).getDocTitle()).isEqualTo("呼吸内科分诊知识");
-        // 文档已删：id 还在、标题查不到——前端据「有 id 无标题」显示「文档已删除」
-        assertThat(rows.get(1).getDocId()).isEqualTo("doc-gone");
-        assertThat(rows.get(1).getDocTitle()).isNull();
-    }
-
-    @Test
-    @DisplayName("术语列表：source 按 code 解析后与 enabled 一起透传给 kb（前端传小写 llm_extract）")
-    void termsPassSourceAndEnabledThrough() {
-        Page<MedicalTerm> page = new Page<>(1, 10);
-        page.setTotal(0);
-        when(medicalTermService.page(any(), any(), any(), anyLong(), anyLong())).thenReturn(page);
-
-        service.terms("胸", false, "llm_extract", 1, 10);
-
-        // 「待确认」口径必须两个条件同时下到查询里；来源用枚举而不是字符串，避免大小写/拼写漂移
-        verify(medicalTermService).page(eq("胸"), eq(TermSource.LLM_EXTRACT), eq(false), eq(1L), eq(10L));
-    }
-
-    @Test
-    @DisplayName("术语列表：source 缺省为 null（全部来源），未知来源给可读的参数错误，不查库")
-    void termsRejectUnknownSource() {
-        Page<MedicalTerm> page = new Page<>(1, 10);
-        when(medicalTermService.page(any(), any(), any(), anyLong(), anyLong())).thenReturn(page);
-        service.terms(null, null, null, 1, 10);
-        verify(medicalTermService).page(eq(null), eq(null), eq(null), eq(1L), eq(10L));
-
-        assertThatThrownBy(() -> service.terms(null, null, "bogus", 1, 10))
-                .isInstanceOf(BizException.class)
-                .extracting(e -> ((BizException) e).getCode())
-                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
-    }
-
-    @Test
-    @DisplayName("批量启用：返回实际启用条数（不是请求条数），kb 的两个领域条件由它自己保证")
-    void batchEnableReturnsActualCount() {
-        when(medicalTermService.batchEnable(List.of("t1", "t2", "t3"))).thenReturn(2);
-
-        assertThat(service.batchEnable(List.of("t1", "t2", "t3"))).isEqualTo(2);
-        verify(medicalTermService).batchEnable(List.of("t1", "t2", "t3"));
-    }
-
-    @Test
-    @DisplayName("批量启用：超过 500 个 id 直接拒绝且不写库（防一次误点全库）")
-    void batchEnableRejectsMoreThan500Ids() {
-        List<String> ids = java.util.stream.IntStream.rangeClosed(1, 501)
-                .mapToObj(i -> "t" + i).toList();
-
-        assertThatThrownBy(() -> service.batchEnable(ids))
-                .isInstanceOf(BizException.class)
-                .extracting(e -> ((BizException) e).getCode())
-                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
-        verify(medicalTermService, never()).batchEnable(any());
-    }
-
-    @Test
-    @DisplayName("批量启用：恰好 500 个放行（边界是上限本身，不是 499）")
-    void batchEnableAllowsExactly500Ids() {
-        List<String> ids = java.util.stream.IntStream.rangeClosed(1, 500)
-                .mapToObj(i -> "t" + i).toList();
-        when(medicalTermService.batchEnable(ids)).thenReturn(500);
-
-        assertThat(service.batchEnable(ids)).isEqualTo(500);
-    }
-
-    @Test
-    @DisplayName("启停术语：把 kb 返回的结果翻成 code 形状回给前端（页面据此翻转按钮文案）")
-    void toggleTermReturnsCodeShape() {
-        when(medicalTermService.toggle(eq("t1")))
-                .thenReturn(term("t1", "反酸", TermType.SYMPTOM, TermSource.MANUAL, 1));
-
-        KbAdminDTO.TermVO vo = service.toggleTerm("t1");
-
-        assertThat(vo.getEnabled()).isEqualTo(1);
-        assertThat(vo.getType()).isEqualTo("symptom");
-        assertThat(vo.getSource()).isEqualTo("manual");
-    }
-
-    @Test
-    @DisplayName("新增术语：type 按 code 解析后交给 kb，返回 code 形状（前端不认大写常量名）")
-    void createTermMapsCodeAndReturnsCodeShape() {
-        when(medicalTermService.add("肚子疼", TermType.SYMPTOM))
-                .thenReturn(term("t9", "肚子疼", TermType.SYMPTOM, TermSource.MANUAL, 1));
-
-        KbAdminDTO.TermVO vo = service.createTerm(req("肚子疼", "symptom"));
-
-        verify(medicalTermService).add("肚子疼", TermType.SYMPTOM);
-        assertThat(vo.getId()).isEqualTo("t9");
-        assertThat(vo.getType()).isEqualTo("symptom");
-        assertThat(vo.getSource()).isEqualTo("manual");
-        assertThat(vo.getEnabled()).isEqualTo(1);
-    }
-
-    @Test
-    @DisplayName("新增术语：部位类型同样按 code 进出")
-    void createTermMapsPartType() {
-        when(medicalTermService.add("左腹部", TermType.PART))
-                .thenReturn(term("t8", "左腹部", TermType.PART, TermSource.MANUAL, 1));
-
-        assertThat(service.createTerm(req("左腹部", "part")).getType()).isEqualTo("part");
-    }
-
-    @Test
-    @DisplayName("新增术语：未知/缺失类型给可读的参数错误（不猜、不默认）")
-    void createTermRejectsUnknownType() {
-        for (String bad : new String[]{null, "", "unknown", "PARTT"}) {
-            assertThatThrownBy(() -> service.createTerm(req("肚子疼", bad)))
-                    .as("非法类型：[%s]", bad)
-                    .isInstanceOf(BizException.class)
-                    .extracting(e -> ((BizException) e).getCode())
-                    .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
-        }
-        verify(medicalTermService, never()).add(any(), any());
-    }
-
-    @Test
-    @DisplayName("新增术语：术语为空交给 kb 校验（编排层不重复一套规则）")
-    void createTermDelegatesBlankValidation() {
-        when(medicalTermService.add("  ", TermType.SYMPTOM))
-                .thenThrow(new BizException(ErrorCode.PARAM_INVALID));
-
-        assertThatThrownBy(() -> service.createTerm(req("  ", "symptom")))
-                .isInstanceOf(BizException.class);
-    }
-
-    @Test
-    @DisplayName("编辑术语：type 按 code 解析后交给 kb，id 透传，返回 code 形状")
-    void updateTermMapsCodeAndReturnsCodeShape() {
-        when(medicalTermService.update("t1", "胃食管反流", TermType.SYMPTOM))
-                .thenReturn(term("t1", "胃食管反流", TermType.SYMPTOM, TermSource.LLM_EXTRACT, 1));
-
-        KbAdminDTO.TermVO vo = service.updateTerm("t1", req("胃食管反流", "symptom"));
-
-        verify(medicalTermService).update("t1", "胃食管反流", TermType.SYMPTOM);
-        assertThat(vo.getId()).isEqualTo("t1");
-        assertThat(vo.getType()).isEqualTo("symptom");
-        // 来源仍显示模型抽取：编辑不洗审计标签
-        assertThat(vo.getSource()).isEqualTo("llm_extract");
-    }
-
-    @Test
-    @DisplayName("编辑术语：未知类型给可读的参数错误，不调 kb（不猜、不默认）")
-    void updateTermRejectsUnknownType() {
-        assertThatThrownBy(() -> service.updateTerm("t1", req("胃痛", "PARTT")))
-                .isInstanceOf(BizException.class)
-                .extracting(e -> ((BizException) e).getCode())
-                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
-        verify(medicalTermService, never()).update(any(), any(), any());
-    }
-
-    @Test
-    @DisplayName("删除术语：id 透传给 kb（领域规则在那边），编排层不自己判存在")
-    void deleteTermDelegatesToKb() {
-        service.deleteTerm("t1");
-
-        verify(medicalTermService).remove("t1");
-    }
-
-    private KbAdminDTO.TermReq req(String term, String type) {
-        KbAdminDTO.TermReq req = new KbAdminDTO.TermReq();
-        req.setTerm(term);
-        req.setType(type);
-        return req;
     }
 
     @Test
@@ -430,15 +227,5 @@ class KbAdminServiceTest {
         dept.setName(name);
         dept.setEnabled(enabled);
         return dept;
-    }
-
-    private MedicalTerm term(String id, String text, TermType type, TermSource source, int enabled) {
-        MedicalTerm term = new MedicalTerm();
-        term.setId(id);
-        term.setTerm(text);
-        term.setType(type);
-        term.setSource(source);
-        term.setEnabled(enabled);
-        return term;
     }
 }

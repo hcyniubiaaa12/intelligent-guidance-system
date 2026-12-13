@@ -267,20 +267,6 @@ CREATE TABLE IF NOT EXISTS `kb_chunk` (
     KEY `idx_kc_parent` (`parent_id`)
 ) ENGINE=InnoDB COMMENT='知识片段表：MySQL 存事实，向量在 pgvector 同步';
 
-CREATE TABLE IF NOT EXISTS `medical_term` (
-    `id`         VARCHAR(32)  NOT NULL,
-    `term`       VARCHAR(128) NOT NULL COMMENT '术语（白名单唯一生效源；候选由入库抽取直接写本表）',
-    `type`       VARCHAR(32)  NOT NULL COMMENT '枚举：part/symptom',
-    `source`     VARCHAR(32)  NOT NULL COMMENT '枚举：llm_extract/manual',
-    `doc_id`     VARCHAR(32)  NULL COMMENT '首次抽到该词的入库文档（source=llm_extract）；人工新增为 NULL',
-    `enabled`    TINYINT      NOT NULL DEFAULT 0 COMMENT 'LLM 抽取默认 0，受"人工审核"开关控制',
-    `deleted`    TINYINT      NOT NULL DEFAULT 0,
-    `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_mt_term_type` (`term`, `type`)
-) ENGINE=InnoDB COMMENT='医疗术语白名单：chat 入口加载内存 Set 一律取自此表；管理端增删/停用即时影响线上校验';
-
 -- ------------------------------------------------------------
 -- 5. 反馈观测（feedback，链路 C）
 -- ------------------------------------------------------------
@@ -393,7 +379,6 @@ ON DUPLICATE KEY UPDATE `updated_at` = `updated_at`;
 
 INSERT INTO `sys_config` (`id`, `config_key`, `config_value`, `remark`) VALUES
 ('c03', 'guide.low.confidence',      '0.5',  '低置信度阈值'),
-('c04', 'term.manual.review',        'true', '术语人工审核开关'),
 ('c05', 'retrieve.top.k',            '10',   '单路召回 Top-K（向量 / ES 各取）'),
 ('c06', 'retrieve.top.n',            '5',    '重排后 Top-N（进 Prompt）'),
 ('c07', 'chat.ask.max.rounds',       '3',    '追问轮数上限（超限强制出低置信度结论）'),
@@ -418,6 +403,5 @@ INSERT INTO `sys_config` (`id`, `config_key`, `config_value`, `remark`) VALUES
 ('c26', 'memory.extract.session.max',        '3',    '长期记忆：单会话最多抽取次数'),
 ('c27', 'memory.candidate.expire.days',      '30',   '档案候选：未处理自动失效天数'),
 ('c28', 'memory.block.chars',                '500',  '长期记忆：注入块总字数上限'),
-('c29', 'term.extract.enabled',              'true', '入库术语提取开关（关闭时跳过文档切分后的术语提取以加快入库）'),
 ('c30', 'kb.parent.max_length',              '1400', '父块聚合上下文字符上限（400–2000）')
 ON DUPLICATE KEY UPDATE `updated_at` = `updated_at`;

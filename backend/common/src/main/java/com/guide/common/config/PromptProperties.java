@@ -72,8 +72,6 @@ public class PromptProperties {
 
     private Split split = new Split();
 
-    private TermExtract termExtract = new TermExtract();
-
     private MemoryReconcile memoryReconcile = new MemoryReconcile();
 
     private MemoryMerge memoryMerge = new MemoryMerge();
@@ -181,19 +179,6 @@ public class PromptProperties {
     }
 
     /**
-     * 术语抽取（链路 B 入库即抽取）：给一批切片，要它只给**部位 / 症状**术语与类型。
-     *
-     * <p>与切分提示词同理——抽取口径（收哪些词、怎么判 part / symptom）直接决定白名单候选池的质量，
-     * 迭代时不该改 Java 代码。输出协议由 {@code TermExtractor} 解析，提示词只负责说清要求。
-     */
-    @Data
-    public static class TermExtract {
-        private String system;
-        /** 必含 {text} */
-        private String userTemplate;
-    }
-
-    /**
      * 长期记忆与健康档案单次增量对账（memory 模块）：一次调用同时接收
      * {@code {dialogue}}、{@code {memories}}（1..M）与 {@code {profile}}（1..K），
      * 直接输出 {@code memory_ops}（add / update / expire）与 {@code profile_ops}（add / remove）增量 Patch。
@@ -263,8 +248,6 @@ public class PromptProperties {
         require(split.getSystem(), "prompts.split.system",
                 List.of(PLACEHOLDER_SEPARATOR, PLACEHOLDER_TARGET, PLACEHOLDER_MAX));
         require(split.getUserTemplate(), "prompts.split.user-template", List.of(PLACEHOLDER_TEXT));
-        require(termExtract.getSystem(), "prompts.term-extract.system", List.of());
-        require(termExtract.getUserTemplate(), "prompts.term-extract.user-template", List.of(PLACEHOLDER_TEXT));
         require(memoryReconcile.getSystem(), "prompts.memory-reconcile.system", List.of());
         require(memoryReconcile.getUserTemplate(), "prompts.memory-reconcile.user-template",
                 List.of(PLACEHOLDER_DIALOGUE, PLACEHOLDER_MEMORIES, PLACEHOLDER_PROFILE));

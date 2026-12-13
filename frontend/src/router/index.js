@@ -37,18 +37,11 @@ const routes = [
         beforeEnter: (to) => {
           const t = to.query.tab
           if (t === 'dept') return { path: '/admin/depts', replace: true }
-          if (t === 'term') return { path: '/admin/terms', replace: true }
           if (t === 'doc') {
             const { tab: _ignored, ...rest } = to.query
             return { path: '/admin/kb', query: rest, replace: true }
           }
         }
-      },
-      {
-        path: 'terms',
-        name: 'terms',
-        component: () => import('../views/admin/TermManage.vue'),
-        meta: { title: '术语管理' }
       },
       {
         path: 'users',
