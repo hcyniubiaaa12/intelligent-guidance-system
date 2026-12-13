@@ -214,7 +214,7 @@ public class DashboardService {
         long allDocs = kbDocMapper.selectCount(Wrappers.<KbDoc>lambdaQuery());
 
         long pendingTotal = pendingTerms + failedDocs;
-        String link = (failedDocs > 0 && pendingTerms == 0) ? "/admin/kb?tab=doc" : "/admin/kb?tab=term";
+        String link = (failedDocs > 0 && pendingTerms == 0) ? "/admin/kb" : "/admin/terms";
         return countKpi("知识库待处理", "项", pendingTotal, allLlmTerms + allDocs,
                 "待确认术语 " + pendingTerms + " · 入库失败文档 " + failedDocs, link);
     }

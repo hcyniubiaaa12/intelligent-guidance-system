@@ -143,11 +143,11 @@ class DashboardServiceTest {
         assertThat(kbTodo.getValue()).isEqualTo("7 项");
         assertThat(kbTodo.getWarn()).isTrue();
         assertThat(kbTodo.getNote()).isEqualTo("待确认术语 5 · 入库失败文档 2");
-        assertThat(kbTodo.getLink()).isEqualTo("/admin/kb?tab=term");
+        assertThat(kbTodo.getLink()).isEqualTo("/admin/terms");
     }
 
     @Test
-    @DisplayName("知识库待处理仅有失败文档时，跳转路由指向文档入库页签")
+    @DisplayName("知识库待处理仅有失败文档时，跳转路由指向知识库文档管理")
     void kbTodoLinkPointsToDocTabWhenOnlyFailedDocsExist() {
         when(guideRecordMapper.selectMaps(any())).thenReturn(List.of());
         when(guideRecordMapper.selectCount(any())).thenReturn(0L);
@@ -157,7 +157,7 @@ class DashboardServiceTest {
         DashboardDTO.KpiVO kbTodo = service.overview(7).getKpis().get(3);
 
         assertThat(kbTodo.getValue()).isEqualTo("2 项");
-        assertThat(kbTodo.getLink()).isEqualTo("/admin/kb?tab=doc");
+        assertThat(kbTodo.getLink()).isEqualTo("/admin/kb");
     }
 
     @Test

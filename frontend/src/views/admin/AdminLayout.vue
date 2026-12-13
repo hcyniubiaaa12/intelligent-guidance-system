@@ -21,17 +21,83 @@
         </div>
 
         <nav class="a-nav">
-          <router-link
-            v-for="item in navs"
-            :key="item.path"
-            :to="item.path"
-            class="a-nav__item"
-            :class="{ 'a-nav__item--on': route.path.startsWith(item.path) }"
-            :title="collapsed ? item.label : undefined"
-          >
-            <el-icon class="a-nav__icon"><component :is="item.icon" /></el-icon>
-            <span v-if="!collapsed">{{ item.label }}</span>
-          </router-link>
+          <template v-for="item in navs" :key="item.path">
+            <!-- 多级菜单项 -->
+            <template v-if="item.children">
+              <!-- 收折态：图标按钮 + 右侧悬浮子菜单 -->
+              <el-dropdown
+                v-if="collapsed"
+                placement="right-start"
+                trigger="hover"
+                @command="onSubCommand"
+              >
+                <button
+                  type="button"
+                  class="a-nav__item a-nav__parent"
+                  :class="{ 'a-nav__parent--on': isGroupActive(item) }"
+                  :title="item.label"
+                  @click="goFirstChild(item)"
+                >
+                  <el-icon class="a-nav__icon"><component :is="item.icon" /></el-icon>
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item
+                      v-for="sub in item.children"
+                      :key="sub.path"
+                      :command="sub.path"
+                    >
+                      <span
+                        :style="route.path.startsWith(sub.path) ? { color: '#0E7490', fontWeight: 600 } : undefined"
+                      >
+                        {{ sub.label }}
+                      </span>
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+
+              <!-- 展开态：可折叠父级 + 缩进二级子菜单 -->
+              <div v-else class="a-nav__tree">
+                <button
+                  type="button"
+                  class="a-nav__item a-nav__parent"
+                  :class="{ 'a-nav__parent--on': isGroupActive(item) }"
+                  :aria-expanded="isGroupOpen(item.path)"
+                  @click="toggleGroup(item.path)"
+                >
+                  <el-icon class="a-nav__icon"><component :is="item.icon" /></el-icon>
+                  <span>{{ item.label }}</span>
+                  <el-icon class="a-nav__arrow" :class="{ 'a-nav__arrow--open': isGroupOpen(item.path) }">
+                    <ArrowDown />
+                  </el-icon>
+                </button>
+                <div v-show="isGroupOpen(item.path)" class="a-nav__sub">
+                  <router-link
+                    v-for="sub in item.children"
+                    :key="sub.path"
+                    :to="sub.path"
+                    class="a-nav__sub-item"
+                    :class="{ 'a-nav__sub-item--on': route.path.startsWith(sub.path) }"
+                  >
+                    <span>{{ sub.label }}</span>
+                  </router-link>
+                </div>
+              </div>
+            </template>
+
+            <!-- 普通一级菜单项 -->
+            <router-link
+              v-else
+              :to="item.path"
+              class="a-nav__item"
+              :class="{ 'a-nav__item--on': route.path.startsWith(item.path) }"
+              :title="collapsed ? item.label : undefined"
+            >
+              <el-icon class="a-nav__icon"><component :is="item.icon" /></el-icon>
+              <span v-if="!collapsed">{{ item.label }}</span>
+            </router-link>
+          </template>
         </nav>
 
         <div class="a-side__user">
@@ -56,7 +122,10 @@
       <div class="a-main">
         <header class="a-topbar">
           <div>
-            <div class="a-topbar__title">{{ route.meta.title || '控制台' }}</div>
+            <div class="a-topbar__title">
+              <span v-if="route.meta.parentTitle" class="a-topbar__crumb">{{ route.meta.parentTitle }} / </span>
+              {{ route.meta.title || '控制台' }}
+            </div>
             <div v-if="route.meta.sub" class="a-topbar__sub">{{ route.meta.sub }}</div>
           </div>
           <div class="a-topbar__ops">
@@ -94,11 +163,12 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  Fold, Expand, ArrowUp, DataAnalysis, Collection, User, Setting, TopRight
+  Fold, Expand, ArrowUp, ArrowDown, DataAnalysis, OfficeBuilding,
+  Collection, PriceTag, User, Filter, Setting, TopRight
 } from '@element-plus/icons-vue'
 import { useUserStore } from '../../stores/user'
 import { logout as apiLogout } from '../../api/auth'
@@ -145,8 +215,57 @@ function switchRange(days) {
 
 const navs = [
   { path: '/admin/dashboard', label: '数据看板', icon: DataAnalysis },
+  { path: '/admin/depts', label: '科室管理', icon: OfficeBuilding },
   { path: '/admin/kb', label: '知识库管理', icon: Collection },
+  { path: '/admin/terms', label: '术语管理', icon: PriceTag },
   { path: '/admin/users', label: '用户管理', icon: User },
-  { path: '/admin/llm', label: 'LLM 配置', icon: Setting }
+  { path: '/admin/sensitive-words', label: '敏感词库', icon: Filter },
+  {
+    path: '/admin/config',
+    label: '系统配置',
+    icon: Setting,
+    children: [
+      { path: '/admin/config/model', label: '模型与导诊' },
+      { path: '/admin/config/kb', label: '知识库入库' },
+      { path: '/admin/config/sensitive', label: '敏感词风控' }
+    ]
+  }
 ]
+
+const openGroups = ref({
+  '/admin/config': route.path.startsWith('/admin/config')
+})
+
+watch(
+  () => route.path,
+  (path) => {
+    for (const item of navs) {
+      if (item.children && path.startsWith(item.path)) {
+        openGroups.value[item.path] = true
+      }
+    }
+  }
+)
+
+function isGroupOpen(path) {
+  return Boolean(openGroups.value[path])
+}
+
+function toggleGroup(path) {
+  openGroups.value[path] = !openGroups.value[path]
+}
+
+function isGroupActive(item) {
+  return item.children?.some((sub) => route.path.startsWith(sub.path))
+}
+
+function onSubCommand(path) {
+  if (path) router.push(path)
+}
+
+function goFirstChild(item) {
+  if (item.children?.length && !isGroupActive(item)) {
+    router.push(item.children[0].path)
+  }
+}
 </script>

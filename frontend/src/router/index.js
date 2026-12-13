@@ -24,10 +24,31 @@ const routes = [
         meta: { title: '数据看板' }
       },
       {
+        path: 'depts',
+        name: 'depts',
+        component: () => import('../views/admin/DeptManage.vue'),
+        meta: { title: '科室管理' }
+      },
+      {
         path: 'kb',
         name: 'kb',
         component: () => import('../views/admin/KbManage.vue'),
-        meta: { title: '知识库管理' }
+        meta: { title: '知识库管理' },
+        beforeEnter: (to) => {
+          const t = to.query.tab
+          if (t === 'dept') return { path: '/admin/depts', replace: true }
+          if (t === 'term') return { path: '/admin/terms', replace: true }
+          if (t === 'doc') {
+            const { tab: _ignored, ...rest } = to.query
+            return { path: '/admin/kb', query: rest, replace: true }
+          }
+        }
+      },
+      {
+        path: 'terms',
+        name: 'terms',
+        component: () => import('../views/admin/TermManage.vue'),
+        meta: { title: '术语管理' }
       },
       {
         path: 'users',
@@ -36,11 +57,31 @@ const routes = [
         meta: { title: '用户管理' }
       },
       {
-        path: 'llm',
-        name: 'llm-config',
-        component: () => import('../views/admin/LlmConfig.vue'),
-        meta: { title: 'LLM 配置' }
-      }
+        path: 'sensitive-words',
+        name: 'sensitive-words',
+        component: () => import('../views/admin/SensitiveWordManage.vue'),
+        meta: { title: '敏感词库' }
+      },
+      { path: 'config', redirect: '/admin/config/model' },
+      {
+        path: 'config/model',
+        name: 'config-model',
+        component: () => import('../views/admin/ConfigModel.vue'),
+        meta: { parentTitle: '系统配置', title: '模型与导诊' }
+      },
+      {
+        path: 'config/kb',
+        name: 'config-kb',
+        component: () => import('../views/admin/ConfigKb.vue'),
+        meta: { parentTitle: '系统配置', title: '知识库入库' }
+      },
+      {
+        path: 'config/sensitive',
+        name: 'config-sensitive',
+        component: () => import('../views/admin/ConfigSensitive.vue'),
+        meta: { parentTitle: '系统配置', title: '敏感词风控' }
+      },
+      { path: 'llm', redirect: '/admin/config/model' }
     ]
   }
 ]

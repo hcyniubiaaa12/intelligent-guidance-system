@@ -1,10 +1,11 @@
 <template>
-  <section class="a-grid llm-layout">
+  <section class="a-grid cfg-model-layout">
     <!-- 模型接入：三路服务卡片化展示，连通性测试收进面板头 -->
     <div class="a-panel">
       <div class="a-panel__head">
         <div class="a-panel__title">模型接入</div>
         <button
+          type="button"
           class="a-btn a-btn--soft a-btn--sm"
           :disabled="probing || loading || !!loadError"
           @click="runProbe"
@@ -15,14 +16,14 @@
 
       <div v-if="loading" class="a-empty">加载中…</div>
       <div v-else-if="loadError" class="a-empty">{{ loadError }}</div>
-      <div v-else class="llm-cards">
-        <div v-for="card in modelCards" :key="card.kind" class="llm-card">
-          <div class="llm-card__top">
+      <div v-else class="cfg-cards">
+        <div v-for="card in modelCards" :key="card.kind" class="cfg-card">
+          <div class="cfg-card__top">
             <div>
-              <div class="llm-card__title">{{ card.title }}</div>
-              <div class="llm-card__model">{{ card.model || '—' }}</div>
+              <div class="cfg-card__title">{{ card.title }}</div>
+              <div class="cfg-card__model">{{ card.model || '—' }}</div>
             </div>
-            <div class="llm-card__tags">
+            <div class="cfg-card__tags">
               <span
                 v-if="card.kind === 'chat'"
                 class="a-tag"
@@ -35,8 +36,8 @@
               </span>
             </div>
           </div>
-          <div v-if="card.meta" class="llm-card__meta">{{ card.meta }}</div>
-          <div v-if="probeFailed(card.kind)" class="llm-card__err">
+          <div v-if="card.meta" class="cfg-card__meta">{{ card.meta }}</div>
+          <div v-if="probeFailed(card.kind)" class="cfg-card__err">
             失败原因：{{ probeOf(card.kind).detail }}
           </div>
         </div>
@@ -53,23 +54,23 @@
       <div v-if="loading" class="a-empty">加载中…</div>
       <div v-else-if="loadError" class="a-empty">{{ loadError }}</div>
       <template v-else>
-        <div v-for="group in paramGroups" :key="group.title" class="llm-group">
-          <div class="llm-group__title">{{ group.title }}</div>
+        <div v-for="group in paramGroups" :key="group.title" class="cfg-group">
+          <div class="cfg-group__title">{{ group.title }}</div>
           <div class="a-form-grid">
             <div
               v-for="p in group.items"
               :key="p.key"
-              class="a-field llm-field"
-              :class="{ 'llm-field--dirty': isDirty(p) }"
+              class="a-field cfg-field"
+              :class="{ 'cfg-field--dirty': isDirty(p) }"
             >
-              <div class="llm-field__head">
+              <div class="cfg-field__head">
                 <div class="a-field__label-row" style="margin-bottom: 0">
                   <label class="a-field__label">{{ p.label }}</label>
                   <el-tooltip v-if="paramTip(p)" :content="paramTip(p)" placement="top">
                     <el-icon class="a-help"><QuestionFilled /></el-icon>
                   </el-tooltip>
                 </div>
-                <span v-if="isDirty(p)" class="llm-field__dot" title="已修改，待保存" />
+                <span v-if="isDirty(p)" class="cfg-field__dot" title="已修改，待保存" />
               </div>
               <el-switch
                 v-if="p.type === 'bool'"
@@ -91,12 +92,13 @@
           </div>
         </div>
 
-        <div class="llm-actions">
-          <button class="a-btn" :disabled="saving || loading || dirtyCount === 0" @click="save">
+        <div class="cfg-actions">
+          <button type="button" class="a-btn" :disabled="saving || loading || dirtyCount === 0" @click="save">
             {{ saving ? '保存中…' : dirtyCount > 0 ? `保存配置（${dirtyCount}）` : '已同步最新配置' }}
           </button>
           <button
             v-if="dirtyCount > 0"
+            type="button"
             class="a-btn a-btn--ghost"
             :disabled="saving"
             @click="revertParams"
@@ -192,8 +194,8 @@ async function load() {
   try {
     const [modelInfo, paramList] = await Promise.all([getLlmModels(), getLlmParams()])
     models.value = modelInfo
-    params.value = paramList
-    syncSnapshot(paramList)
+    params.value = paramList || []
+    syncSnapshot(params.value)
   } catch (e) {
     loadError.value = errText(e)
   } finally {
@@ -247,7 +249,6 @@ async function save() {
   try {
     await saveLlmParams(params.value.map((p) => ({ key: p.key, value: String(p.value) })))
     ElMessage.success('配置已保存')
-    // 回读一次：后端会把值规范化（如 TRUE → true），页面对齐落库结果并刷新快照
     params.value = await getLlmParams()
     syncSnapshot(params.value)
   } catch (e) {
@@ -261,38 +262,38 @@ onMounted(load)
 </script>
 
 <style scoped>
-.llm-layout {
+.cfg-model-layout {
   grid-template-columns: minmax(320px, 5fr) minmax(420px, 7fr);
   align-items: start;
 }
 
-.llm-cards {
+.cfg-cards {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.llm-card {
+.cfg-card {
   padding: 13px 14px;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
 }
 
-.llm-card__top {
+.cfg-card__top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
 }
 
-.llm-card__title {
+.cfg-card__title {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink);
 }
 
-.llm-card__model {
+.cfg-card__model {
   margin-top: 4px;
   font-family: var(--mono);
   font-size: 12px;
@@ -300,21 +301,22 @@ onMounted(load)
   word-break: break-all;
 }
 
-.llm-card__tags {
+.cfg-card__tags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   flex-shrink: 0;
 }
 
-.llm-card__meta {
+.cfg-card__meta {
   margin-top: 8px;
   font-size: 11.5px;
   color: var(--ink-3);
   line-height: 1.5;
+  word-break: break-all;
 }
 
-.llm-card__err {
+.cfg-card__err {
   margin-top: 8px;
   padding: 6px 10px;
   border-radius: var(--r-sm);
@@ -324,11 +326,11 @@ onMounted(load)
   line-height: 1.5;
 }
 
-.llm-group {
+.cfg-group {
   margin-bottom: 16px;
 }
 
-.llm-group__title {
+.cfg-group__title {
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -338,7 +340,7 @@ onMounted(load)
   border-bottom: 1px solid var(--line);
 }
 
-.llm-field {
+.cfg-field {
   margin-bottom: 4px;
   padding: 8px 10px;
   border-radius: var(--r-md);
@@ -346,12 +348,12 @@ onMounted(load)
   transition: border-color 0.15s, background 0.15s;
 }
 
-.llm-field--dirty {
+.cfg-field--dirty {
   background: var(--wash-accent);
   border-color: rgba(14, 116, 144, 0.25);
 }
 
-.llm-field__head {
+.cfg-field__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -359,11 +361,7 @@ onMounted(load)
   margin-bottom: 5px;
 }
 
-.llm-field__head .a-field__label {
-  margin-bottom: 0;
-}
-
-.llm-field__dot {
+.cfg-field__dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
@@ -371,7 +369,7 @@ onMounted(load)
   flex-shrink: 0;
 }
 
-.llm-actions {
+.cfg-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -381,7 +379,7 @@ onMounted(load)
 }
 
 @media (max-width: 1100px) {
-  .llm-layout {
+  .cfg-model-layout {
     grid-template-columns: 1fr;
   }
 }

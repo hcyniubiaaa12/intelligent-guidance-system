@@ -315,7 +315,7 @@ function onKpiClick(kpi) {
 
 function goToDeptDocs(deptId) {
   if (!deptId) return
-  router.push({ path: '/admin/kb', query: { tab: 'doc', deptId } })
+  router.push({ path: '/admin/kb', query: { deptId } })
 }
 
 const trendRegTotal = computed(() =>

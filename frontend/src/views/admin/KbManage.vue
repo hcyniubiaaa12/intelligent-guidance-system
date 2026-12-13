@@ -1,281 +1,106 @@
 <template>
   <section class="a-panel">
-    <div class="a-tabs" style="margin-bottom: 16px">
-      <button
-        v-for="t in tabs"
-        :key="t.key"
-        class="a-tab"
-        :class="{ 'a-tab--on': tab === t.key }"
-        @click="switchTab(t.key)"
+    <div class="kb-toolbar">
+      <el-select
+        v-model="docQuery.deptId"
+        clearable
+        placeholder="全部科室"
+        style="width: 168px"
+        @change="searchDocs"
       >
-        {{ t.label }}
-      </button>
-      <div class="kb-tabs__actions">
-        <button type="button" class="a-btn a-btn--ghost kb-settings-btn" @click="openSettings">
+        <el-option v-for="d in depts" :key="d.id" :label="d.name" :value="d.id" />
+      </el-select>
+      <el-select
+        v-model="docQuery.status"
+        clearable
+        placeholder="全部状态"
+        style="width: 130px"
+        @change="searchDocs"
+      >
+        <el-option label="解析中" value="parsing" />
+        <el-option label="已完成" value="done" />
+        <el-option label="失败" value="failed" />
+      </el-select>
+      <el-input
+        v-model="docQuery.keyword"
+        placeholder="请输入文档标题"
+        clearable
+        style="width: 200px"
+        @keyup.enter="searchDocs"
+        @clear="searchDocs"
+      />
+      <button class="a-btn" @click="searchDocs">查询</button>
+      <button class="a-btn a-btn--ghost" @click="resetDocQuery">重置</button>
+
+      <div class="kb-toolbar__right">
+        <span class="a-panel__hint">共 {{ docPage.total }} 份</span>
+        <button type="button" class="a-btn a-btn--ghost kb-settings-btn" @click="goKbConfig">
           <el-icon><Setting /></el-icon>
           入库设置
         </button>
-        <button type="button" class="a-btn" @click="openUpload">
-          上传文档
-        </button>
+        <button type="button" class="a-btn" @click="openUpload">上传文档</button>
       </div>
     </div>
 
-    <!-- ============ 科室蓝本 ============ -->
-    <template v-if="tab === 'dept'">
-      <div class="kb-toolbar">
-        <span class="a-panel__hint">共 {{ depts.length }} 个科室</span>
-        <button class="a-btn a-btn--ghost" style="margin-left: auto" @click="loadDepts">刷新</button>
-        <button class="a-btn" @click="openDeptCreate">新增科室</button>
-      </div>
-      <el-table v-loading="deptLoading" :data="deptRows" empty-text="暂无科室">
-        <el-table-column prop="name" label="科室" min-width="140" />
-        <el-table-column prop="location" label="位置" min-width="150">
-          <template #default="{ row }">{{ row.location || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="切片数" width="90">
-          <template #default="{ row }">
-            <span :title="`${row.docCount} 份文档`">{{ row.chunkCount }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="90">
-          <template #default="{ row }">
-            <el-tag :type="row.enabled ? 'success' : 'info'" effect="plain" size="small">
-              {{ row.enabled ? '启用中' : '已停用' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="170">
-          <template #default="{ row }">
-            <el-button link size="small" @click="openDeptEdit(row)">编辑</el-button>
-            <el-button link size="small" @click="toggleDept(row)">
-              {{ row.enabled ? '停用' : '启用' }}
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <!-- 科室是**全量拉取**（上传表单与筛选下拉都要用整份列表），所以这里只做前端分页 -->
-      <el-pagination
-        v-model:current-page="deptPage.current"
-        :page-size="deptPage.size"
-        :page-sizes="PAGE_SIZES"
-        :total="depts.length"
-        :layout="PAGE_LAYOUT"
-        background
-        @size-change="onDeptSize"
-      />
-    </template>
-
-    <!-- ============ 文档入库 ============ -->
-    <template v-else-if="tab === 'doc'">
-      <div class="kb-toolbar">
-        <el-select
-          v-model="docQuery.deptId"
-          clearable
-          placeholder="全部科室"
-          style="width: 168px"
-          @change="searchDocs"
-        >
-          <el-option v-for="d in depts" :key="d.id" :label="d.name" :value="d.id" />
-        </el-select>
-        <el-select
-          v-model="docQuery.status"
-          clearable
-          placeholder="全部状态"
-          style="width: 130px"
-          @change="searchDocs"
-        >
-          <el-option label="解析中" value="parsing" />
-          <el-option label="已完成" value="done" />
-          <el-option label="失败" value="failed" />
-        </el-select>
-        <el-input
-          v-model="docQuery.keyword"
-          placeholder="请输入文档标题"
-          clearable
-          style="width: 200px"
-          @keyup.enter="searchDocs"
-          @clear="searchDocs"
-        />
-        <button class="a-btn" @click="searchDocs">查询</button>
-        <button class="a-btn a-btn--ghost" @click="resetDocQuery">重置</button>
-        <span class="a-panel__hint" style="margin-left: auto">共 {{ docPage.total }} 份</span>
-      </div>
-
-      <el-table v-loading="docLoading" :data="docs" empty-text="暂无文档">
-        <el-table-column prop="title" label="文档标题" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="deptName" label="所属科室" width="120" />
-        <el-table-column label="入库进度" min-width="230">
-          <template #default="{ row }">
-            <!-- 进度按阶段显示真实量：解析的百分比来自外部服务、写入的计数来自后端。
-                 两段耗时差着数量级，拼成一根 0–100% 的条必须拍一个分段比例，而它在任何一份
-                 文档上都不会对——症状是"卡在 60% 不动"，人读成"卡死了"（详见前端设计方案-管理端 §3.8） -->
+    <el-table v-loading="docLoading" :data="docs" empty-text="暂无文档">
+      <el-table-column prop="title" label="文档标题" min-width="200" show-overflow-tooltip />
+      <el-table-column prop="deptName" label="所属科室" width="120" />
+      <el-table-column label="入库进度" min-width="230">
+        <template #default="{ row }">
+          <!-- 进度按阶段显示真实量：解析百分比来自外部服务，写入计数来自后端 -->
+          <div
+            v-if="progressOf(row).ratio !== null"
+            class="a-progress"
+            style="margin-bottom: 5px"
+          >
             <div
-              v-if="progressOf(row).ratio !== null"
-              class="a-progress"
-              style="margin-bottom: 5px"
-            >
-              <div
-                class="a-progress__fill"
-                :class="progressOf(row).tone"
-                :style="{ width: progressOf(row).ratio + '%' }"
-              />
-            </div>
-            <span class="a-panel__hint" :class="{ 'kb-fail': row.status === 'failed' }">
-              {{ progressOf(row).text }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="96">
-          <template #default="{ row }">
-            <el-tag :type="statusTag(row).type" :effect="statusTag(row).effect" size="small">
-              {{ statusTag(row).label }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="上传时间" width="140">
-          <template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="210">
-          <template #default="{ row }">
-            <el-button link size="small" @click="openChunks(row)">查看切片</el-button>
-            <el-button
-              v-if="row.status === 'failed' && row.reprocessable"
-              type="primary"
-              link
-              size="small"
-              @click="onReprocess(row)"
-            >
-              重新处理
-            </el-button>
-            <el-button type="danger" link size="small" @click="onDelete(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <el-pagination
-        v-model:current-page="docPage.current"
-        :page-size="docPage.size"
-        :page-sizes="PAGE_SIZES"
-        :total="docPage.total"
-        :layout="PAGE_LAYOUT"
-        background
-        @current-change="loadDocs"
-        @size-change="onDocSize"
-      />
-    </template>
-
-    <!-- ============ 术语白名单 ============ -->
-    <template v-else>
-      <div class="kb-toolbar">
-        <el-input
-          v-model="termQuery.keyword"
-          placeholder="请输入术语"
-          clearable
-          style="width: 180px"
-          @keyup.enter="searchTerms"
-          @clear="searchTerms"
-        />
-        <el-select
-          v-model="termQuery.source"
-          clearable
-          placeholder="全部来源"
-          style="width: 140px"
-          @change="searchTerms"
-        >
-          <el-option label="模型抽取" value="llm_extract" />
-          <el-option label="人工维护" value="manual" />
-        </el-select>
-        <el-select
-          v-model="termQuery.enabled"
-          clearable
-          placeholder="全部状态"
-          style="width: 130px"
-          @change="searchTerms"
-        >
-          <el-option label="已生效" :value="true" />
-          <el-option label="未生效" :value="false" />
-        </el-select>
-        <button class="a-btn" @click="searchTerms">查询</button>
-        <span class="a-panel__hint" style="margin-left: auto">共 {{ termPage.total }} 条</span>
-        <button class="a-btn" @click="openTermCreate">新增术语</button>
-      </div>
-
-      <!-- 有待确认术语时展示快捷处理条 -->
-      <div v-if="termPendingCount > 0" class="kb-pending">
-        <span class="a-panel__hint">
-          有 <b>{{ termPendingCount }}</b> 条新抽取术语待确认
-        </span>
-        <div class="kb-pending__actions">
-          <button
-            class="a-btn a-btn--soft a-btn--sm"
-            @click="filterPendingTerms"
+              class="a-progress__fill"
+              :class="progressOf(row).tone"
+              :style="{ width: progressOf(row).ratio + '%' }"
+            />
+          </div>
+          <span class="a-panel__hint" :class="{ 'kb-fail': row.status === 'failed' }">
+            {{ progressOf(row).text }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="96">
+        <template #default="{ row }">
+          <el-tag :type="statusTag(row).type" :effect="statusTag(row).effect" size="small">
+            {{ statusTag(row).label }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="上传时间" width="140">
+        <template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="210">
+        <template #default="{ row }">
+          <el-button link size="small" @click="openChunks(row)">查看切片</el-button>
+          <el-button
+            v-if="row.status === 'failed' && row.reprocessable"
+            type="primary"
+            link
+            size="small"
+            @click="onReprocess(row)"
           >
-            只看待确认
-          </button>
-          <button
-            class="a-btn a-btn--sm"
-            :disabled="termBatchEnabling"
-            @click="onBatchEnable"
-          >
-            {{ termBatchEnabling ? '启用中…' : '全部启用' }}
-          </button>
-        </div>
-      </div>
+            重新处理
+          </el-button>
+          <el-button type="danger" link size="small" @click="onDelete(row)">删除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
 
-      <el-table v-loading="termLoading" :data="terms" empty-text="暂无术语">
-        <el-table-column prop="term" label="术语" min-width="160" />
-        <el-table-column label="类型" width="100">
-          <template #default="{ row }">
-            <el-tag effect="plain" size="small">{{ termTypeLabel(row.type) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="来源" width="120">
-          <template #default="{ row }">
-            {{ row.source === 'llm_extract' ? '模型抽取' : '人工维护' }}
-          </template>
-        </el-table-column>
-        <!-- 来源追溯：只记首次抽到该词的文档。文档删除后术语不跟着消失，这里显示「文档已删除」 -->
-        <el-table-column label="来源文档" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">
-            <template v-if="row.source === 'llm_extract'">
-              {{ row.docTitle || (row.docId ? '文档已删除' : '—') }}
-            </template>
-            <template v-else>—</template>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">
-            <!-- 两种"未生效"必须分开：同一列混着写，管理员会以为人工停用的词也能被一键启用 -->
-            <el-tag v-if="row.enabled" type="success" effect="plain" size="small">已生效</el-tag>
-            <el-tag v-else-if="row.source === 'llm_extract'" type="warning" effect="plain" size="small">
-              待确认
-            </el-tag>
-            <!-- 默认类型映射到 --blue（wash 底蓝字）；不用 info——--el-color-info 未映射，会渲染成 EP 默认灰 -->
-            <el-tag v-else effect="plain" size="small">已停用</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="200">
-          <template #default="{ row }">
-            <el-button link size="small" @click="openTermEdit(row)">编辑</el-button>
-            <el-button link size="small" @click="onToggleTerm(row)">
-              {{ row.enabled ? '停用' : '确认启用' }}
-            </el-button>
-            <el-button type="danger" link size="small" @click="onDeleteTerm(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <el-pagination
-        v-model:current-page="termPage.current"
-        :page-size="termPage.size"
-        :page-sizes="PAGE_SIZES"
-        :total="termPage.total"
-        :layout="PAGE_LAYOUT"
-        background
-        @current-change="loadTerms"
-        @size-change="onTermSize"
-      />
-    </template>
+    <el-pagination
+      v-model:current-page="docPage.current"
+      :page-size="docPage.size"
+      :page-sizes="PAGE_SIZES"
+      :total="docPage.total"
+      :layout="PAGE_LAYOUT"
+      background
+      @current-change="loadDocs"
+      @size-change="onDocSize"
+    />
 
     <!-- 上传弹窗 -->
     <el-dialog v-model="uploadVisible" title="上传文档" width="500px">
@@ -305,9 +130,6 @@
             :on-change="onFileChange"
             :on-exceed="onFileExceed"
           >
-            <!-- 选中后文件卡片**画在拖拽框里**（不是下面另起一列）：
-                 文件名超长省略号截断（全名看 title），点 ✕ 移除重选；
-                 拖拽框本身仍可点击/拖入——limit=1 时走 onFileExceed 替换逻辑 -->
             <template v-if="uploadFile">
               <div class="a-upload__file" :title="uploadFile.name">
                 <el-icon class="a-upload__file-icon"><document /></el-icon>
@@ -339,72 +161,6 @@
         >
           开始入库
         </el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 科室编辑弹窗 -->
-    <el-dialog v-model="deptEditVisible" :title="deptForm.id ? '编辑科室' : '新增科室'" width="460px">
-      <el-form label-width="80px">
-        <el-form-item label="科室名">
-          <!-- 下拉给常见科室，但**允许手输**（allow-create）：硬编码列表是快捷方式不是白名单，
-               做成死列表将来加一个名单外的科室就得改前端 -->
-          <el-select
-            v-model="deptForm.name"
-            filterable
-            allow-create
-            default-first-option
-            placeholder="选择常见科室，或直接输入"
-            style="width: 100%"
-          >
-            <el-option v-for="n in COMMON_DEPTS" :key="n" :label="n" :value="n" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="位置">
-          <el-select
-            v-model="deptForm.location"
-            filterable
-            allow-create
-            default-first-option
-            clearable
-            placeholder="选择常见位置，或直接输入（选填）"
-            style="width: 100%"
-          >
-            <el-option v-for="n in COMMON_LOCATIONS" :key="n" :label="n" :value="n" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="简介">
-          <el-input v-model="deptForm.intro" type="textarea" :rows="3" placeholder="选填" />
-        </el-form-item>
-        <el-form-item label="状态">
-          <el-switch v-model="deptForm.enabled" active-text="启用" inactive-text="停用" />
-        </el-form-item>
-      </el-form>
-      <div class="a-field__hint">科室名不可重复；停用后不再向患者推荐。</div>
-      <template #footer>
-        <el-button @click="deptEditVisible = false">取消</el-button>
-        <el-button type="primary" :loading="deptSaving" @click="submitDept">保存</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 术语弹窗（新增与编辑共用一份表单状态：标题按是否带 id 切换） -->
-    <el-dialog v-model="termEditVisible" :title="termForm.id ? '编辑术语' : '新增术语'" width="420px">
-      <el-form label-width="80px">
-        <el-form-item label="术语">
-          <el-input v-model="termForm.term" placeholder="2–20 个字，不含空格或换行" @keyup.enter="submitTerm" />
-        </el-form-item>
-        <el-form-item label="类型">
-          <el-select v-model="termForm.type" style="width: 100%">
-            <el-option label="部位" value="part" />
-            <el-option label="症状" value="symptom" />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <div v-if="!termForm.id" class="a-field__hint">
-        新增后自动启用，同词可分属「部位」与「症状」。
-      </div>
-      <template #footer>
-        <el-button @click="termEditVisible = false">取消</el-button>
-        <el-button type="primary" :loading="termSaving" @click="submitTerm">保存</el-button>
       </template>
     </el-dialog>
 
@@ -534,7 +290,6 @@
             @update:mode="setSingleChunkMode(entry.chunk.id, $event)"
           />
         </div>
-        <!-- 分页在抽屉底部常驻：一份几百片的文档不该一屏全渲染出来（2026-10-14 起后端按页取） -->
         <el-pagination
           v-if="chunkPage.total > 0"
           v-model:current-page="chunkPage.current"
@@ -549,252 +304,58 @@
         />
       </template>
     </el-drawer>
-
-    <!-- 入库设置抽屉：渐进式披露收纳低频配置，不压占文档表格首屏 -->
-    <el-drawer v-model="settingsVisible" title="入库设置" size="480px" destroy-on-close>
-      <div v-if="settingsLoading && !splitParams.length" class="a-empty">加载中…</div>
-      <template v-else>
-        <div class="kb-settings-sec">
-          <div class="kb-settings-sec__head">
-            <span class="kb-settings-sec__title">切分与父块</span>
-            <span class="a-panel__hint">仅对后续上传或重新处理的文档生效</span>
-          </div>
-          <div v-if="!splitParams.length" class="a-empty">参数加载失败，将使用默认值</div>
-          <template v-else>
-            <div class="a-form-grid">
-              <div v-for="p in splitParams" :key="p.key" class="a-field">
-                <div class="a-field__label-row">
-                  <label class="a-field__label">{{ p.label }}</label>
-                  <el-tooltip v-if="paramTip(p)" :content="paramTip(p)" placement="top">
-                    <el-icon class="a-help"><QuestionFilled /></el-icon>
-                  </el-tooltip>
-                </div>
-                <input v-model="p.value" class="a-field__input" type="number" :step="1" />
-                <div v-if="paramConstraint(p)" class="a-field__hint">{{ paramConstraint(p) }}</div>
-              </div>
-            </div>
-            <div class="kb-settings-sec__foot">
-              <span class="a-panel__hint">目标 ≤ 上限 ≤ 模型触发；父块上限 400–2000</span>
-              <button class="a-btn a-btn--sm" :disabled="splitSaving" @click="saveSplitParams">
-                {{ splitSaving ? '保存中…' : '保存参数' }}
-              </button>
-            </div>
-          </template>
-        </div>
-
-        <div class="kb-settings-sec">
-          <div class="kb-settings-sec__head">
-            <span class="kb-settings-sec__title">术语处理</span>
-            <span class="a-panel__hint">立即生效，父子块切分默认开启</span>
-          </div>
-          <div class="kb-setting-row">
-            <div class="kb-setting-row__info">
-              <div class="kb-setting-row__label">
-                入库自动提取医学术语
-                <el-tooltip v-if="termExtractRule && paramTip(termExtractRule)" :content="paramTip(termExtractRule)" placement="top">
-                  <el-icon class="a-help"><QuestionFilled /></el-icon>
-                </el-tooltip>
-              </div>
-              <div class="kb-setting-row__desc">
-                {{ termExtractRule?.value === 'false'
-                  ? '已关闭，新入库或重新处理的文档将跳过术语提取以加快入库'
-                  : '文档切分完成时自动提取医学术语（开启后入库耗时较长）' }}
-              </div>
-            </div>
-            <el-switch
-              v-if="termExtractRule"
-              :model-value="termExtractRule.value === 'true'"
-              :loading="termExtractSaving"
-              inline-prompt
-              active-text="开启"
-              inactive-text="关闭"
-              @change="toggleTermExtract"
-            />
-          </div>
-          <div class="kb-setting-row">
-            <div class="kb-setting-row__info">
-              <div class="kb-setting-row__label">
-                新抽取术语需人工确认
-                <el-tooltip v-if="termRule && paramTip(termRule)" :content="paramTip(termRule)" placement="top">
-                  <el-icon class="a-help"><QuestionFilled /></el-icon>
-                </el-tooltip>
-              </div>
-              <div class="kb-setting-row__desc">
-                {{ termRule?.value === 'true'
-                  ? '开启后新抽取术语须在术语白名单确认才生效'
-                  : '已关闭，新抽取术语提取后立即生效' }}
-              </div>
-            </div>
-            <el-switch
-              v-if="termRule"
-              :model-value="termRule.value === 'true'"
-              :loading="termRuleSaving"
-              inline-prompt
-              active-text="需确认"
-              inactive-text="直通"
-              @change="toggleTermRule"
-            />
-          </div>
-        </div>
-      </template>
-    </el-drawer>
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Close, Document, QuestionFilled, Setting, UploadFilled } from '@element-plus/icons-vue'
+import { Close, Document, Setting, UploadFilled } from '@element-plus/icons-vue'
 import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
-import { paramTip, paramConstraint } from '../../utils/adminParamHelp'
 import { parseChunkBlocks } from '../../utils/markdownTable'
 import KbChunkCard from './KbChunkCard.vue'
 import {
   pageKbDocs, uploadKbDoc, getKbChunks, getKbParentBlocks, reprocessKbDoc, deleteKbDoc,
-  listKbDepts, updateKbDept, createKbDept, pageKbTerms, toggleKbTerm, createKbTerm,
-  updateKbTerm, deleteKbTerm, batchEnableKbTerms, getKbParams, saveKbParams
+  listKbDepts, getKbParams
 } from '../../api/admin'
 
 const route = useRoute()
-
-const tabs = [
-  { key: 'dept', label: '科室蓝本' },
-  { key: 'doc', label: '文档入库' },
-  { key: 'term', label: '术语白名单' }
-]
-const VALID_TABS = new Set(tabs.map((t) => t.key))
-const tab = ref('doc')
-
-function switchTab(t) {
-  const next = VALID_TABS.has(t) ? t : 'doc'
-  tab.value = next
-  if (next === 'dept' && !depts.value.length) loadDepts()
-  if (next === 'term') loadTerms()
-}
+const router = useRouter()
 
 function errText(e) {
   return e?.message || '操作失败，请稍后重试'
 }
 
-// 后端下发的是 ISO 本地时间，去 T 截到分钟即可，不引日期库
 function fmtDateTime(s) {
   return s ? String(s).replace('T', ' ').slice(0, 16) : ''
 }
 
-// —— 科室（四个 tab 都要用：上传表单的选项、科室 tab 的行）——
-const depts = ref([])
-const deptLoading = ref(false)
-const deptPage = reactive({ current: 1, size: 10 })
-// 科室做**前端分页**：这份列表还要供上传表单与筛选下拉使用，只能是全量的，
-// 后端 /kb/depts 因此不分页（科室本来就少）
-const deptRows = computed(() =>
-  depts.value.slice((deptPage.current - 1) * deptPage.size, deptPage.current * deptPage.size)
-)
-const deptEditVisible = ref(false)
-const deptSaving = ref(false)
-const deptForm = reactive({ id: '', name: '', location: '', intro: '', enabled: true })
-
-// 新增/编辑科室的快捷选项：前端硬编码的常见值，配合 allow-create 仍可手输名单外的
-const COMMON_DEPTS = [
-  '心血管内科', '呼吸内科', '消化内科', '神经内科', '内分泌科', '肾内科',
-  '普外科', '骨科', '泌尿外科', '皮肤科', '眼科', '耳鼻喉科',
-  '口腔科', '妇科', '产科', '儿科', '急诊科', '肿瘤科',
-  '感染科', '精神心理科', '康复医学科', '中医科'
-]
-const COMMON_LOCATIONS = [
-  '门诊楼 1F 东区', '门诊楼 1F 西区', '门诊楼 2F 东区', '门诊楼 2F 西区',
-  '门诊楼 3F 东区', '门诊楼 3F 西区', '门诊楼 4F 东区', '门诊楼 4F 西区',
-  '急诊楼 1F', '医技楼 1F'
-]
-
-function onDeptSize(size) {
-  deptPage.size = size
-  deptPage.current = 1
+function goKbConfig() {
+  router.push('/admin/config/kb')
 }
 
+// —— 科室选项（筛选下拉与上传表单使用）——
+const depts = ref([])
+
 async function loadDepts() {
-  deptLoading.value = true
   try {
     depts.value = await listKbDepts()
   } catch (e) {
     ElMessage.error(errText(e))
-  } finally {
-    deptLoading.value = false
   }
 }
 
-function openDeptEdit(row) {
-  Object.assign(deptForm, {
-    id: row.id,
-    name: row.name,
-    location: row.location || '',
-    intro: row.intro || '',
-    enabled: row.enabled === 1
-  })
-  deptEditVisible.value = true
-}
+// —— 术语提取开关口径（仅用于 split 阶段进度文案展示）——
+const termExtractEnabled = ref(true)
 
-/** 新增：空表单、默认启用；id 为空时 submitDept 走 create 分支 */
-function openDeptCreate() {
-  Object.assign(deptForm, { id: '', name: '', location: '', intro: '', enabled: true })
-  deptEditVisible.value = true
-}
-
-async function submitDept() {
-  deptSaving.value = true
+async function loadTermExtractFlag() {
   try {
-    const payload = {
-      name: deptForm.name,
-      location: deptForm.location,
-      intro: deptForm.intro,
-      enabled: deptForm.enabled
-    }
-    if (deptForm.id) {
-      await updateKbDept(deptForm.id, payload)
-      deptEditVisible.value = false
-      ElMessage.success('科室已保存')
-    } else {
-      await createKbDept(payload)
-      deptEditVisible.value = false
-      ElMessage.success(`已新增科室「${deptForm.name}」`)
-      await loadDepts()
-      // listAll 按 created_at 升序，新科室排在**最后一页**：翻过去让它露脸，否则像没创建上
-      deptPage.current = Math.max(1, Math.ceil(depts.value.length / deptPage.size))
-      return
-    }
-    await loadDepts()
-  } catch (e) {
-    ElMessage.error(errText(e))
-  } finally {
-    deptSaving.value = false
-  }
-}
-
-async function toggleDept(row) {
-  const off = row.enabled === 1
-  if (off) {
-    try {
-      await ElMessageBox.confirm(
-        `停用「${row.name}」后将不再向患者推荐，已有文档和历史记录不受影响，可随时恢复。`,
-        '停用科室',
-        { confirmButtonText: '停用', cancelButtonText: '取消', type: 'warning' }
-      )
-    } catch (e) {
-      return
-    }
-  }
-  try {
-    await updateKbDept(row.id, {
-      name: row.name,
-      location: row.location,
-      intro: row.intro,
-      enabled: !off
-    })
-    ElMessage.success(off ? `已停用 ${row.name}` : `已启用 ${row.name}`)
-    await loadDepts()
-  } catch (e) {
-    ElMessage.error(errText(e))
+    const params = await getKbParams()
+    const item = (params || []).find((p) => p.key === 'term.extract.enabled')
+    if (item) termExtractEnabled.value = item.value !== 'false'
+  } catch {
+    // 读取失败时保留默认值，不阻断文档列表
   }
 }
 
@@ -806,15 +367,11 @@ const docPage = reactive({ current: 1, size: 10, total: 0 })
 const uploadVisible = ref(false)
 const uploading = ref(false)
 const uploadRef = ref(null)
-/** 当前选中的文件（el-upload 自己维护列表，这里只留"那一个"） */
 const uploadFile = ref(null)
 const uploadForm = reactive({ deptId: '', title: '' })
-/** 与后端白名单一致（判定权在后端，这里只用于文件选择框的过滤） */
 const ACCEPT = '.pdf,.docx,.png,.txt,.md,.html,.htm'
-/** 与后端 multipart 上限一致；超了只提示，判定仍归后端 */
 const MAX_BYTES = 50 * 1024 * 1024
 
-// 有文档在跑就每 3s 刷一次列表（进度是后端算的，前端只看）；都停了就停表
 let timer = null
 let parsingIds = new Set()
 
@@ -827,7 +384,6 @@ function syncTimer() {
   }
 }
 
-/** 上一轮还在跑的文档这轮收敛了就提示一次（失败也提示，失败原因就在行上） */
 function notifyFinished() {
   const nowParsing = new Set(docs.value.filter((d) => d.status === 'parsing').map((d) => d.id))
   for (const doc of docs.value) {
@@ -865,7 +421,6 @@ function searchDocs() {
   loadDocs()
 }
 
-/** 切换每页条数：回到第 1 页再拉一次 */
 function onDocSize(size) {
   applySizeChange(docPage, size, loadDocs)
 }
@@ -877,11 +432,6 @@ function resetDocQuery() {
   searchDocs()
 }
 
-/**
- * 进度文案与进度条：**只显示真实知道的量**。
- * parse 阶段是外部服务给的真百分比；split 阶段没有任何数字（切出多少片是切分的结果）；
- * embed 阶段是自己的计数。ratio 为 null 就不画条——不画比画错强。
- */
 function progressOf(row) {
   const task = row.task
   if (row.status === 'done') {
@@ -898,9 +448,8 @@ function progressOf(row) {
     return { text: `解析中 ${pct}%`, ratio: pct, tone: '' }
   }
   if (task.stage === 'split') {
-    // 开启入库提取时，split 阶段包含切分与术语抽取；关闭提取时仅做文档切分
     return {
-      text: termExtractRule.value?.value === 'false' ? '正在切分文档' : '正在切分与提取术语',
+      text: termExtractEnabled.value ? '正在切分与提取术语' : '正在切分文档',
       ratio: null
     }
   }
@@ -923,11 +472,10 @@ function statusTag(row) {
 }
 
 function openUpload() {
-  tab.value = 'doc'
   uploadForm.deptId = docQuery.deptId || (depts.value.find((d) => d.enabled === 1) || {}).id || ''
   uploadForm.title = ''
   uploadFile.value = null
-  uploadRef.value?.clearFiles() // 上一次开窗选过的文件不能跟着留下来
+  uploadRef.value?.clearFiles()
   uploadVisible.value = true
 }
 
@@ -938,7 +486,6 @@ function onFileChange(file) {
   }
 }
 
-/** 选中文件的大小（画在拖拽框内的文件卡片上）；小于 1MB 用 KB，别显示成"0.0 MB" */
 const uploadFileSize = computed(() => {
   const file = uploadFile.value
   if (!file) return ''
@@ -946,13 +493,11 @@ const uploadFileSize = computed(() => {
   return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`
 })
 
-/** 自己维护的移除（show-file-list 关了，el-upload 的 onRemove 不会再触发） */
 function removeUploadFile() {
   uploadFile.value = null
   uploadRef.value?.clearFiles()
 }
 
-/** limit=1 时再选一个文件会被拦下，改成**替换**：选错文件后第一反应是重选，不是先删 */
 function onFileExceed(files) {
   uploadRef.value.clearFiles()
   uploadRef.value.handleStart(files[0])
@@ -988,7 +533,7 @@ async function onReprocess(row) {
       '重新处理',
       { confirmButtonText: '重新处理', cancelButtonText: '取消', type: 'warning' }
     )
-  } catch (e) {
+  } catch {
     return
   }
   try {
@@ -1007,7 +552,7 @@ async function onDelete(row) {
       '删除文档',
       { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
     )
-  } catch (e) {
+  } catch {
     return
   }
   try {
@@ -1029,11 +574,9 @@ const hasParentBlocks = ref(false)
 const chunkViewMode = ref('parent')
 const expandedParentIds = ref({})
 const chunksTitle = ref('切片')
-/** 抽屉当前看的是哪份文档：翻页/切条数要带着它重新请求 */
 const chunksDocId = ref('')
 const chunkPage = reactive({ current: 1, size: 10, total: 0 })
 const parentPage = reactive({ current: 1, size: 10, total: 0 })
-/** 表格切片展示模式：默认解析渲染为可视化 table，支持切回原始 Markdown 文本核对 */
 const chunkTableMode = ref('table')
 const chunkViewOverrides = ref({})
 
@@ -1092,7 +635,6 @@ const hasAnyTableInView = computed(() => {
   return chunkEntries.value.some((entry) => entry.hasTable)
 })
 
-/** 片类型展示文案：后端给的是枚举编码值（小写），文案只在这里映射一次 */
 const CHUNK_TYPE_TEXT = {
   title: '标题',
   text: '正文',
@@ -1105,8 +647,6 @@ const CHUNK_TYPE_TEXT = {
   footer: '页脚',
   unknown: '未识别'
 }
-// 页眉 / 页脚 / 未识别是**正常不该出现**的类型（needHeaderFooter=false；unknown = 类型表没映射上）：
-// 用醒目的珊瑚色 tag，看到即是信号——这比"靠肉眼看内容像不像页眉"可靠得多
 const ANOMALY_TYPES = new Set(['header', 'footer', 'unknown'])
 
 function chunkTypeText(type) {
@@ -1114,10 +654,10 @@ function chunkTypeText(type) {
 }
 
 function chunkTagClass(type) {
-  if (!type || type === 'title') return '' // 标题：默认蓝底
+  if (!type || type === 'title') return ''
   if (type === 'table') return 'a-tag--ok'
   if (ANOMALY_TYPES.has(type)) return 'a-tag--warn'
-  return 'a-tag--plain' // 正文 / 图片 / 公式 / 代码：安静的灰底
+  return 'a-tag--plain'
 }
 
 function flatChunkBadges(chunk) {
@@ -1168,7 +708,6 @@ async function loadParentBlocks(pageNo = parentPage.current) {
 }
 
 function onChunkSize(size) {
-  // 统一下沉到 utils/pager：先改 current 再请求，否则 el-pagination 会连发两次（见那里的注释）
   applySizeChange(chunkPage, size, () => loadChunks(1))
 }
 
@@ -1211,275 +750,6 @@ async function openChunks(row) {
   }
 }
 
-/** 术语类型编码 → 中文（表格、新增 toast、编辑 toast 共用这一处，避免三份拷贝迟早对不上） */
-function termTypeLabel(type) {
-  return type === 'part' ? '部位' : '症状'
-}
-
-// —— 术语白名单 ——
-const terms = ref([])
-const termLoading = ref(false)
-const termQuery = reactive({ keyword: '', enabled: '', source: '' })
-const termPage = reactive({ current: 1, size: 10, total: 0 })
-/** 「待确认」条数：模型抽取且未生效。**与筛选无关**——它答的是"这一库里积压了多少待确认"，
- *  所以固定按最严口径另查一次，而不是用当前列表的 total（那样切个筛选数字就变了，会骗人） */
-const termPendingCount = ref(0)
-const termBatchEnabling = ref(false)
-
-async function loadTerms() {
-  termLoading.value = true
-  try {
-    const data = await pageKbTerms({
-      page: termPage.current,
-      size: termPage.size,
-      keyword: termQuery.keyword || undefined,
-      enabled: termQuery.enabled === '' ? undefined : termQuery.enabled,
-      source: termQuery.source || undefined
-    })
-    terms.value = data.records || []
-    termPage.total = data.total || 0
-  } catch (e) {
-    ElMessage.error(errText(e))
-  } finally {
-    termLoading.value = false
-  }
-  // 待确认计数与列表同源但不同口径：固定 source=llm_extract + enabled=false 查一次 total。
-  // size=1 就够——只要 total，但取不到时（接口失败）不要把它显示成 0，那会让人以为没有待确认
-  try {
-    const pending = await pageKbTerms({
-      page: 1, size: 1, source: 'llm_extract', enabled: false
-    })
-    termPendingCount.value = pending.total || 0
-  } catch {
-    // 计数失败不影响列表本身：按钮靠 termPendingCount 为 0 禁用，此刻它保持上一次的值，
-    // 比"静默变成 0 然后允许点空列表"要好
-  }
-}
-
-function searchTerms() {
-  termPage.current = 1
-  loadTerms()
-}
-
-function onTermSize(size) {
-  applySizeChange(termPage, size, loadTerms)
-}
-
-async function onToggleTerm(row) {
-  try {
-    const updated = await toggleKbTerm(row.id)
-    row.enabled = updated.enabled
-    ElMessage.success(updated.enabled ? `已启用「${row.term}」` : `已停用「${row.term}」`)
-    // 停用一条 llm_extract 的词会让它立刻变成「待确认」（口径 source=llm_extract && enabled=0），
-    // 重拉列表顺带重算待确认计数——否则徽标与「全部启用」按钮停在翻转前的状态
-    await loadTerms()
-  } catch (e) {
-    ElMessage.error(errText(e))
-  }
-}
-
-async function onDeleteTerm(row) {
-  try {
-    // 三件事缺一不可：说清"不再是入口判定的词"、说清"旧记录不受影响"、给出恢复路径。
-    // 不能写成"永久删除"——它是逻辑删除，同词新增就能复活（见数据库设计.md §0.1）
-    await ElMessageBox.confirm(
-      `确认删除术语「${row.term}」？历史记录不受影响，后续可重新添加。`,
-      '删除术语',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
-    )
-  } catch (e) {
-    return
-  }
-  try {
-    await deleteKbTerm(row.id)
-    // 删掉的是本页最后一条且不在第 1 页 → 先回退一页，否则会停在一页空白上
-    if (terms.value.length === 1 && termPage.current > 1) {
-      termPage.current -= 1
-    }
-    await loadTerms()
-    ElMessage.success(`已删除「${row.term}」`)
-  } catch (e) {
-    ElMessage.error(errText(e))
-  }
-}
-
-/**
- * 「全部启用」：先把待确认的 id 清单拿全（可能不止一页），再一次性提交。
- *
- * <p>**为什么先取 id 再发请求**：接口收 id 清单而不是"全部"——一个不可撤销的大动作不该有
- * 无参数的形态，清单同时也让 confirm 里能写出准确的条数（工单验收第 10 条）。
- *
- * <p>成功后**清空筛选并回第 1 页**：刚启用的词不在当前筛选条件下的概率很高
- * （比如正按"未生效"筛），留着筛选会让管理员看不到任何变化、以为点了没生效。
- */
-async function onBatchEnable() {
-  const ids = []
-  for (let page = 1; ; page++) {
-    const data = await pageKbTerms({
-      page, size: 100, source: 'llm_extract', enabled: false
-    })
-    ids.push(...(data.records || []).map((t) => t.id))
-    if (ids.length >= (data.total || 0) || !(data.records || []).length) break
-  }
-  if (!ids.length) {
-    ElMessage.warning('没有待确认的术语')
-    await loadTerms()
-    return
-  }
-  try {
-    // 说清条数与后果：启用不是破坏性操作，但候选池大时会显著改变患者端行为
-    await ElMessageBox.confirm(
-      `确认启用全部 ${ids.length} 条待确认术语？启用后立即生效。`,
-      '全部启用',
-      { confirmButtonText: '全部启用', cancelButtonText: '取消', type: 'warning' }
-    )
-  } catch (e) {
-    return
-  }
-  termBatchEnabling.value = true
-  try {
-    const count = await batchEnableKbTerms(ids)
-    // 清筛选 + 回第 1 页：否则刚启用的词可能落在筛选外，看不到变化
-    Object.assign(termQuery, { keyword: '', enabled: '', source: '' })
-    termPage.current = 1
-    await loadTerms()
-    ElMessage.success(`已启用 ${count} 条术语`)
-  } catch (e) {
-    ElMessage.error(errText(e))
-  } finally {
-    termBatchEnabling.value = false
-  }
-}
-
-// —— 入库设置抽屉（切分与父块上限 + 术语提取/审核开关）——
-const settingsVisible = ref(false)
-const settingsLoading = ref(false)
-const splitParams = ref([])
-const splitSaving = ref(false)
-const SPLIT_KEYS = ['chunk.target.length', 'chunk.max.length', 'chunk.model.min.length', 'kb.parent.max_length']
-
-const termRule = ref(null)
-const termRuleSaving = ref(false)
-const termExtractRule = ref(null)
-const termExtractSaving = ref(false)
-
-function syncKbSettings(params) {
-  splitParams.value = SPLIT_KEYS.map((k) => params.find((p) => p.key === k)).filter(Boolean)
-  termRule.value = params.find((p) => p.key === 'term.manual.review') || null
-  termExtractRule.value = params.find((p) => p.key === 'term.extract.enabled') || null
-}
-
-async function loadKbSettings({ silent = false } = {}) {
-  settingsLoading.value = true
-  try {
-    syncKbSettings(await getKbParams())
-  } catch (e) {
-    if (!silent) ElMessage.error(errText(e))
-  } finally {
-    settingsLoading.value = false
-  }
-}
-
-function openSettings() {
-  settingsVisible.value = true
-  loadKbSettings()
-}
-
-async function saveSplitParams() {
-  if (!splitParams.value.length) return
-  splitSaving.value = true
-  try {
-    await saveKbParams(splitParams.value.map((p) => ({ key: p.key, value: String(p.value) })))
-    ElMessage.success('切分参数已保存')
-    await loadKbSettings()
-  } catch (e) {
-    ElMessage.error(errText(e))
-  } finally {
-    splitSaving.value = false
-  }
-}
-
-async function saveKbToggle(targetRef, savingRef, enabled, { onMsg, offMsg }) {
-  if (!targetRef.value) return
-  const prev = targetRef.value.value
-  const key = targetRef.value.key
-  targetRef.value.value = enabled ? 'true' : 'false'
-  savingRef.value = true
-  try {
-    await saveKbParams([{ key, value: String(targetRef.value.value) }])
-    ElMessage.success(enabled ? onMsg : offMsg)
-    syncKbSettings(await getKbParams())
-  } catch (e) {
-    targetRef.value.value = prev
-    ElMessage.error(errText(e))
-  } finally {
-    savingRef.value = false
-  }
-}
-
-function toggleTermRule(enabled) {
-  return saveKbToggle(termRule, termRuleSaving, enabled, {
-    onMsg: '已开启人工确认',
-    offMsg: '已切换自动生效'
-  })
-}
-
-function toggleTermExtract(enabled) {
-  return saveKbToggle(termExtractRule, termExtractSaving, enabled, {
-    onMsg: '已开启入库术语提取',
-    offMsg: '已关闭入库术语提取（加快入库）'
-  })
-}
-
-function filterPendingTerms() {
-  Object.assign(termQuery, { keyword: '', source: 'llm_extract', enabled: false })
-  termPage.current = 1
-  loadTerms()
-}
-
-const termEditVisible = ref(false)
-const termSaving = ref(false)
-/** 新增与编辑共用：带 id 即编辑（预填当前行），不带即新增 */
-const termForm = reactive({ id: '', term: '', type: 'symptom' })
-
-/** 新增：空表单。类型默认「症状」——真实主诉里补得最多的是口语症状词 */
-function openTermCreate() {
-  Object.assign(termForm, { id: '', term: '', type: 'symptom' })
-  termEditVisible.value = true
-}
-
-/** 编辑：预填当前行的词面与类型（启停不在这个表单里） */
-function openTermEdit(row) {
-  Object.assign(termForm, { id: row.id, term: row.term, type: row.type })
-  termEditVisible.value = true
-}
-
-async function submitTerm() {
-  termSaving.value = true
-  try {
-    if (termForm.id) {
-      const updated = await updateKbTerm(termForm.id, { term: termForm.term, type: termForm.type })
-      termEditVisible.value = false
-      // 编辑是就地修正：**不动筛选、不回第 1 页**——管理员看着的那一行还在原处
-      await loadTerms()
-      ElMessage.success(`已保存「${updated.term}」`)
-    } else {
-      const created = await createKbTerm({ term: termForm.term, type: termForm.type })
-      termEditVisible.value = false
-      // 清空筛选并回到第 1 页：否则新词可能落在筛选条件外，管理员看不到自己刚加的东西、以为没成功
-      Object.assign(termQuery, { keyword: '', enabled: '', source: '' })
-      termPage.current = 1
-      await loadTerms()
-      ElMessage.success(`已新增「${created.term}」`)
-    }
-  } catch (e) {
-    // 校验/判重的规则在 kb：直接用后端文案，前端不另拼一套判断
-    ElMessage.error(errText(e))
-  } finally {
-    termSaving.value = false
-  }
-}
-
 function resolveDeptId(raw) {
   if (!raw) return ''
   const hit = depts.value.find((d) => String(d.id) === String(raw))
@@ -1487,18 +757,11 @@ function resolveDeptId(raw) {
 }
 
 watch(
-  () => [route.query.tab, route.query.deptId],
-  ([targetTab, targetDeptId]) => {
-    if (targetDeptId) {
-      docQuery.deptId = resolveDeptId(targetDeptId)
-      docPage.current = 1
-    }
-    if (targetTab && VALID_TABS.has(String(targetTab))) {
-      switchTab(String(targetTab))
-    }
-    if ((!targetTab || String(targetTab) === 'doc') && targetDeptId) {
-      loadDocs()
-    }
+  () => route.query.deptId,
+  (targetDeptId) => {
+    docQuery.deptId = targetDeptId ? resolveDeptId(targetDeptId) : ''
+    docPage.current = 1
+    loadDocs()
   }
 )
 
@@ -1508,11 +771,7 @@ onMounted(async () => {
     docQuery.deptId = resolveDeptId(route.query.deptId)
   }
   await loadDocs()
-  const initialTab = route.query.tab ? String(route.query.tab) : ''
-  if (VALID_TABS.has(initialTab) && initialTab !== 'doc') {
-    switchTab(initialTab)
-  }
-  loadKbSettings({ silent: true })
+  loadTermExtractFlag()
 })
 
 onUnmounted(() => {
@@ -1521,9 +780,15 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.kb-tabs__actions {
+.kb-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.kb-toolbar__right {
   margin-left: auto;
-  align-self: center;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1533,100 +798,9 @@ onUnmounted(() => {
   align-items: center;
   gap: 5px;
 }
-.kb-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-/* 入库设置抽屉 */
-.kb-settings-sec {
-  padding-bottom: 18px;
-  margin-bottom: 18px;
-  border-bottom: 1px solid var(--line);
-}
-.kb-settings-sec:last-child {
-  padding-bottom: 0;
-  margin-bottom: 0;
-  border-bottom: none;
-}
-.kb-settings-sec__head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.kb-settings-sec__title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.kb-settings-sec__foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 4px;
-}
-.kb-setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--bg);
-}
-.kb-setting-row + .kb-setting-row {
-  margin-top: 10px;
-}
-.kb-setting-row__info {
-  min-width: 0;
-  flex: 1;
-}
-.kb-setting-row__label {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-  margin-bottom: 3px;
-}
-.kb-setting-row__desc {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-2);
-}
-/* 「待确认 N · 全部启用」：横条跟着工具栏同一套间距，按钮贴右端 */
-.kb-pending {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-  padding: 9px 14px;
-  background: var(--wash);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-}
-.kb-pending .a-panel__hint b {
-  color: var(--warn);
-}
-.kb-pending__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  flex-shrink: 0;
-}
 .kb-fail {
   color: var(--err);
 }
-/* 选中文件画进拖拽框：长文件名省略号截断（全名 title），✕ 移除重选 */
-/* EP 的 .el-upload 是 inline-flex 收缩布局、无宽度约束——不钉死它，拖拽框和提示
-   会按内容撑到比弹窗还宽（真踩过：长文件名把卡片顶出边框、大小被挤出屏幕） */
 .a-upload { display: block; width: 100%; }
 .a-upload :deep(.el-upload) {
   display: block;
@@ -1663,8 +837,6 @@ onUnmounted(() => {
 }
 .a-upload__file-remove:hover { color: var(--el-color-danger); }
 .a-upload__swap { font-size: 11px; color: var(--el-text-color-secondary); margin-top: 8px; }
-/* 切片卡片：**沿用原有样式**（2026-10-01 曾擅自改成"大纲+左竖条"被否——
-   用户只要换块内的文字展示，不是换整套布局）。以下只保留块内新增的两处：类型 tag 与块号 */
 .kb-chunks {
   display: flex;
   flex-direction: column;
