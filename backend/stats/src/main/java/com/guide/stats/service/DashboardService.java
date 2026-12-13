@@ -1,5 +1,8 @@
 package com.guide.stats.service;
 
+import com.alibaba.excel.EasyExcel;
+import com.alibaba.excel.ExcelWriter;
+import com.alibaba.excel.write.metadata.WriteSheet;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -19,18 +22,22 @@ import com.guide.kb.mapper.DeptMapper;
 import com.guide.kb.mapper.KbDocMapper;
 import com.guide.kb.service.KbDocService;
 import com.guide.stats.dto.DashboardDTO;
+import com.guide.stats.dto.GuideRecordExportRow;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.io.OutputStream;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -49,7 +56,13 @@ public class DashboardService {
     private static final int COMPLAINT_MAX = 40;
     private static final int TOP_DEPT_LIMIT = 8;
 
+    public static final int EXPORT_MAX_ROWS = 10_000;
+    public static final int EXPORT_MAX_DAYS = 90;
+    static final int EXPORT_BATCH_SIZE = 500;
+    private static final int EXPORT_COMPLAINT_MAX = 500;
+
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final DateTimeFormatter EXPORT_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final String[] WEEK_LABELS = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
 
     private final GuideRecordMapper guideRecordMapper;
@@ -126,6 +139,89 @@ public class DashboardService {
         vo.setTone(base.getTone());
         vo.setEvidence(record.getEvidence());
         return vo;
+    }
+
+    /** 导诊记录导出预检：校验时间口径并返回命中总数（供前端确认弹窗核对上限） */
+    public DashboardDTO.ExportCountVO countExportRecords(String filter, Integer days,
+                                                         LocalDate startDate, LocalDate endDate) {
+        TimeWindow window = resolveExportWindow(days, startDate, endDate);
+        String normalizedFilter = normalizeFilter(filter);
+        Long raw = guideRecordMapper.selectCount(buildExportWrapper(normalizedFilter, window.from(), window.toExclusive()));
+        long count = raw == null ? 0L : raw;
+
+        DashboardDTO.ExportCountVO vo = new DashboardDTO.ExportCountVO();
+        vo.setCount(count);
+        vo.setMaxRows(EXPORT_MAX_ROWS);
+        vo.setExceeded(count > EXPORT_MAX_ROWS);
+        return vo;
+    }
+
+    /** 导出前预检与护栏拦截：必须先于写入响应头执行，以便异常时能正常吐 JSON Result */
+    public ExportPlan prepareExport(String filter, Integer days, LocalDate startDate, LocalDate endDate) {
+        TimeWindow window = resolveExportWindow(days, startDate, endDate);
+        String normalizedFilter = normalizeFilter(filter);
+        Long raw = guideRecordMapper.selectCount(buildExportWrapper(normalizedFilter, window.from(), window.toExclusive()));
+        long total = raw == null ? 0L : raw;
+
+        if (total <= 0) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "当前条件下暂无可导出的导诊记录");
+        }
+        if (total > EXPORT_MAX_ROWS) {
+            throw new BizException(ErrorCode.PARAM_INVALID,
+                    "当前筛选共 " + total + " 条，超过单次导出上限 " + EXPORT_MAX_ROWS + " 条，请缩小时间范围或筛选条件");
+        }
+        return new ExportPlan(normalizedFilter, window.from(), window.toExclusive(), total);
+    }
+
+    /** L2 同步流式导出：按 (created_at, id) 游标分批查询并流式写入 Excel，内存恒定且防深分页漂移 */
+    public void writeExport(ExportPlan plan, OutputStream outputStream) {
+        long startNanos = System.nanoTime();
+        long written = 0L;
+        LocalDateTime lastCreatedAt = null;
+        String lastId = null;
+
+        try (ExcelWriter excelWriter = EasyExcel.write(outputStream, GuideRecordExportRow.class)
+                .autoCloseStream(false)
+                .build()) {
+            WriteSheet sheet = EasyExcel.writerSheet("导诊记录").build();
+
+            while (written < EXPORT_MAX_ROWS) {
+                int limit = (int) Math.min(EXPORT_BATCH_SIZE, EXPORT_MAX_ROWS - written);
+                QueryWrapper<GuideRecord> wrapper = buildExportWrapper(plan.filter(), plan.from(), plan.toExclusive());
+                if (lastCreatedAt != null && lastId != null) {
+                    LocalDateTime cursorTime = lastCreatedAt;
+                    String cursorId = lastId;
+                    wrapper.and(w -> w.lt("created_at", cursorTime)
+                            .or(o -> o.eq("created_at", cursorTime).lt("id", cursorId)));
+                }
+                wrapper.orderByDesc("created_at", "id").last("LIMIT " + limit);
+
+                List<GuideRecord> batch = guideRecordMapper.selectList(wrapper);
+                if (batch == null || batch.isEmpty()) {
+                    break;
+                }
+
+                Map<String, String> deptNames = deptNames(batch);
+                Map<String, String> complaints = complaints(batch, EXPORT_COMPLAINT_MAX);
+                List<GuideRecordExportRow> exportRows = new ArrayList<>(batch.size());
+                for (GuideRecord record : batch) {
+                    exportRows.add(toExportRow(record, deptNames, complaints));
+                }
+                excelWriter.write(exportRows, sheet);
+                written += batch.size();
+
+                GuideRecord tail = batch.get(batch.size() - 1);
+                lastCreatedAt = tail.getCreatedAt();
+                lastId = tail.getId();
+                if (batch.size() < limit || lastCreatedAt == null || lastId == null) {
+                    break;
+                }
+            }
+        }
+
+        long costMs = (System.nanoTime() - startNanos) / 1_000_000L;
+        log.info("导出导诊记录：filter={}｜窗口 {}~{}｜实际导出 {} 条｜耗时 {}ms",
+                plan.filter(), plan.from(), plan.toExclusive() == null ? "now" : plan.toExclusive(), written, costMs);
     }
 
     // ---------------------------------------------------------------- KPI
@@ -339,8 +435,12 @@ public class DashboardService {
         return names;
     }
 
-    /** 各会话的第一条患者消息 = 主诉（一次批量查，避免逐条回表） */
     private Map<String, String> complaints(List<GuideRecord> rows) {
+        return complaints(rows, COMPLAINT_MAX);
+    }
+
+    /** 各会话的第一条患者消息 = 主诉（一次批量查，避免逐条回表） */
+    private Map<String, String> complaints(List<GuideRecord> rows, int maxLen) {
         Set<String> sessionIds = new HashSet<>();
         for (GuideRecord row : rows) {
             if (row.getSessionId() != null) {
@@ -357,7 +457,7 @@ public class DashboardService {
                 .orderByAsc(ChatMessage::getId));
         Map<String, String> complaints = new HashMap<>();
         for (ChatMessage message : messages) {
-            complaints.putIfAbsent(message.getSessionId(), abbreviate(message.getContent(), COMPLAINT_MAX));
+            complaints.putIfAbsent(message.getSessionId(), abbreviate(message.getContent(), maxLen));
         }
         return complaints;
     }
@@ -377,20 +477,104 @@ public class DashboardService {
                 : (int) Math.round(record.getConfidence() * 100));
         vo.setHasEvidence(record.getEvidence() != null && !record.getEvidence().isBlank());
 
-        if (record.getActualDeptId() == null) {
-            vo.setResult("未反馈");
-            vo.setTone("plain");
-        } else if (record.getTop1Hit() != null && record.getTop1Hit() == 1) {
-            vo.setResult("top-1 命中");
-            vo.setTone("ok");
-        } else if (record.getTop3Hit() != null && record.getTop3Hit() == 1) {
-            vo.setResult("top-3 命中");
-            vo.setTone("plain");
-        } else {
-            vo.setResult("未命中");
-            vo.setTone("warn");
-        }
+        ResultStatus status = resolveResultStatus(record);
+        vo.setResult(status.label());
+        vo.setTone(status.tone());
         return vo;
+    }
+
+    private GuideRecordExportRow toExportRow(GuideRecord record, Map<String, String> deptNames,
+                                             Map<String, String> complaints) {
+        GuideRecordExportRow row = new GuideRecordExportRow();
+        row.setTime(record.getCreatedAt() == null ? "—" : record.getCreatedAt().format(EXPORT_TIME_FMT));
+        row.setComplaint(sanitizeExcelCell(complaints.getOrDefault(record.getSessionId(), "—")));
+        row.setRecDept(sanitizeExcelCell(deptNames.getOrDefault(record.getRecDeptId(), "—")));
+        row.setConfidence(record.getConfidence() == null ? "—" : Math.round(record.getConfidence() * 100) + "%");
+        row.setActualDept(record.getActualDeptId() == null ? "—"
+                : sanitizeExcelCell(deptNames.getOrDefault(record.getActualDeptId(), "—")));
+        row.setRegisterSource(registerSourceLabel(record.getRegisterSource()));
+        row.setResult(resolveResultStatus(record).label());
+        return row;
+    }
+
+    private static ResultStatus resolveResultStatus(GuideRecord record) {
+        if (record.getActualDeptId() == null) {
+            return new ResultStatus("未反馈", "plain");
+        }
+        if (record.getTop1Hit() != null && record.getTop1Hit() == 1) {
+            return new ResultStatus("top-1 命中", "ok");
+        }
+        if (record.getTop3Hit() != null && record.getTop3Hit() == 1) {
+            return new ResultStatus("top-3 命中", "plain");
+        }
+        return new ResultStatus("未命中", "warn");
+    }
+
+    private static String registerSourceLabel(RegisterSource source) {
+        if (source == null) {
+            return "—";
+        }
+        return switch (source) {
+            case MANUAL -> "自挂";
+            case AGENT -> "代挂";
+            case AGENT_MODIFIED -> "代挂·已改";
+        };
+    }
+
+    private static TimeWindow resolveExportWindow(Integer days, LocalDate startDate, LocalDate endDate) {
+        if ((startDate == null) != (endDate == null)) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "请同时指定开始日期和结束日期");
+        }
+        if (startDate != null) {
+            if (startDate.isAfter(endDate)) {
+                throw new BizException(ErrorCode.PARAM_INVALID, "开始日期不能晚于结束日期");
+            }
+            long spanDays = ChronoUnit.DAYS.between(startDate, endDate) + 1;
+            if (spanDays > EXPORT_MAX_DAYS) {
+                throw new BizException(ErrorCode.PARAM_INVALID, "单次导出时间跨度不能超过 " + EXPORT_MAX_DAYS + " 天");
+            }
+            return new TimeWindow(startDate.atStartOfDay(), endDate.plusDays(1).atStartOfDay());
+        }
+        int window = (days == null || days <= 0) ? 7 : days;
+        if (window > EXPORT_MAX_DAYS) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "单次导出时间跨度不能超过 " + EXPORT_MAX_DAYS + " 天");
+        }
+        return new TimeWindow(LocalDate.now().minusDays(window - 1L).atStartOfDay(), null);
+    }
+
+    private static String normalizeFilter(String filter) {
+        return filter == null || filter.isBlank() ? "all" : filter.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static QueryWrapper<GuideRecord> buildExportWrapper(String filter, LocalDateTime from,
+                                                              LocalDateTime toExclusive) {
+        QueryWrapper<GuideRecord> wrapper = new QueryWrapper<>();
+        applyRecordFilter(wrapper, filter);
+        wrapper.ge("created_at", from);
+        if (toExclusive != null) {
+            wrapper.lt("created_at", toExclusive);
+        }
+        return wrapper;
+    }
+
+    /** 防止公式注入（= + - @ 开头前导单引号降级为纯文本）并压平换行/制表符 */
+    static String sanitizeExcelCell(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "—";
+        }
+        String normalized = raw.replace("\r\n", " ")
+                .replace('\r', ' ')
+                .replace('\n', ' ')
+                .replace('\t', ' ')
+                .trim();
+        if (normalized.isEmpty()) {
+            return "—";
+        }
+        char first = normalized.charAt(0);
+        if (!"—".equals(normalized) && (first == '=' || first == '+' || first == '-' || first == '@')) {
+            return "'" + normalized;
+        }
+        return normalized;
     }
 
     // ---------------------------------------------------------------- 口径计数
@@ -455,6 +639,15 @@ public class DashboardService {
         }
         String trimmed = text.trim();
         return trimmed.length() <= max ? trimmed : trimmed.substring(0, max) + "…";
+    }
+
+    public record ExportPlan(String filter, LocalDateTime from, LocalDateTime toExclusive, long total) {
+    }
+
+    private record TimeWindow(LocalDateTime from, LocalDateTime toExclusive) {
+    }
+
+    private record ResultStatus(String label, String tone) {
     }
 
     private record Conversion(long total, long registered) {

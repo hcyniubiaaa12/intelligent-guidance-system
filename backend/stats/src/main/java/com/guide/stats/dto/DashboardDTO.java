@@ -97,6 +97,15 @@ public final class DashboardDTO {
         private Boolean hasEvidence;
     }
 
+    /** 导诊记录导出预检条数 */
+    @Getter
+    @Setter
+    public static class ExportCountVO {
+        private Long count;
+        private Integer maxRows;
+        private Boolean exceeded;
+    }
+
     /** 单条导诊记录的证据回放详情（按需加载） */
     @Getter
     @Setter

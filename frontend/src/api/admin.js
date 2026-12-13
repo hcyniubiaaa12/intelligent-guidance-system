@@ -161,3 +161,28 @@ export function pageGuideRecords(params) {
 export function getGuideRecordEvidence(id) {
   return http.get(`/admin/dashboard/records/${id}/evidence`)
 }
+
+// 导诊记录导出预检条数
+export function countExportGuideRecords(params) {
+  return http.get('/admin/dashboard/records/export/count', { params })
+}
+
+// 导诊记录流式导出（responseType: blob；若后端校验失败返回 JSON，显式解析错误文案）
+export async function exportGuideRecords(params) {
+  const blob = await http.get('/admin/dashboard/records/export', {
+    params,
+    responseType: 'blob',
+    timeout: 60000
+  })
+  if (blob instanceof Blob && blob.type.includes('application/json')) {
+    let message = '导出失败，请稍后重试'
+    try {
+      const parsed = JSON.parse(await blob.text())
+      if (parsed?.message) message = parsed.message
+    } catch {
+      // 解析失败保留通用错误提示
+    }
+    throw new Error(message)
+  }
+  return blob
+}
