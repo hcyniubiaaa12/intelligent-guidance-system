@@ -1,6 +1,6 @@
 -- ============================================================
 -- 智能导诊系统 MySQL 初始化脚本（管理事实数据）
--- 对应《数据库设计.md》v0.3；库 字符集 utf8mb4
+-- 对应《数据库设计.md》v1.9；库字符集 utf8mb4
 -- 公共字段：id varchar(32) 雪花主键 / deleted 逻辑删除 / created_at / updated_at
 -- 枚举字段：一律存英文小写编码值，列宽统一 varchar(32)（见数据库设计 §0）
 -- ============================================================
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS `sensitive_word` (
     `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_sw_word` (`word`)
-) ENGINE=InnoDB COMMENT='敏感词库（链路 A 入口前置校验）；管理端可维护、批量导入；白名单复用知识库部位词不建表';
+) ENGINE=InnoDB COMMENT='敏感词库（链路 A 入口前置校验）；管理端可维护、批量导入';
 
 CREATE TABLE IF NOT EXISTS `user_violation` (
     `id`             VARCHAR(32) NOT NULL,
@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS `user_violation` (
 
 CREATE TABLE IF NOT EXISTS `sys_config` (
     `id`           VARCHAR(32)  NOT NULL,
-    `config_key`   VARCHAR(64)  NOT NULL COMMENT '配置键：低置信度阈值/术语人工审核开关/检索Top-K/Top-N/切分与父块参数等',
+    `config_key`   VARCHAR(64)  NOT NULL COMMENT '配置键：低置信度阈值/检索Top-K/Top-N/切分与父块参数/敏感词风控/长期记忆等',
     `config_value` VARCHAR(255) NOT NULL COMMENT '配置值',
     `remark`       VARCHAR(255) NULL COMMENT '说明',
     `deleted`      TINYINT      NOT NULL DEFAULT 0,
@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS `sys_config` (
     `updated_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_cfg_key` (`config_key`)
-) ENGINE=InnoDB COMMENT='运行时可调配置字典表（链路 5 参数）；LLM API Key/模型名不走本表（密钥不进库）';
+) ENGINE=InnoDB COMMENT='运行时可调配置字典表（管理端 16 项受管白名单 + 10 项运维/记忆参数）；LLM API Key/模型名不走本表（密钥不进库）';
 
 -- 患者健康档案（选填，一人一份）——缩表后只保留性别/出生年/过敏/近期用药/近期手术；
 -- 只注入生成提示词与证据快照，永远没有决定推荐科室的权力；
@@ -218,7 +218,7 @@ CREATE TABLE IF NOT EXISTS `dept` (
     `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`)
-) ENGINE=InnoDB COMMENT='科室蓝本';
+) ENGINE=InnoDB COMMENT='科室管理';
 
 CREATE TABLE IF NOT EXISTS `kb_doc` (
     `id`          VARCHAR(32)  NOT NULL,
@@ -268,7 +268,7 @@ CREATE TABLE IF NOT EXISTS `kb_chunk` (
 ) ENGINE=InnoDB COMMENT='知识片段表：MySQL 存事实，向量在 pgvector 同步';
 
 -- ------------------------------------------------------------
--- 5. 反馈观测（feedback，链路 C）
+-- 4. 反馈观测（feedback，链路 C）
 -- ------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS `filter_log` (
@@ -287,7 +287,7 @@ CREATE TABLE IF NOT EXISTS `filter_log` (
 ) ENGINE=InnoDB COMMENT='敏感词过滤日志，旁路落库不阻塞主流程；窗口计数与按词明细都按 (user_id, matched_at) 查';
 
 -- ------------------------------------------------------------
--- 7. 离线任务（async，链路 B 流水线）
+-- 5. 离线任务（async，链路 B 流水线）
 -- ------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS `ingest_task` (
@@ -307,7 +307,7 @@ CREATE TABLE IF NOT EXISTS `ingest_task` (
 ) ENGINE=InnoDB COMMENT='离线入库任务表：解析→切分→向量化→入库';
 
 -- ------------------------------------------------------------
--- 8. 长期记忆（memory）
+-- 6. 长期记忆（memory）
 -- ------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS `user_memory` (

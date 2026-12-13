@@ -8,11 +8,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 没有 psql 客户端时执行 pgvector 迁移脚本的一次性 JDBC 运行器。
+ * 没有 psql 客户端时执行 pgvector 脚本的一次性 JDBC 运行器。
  *
  * <p>用法（Java 11+ 单文件源码启动）：
  * <pre>
- *   java -cp &lt;postgresql-jdbc.jar&gt; scripts/sql/PgExec.java scripts/sql/pgvector_memory_migration.sql
+ *   java -cp &lt;postgresql-jdbc.jar&gt; scripts/sql/PgExec.java scripts/sql/pgvector_init.sql
  * </pre>
  * 连接参数只从环境变量取，不写死、不进提交：
  * <pre>

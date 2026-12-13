@@ -1,13 +1,13 @@
 -- ============================================================
 -- 智能导诊系统 PostgreSQL + pgvector 初始化脚本（管语义）
--- 对应《数据库设计.md》4.1 节；两张向量表（chunk / 长期记忆背景）
+-- 对应《数据库设计.md》v1.9；两张向量表（知识切片 / 长期记忆背景）
 -- 前置：目标库需已安装 pgvector 扩展
 -- ============================================================
 
 CREATE EXTENSION IF NOT EXISTS vector;
 
 -- ------------------------------------------------------------
--- 4.1 kb_chunk_vec（kb 唯一 RAG 语料写入）
+-- 1. kb_chunk_vec（kb 唯一 RAG 语料写入）
 -- embedding 维度 1024 对应阿里 text-embedding-v3；换模型需同步调整
 -- ------------------------------------------------------------
 
@@ -34,7 +34,7 @@ CREATE INDEX IF NOT EXISTS idx_kcv_doc
 COMMENT ON TABLE kb_chunk_vec IS '向量召回；与 MySQL kb_chunk 以 chunk_id 对应（kb 唯一 RAG 语料写入）。title/content 是 MySQL 切片正文的副本，只作人工排查用——searchChunks 不 SELECT 它们，检索仍经 ChunkTextProvider 回填 MySQL；MySQL 为准，副本不作数，kb_chunk 只写不改';
 
 -- ------------------------------------------------------------
--- user_memory_vec（memory 模块直写，第二处向量库写入例外）
+-- 2. user_memory_vec（memory 模块直写，唯一向量库写入例外）
 -- 稳定背景的按需召回：回答前用已算好的 query 向量做 top-K
 -- 只写 background_*（偏好永远全量注入，不向量化）
 -- 刻意不建 HNSW：每用户 ≤10 行，按 (user_id, type) 过滤后顺序扫描足够

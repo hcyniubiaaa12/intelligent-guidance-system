@@ -97,7 +97,7 @@ export function getRegisterSubmitState({
   }
 }
 
-/** 挂号方式枚举编码 → 患者端展示文案（与 CONTEXT.md / 卡片 / 管理端看板一致） */
+/** 挂号方式枚举编码 → 患者端展示文案（与卡片 / 管理端看板一致） */
 export function registerSourceLabel(registerSource) {
   switch (registerSource) {
     case 'manual':

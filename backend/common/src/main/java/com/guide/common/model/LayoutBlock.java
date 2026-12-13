@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.annotation.EnumValue;
  * 版面块（layout）——解析的产物，切分层的输入。
  *
  * <p>与「切片（chunk）」是两回事：版面块的粒度由**解析器**定，chunk 的粒度由**切分参数**定
- * （见 CONTEXT.md）。本类型是 DocumentMind（pdf/docx/png）与本地解析器（txt/md/html）
+ * （见 docs/architecture/链路B-知识库入库.md）。本类型是 DocumentMind（pdf/docx/png）与本地解析器（txt/md/html）
  * 两条路径的共同出口——不管谁产出的，切分层看到的都是同一种东西。
  *
  * <p>{@code type} 是解析阶段的版面类型，也作为 {@code kb_chunk.chunk_type} 的持久化枚举。
