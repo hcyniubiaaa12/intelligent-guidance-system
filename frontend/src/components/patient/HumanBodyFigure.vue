@@ -70,6 +70,7 @@ const props = defineProps({
   selected: { type: Function, required: true },
   enabled: { type: Function, required: true },
   sideOf: { type: Function, default: () => '' },
+  preview: { type: Function, default: () => false },
   showSides: { type: Boolean, default: true }
 })
 const emit = defineEmits(['select', 'point'])
@@ -199,7 +200,8 @@ function areaClasses(area) {
     'is-soft': props.selected(area.id) && !matchesSide(area),
     'is-active': props.active === area.id && matchesSide(area),
     'is-disabled': !props.enabled(area.id),
-    'is-hovered': hoveredKey.value === area.key
+    'is-hovered': hoveredKey.value === area.key,
+    'is-preview': props.preview(area.id) && !props.selected(area.id)
   }
 }
 function setAreaRef(key, el) {
@@ -276,6 +278,7 @@ onBeforeUnmount(() => figureObserver?.disconnect())
 .p-body__ring--active { stroke: var(--leaf-deep); filter: drop-shadow(0 0 4px var(--leaf-glow)); }
 .p-body__ring--focus { stroke: var(--ink); }
 .p-body__sides { fill: var(--ink-2); font-family: var(--sans); pointer-events: none; letter-spacing: 0; }
+.p-body__area.is-preview:not(.is-disabled) .p-body__region { fill: var(--body-skin-hover); }
 @media (hover: hover) {
   .p-body__area.is-hovered:not(.is-disabled) .p-body__region { fill: var(--body-skin-hover); }
   .p-body__area.is-selected.is-hovered:not(.is-disabled) .p-body__region { fill: var(--leaf-deep); }
