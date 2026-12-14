@@ -118,6 +118,44 @@ export const QUICK_PICKS = Object.freeze([
   { label: '皮肤起疹', region: null, word: '皮肤' }
 ])
 
+/** 常见不适快捷起步词默认带入的高频临床感受，与首屏画布直选联动（不改变 QUICK_PICKS 自身结构） */
+export const QUICK_PICK_DEFAULTS = Object.freeze({
+  腹部: '隐隐作痛',
+  头: '头晕昏沉',
+  胸口: '胸闷气短',
+  腰: '腰酸背痛',
+  皮肤: '起疹瘙痒'
+})
+
+/** 按解剖区域推荐的高频临床感受词（首屏画布直选二拍引导使用，纯前端呈现层词表） */
+export const REGION_FEELINGS = Object.freeze({
+  head: Object.freeze(['头晕昏沉', '跳痛胀痛', '咽痛鼻塞', '眼干不适']),
+  neck: Object.freeze(['酸胀僵硬', '转头受限', '连带肩背酸', '咽喉异物感']),
+  shoulder: Object.freeze(['酸痛抬臂难', '僵硬发紧', '受凉加重']),
+  chest: Object.freeze(['胸闷气短', '心慌心悸', '深呼吸刺痛', '伴咳嗽有痰']),
+  abd: Object.freeze(['隐隐作痛', '胃胀反酸', '阵发绞痛', '饭后加重']),
+  hip: Object.freeze(['走路酸痛', '久坐起立疼', '活动受限']),
+  back: Object.freeze(['酸胀发紧', '牵扯痛', '久坐加重']),
+  waist: Object.freeze(['腰酸背痛', '弯腰受限', '连带腿发麻', '久站加重']),
+  arm: Object.freeze(['酸痛乏力', '发麻', '活动疼']),
+  hand: Object.freeze(['手指发麻', '关节肿痛', '晨起僵硬']),
+  leg: Object.freeze(['酸胀乏力', '抽筋发麻', '水肿发沉']),
+  knee: Object.freeze(['上下楼疼', '受凉酸痛', '轻微肿胀']),
+  foot: Object.freeze(['脚底脚跟疼', '崴伤肿痛', '发麻发凉'])
+})
+
+/** 全身性不适词对应的推荐感受 */
+export const GLOBAL_FEELINGS = Object.freeze({
+  皮肤: Object.freeze(['起疹瘙痒', '发红脱皮', '连片扩散']),
+  关节: Object.freeze(['关节酸痛', '晨起僵硬', '活动弹响'])
+})
+
+/** 首屏二拍引导的可选持续时长 */
+export const GUIDED_DURATIONS = Object.freeze(['今天刚起', '持续两三天', '一周以上', '反复发作'])
+
+const FALLBACK_FEELINGS = Object.freeze(['疼', '胀', '酸', '麻'])
+const SIDE_CYCLE = Object.freeze(['', '左', '右', '两侧'])
+
 /** 没选部位时的话（"说不清在哪儿"那条出口走的就是它） */
 export const NO_LOCATION_HINT = '还没选，先点一下图上不舒服的位置'
 
@@ -196,6 +234,45 @@ export function sentence(picked = [], feelings = [], sides = {}) {
   const feels = (Array.isArray(feelings) ? feelings : [])
     .filter((f) => typeof f === 'string' && f !== FEELING_UNSURE)
   return locations.join('、') + (feels.length ? feels.join('、') : DEFAULT_FEELING) + '，'
+}
+
+/**
+ * 画布直选引导句：在基础部位+感觉句后按需追加持续时长。
+ * 未选部位 ⇒ 空串；无时长 ⇒ 与 `sentence()` 完全一致。
+ */
+export function buildGuidedSentence(picked = [], feelings = [], sides = {}, duration = '') {
+  const base = sentence(picked, feelings, sides)
+  if (!base) return ''
+  const dur = typeof duration === 'string' ? duration.trim() : ''
+  return dur ? `${base}${dur}，` : base
+}
+
+/** 获取快捷起步词的默认临床感受 */
+export function quickPickMeta(word) {
+  return QUICK_PICK_DEFAULTS[word] || ''
+}
+
+/**
+ * 按已选位置列表（倒序优先最近新增部位）推荐最贴切的临床感受词。
+ * 识别不到或空列表时回落基础感受词表。
+ */
+export function suggestedFeelingsFor(locations = []) {
+  const arr = Array.isArray(locations) ? locations : []
+  for (let i = arr.length - 1; i >= 0; i--) {
+    const raw = typeof arr[i] === 'string' ? arr[i].trim() : ''
+    if (!raw) continue
+    const word = raw.replace(/^(两侧|左|右)/, '')
+    const reg = regionOfWord(word)
+    if (reg && REGION_FEELINGS[reg.id]) return REGION_FEELINGS[reg.id]
+    if (GLOBAL_FEELINGS[word]) return GLOBAL_FEELINGS[word]
+  }
+  return FALLBACK_FEELINGS
+}
+
+/** 中心/对称部位快捷轮换方位：'' → 左 → 右 → 两侧 → '' */
+export function cycleRegionSide(current = '') {
+  const idx = SIDE_CYCLE.indexOf(current)
+  return SIDE_CYCLE[(idx + 1) % SIDE_CYCLE.length]
 }
 
 /**

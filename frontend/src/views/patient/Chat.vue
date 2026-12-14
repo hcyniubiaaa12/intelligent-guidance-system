@@ -57,14 +57,14 @@
         <!-- 对话区：有消息时＝对话流＋底部输入；空状态时＝欢迎块＋输入框＋免责一起居中 -->
         <div class="p-chat__main" :class="{ 'is-empty': isEmpty }">
           <main ref="threadEl" class="p-thread p-chat__thread" @scroll.passive="onThreadScroll">
-            <!-- 空状态：一张还没填的导诊卡 -->
+            <!-- 空状态：「画布直选」导诊工作台 -->
             <EmptyState
               v-if="isEmpty && !opening && !openFailure"
               :stage="partStage"
-              :part-label="partLabel"
-              :locations="parts.locations"
-              @pick-part="mapOpen = true"
-              @rechoose="rechooseParts"
+              :parts="parts"
+              @change="onInlinePartsChange"
+              @clear="rechooseParts"
+              @open-detail="mapOpen = true"
             />
             <p v-else-if="opening && isEmpty" class="p-empty" role="status">正在打开就诊记录…</p>
 
@@ -232,7 +232,26 @@
                 <p class="p-mute__desc">{{ mute.message }}</p>
               </div>
             </div>
-            <div v-else class="p-composer__box">
+            <div v-else-if="isEmpty && partStage === 'awaiting'" class="p-composer__await">
+              <div class="p-composer__await-left">
+                <span class="p-composer__await-ic" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+                </span>
+                <span>点一下上方人体图（或常见不适），书写框将自动解锁并为您生成主诉开头…</span>
+              </div>
+              <span v-if="!user.isGuest" class="p-composer__hint">导诊建议，不能替代医生诊断</span>
+              <button
+                v-else
+                ref="loginHintEl"
+                type="button"
+                class="p-composer__hint p-composer__hint--guest"
+                :class="{ 'is-nudged': loginNudged }"
+                @click="goLogin"
+              >
+                登录后我才能给您导诊 · <span class="p-composer__hintlink">去登录</span>
+              </button>
+            </div>
+            <div v-else class="p-composer__box" :class="{ 'p-composer__box--ready': isEmpty && partStage === 'locked' }">
               <textarea
                 ref="inputEl"
                 v-model="draft"
@@ -247,6 +266,7 @@
               />
               <div class="p-composer__bar">
                 <button
+                  v-if="!isEmpty"
                   type="button"
                   class="p-composer__map"
                   :disabled="chat.streaming"
@@ -365,7 +385,7 @@ import { pauseTurn, getRestriction } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { copyToClipboard } from '../../utils/clipboard'
-import { pickedLabel, replaceDeclaredSentence } from '../../utils/bodyMap'
+import { replaceDeclaredSentence } from '../../utils/bodyMap'
 import { guideStep, stepState, GUIDE_STEPS } from '../../utils/guideStage'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import { formatCountdown, MUTE_TICK_MS, normalizeRestriction } from '../../utils/muteState'
@@ -536,17 +556,34 @@ function onWindowFocus() {
 
 /** 空声明：开新咨询、重选、归档当前会话三处都要用，字面量只写这一处（登出靠组件卸载，不必清） */
 function emptyParts() {
-  return { locations: [], sentence: '', feelings: [] }
+  return { locations: [], sentence: '', feelings: [], duration: '' }
 }
 
-/** 空状态三格里的 ① 部位显示什么（锁定后是回执的一部分） */
-const partLabel = computed(() => pickedLabel(parts.value.locations))
+/** 首屏画布直选的实时变更：同步更新声明与草稿前缀，门禁随部位有值自动解除 */
+function onInlinePartsChange(result) {
+  const previous = parts.value
+  const nextLocations = Array.isArray(result?.locations) ? result.locations : []
+  const nextSentence = typeof result?.sentence === 'string' ? result.sentence : ''
+  parts.value = {
+    locations: nextLocations,
+    sentence: nextSentence,
+    feelings: Array.isArray(result?.feelings) ? result.feelings : [],
+    duration: typeof result?.duration === 'string' ? result.duration : ''
+  }
+  partStage.value = nextLocations.length > 0 ? 'locked' : 'awaiting'
+  partsSubmitted.value = false
+  const nextDraft = replaceDeclaredSentence(draft.value, previous.sentence, nextSentence)
+  if (nextDraft !== draft.value) {
+    draft.value = nextDraft
+    nextTick(autoGrow)
+  }
+}
 
 /** 覆盖层交回来的结果：句子落进输入框，声明单独存着，门禁随之解除 */
 function onPartsSubmit(result) {
   const previous = parts.value
   // feelings 留着只为重开人体图时回显；请求体与门禁仍只认 locations
-  parts.value = { locations: result.locations, sentence: result.sentence, feelings: result.feelings || [] }
+  parts.value = { locations: result.locations, sentence: result.sentence, feelings: result.feelings || [], duration: '' }
   partStage.value = 'locked'
   partsSubmitted.value = false // 新一轮声明：还没发出去过（含「说不清在哪儿」出口——出口也是完成声明）
   // 重选部位时**替换**上次注入的声明句，而不是在草稿前面再叠一句（回显让"原样再确认"成为常路径）
@@ -558,13 +595,17 @@ function onPartsSubmit(result) {
   // 浮层关闭后统一恢复入口焦点，避免提交时的输入框聚焦与它相互抢焦点。
 }
 
-/** 「位置选错了？重新选」（草案 06 的 btnReset）：清空重来，回等待态 */
+/** 清空重来，回等待态 */
 function rechooseParts() {
+  const nextDraft = replaceDeclaredSentence(draft.value, parts.value.sentence, '')
   parts.value = emptyParts()
   partStage.value = 'awaiting'
   partsSubmitted.value = false
-  draft.value = ''
-  nextTick(() => inputEl.value?.focus())
+  draft.value = nextDraft
+  nextTick(() => {
+    autoGrow()
+    inputEl.value?.focus()
+  })
 }
 
 /** 输入框随内容长高（120px 封顶后自己滚）——别让一段长主诉挤在一条缝里写 */
@@ -1548,7 +1589,7 @@ onMounted(() => {
   const saved = chat.consumeGuestDraft()
   if (saved) {
     draft.value = saved.draft
-    parts.value = { locations: saved.parts, sentence: '', feelings: [] }
+    parts.value = { locations: saved.parts, sentence: '', feelings: [], duration: '' }
     partStage.value = saved.partStage
     nextTick(autoGrow)
   }
@@ -1667,7 +1708,7 @@ onBeforeUnmount(() => {
 
 /* 空状态：导诊卡与输入区当一整块，在顶栏以下的空白里垂直居中。
    用上下 auto 外边距而不是 justify-content——空间不够时它退化成 0，不会把顶部裁掉；
-   顶部铺一层极淡青绿柔光，且输入区与导诊卡同宽居中（720px），消除左右不齐。 */
+   顶部铺一层极淡青绿柔光，且输入区与导诊工作台同宽居中（800px），消除左右不齐。 */
 .p-chat__main.is-empty {
   overflow-y: auto;
   background: var(--stage-aura), var(--stage);
@@ -1681,12 +1722,13 @@ onBeforeUnmount(() => {
 .p-chat__main.is-empty .p-composer {
   border-top: none;
   background: none;
-  padding-top: 20px;
+  padding-top: 16px;
   margin-bottom: auto;
 }
-.p-chat__main.is-empty .p-composer__box {
+.p-chat__main.is-empty .p-composer__box,
+.p-chat__main.is-empty .p-composer__await {
   width: 100%;
-  max-width: 720px;
+  max-width: 800px;
   margin: 0 auto;
 }
 

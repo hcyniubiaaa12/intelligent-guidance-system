@@ -20,7 +20,9 @@ import {
   faceOfRegion, pickedWordsOf, sideOfRegion, sideOfWord, setRegionSide, clickOutcome, sidesOfLocations,
   emptyState, selectWord, selectFeeling, removeWord, clearAll,
   stateFromLocations, replaceDeclaredSentence,
-  PARTS, REGIONS, GLOBAL_WORDS, QUICK_PICKS, NO_LOCATION_HINT
+  suggestedFeelingsFor, buildGuidedSentence, cycleRegionSide, quickPickMeta,
+  PARTS, REGIONS, GLOBAL_WORDS, QUICK_PICKS, NO_LOCATION_HINT,
+  REGION_FEELINGS, GLOBAL_FEELINGS, GUIDED_DURATIONS
 } from '../src/utils/bodyMap.js'
 
 let passed = 0
@@ -230,6 +232,32 @@ eq(clickOutcome({ selected: true, current: '两侧', clicked: '左' }), { keep: 
 eq(clickOutcome({ selected: true, current: '', clicked: '右' }), { keep: true, side: '右' }, '这块还没标过 ⇒ 点哪半边记哪侧')
 eq(clickOutcome({ selected: false, current: '', clicked: null }), { keep: true }, '中心块：点一下只选中，不碰方位')
 eq(clickOutcome({ selected: true, current: '左', clicked: null }), { keep: false }, '中心块：再点一下取消（中心块没有半边，方位不由点击决定）')
+
+/* ---------- ⑧ 画布直选：上下文推荐感受、引导拼句与方位轮换 ---------- */
+
+eq(suggestedFeelingsFor(['左腹部']), REGION_FEELINGS.abd, '左腹部匹配腹部高频感受')
+eq(suggestedFeelingsFor(['左腹部', '胸口']), REGION_FEELINGS.chest, '多选部位时优先最近新增部位的推荐感受')
+eq(suggestedFeelingsFor(['皮肤']), GLOBAL_FEELINGS['皮肤'], '全身性词匹配专属感受')
+eq(suggestedFeelingsFor([]), ['疼', '胀', '酸', '麻'], '空列表回落基础感受词')
+eq(suggestedFeelingsFor(['未知部位']), ['疼', '胀', '酸', '麻'], '未知词回落基础感受词')
+
+ok(GUIDED_DURATIONS.length >= 3, '时长选项不少于 3 项')
+ok(QUICK_PICKS.every((q) => typeof quickPickMeta(q.word) === 'string' && quickPickMeta(q.word).length > 0), '每个快捷起步词都有默认临床感受')
+
+eq(buildGuidedSentence(['腹部'], ['隐隐作痛'], { abd: '左' }, '持续两三天'), '左腹部隐隐作痛，持续两三天，', '引导拼句：部位+感受+时长')
+eq(buildGuidedSentence(['腹部'], [], { abd: '左' }, ''), '左腹部不舒服，', '无时长无感受时与 sentence() 口径一致')
+eq(buildGuidedSentence([], ['隐隐作痛'], {}, '持续两三天'), '', '未选部位不拼空句')
+
+eq(
+  replaceDeclaredSentence('左腹部不舒服，饭后加重', '左腹部不舒服，', buildGuidedSentence(['腹部'], ['隐隐作痛'], { abd: '左' }, '持续两三天')),
+  '左腹部隐隐作痛，持续两三天，饭后加重',
+  '追加感受与时长时无缝升级前缀、保留患者手写正文'
+)
+
+eq(cycleRegionSide(''), '左', '方位轮换：无 → 左')
+eq(cycleRegionSide('左'), '右', '方位轮换：左 → 右')
+eq(cycleRegionSide('右'), '两侧', '方位轮换：右 → 两侧')
+eq(cycleRegionSide('两侧'), '', '方位轮换：两侧 → 无')
 
 /* ---------- 结果 ---------- */
 
