@@ -11,7 +11,7 @@
             <span class="p-studio__dot" aria-hidden="true" />导诊伙伴 · 第一步定位症状
           </span>
           <h2 class="p-studio__title">{{ headingText }}</h2>
-          <p class="p-studio__lead">{{ leadText }}</p>
+          <p v-if="leadText" class="p-studio__lead">{{ leadText }}</p>
         </div>
       </div>
 
@@ -19,7 +19,6 @@
       <div v-if="stage === 'awaiting'" class="p-studio__guide">
         <div class="p-studio__sechead">
           <strong>常见不适快速起步</strong>
-          <span>悬停可预览位置 · 点击即选</span>
         </div>
         <div class="p-studio__chips">
           <button
@@ -257,7 +256,7 @@ const headingText = computed(() => {
   return locations.value.length ? '收到位置，补充两句感受就能开始' : '收到，可以直接用文字描述'
 })
 const leadText = computed(() => {
-  if (props.stage === 'awaiting') return '直接在右侧人体图上点一下不舒服的位置，我来帮您判断更适合挂哪个科。'
+  if (props.stage === 'awaiting') return ''
   return locations.value.length
     ? '点选下方标签可快速拼好第一句话，剩下来的伴随细节我会顺着问您。'
     : '直接在下方输入发热、乏力或说不清位置的不适感受，我边听边为您判断；也可随时点击右侧人体图补充部位。'

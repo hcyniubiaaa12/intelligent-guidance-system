@@ -237,7 +237,7 @@
                 <span class="p-composer__await-ic" aria-hidden="true">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
                 </span>
-                <span>点一下上方人体图（或常见不适），书写框将自动解锁并为您生成主诉开头…</span>
+                <span>先在上方选好部位，即可开始描述</span>
               </div>
               <span v-if="!user.isGuest" class="p-composer__hint">导诊建议，不能替代医生诊断</span>
               <button
