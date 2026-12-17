@@ -88,11 +88,6 @@
               >{{ d }}</button>
             </div>
           </div>
-
-          <p class="p-studio__nextcue">
-            <span aria-hidden="true">↓</span>
-            <span>已填入下方输入框，点右下角 ↑ 按钮即可开始</span>
-          </p>
         </div>
       </div>
 
@@ -689,18 +684,6 @@ function toggleDuration(d) {
   color: var(--on-accent);
   font-weight: 600;
   box-shadow: var(--sh-chip-on);
-}
-
-.p-studio__nextcue {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  border-radius: var(--r-sm);
-  background: var(--surface-soft);
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--leaf-deep);
 }
 
 /* ---------- 右翼：纯净留白人体图画布 ---------- */
