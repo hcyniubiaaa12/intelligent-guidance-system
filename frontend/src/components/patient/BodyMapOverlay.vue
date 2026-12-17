@@ -334,14 +334,14 @@ onBeforeUnmount(() => {
 /* 居中卡片：不再钉死满屏高（那样在 1440×900 上是 h=860 的面板，读起来像贴边而不是"一张卡"）。
    让盒子随内容定高、只设上限，浮层 flex 已把盒子水平垂直居中；上限留够上下对称呼吸区，
    矮视口仍由 .p-map__fig 内滚兜底（图高 clamp 已按视口收敛）。 */
-.p-overlay--tall .p-map__box { max-height: calc(100vh - 72px); max-height: calc(100dvh - 72px); }
+.p-overlay--tall .p-map__box { max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); }
 .p-map__box .p-overlay__head { align-items: center; flex: none; padding: 16px 22px; }
 .p-map__box .p-overlay__title { font-size: 19px; font-weight: 600; color: var(--ink); letter-spacing: 0; }
 .p-map__box .p-overlay__sub { font-size: 12.5px; color: var(--ink-2); }
 .p-map__box .p-overlay__close { justify-content: center; width: 44px; padding: 0; font-size: 28px; line-height: 1; letter-spacing: 0; }
 .p-map__must { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: var(--r-full); background: var(--leaf-soft); color: var(--leaf-deep); font-size: 12px; font-weight: 600; vertical-align: 1px; }
 .p-map__bd { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-.p-map__fig { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px 22px; overflow-y: auto; }
+.p-map__fig { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 22px 18px; overflow-y: auto; }
 .p-map__figurehead { display: flex; justify-content: space-between; align-items: center; flex: none; font-size: 15px; font-weight: 600; color: var(--ink-2); }
 /* 图外那一行：悬停 / 聚焦 / 按触某块时显示它的命名——提示永远不压在人身上，也不必推算尺寸。 */
 .p-map__pointer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color .15s ease; }
@@ -355,9 +355,9 @@ onBeforeUnmount(() => {
    + 三段间距 + 画布与图区自己的内边距 ≈ 500px（1440×900 与 1280×800 实测溢出反推），
    减掉它才不至于在常见桌面尺寸上**默认就要滚一下**才看得见"全身性不适"；220px 是地板，防极矮视口把图压没。
    注意：窄屏与桌面共用这一条（同一份事实只允许一处拼装），不再各写一份。 */
-.p-map__canvas { flex: none; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; background: var(--stage); border-radius: var(--r-md); border: 1px solid var(--line); }
+.p-map__canvas { flex: none; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; background-image: var(--canvas-grid), var(--canvas-bg); background-size: 20px 20px, auto; border-radius: var(--r-md); border: 1px solid var(--line); }
 .p-map__face { display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 0; gap: 8px; }
-.p-map__face .p-body { flex: none; width: auto; max-width: 100%; height: clamp(220px, min(62vh, 100dvh - 510px), 460px); aspect-ratio: 240 / 608; margin: auto; }
+.p-map__face .p-body { flex: none; width: auto; max-width: 100%; height: clamp(200px, min(58vh, 100dvh - 540px), 440px); aspect-ratio: 240 / 608; margin: auto; }
 .p-map__fig > :not(.p-map__canvas) { flex-shrink: 0; }
 .p-map__canvas { overflow: hidden; }
 .p-map__box .p-overlay__title:focus { outline: none; }
@@ -384,9 +384,9 @@ onBeforeUnmount(() => {
 .p-map__hintbox { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--ink-2); font-size: 12px; }
 .p-map__hintbox svg { flex: none; color: var(--leaf); }
 .p-map__chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.p-map__chip { min-height: 36px; padding: 4px 14px; border: 1px solid var(--leaf-line); border-radius: var(--r-full); background: var(--surface); font-family: var(--sans); font-size: 13px; color: var(--ink-2); cursor: pointer; transition: border-color .18s ease, color .18s ease, background .18s ease; }
-.p-map__chip:hover, .p-map__chip:focus-visible { border-color: var(--leaf); color: var(--leaf-deep); background: var(--leaf-soft); }
-.p-map__chip.is-on { background: var(--leaf); border-color: var(--leaf-deep); color: var(--on-accent); font-weight: 600; }
+.p-map__chip { min-height: 36px; padding: 4px 14px; border: 1px solid var(--leaf-line); border-radius: var(--r-full); background: var(--surface); font-family: var(--sans); font-size: 13px; color: var(--ink-2); cursor: pointer; transition: border-color .18s ease, color .18s ease, background .18s ease, transform .18s var(--ease-out); }
+.p-map__chip:hover, .p-map__chip:focus-visible { border-color: var(--leaf); color: var(--leaf-deep); background: var(--leaf-soft); transform: translateY(-1px); }
+.p-map__chip.is-on { background: var(--leaf-grad); border-color: transparent; color: var(--on-accent); font-weight: 600; box-shadow: var(--sh-chip-on); }
 /* 「当前生效的那一颗」——它同时也是"已选"，所以标记必须是**追加**的，不能只靠反色：
    ✓ 前缀把"系统实际记下的就是这个词"与"另外还选了别的"分开。 */
 .p-map__chip.is-current { outline: 2px solid var(--leaf-deep); outline-offset: 1px; }
@@ -396,7 +396,7 @@ onBeforeUnmount(() => {
 .p-map__ft { flex: none; display: flex; flex-direction: column; gap: 10px; }
 /* 「已选」收编进侧栏——原来这行在页脚里，点选后页脚一变高就把图挤矮（"点一下就缩一圈"的根源）。
    贴顶吸住：滚侧栏时"我选了哪些"也一直看得见，不必额外滚动去找。 */
-.p-map__pickedbox { position: sticky; top: 0; z-index: 1; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.p-map__pickedbox { position: sticky; top: 0; z-index: 1; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface-glass-strong); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 .p-map__picked { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--leaf-deep); font-size: 12px; }
 .p-map__pill { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border: 1px solid var(--leaf-line); border-radius: var(--r-full); background: var(--leaf-soft); color: var(--leaf-deep); }
 .p-map__pill--side { background: var(--rail); color: var(--ink-2); border-color: var(--line-2); }
@@ -411,9 +411,10 @@ onBeforeUnmount(() => {
 .p-map__preview b { height: 23px; overflow-y: auto; font-weight: 500; color: var(--leaf-deep); overflow-wrap: anywhere; }
 .p-map__acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .p-map__acts > .p-map__prime { margin-left: auto; }
-.p-map__ghost { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-xs); background: none; font-family: var(--sans); font-size: 13px; color: var(--ink-2); cursor: pointer; }
-.p-map__prime { display: inline-flex; justify-content: center; align-items: center; gap: 16px; min-height: 44px; padding: 8px 28px; border: 0; border-radius: var(--r-xs); background: var(--leaf); color: var(--on-accent); font-family: var(--sans); font-size: 13.5px; font-weight: 600; cursor: pointer; box-shadow: var(--sh-primary); }
-.p-map__prime:not(:disabled):hover { background: var(--leaf-deep); }
+.p-map__ghost { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-soft); font-family: var(--sans); font-size: 13px; font-weight: 500; color: var(--ink-2); cursor: pointer; transition: border-color .18s ease, background .18s ease, color .18s ease; }
+.p-map__ghost:hover { border-color: var(--line-2); background: var(--surface); color: var(--ink); }
+.p-map__prime { display: inline-flex; justify-content: center; align-items: center; gap: 16px; min-height: 44px; padding: 8px 28px; border: 0; border-radius: var(--r-sm); background: var(--leaf-grad); color: var(--on-accent); font-family: var(--sans); font-size: 13.5px; font-weight: 600; cursor: pointer; box-shadow: var(--sh-primary); transition: background .18s ease, transform .18s var(--ease-out); }
+.p-map__prime:not(:disabled):hover { background: var(--leaf-grad-hover); transform: translateY(-1px); }
 .p-map__prime:disabled { background: var(--rail); color: var(--ink-3); box-shadow: none; cursor: not-allowed; }
 .p-map__reason { flex: 1; min-width: 180px; color: var(--ink-2); font-size: 12px; }
 /* 页脚要恒定高度：这句提示在"能确认"时只是看不见，**位置照旧占着**——

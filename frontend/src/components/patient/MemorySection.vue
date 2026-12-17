@@ -607,7 +607,7 @@ function formatTime(raw) {
 }
 .p-mem__item + .p-mem__item { border-top: 1px solid var(--line); }
 .p-mem__item:hover,
-.p-mem__item:focus-within { background: var(--stage); }
+.p-mem__item:focus-within { background: var(--surface-soft); }
 .p-mem__row {
   display: flex;
   align-items: baseline;
@@ -654,7 +654,7 @@ function formatTime(raw) {
 .p-mem__quote {
   margin: 4px 0 0;
   padding-left: 11px;
-  border-left: 2px solid var(--leaf-soft);
+  border-left: 2.5px solid var(--leaf-line);
   font-family: var(--sans);
   font-size: 11.5px;
   line-height: 1.7;
@@ -750,11 +750,11 @@ function formatTime(raw) {
 .p-mem__act--primary {
   padding: 0 16px;
   border-radius: var(--r-sm);
-  background: var(--leaf);
+  background: var(--leaf-grad);
   color: var(--on-accent);
 }
 .p-mem__act--primary:hover {
-  background: var(--leaf-deep);
+  background: var(--leaf-grad-hover);
   text-decoration: none;
 }
 .p-mem__act--primary:disabled {

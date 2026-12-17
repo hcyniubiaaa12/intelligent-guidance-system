@@ -281,12 +281,13 @@ async function reject(item) {
 /* ---------- 候选卡 ---------- */
 /* 候选卡 = 一张区块卡（白底 + 浅描边，与记忆页的区块同语言，不另加阴影） */
 .p-cand__card {
-  padding: 14px 16px;
+  padding: 16px 18px;
   margin-bottom: 12px;
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  border-radius: var(--r-lg);
   background: var(--surface);
-  transition: border-color .18s ease;
+  box-shadow: var(--sh-rest);
+  transition: border-color .18s ease, box-shadow .18s ease;
 }
 .p-cand__card:last-child { margin-bottom: 0; }
 .p-cand__card:hover { border-color: var(--line-2); }
@@ -362,7 +363,7 @@ async function reject(item) {
 .p-cand__quote {
   margin: 0 0 4px;
   padding-left: 11px;
-  border-left: 2px solid var(--leaf-soft);
+  border-left: 2.5px solid var(--leaf-line);
   font-family: var(--sans);
   font-size: 11.5px;
   line-height: 1.7;
@@ -437,11 +438,11 @@ async function reject(item) {
 .p-cand__act--primary {
   padding: 0 16px;
   border-radius: var(--r-sm);
-  background: var(--leaf);
+  background: var(--leaf-grad);
   color: var(--on-accent);
 }
 .p-cand__act--primary:hover {
-  background: var(--leaf-deep);
+  background: var(--leaf-grad-hover);
   text-decoration: none;
 }
 .p-cand__act--primary:disabled {

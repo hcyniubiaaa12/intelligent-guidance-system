@@ -3,7 +3,7 @@
     <header class="p-booking__hd">
       <span class="p-booking__title">
         <span class="p-booking__icon" aria-hidden="true">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <path d="M20 6 9 17l-5-5" />
           </svg>
         </span>
@@ -19,7 +19,13 @@
 
     <div class="p-booking__body">
       <div class="p-booking__dept">{{ item.deptName }}</div>
-      <p v-if="item.location" class="p-booking__loc">{{ item.location }}</p>
+      <p v-if="item.location" class="p-booking__loc">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Z" />
+          <circle cx="12" cy="11" r="2.2" />
+        </svg>
+        <span>{{ item.location }}</span>
+      </p>
 
       <div v-if="item.alerts.length" class="p-booking__alerts" role="note" aria-label="就诊安全提醒">
         <p v-for="(text, idx) in item.alerts.slice(0, 3)" :key="idx" class="p-booking__alert">
@@ -44,12 +50,6 @@
 import { computed } from 'vue'
 import { normalizeBookingCard } from '../../utils/agentBooking'
 
-/**
- * 代挂成功卡（`register_dept` 工具成功后的轻量结构化呈现，同时用于实时对话流与历史回放）。
- *
- * 视觉层级与 `RecentVisitsCard` 同源（左缘对齐助手正文、白底浅边轻投影、不占杏色读数），
- * 在对话流内清晰交代已挂科室、诊区位置、硬警报提醒以及「代挂可改 1 次 / 已改锁定」权限态。
- */
 const props = defineProps({
   booking: { type: Object, required: true }
 })
@@ -60,13 +60,13 @@ const item = computed(() => normalizeBookingCard(props.booking))
 
 <style scoped>
 .p-booking {
-  margin-left: 42px; /* 与导诊助手正文列左缘对齐（30px 头像 + 12px 间距） */
+  margin-left: 46px;
   max-width: 620px;
-  padding: 16px 20px;
+  padding: 18px 22px;
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  box-shadow: var(--sh-rest);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-card);
 }
 .p-booking__hd {
   display: flex;
@@ -74,40 +74,48 @@ const item = computed(() => normalizeBookingCard(props.booking))
   justify-content: space-between;
   gap: 12px;
   padding-bottom: 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .p-booking__title {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: .04em;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .02em;
   color: var(--leaf-deep);
 }
 .p-booking__icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--r-full);
-  background: var(--leaf-soft);
-  color: var(--leaf-deep);
+  background: var(--leaf-grad);
+  color: var(--on-accent);
+  box-shadow: var(--sh-chip-on);
 }
 .p-booking__body {
-  padding-top: 12px;
+  padding-top: 14px;
 }
 .p-booking__dept {
-  font-size: 19px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  line-height: 1.35;
   color: var(--ink);
 }
 .p-booking__loc {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  line-height: 1.7;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 6px 0 0;
+  padding: 3px 10px;
+  border-radius: var(--r-full);
+  background: var(--surface-soft);
+  font-size: 12px;
+  font-weight: 500;
   color: var(--ink-2);
 }
 .p-booking__alerts {
@@ -118,9 +126,10 @@ const item = computed(() => normalizeBookingCard(props.booking))
 }
 .p-booking__alert {
   margin: 0;
-  padding: 8px 12px;
-  border-left: 3px solid var(--alert);
-  border-radius: var(--r-xs);
+  padding: 10px 14px;
+  border: 1px solid var(--alert-line);
+  border-left: 3.5px solid var(--alert);
+  border-radius: var(--r-sm);
   background: var(--alert-soft);
   font-size: 12.5px;
   line-height: 1.7;
@@ -134,23 +143,23 @@ const item = computed(() => normalizeBookingCard(props.booking))
   gap: 12px;
   margin-top: 16px;
   padding-top: 12px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border-subtle);
 }
 .p-booking__note {
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.65;
   color: var(--ink-2);
 }
 .p-booking__locked {
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.65;
   color: var(--ink-3);
 }
 
 @media (max-width: 520px) {
   .p-booking {
     margin-left: 0;
-    padding: 12px 16px;
+    padding: 16px;
   }
   .p-booking__modify {
     width: 100%;

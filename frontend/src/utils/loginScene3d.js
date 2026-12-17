@@ -117,13 +117,13 @@ function setPoint(pos, col, siz, i, x, y, z, colorType, sizeScale) {
   pos[i3] = x
   pos[i3 + 1] = y
   pos[i3 + 2] = z
-  let r = 0.06, g = 0.48, b = 0.42
+  let r = 0.03, g = 0.36, b = 0.30
   if (colorType === 1) {
-    r = 0.08; g = 0.72; b = 0.65
+    r = 0.04; g = 0.49; b = 0.41
   } else if (colorType === 2) {
-    r = 0.85; g = 0.49; b = 0.20
+    r = 0.78; g = 0.44; b = 0.12
   } else if (colorType === 3) {
-    r = 0.77; g = 0.27; b = 0.21
+    r = 0.74; g = 0.15; b = 0.22
   }
   col[i3] = r
   col[i3 + 1] = g
@@ -363,11 +363,11 @@ const VS_SOURCE = `
     gl_Position = clip;
 
     float baseSize = mix(aSizeA, aSizeB, t);
-    gl_PointSize = (baseSize * (4.6 + wave * 3.2) * uPixelRatio) / max(1.0, clip.w * 0.42);
+    gl_PointSize = (baseSize * (5.2 + wave * 3.4) * uPixelRatio) / max(1.0, clip.w * 0.42);
 
-    vColor = mix(aColA, aColB, t) + vec3(0.12, 0.18, 0.16) * wave;
-    float depthFade = clamp(1.22 - clip.w * 0.13, 0.28, 0.96);
-    vAlpha = depthFade * (0.72 + 0.28 * sin(uTime * 1.8 + aSeed * 12.0) * 0.25);
+    vColor = mix(aColA, aColB, t) + vec3(0.10, 0.16, 0.14) * wave;
+    float depthFade = clamp(1.25 - clip.w * 0.11, 0.52, 0.98);
+    vAlpha = depthFade * (0.82 + 0.18 * sin(uTime * 1.8 + aSeed * 12.0));
   }
 `
 
@@ -635,7 +635,12 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
           el.classList.remove('is-visible')
           return
         }
-        el.style.transform = `translate3d(${(p.x - 5).toFixed(1)}px, ${(p.y - 5).toFixed(1)}px, 0)`
+        const isLeftCard = anchors[i].side === 'left'
+        const minX = isLeftCard ? 236 : 24
+        const maxX = isLeftCard ? vw - 24 : vw - 236
+        const x = Math.max(minX, Math.min(maxX, p.x))
+        const y = Math.max(76, Math.min(vh - 48, p.y))
+        el.style.transform = `translate3d(${(x - 5).toFixed(1)}px, ${(y - 5).toFixed(1)}px, 0)`
         el.classList.add('is-visible')
       })
     } else {

@@ -259,7 +259,7 @@ onBeforeUnmount(() => figureObserver?.disconnect())
 .p-body { display: block; width: 100%; height: 100%; min-height: 0; overflow: visible; }
 .p-body__pieces { filter: drop-shadow(var(--sh-rest)); }
 .p-body__area { cursor: pointer; outline: none !important; }
-.p-body__region { fill: var(--body-skin); stroke: var(--body-gap); stroke-width: 2.4; stroke-linejoin: round; transition: fill .18s ease, opacity .18s ease; }
+.p-body__region { fill: var(--body-skin); stroke: var(--body-gap); stroke-width: 2.2; stroke-linejoin: round; transition: fill .2s var(--ease-out), opacity .18s ease; }
 .p-body__hit { fill: transparent; stroke: transparent; stroke-width: 10; pointer-events: all; }
 .p-body__area.is-selected .p-body__region { fill: var(--leaf); }
 .p-body__area.is-soft .p-body__region { fill: var(--leaf-soft); stroke: var(--leaf); stroke-dasharray: 4 3; }
@@ -267,8 +267,8 @@ onBeforeUnmount(() => figureObserver?.disconnect())
 .p-body__area.is-disabled .p-body__region { opacity: .55; }
 .p-body__patternbase { fill: var(--body-skin); }
 .p-body__patternline { fill: none; stroke: var(--line-2); stroke-width: 1.2; }
-.p-body__detail { fill: none; stroke: var(--leaf-deep); stroke-width: 1; opacity: .28; pointer-events: none; }
-.p-body__badges { pointer-events: none; }
+.p-body__detail { fill: none; stroke: var(--leaf-deep); stroke-width: 1.1; opacity: .26; pointer-events: none; }
+.p-body__badges { pointer-events: none; filter: drop-shadow(var(--sh-rest)); }
 .p-body__badges circle { fill: var(--surface); }
 .p-body__badges path { fill: none; stroke: var(--leaf-deep); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .p-body__rings { pointer-events: none; }
