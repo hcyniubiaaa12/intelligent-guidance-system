@@ -91,7 +91,7 @@
 
           <p class="p-studio__nextcue">
             <span aria-hidden="true">↓</span>
-            <span>已填入下方输入框，点右下角「发送」即可开始</span>
+            <span>已填入下方输入框，点右下角 ↑ 按钮即可开始</span>
           </p>
         </div>
       </div>

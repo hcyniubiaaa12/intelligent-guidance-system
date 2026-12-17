@@ -117,13 +117,13 @@ function setPoint(pos, col, siz, i, x, y, z, colorType, sizeScale) {
   pos[i3] = x
   pos[i3 + 1] = y
   pos[i3 + 2] = z
-  let r = 0.03, g = 0.36, b = 0.30
+  let r = 0.12, g = 0.43, b = 0.55
   if (colorType === 1) {
-    r = 0.04; g = 0.49; b = 0.41
+    r = 0.26; g = 0.54; b = 0.67
   } else if (colorType === 2) {
-    r = 0.78; g = 0.44; b = 0.12
+    r = 0.72; g = 0.45; b = 0.14
   } else if (colorType === 3) {
-    r = 0.74; g = 0.15; b = 0.22
+    r = 0.64; g = 0.23; b = 0.23
   }
   col[i3] = r
   col[i3 + 1] = g
@@ -365,7 +365,7 @@ const VS_SOURCE = `
     float baseSize = mix(aSizeA, aSizeB, t);
     gl_PointSize = (baseSize * (5.2 + wave * 3.4) * uPixelRatio) / max(1.0, clip.w * 0.42);
 
-    vColor = mix(aColA, aColB, t) + vec3(0.10, 0.16, 0.14) * wave;
+    vColor = mix(aColA, aColB, t) + vec3(0.08, 0.14, 0.18) * wave;
     float depthFade = clamp(1.25 - clip.w * 0.11, 0.52, 0.98);
     vAlpha = depthFade * (0.82 + 0.18 * sin(uTime * 1.8 + aSeed * 12.0));
   }

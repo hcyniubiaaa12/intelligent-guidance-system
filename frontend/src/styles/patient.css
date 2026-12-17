@@ -1,77 +1,77 @@
 /* ============================================================
-   患者端「润玉轻境 · Spatial Porcelain & Mineral Jade」设计系统
-   灵感基准：Neko Health / Function Health / Claude.ai / Linear / Apple Health
+   患者端「冬日冰瓷 · Spatial Porcelain & Otaru Ice」设计系统
+   色调基准：岩井俊二 +2EV（#EBF4F8 / #B6D3DF / #5B7482 / #182026）+ #1F6E8C 冰川青焦点
    作用域：全部令牌仅定义在 .patient-root（严禁定义 :root），与管理端互不干扰。
    ============================================================ */
 
 .patient-root {
   /* ---------- 1. 空间分层底色与磨砂玻璃 ---------- */
-  --bg: #F4F6F5;
-  --bg-subtle: #EAEFEA;
-  --stage: #FCFDFC;
-  --stage-aura: radial-gradient(ellipse 84% 48% at 50% -6%, rgba(12, 119, 93, .07), rgba(196, 122, 20, .02) 46%, transparent 74%);
-  --stage-fade: linear-gradient(180deg, rgba(252, 253, 252, 0) 0%, rgba(252, 253, 252, .92) 40%, #FCFDFC 100%);
-  --rail: #ECEFEC;
-  --rail-pill: rgba(16, 36, 28, .055);
+  --bg: #EBF4F8;
+  --bg-subtle: #DFECF2;
+  --stage: #FCFEFF;
+  --stage-aura: radial-gradient(ellipse 84% 48% at 50% -6%, rgba(182, 211, 223, .34), rgba(31, 110, 140, .05) 48%, transparent 74%);
+  --stage-fade: linear-gradient(180deg, rgba(252, 254, 255, 0) 0%, rgba(252, 254, 255, .92) 40%, #FCFEFF 100%);
+  --rail: #EBF4F8;
+  --rail-pill: rgba(24, 32, 38, .055);
   --surface: #FFFFFF;
-  --surface-soft: #F3F6F4;
-  --surface-hover: #ECF2EF;
-  --surface-glass: rgba(255, 255, 255, .80);
-  --surface-glass-strong: rgba(255, 255, 255, .92);
+  --surface-soft: #EFF6F9;
+  --surface-hover: #E4F0F6;
+  --surface-glass: rgba(252, 254, 255, .82);
+  --surface-glass-strong: rgba(252, 254, 255, .94);
 
-  /* ---------- 2. 墨色与可读性层级 ---------- */
-  --ink: #111D18;
-  --ink-2: #45574F;
-  --ink-3: #6A7C73;
+  /* ---------- 2. 墨色与可读性层级（冬衣墨黑 / 浅雾青灰） ---------- */
+  --ink: #182026;
+  --ink-2: #4A606D;
+  --ink-3: #5B7482;
   --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   --ease-out: cubic-bezier(.22, 1, .36, 1);
 
   /* ---------- 3. 光学细线与描边 ---------- */
-  --line: rgba(16, 36, 28, .085);
-  --line-2: rgba(16, 36, 28, .16);
-  --border-subtle: rgba(16, 36, 28, .065);
-  --border-glass: rgba(255, 255, 255, .84);
-  --border-ready: rgba(12, 119, 93, .42);
-  --border-arch: rgba(12, 119, 93, .13);
+  --line: rgba(91, 116, 130, .16);
+  --line-2: rgba(91, 116, 130, .28);
+  --border-subtle: rgba(91, 116, 130, .11);
+  --border-glass: rgba(255, 255, 255, .88);
+  --border-ready: rgba(31, 110, 140, .42);
+  --border-arch: rgba(182, 211, 223, .45);
 
-  /* ---------- 4. 矿石青竹主色（Mineral Jade） ---------- */
-  --leaf: #0C775D;
-  --leaf-deep: #065541;
-  --leaf-grad: linear-gradient(135deg, #108D6E 0%, #096A52 100%);
-  --leaf-grad-hover: linear-gradient(135deg, #0C775D 0%, #06523E 100%);
-  --leaf-soft: #E3F3EC;
-  --leaf-wash: rgba(12, 119, 93, .06);
-  --leaf-line: #B0DFCD;
-  --leaf-glow: rgba(12, 119, 93, .15);
+  /* ---------- 4. 冰川青主焦点与小樽冰蓝（Otaru Ice & Glacier） ---------- */
+  --leaf: #1F6E8C;
+  --leaf-deep: #16536B;
+  --leaf-grad: linear-gradient(135deg, #257D9F 0%, #1B6582 100%);
+  --leaf-grad-hover: linear-gradient(135deg, #1F6E8C 0%, #155169 100%);
+  --leaf-soft: #E3F1F7;
+  --leaf-wash: rgba(31, 110, 140, .065);
+  --leaf-line: #B6D3DF;
+  --leaf-glow: rgba(31, 110, 140, .16);
 
-  /* ---------- 5. 语义辅色：暖琥珀与临床警示红 ---------- */
-  --apricot: #C47A14;
-  --apricot-deep: #824C06;
-  --apricot-soft: #FDF4E2;
-  --apricot-line: #F1D69E;
-  --alert: #BE1E3B;
-  --alert-soft: #FFF1F3;
-  --alert-line: #F9CBD4;
+  /* ---------- 5. 语义辅色：微暖琥珀与冷暖平衡急症红 ---------- */
+  --apricot: #B87324;
+  --apricot-deep: #7C4A0E;
+  --apricot-soft: #FDF5EA;
+  --apricot-line: #EED4B0;
+  --alert: #9E3B3B;
+  --alert-soft: #FFF5F5;
+  --alert-line: #ECC6C2;
 
   /* ---------- 6. 解剖画布与通用交互令牌 ---------- */
-  --body-skin: #DBE5E0;
-  --body-skin-hover: #BCE0D1;
-  --body-gap: #F4F9F6;
-  --canvas-bg: radial-gradient(circle at 50% 46%, rgba(12, 119, 93, .095) 0%, rgba(227, 243, 236, .38) 46%, transparent 74%), linear-gradient(180deg, #F3F8F5 0%, #E9F1ED 100%);
-  --canvas-grid: radial-gradient(rgba(12, 119, 93, .14) 1px, transparent 1px);
-  --arch-bg: linear-gradient(180deg, #E2F3EC 0%, rgba(238, 247, 243, .45) 100%);
-  --ring-line: rgba(12, 119, 93, .11);
-  --ring-line-dash: rgba(12, 119, 93, .14);
-  --glass-chip: rgba(255, 255, 255, .88);
-  --glass-pill-bg: rgba(16, 36, 28, .06);
-  --mask: rgba(10, 22, 17, .44);
-  --on-accent: #FFFFFF;
-  --accent-wash: rgba(255, 255, 255, .18);
-  --on-accent-muted: rgba(255, 255, 255, .86);
-  --hover-rail: rgba(255, 255, 255, .74);
-  --hover-soft: rgba(12, 119, 93, .065);
-  --scroll-thumb: rgba(12, 119, 93, .26);
-  --scroll-thumb-hover: rgba(12, 119, 93, .46);
+  --body-skin: #CEE2EC;
+  --body-skin-hover: #B6D3DF;
+  --body-gap: #F4F9FC;
+  --canvas-bg: radial-gradient(circle at 50% 44%, rgba(182, 211, 223, .32) 0%, rgba(235, 244, 248, .55) 48%, transparent 76%), linear-gradient(180deg, #F3F8FB 0%, #EBF4F8 100%);
+  --canvas-grid: radial-gradient(rgba(91, 116, 130, .15) 1px, transparent 1px);
+  --arch-bg: linear-gradient(180deg, #E5F1F7 0%, rgba(235, 244, 248, .48) 100%);
+  --ring-line: rgba(91, 116, 130, .14);
+  --ring-line-dash: rgba(91, 116, 130, .18);
+  --glass-chip: rgba(252, 254, 255, .90);
+  --glass-pill-bg: rgba(24, 32, 38, .055);
+  --mask: rgba(24, 32, 38, .42);
+  --on-accent: #FCFEFF;
+  --accent-wash: rgba(252, 254, 255, .20);
+  --on-accent-muted: rgba(252, 254, 255, .86);
+  --hover-rail: rgba(252, 254, 255, .78);
+  --hover-soft: rgba(31, 110, 140, .065);
+  --scroll-thumb: rgba(91, 116, 130, .28);
+  --scroll-thumb-hover: rgba(31, 110, 140, .48);
 
   /* ---------- 7. 圆角与多层光学阴影 ---------- */
   --r-xs: 8px;
@@ -82,19 +82,19 @@
   --r-2xl: 28px;
   --r-full: 999px;
 
-  --sh-rest: 0 1px 2px rgba(14, 34, 27, .035), 0 4px 14px -2px rgba(14, 34, 27, .045);
-  --sh-card: 0 1px 3px rgba(14, 34, 27, .04), 0 14px 36px -10px rgba(14, 34, 27, .075), inset 0 1px 0 rgba(255, 255, 255, .92);
-  --sh-raised: 0 2px 6px rgba(14, 34, 27, .055), 0 10px 24px -6px rgba(14, 34, 27, .07);
-  --sh-omnibox: 0 2px 8px rgba(14, 34, 27, .04), 0 18px 42px -10px rgba(14, 34, 27, .10), inset 0 1px 0 rgba(255, 255, 255, .96);
-  --sh-primary: 0 6px 16px -3px rgba(12, 119, 93, .30), 0 1px 2px rgba(12, 119, 93, .16), inset 0 1px 0 rgba(255, 255, 255, .24);
-  --sh-user-bubble: 0 6px 18px -4px rgba(12, 119, 93, .24), 0 1px 2px rgba(12, 119, 93, .12);
-  --sh-overlay: 0 28px 70px -14px rgba(10, 26, 20, .24), 0 4px 16px rgba(10, 26, 20, .08);
-  --sh-studio: 0 2px 6px rgba(14, 34, 27, .03), 0 22px 54px -14px rgba(12, 40, 31, .095), inset 0 1px 0 rgba(255, 255, 255, .96);
-  --sh-focus: 0 0 0 4px rgba(12, 119, 93, .13), 0 16px 38px -8px rgba(12, 119, 93, .16);
-  --sh-avatar: 0 8px 18px rgba(13, 52, 39, .10);
-  --sh-pill: 0 2px 8px rgba(14, 40, 31, .055), inset 0 1px 0 rgba(255, 255, 255, .86);
-  --sh-chip-on: 0 4px 14px -2px rgba(12, 119, 93, .28);
-  --sh-stage: 0 0 0 1px rgba(16, 36, 28, .065), 0 14px 40px -12px rgba(14, 34, 27, .085);
+  --sh-rest: 0 1px 2px rgba(24, 32, 38, .035), 0 4px 14px -2px rgba(24, 32, 38, .045);
+  --sh-card: 0 1px 3px rgba(24, 32, 38, .04), 0 14px 36px -10px rgba(24, 32, 38, .065), inset 0 1px 0 rgba(255, 255, 255, .94);
+  --sh-raised: 0 2px 6px rgba(24, 32, 38, .05), 0 10px 24px -6px rgba(24, 32, 38, .065);
+  --sh-omnibox: 0 2px 8px rgba(24, 32, 38, .04), 0 18px 42px -10px rgba(24, 32, 38, .085), inset 0 1px 0 rgba(255, 255, 255, .96);
+  --sh-primary: 0 6px 16px -3px rgba(31, 110, 140, .28), 0 1px 2px rgba(31, 110, 140, .16), inset 0 1px 0 rgba(255, 255, 255, .24);
+  --sh-user-bubble: 0 6px 18px -4px rgba(31, 110, 140, .14), 0 1px 2px rgba(24, 32, 38, .05);
+  --sh-overlay: 0 28px 70px -14px rgba(24, 32, 38, .22), 0 4px 16px rgba(24, 32, 38, .08);
+  --sh-studio: 0 2px 6px rgba(24, 32, 38, .03), 0 22px 54px -14px rgba(24, 32, 38, .08), inset 0 1px 0 rgba(255, 255, 255, .96);
+  --sh-focus: 0 0 0 4px rgba(31, 110, 140, .13), 0 16px 38px -8px rgba(31, 110, 140, .15);
+  --sh-avatar: 0 8px 18px rgba(24, 32, 38, .09);
+  --sh-pill: 0 2px 8px rgba(24, 32, 38, .05), inset 0 1px 0 rgba(255, 255, 255, .88);
+  --sh-chip-on: 0 4px 14px -2px rgba(31, 110, 140, .26);
+  --sh-stage: 0 0 0 1px rgba(91, 116, 130, .11), 0 14px 40px -12px rgba(24, 32, 38, .075);
 
   min-height: 100vh;
   min-height: 100dvh;
@@ -380,11 +380,12 @@
 .p-user {
   align-self: flex-end;
   max-width: 68%;
-  background: var(--leaf-grad);
-  color: var(--on-accent);
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--leaf-line);
   padding: 12px 18px;
   border-radius: 20px 20px 6px 20px;
-  box-shadow: var(--sh-user-bubble);
+  box-shadow: var(--sh-rest);
   font-size: 15px;
   line-height: 1.7;
 }
@@ -1096,18 +1097,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-width: 86px;
+  width: 40px;
   height: 40px;
-  padding: 0 18px;
+  min-width: 40px;
+  padding: 0;
   border: 0;
   border-radius: var(--r-full);
   background: var(--leaf-grad);
   color: var(--on-accent);
-  font-family: var(--sans);
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: .04em;
   box-shadow: var(--sh-primary);
   cursor: pointer;
   transition: background .18s ease, transform .18s var(--ease-out), box-shadow .18s ease;
@@ -1138,7 +1135,7 @@
   border-color: var(--line);
 }
 @media (hover: none), (max-width: 767px) {
-  .p-composer__send { min-height: 44px; height: 44px; }
+  .p-composer__send { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 }
 
 @media (max-width: 480px) {

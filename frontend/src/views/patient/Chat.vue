@@ -293,23 +293,23 @@
                   class="p-composer__send is-pause"
                   :disabled="pausing"
                   :aria-label="pausing ? '正在暂停' : '暂停回答'"
+                  :title="pausing ? '正在暂停' : '暂停回答'"
                   @click="pauseCurrentTurn()"
                 >
-                  <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
                     <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" fill="currentColor" />
                   </svg>
-                  <span>{{ pausing ? '暂停中' : '暂停' }}</span>
                 </button>
                 <button
                   v-else
                   class="p-composer__send"
                   :disabled="chat.streaming || !draft.trim()"
                   aria-label="发送"
+                  title="发送"
                   @click="send()"
                 >
-                  <span>发送</span>
-                  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M8 13.5V3M3.2 7.8 8 3l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M8 13.5V3M3.2 7.8 8 3l4.8 4.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
                   </svg>
                 </button>
               </div>
