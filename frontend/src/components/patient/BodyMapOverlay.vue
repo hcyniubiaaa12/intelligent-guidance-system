@@ -357,7 +357,7 @@ onBeforeUnmount(() => {
    注意：窄屏与桌面共用这一条（同一份事实只允许一处拼装），不再各写一份。 */
 .p-map__canvas { flex: none; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; background-image: var(--canvas-grid), var(--canvas-bg); background-size: 20px 20px, auto; border-radius: var(--r-md); border: 1px solid var(--line); }
 .p-map__face { display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 0; gap: 8px; }
-.p-map__face .p-body { flex: none; width: auto; max-width: 100%; height: clamp(200px, min(58vh, 100dvh - 540px), 440px); aspect-ratio: 240 / 608; margin: auto; }
+.p-map__face .p-body { flex: none; width: auto; max-width: 100%; height: clamp(200px, min(58vh, 100dvh - 540px), 440px); aspect-ratio: 200 / 420; margin: auto; }
 .p-map__fig > :not(.p-map__canvas) { flex-shrink: 0; }
 .p-map__canvas { overflow: hidden; }
 .p-map__box .p-overlay__title:focus { outline: none; }

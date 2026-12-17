@@ -129,6 +129,28 @@
               @select="onFigureSelect"
               @point="onFigurePoint"
             />
+            <div class="p-studio__pins" role="group" aria-label="快捷部位标注">
+              <div
+                v-for="pin in calloutPins"
+                :key="pin.id"
+                class="p-studio__pin"
+                :class="[`is-${pin.side}`, { 'is-on': isRegionSelected(pin.id), 'is-hov': isPinHovered(pin) }]"
+                :style="{ '--pin-top': `${(pin.y / 420) * 100}%`, '--pin-shift': `${(pin.dx / 200) * 100}%` }"
+              >
+                <button
+                  type="button"
+                  class="p-studio__pinpill"
+                  :aria-pressed="isRegionSelected(pin.id)"
+                  @pointerenter="onPinEnter(pin)"
+                  @pointerleave="onPinLeave"
+                  @focus="onPinEnter(pin)"
+                  @blur="onPinLeave"
+                  @click="onFigureSelect(pin.id, { side: null })"
+                >{{ pin.label }}</button>
+                <i class="p-studio__pinline" aria-hidden="true" />
+                <b class="p-studio__pindot" aria-hidden="true" />
+              </div>
+            </div>
           </div>
         </div>
 
@@ -208,6 +230,26 @@ const locations = computed(() => declarationLocations(picked.value, sides.value)
 const quickStarters = QUICK_PICKS
 const durationOptions = GUIDED_DURATIONS.slice(0, 3)
 const suggestedFeelings = computed(() => suggestedFeelingsFor(locations.value).slice(0, 4))
+const calloutPins = computed(() => {
+  const specs = face.value === 'front'
+    ? [
+        { id: 'head', side: 'west', y: 26, dx: 16 },
+        { id: 'neck', side: 'east', y: 58, dx: 11 },
+        { id: 'chest', side: 'west', y: 96, dx: 22 },
+        { id: 'arm', side: 'east', y: 148, dx: 56 },
+        { id: 'abd', side: 'west', y: 168, dx: 18 },
+        { id: 'leg', side: 'east', y: 262, dx: 24 }
+      ]
+    : [
+        { id: 'head', side: 'west', y: 26, dx: 16 },
+        { id: 'neck', side: 'east', y: 58, dx: 11 },
+        { id: 'back', side: 'west', y: 96, dx: 22 },
+        { id: 'arm', side: 'east', y: 148, dx: 56 },
+        { id: 'waist', side: 'west', y: 168, dx: 18 },
+        { id: 'leg', side: 'east', y: 262, dx: 24 }
+      ]
+  return specs.map((s) => ({ ...s, label: regionById(s.id)?.label || s.id }))
+})
 
 const headingText = computed(() => {
   if (!locations.value.length) return '您好，今天哪里不舒服？'
@@ -308,6 +350,23 @@ function onFigureSelect(id, meta = {}) {
 
 function onFigurePoint(label) {
   pointedLabel.value = label || null
+}
+
+function isPinHovered(pin) {
+  if (previewRegion.value === pin.id) return true
+  if (!pointedLabel.value) return false
+  const bare = pointedLabel.value.replace(/^(左|右|两侧)/, '')
+  return regionOfWord(bare)?.id === pin.id
+}
+
+function onPinEnter(pin) {
+  previewRegion.value = pin.id
+  pointedLabel.value = pin.label
+}
+
+function onPinLeave() {
+  previewRegion.value = null
+  pointedLabel.value = null
 }
 
 function onStarterEnter(item) {
@@ -708,18 +767,122 @@ function toggleDuration(d) {
 }
 
 .p-studio__stage {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
   flex: 1;
-  min-height: 288px;
+  min-height: 296px;
   margin: 8px 0;
 }
 
+.p-studio__stage::before {
+  content: '';
+  position: absolute;
+  inset: -4px 4%;
+  z-index: -1;
+  background: var(--diagram-halo);
+  pointer-events: none;
+}
+
 .p-studio__figure {
-  width: 122px;
-  height: 292px;
+  position: relative;
+  width: auto;
+  height: 288px;
+  aspect-ratio: 200 / 420;
+}
+
+.p-studio__pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.p-studio__pin {
+  --pin-top: 0%;
+  --pin-shift: 0%;
+  position: absolute;
+  top: var(--pin-top);
+  transform: translateY(-50%);
+  width: calc(50% - var(--pin-shift) + 52px);
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0;
+  pointer-events: none;
+}
+
+.p-studio__pin.is-west {
+  right: calc(50% + var(--pin-shift));
+}
+
+.p-studio__pin.is-east {
+  left: calc(50% + var(--pin-shift));
+  flex-direction: row-reverse;
+}
+
+.p-studio__pinpill {
+  flex: none;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink-2);
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background .15s ease, color .15s ease, box-shadow .15s ease;
+}
+
+.p-studio__pinline {
+  flex: 1;
+  min-width: 10px;
+  height: 1px;
+  background: var(--pin-line);
+  transition: background .15s ease;
+}
+
+.p-studio__pindot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  border: 1.5px solid var(--surface);
+  background: var(--pin-dot);
+  box-shadow: var(--pin-dot-ring);
+  transition: background .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+.p-studio__pinpill:hover,
+.p-studio__pinpill:focus-visible,
+.p-studio__pin.is-hov .p-studio__pinpill,
+.p-studio__pin.is-on .p-studio__pinpill {
+  background: var(--pin-pill-bg);
+  color: var(--leaf-deep);
+  font-weight: 600;
+  box-shadow: var(--sh-rest);
+}
+
+.p-studio__pin.is-on .p-studio__pinpill {
+  background: var(--leaf-soft);
+}
+
+.p-studio__pin.is-hov .p-studio__pinline,
+.p-studio__pin.is-on .p-studio__pinline {
+  background: var(--pin-line-on);
+}
+
+.p-studio__pin.is-hov .p-studio__pindot,
+.p-studio__pin.is-on .p-studio__pindot {
+  background: var(--pin-dot-on);
+  box-shadow: var(--pin-dot-ring-on);
 }
 
 .p-studio__bot {
@@ -761,11 +924,11 @@ function toggleDuration(d) {
     padding: 16px 18px;
   }
   .p-studio__stage {
-    min-height: 244px;
+    min-height: 256px;
   }
   .p-studio__figure {
-    width: 104px;
-    height: 248px;
+    width: auto;
+    height: 252px;
   }
 }
 
@@ -778,6 +941,13 @@ function toggleDuration(d) {
   }
   .p-studio__left {
     padding: 20px 16px;
+  }
+  .p-studio__pin {
+    min-height: 36px;
+    width: calc(50% - var(--pin-shift) + 48px);
+  }
+  .p-studio__pinpill {
+    min-height: 32px;
   }
   .p-studio__starter,
   .p-studio__chip,
@@ -798,7 +968,10 @@ function toggleDuration(d) {
   .p-studio__starter,
   .p-studio__chip,
   .p-studio__facebtn,
-  .p-studio__zoom {
+  .p-studio__zoom,
+  .p-studio__pinpill,
+  .p-studio__pinline,
+  .p-studio__pindot {
     transition: none;
   }
 }

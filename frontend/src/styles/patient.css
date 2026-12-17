@@ -72,6 +72,15 @@
   --hover-soft: rgba(31, 110, 140, .065);
   --scroll-thumb: rgba(91, 116, 130, .28);
   --scroll-thumb-hover: rgba(31, 110, 140, .48);
+  --diagram-halo: radial-gradient(ellipse at center, rgba(182, 217, 234, .44), transparent 68%);
+  --sh-body-drop: 0 5px 7px rgba(102, 151, 175, .22);
+  --pin-dot: #528CA8;
+  --pin-dot-ring: 0 0 0 3.5px rgba(81, 137, 161, .20), 0 2px 3px rgba(90, 131, 148, .25);
+  --pin-dot-on: #1976A5;
+  --pin-dot-ring-on: 0 0 0 5px rgba(51, 126, 159, .33), 0 0 8px rgba(130, 223, 239, .85);
+  --pin-line: rgba(126, 164, 182, .66);
+  --pin-line-on: #53829D;
+  --pin-pill-bg: rgba(249, 253, 255, .84);
 
   /* ---------- 7. 圆角与多层光学阴影 ---------- */
   --r-xs: 8px;
