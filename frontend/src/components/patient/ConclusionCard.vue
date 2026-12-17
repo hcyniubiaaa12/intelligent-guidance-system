@@ -12,41 +12,28 @@
       </p>
     </div>
 
+    <!-- 1. 核心结论：大号科室名 + 把握度胶囊 -->
     <div class="p-card__head">
       <div class="p-conc__titlecol">
-        <div class="p-eyebrow">给您的导诊结论</div>
+        <div class="p-eyebrow">建议挂号科室</div>
         <div class="p-card__dept">{{ card.dept }}</div>
       </div>
-
-      <!-- 置信度仪表盘胶囊（环形进度 + 读数） -->
-      <div class="p-conc__gauge">
-        <svg
-          v-if="hasNumericConf"
-          class="p-conc__ring"
-          :class="{ 'is-low': isLow(card) }"
-          width="38"
-          height="38"
-          viewBox="0 0 38 38"
-          aria-hidden="true"
-        >
-          <circle class="p-conc__ringbg" cx="19" cy="19" r="15" />
-          <circle
-            class="p-conc__ringfg"
-            cx="19"
-            cy="19"
-            r="15"
-            :stroke-dasharray="RING_CIRCUMFERENCE"
-            :stroke-dashoffset="ringOffset"
-          />
-        </svg>
-        <div class="p-card__conf" :class="{ 'p-card__conf--low': isLow(card) }">
-          {{ confText(card.confidence) }}
-        </div>
+      <div class="p-card__conf p-conc__conf" :class="{ 'p-card__conf--low': isLow(card) }">
+        <span class="p-conc__conflabel">参考把握度</span>
+        <span>{{ confText(card.confidence) }}</span>
       </div>
     </div>
 
-    <!-- Top3 候选科室匹配条 -->
-    <div class="p-bars">
+    <!-- 2. 一句话导诊理由 -->
+    <p v-if="card.note" class="p-card__note p-conc__note">{{ card.note }}</p>
+
+    <!-- 3. 健康档案参考行 -->
+    <p v-if="card.profileText" class="p-card__profile">
+      已参考您的健康档案：{{ card.profileText }}
+    </p>
+
+    <!-- 4. Top3 候选科室匹配条 -->
+    <div v-if="card.top3 && card.top3.length" class="p-bars p-conc__bars">
       <div
         v-for="(c, k) in rankedTop3(card)"
         :key="c.deptId || c.name"
@@ -60,46 +47,11 @@
       </div>
     </div>
 
-    <p class="p-card__note">{{ card.note }}</p>
-
-    <!-- 渐进式披露医学参考依据（默认 2 行摘要，点单条或一键展开全部原文） -->
-    <div v-if="card.cites && card.cites.length" class="p-card__foot">
-      <div class="p-conc__citehd">
-        <span class="p-eyebrow">判断依据 · {{ card.cites.length }} 条医学参考</span>
-        <button type="button" class="p-conc__citeall" @click="toggleAllCites">
-          {{ allCitesOpen ? '收起原文 ▴' : '展开全部原文 ▾' }}
-        </button>
-      </div>
-      <div class="p-conc__citelist">
-        <button
-          v-for="c in card.cites"
-          :key="c.no"
-          type="button"
-          class="p-cite p-conc__citebtn"
-          :class="{ 'is-open': isCiteOpen(c.no) }"
-          :aria-expanded="isCiteOpen(c.no)"
-          @click="toggleCite(c.no)"
-        >
-          <span class="p-conc__citetop">
-            <span class="p-cite__no">注{{ c.no }}</span>
-            <span class="p-cite__title">{{ c.title }}</span>
-            <span class="p-conc__citetag">{{ isCiteOpen(c.no) ? '收起' : '展开' }}</span>
-          </span>
-          <span class="p-cite__body p-conc__citebody">{{ c.content }}</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- 健康档案参考行 -->
-    <p v-if="card.profileText" class="p-card__profile">
-      已参考您的健康档案：{{ card.profileText }}
-    </p>
-
     <p v-if="isLow(card)" class="p-card__lowhint">
       信息有限，结果仅供参考，建议进一步咨询医生。
     </p>
 
-    <!-- 已挂号信息 -->
+    <!-- 5. 已挂号状态条 -->
     <div v-if="card.booked" class="p-conc__visit">
       <div class="p-conc__visitmain">
         <span class="p-conc__visittxt">
@@ -122,7 +74,7 @@
       </button>
     </div>
 
-    <!-- 底部统一行动坞：复制结论 + 立即去挂号 -->
+    <!-- 6. 主行动坞：去挂号放在最顺手的位置 -->
     <div class="p-conc__dock">
       <CopyButton
         class="p-conc__copy"
@@ -137,9 +89,29 @@
         :disabled="!canRegister"
         @click="emit('register')"
       >
-        <span>立即去挂号</span>
+        <span>去挂号</span>
         <span aria-hidden="true">→</span>
       </button>
+    </div>
+
+    <!-- 7. 判断依据默认折叠，按需展开，避免长卡片产生压迫感 -->
+    <div v-if="card.cites && card.cites.length" class="p-card__foot p-conc__foot">
+      <button
+        type="button"
+        class="p-conc__citetoggle"
+        :aria-expanded="citesOpen"
+        @click="citesOpen = !citesOpen"
+      >
+        <span>查看判断依据（共 {{ card.cites.length }} 条医学参考）</span>
+        <span aria-hidden="true">{{ citesOpen ? '▴' : '▾' }}</span>
+      </button>
+      <div v-if="citesOpen" class="p-conc__citelist">
+        <p v-for="c in card.cites" :key="c.no" class="p-cite">
+          <span class="p-cite__no">注{{ c.no }}</span>
+          <span class="p-cite__title">{{ c.title }}</span>
+          <span class="p-cite__body">{{ c.content }}</span>
+        </p>
+      </div>
     </div>
   </section>
 </template>
@@ -151,7 +123,7 @@ import { copyToClipboard } from '../../utils/clipboard'
 import CopyButton from './CopyButton.vue'
 
 /**
- * 导诊结论卡：临床编辑风卡片 + 置信度环形仪 + 渐进披露引用 + 统一行动坞。
+ * 导诊结论卡：重点突出推荐科室与「去挂号」下一步，判断依据默认折叠收起。
  */
 const props = defineProps({
   entry: { type: Object, required: true },
@@ -161,40 +133,7 @@ const props = defineProps({
 const emit = defineEmits(['register', 'modify'])
 
 const card = computed(() => props.entry.card)
-
-const RING_CIRCUMFERENCE = 2 * Math.PI * 15
-const hasNumericConf = computed(() => typeof card.value.confidence === 'number' && Number.isFinite(card.value.confidence))
-const ringOffset = computed(() => {
-  if (!hasNumericConf.value) return RING_CIRCUMFERENCE
-  const clamped = Math.max(0, Math.min(1, card.value.confidence))
-  return RING_CIRCUMFERENCE * (1 - clamped)
-})
-
-const expandedCites = ref(new Set())
-const allCitesOpen = computed(() => {
-  const cites = card.value.cites || []
-  return cites.length > 0 && cites.every((c) => expandedCites.value.has(c.no))
-})
-
-function isCiteOpen(no) {
-  return expandedCites.value.has(no)
-}
-
-function toggleCite(no) {
-  const next = new Set(expandedCites.value)
-  if (next.has(no)) next.delete(no)
-  else next.add(no)
-  expandedCites.value = next
-}
-
-function toggleAllCites() {
-  const cites = card.value.cites || []
-  if (allCitesOpen.value) {
-    expandedCites.value = new Set()
-  } else {
-    expandedCites.value = new Set(cites.map((c) => c.no))
-  }
-}
+const citesOpen = ref(false)
 
 const bookedBadgeText = computed(() => {
   if (card.value.modifiable) return '已代挂 · 可改 1 次'
@@ -219,117 +158,25 @@ onBeforeUnmount(() => clearTimeout(timer))
   min-width: 0;
 }
 
-.p-conc__gauge {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.p-conc__ring {
-  transform: rotate(-90deg);
-}
-
-.p-conc__ringbg {
-  fill: none;
-  stroke: var(--apricot-line);
-  stroke-width: 3.5;
-}
-
-.p-conc__ringfg {
-  fill: none;
-  stroke: var(--apricot);
-  stroke-width: 3.5;
-  stroke-linecap: round;
-  transition: stroke-dashoffset .45s var(--ease-out);
-}
-
-.p-conc__ring.is-low .p-conc__ringbg {
-  stroke: var(--alert-line);
-}
-
-.p-conc__ring.is-low .p-conc__ringfg {
-  stroke: var(--alert);
-}
-
-/* 渐进披露医学依据 */
-.p-conc__citehd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-
-.p-conc__citehd .p-eyebrow {
-  margin-bottom: 0;
-}
-
-.p-conc__citeall {
-  padding: 4px 10px;
-  border: 0;
-  border-radius: var(--r-full);
-  background: var(--surface-soft);
-  font-family: var(--sans);
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--leaf-deep);
-  cursor: pointer;
-  transition: background .16s ease;
-}
-
-.p-conc__citeall:hover {
-  background: var(--leaf-soft);
-}
-
-.p-conc__citelist {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.p-conc__citebtn {
-  width: 100%;
-  margin-top: 0;
-  text-align: left;
-  font-family: var(--sans);
-  cursor: pointer;
-  transition: border-color .18s ease, background .18s ease;
-}
-
-.p-conc__citebtn:hover {
-  border-color: var(--leaf-line);
-  background: var(--surface);
-}
-
-.p-conc__citetop {
-  display: flex;
-  align-items: center;
+.p-conc__conf {
   gap: 6px;
 }
 
-.p-conc__citetag {
-  margin-left: auto;
-  flex: none;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--leaf-deep);
+.p-conc__conflabel {
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: .85;
 }
 
-.p-conc__citebody {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.p-conc__note {
+  margin-bottom: 16px;
 }
 
-.p-conc__citebtn.is-open .p-conc__citebody {
-  display: block;
-  -webkit-line-clamp: unset;
-  overflow: visible;
+.p-conc__bars {
+  margin-top: 14px;
+  margin-bottom: 0;
 }
 
-/* 已挂号内嵌状态条 */
 .p-conc__visit {
   display: flex;
   align-items: center;
@@ -358,7 +205,6 @@ onBeforeUnmount(() => clearTimeout(timer))
   color: var(--ink);
 }
 
-/* 底部行动坞 */
 .p-conc__dock {
   display: flex;
   align-items: center;
@@ -389,8 +235,41 @@ onBeforeUnmount(() => clearTimeout(timer))
   flex: 1;
 }
 
+.p-conc__foot {
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+.p-conc__citetoggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: color .16s ease;
+}
+
+.p-conc__citetoggle:hover {
+  color: var(--leaf-deep);
+}
+
+.p-conc__citelist {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 @media (max-width: 520px) {
-  .p-conc__ring {
+  .p-conc__conflabel {
     display: none;
   }
   .p-conc__dock {

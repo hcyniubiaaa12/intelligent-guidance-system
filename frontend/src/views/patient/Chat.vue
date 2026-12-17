@@ -232,8 +232,8 @@
             </div>
 
             <div v-else class="p-composer__box" :class="{ 'p-composer__box--ready': isEmpty && parts.locations.length > 0 }">
-              <!-- 部位上下文附件条：有标选部位且尚未发出时展示 -->
-              <div v-if="parts.locations.length && !partsSubmitted" class="p-composer__ctx">
+              <!-- 部位上下文附件条：仅在进入多轮对话后且尚有未发出部位时展示，首屏避免与上方引导卡重复 -->
+              <div v-if="!isEmpty && parts.locations.length && !partsSubmitted" class="p-composer__ctx">
                 <span class="p-composer__ctxbadge">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
                     <path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Z" />
@@ -265,6 +265,7 @@
 
               <div class="p-composer__bar">
                 <button
+                  v-if="!isEmpty"
                   type="button"
                   class="p-composer__map"
                   :disabled="chat.streaming"
@@ -274,7 +275,7 @@
                   人体图选部位
                 </button>
 
-                <span v-if="!user.isGuest" class="p-composer__hint">导诊建议，不能替代医生诊断 · Enter 发送</span>
+                <span v-if="!user.isGuest" class="p-composer__hint">导诊建议，不能替代医生诊断</span>
                 <button
                   v-else
                   ref="loginHintEl"
@@ -294,9 +295,10 @@
                   :aria-label="pausing ? '正在暂停' : '暂停回答'"
                   @click="pauseCurrentTurn()"
                 >
-                  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                  <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
                     <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" fill="currentColor" />
                   </svg>
+                  <span>{{ pausing ? '暂停中' : '暂停' }}</span>
                 </button>
                 <button
                   v-else
@@ -305,8 +307,9 @@
                   aria-label="发送"
                   @click="send()"
                 >
-                  <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M8 13.5V3M3.2 7.8 8 3l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                  <span>发送</span>
+                  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M8 13.5V3M3.2 7.8 8 3l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
                   </svg>
                 </button>
               </div>
@@ -1617,21 +1620,25 @@ onBeforeUnmount(() => {
 @media (max-width: 767px) {
   .p-chat__main.is-empty .p-chat__thread {
     margin-top: 0;
-    padding-bottom: 16px;
+    padding-bottom: 8px;
   }
   .p-chat__main.is-empty .p-composer {
-    position: sticky;
-    bottom: 0;
-    z-index: 4;
-    background: var(--stage-fade);
-    padding-top: 10px;
+    position: static;
+    background: none;
+    padding-top: 8px;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
     margin-bottom: 0;
   }
 }
 .p-chat__main.is-empty .p-composer__box {
   width: 100%;
-  max-width: 900px;
+  max-width: 740px;
   margin: 0 auto;
+}
+.p-chat__main.is-empty .p-composer__hint {
+  text-align: left;
+  justify-content: flex-start;
+  margin-left: 0;
 }
 
 /* ---------- 回放只读条 ---------- */
@@ -1842,8 +1849,8 @@ onBeforeUnmount(() => {
     margin: 0;
     border-left: none;
     border-right: none;
-    padding-left: max(32px, calc((100% - 920px) / 2));
-    padding-right: max(32px, calc((100% - 920px) / 2));
+    padding-left: max(28px, calc((100% - 760px) / 2));
+    padding-right: max(28px, calc((100% - 760px) / 2));
   }
   .p-chat__menubtn { display: none; }
 }

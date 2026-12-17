@@ -296,7 +296,7 @@ function releaseScroll() {
 function returnFocus() {
   const opener = restoreFocus.value
   const target = opener?.isConnected && opener.getClientRects().length && opener !== document.body ? opener
-    : returnRoot?.querySelector('.p-composer__map, .body-map-preview__content .p-btn')
+    : returnRoot?.querySelector('.p-composer__map, .p-studio__zoom, .body-map-preview__content .p-btn')
   target?.focus({ preventScroll: true })
   restoreFocus.value = null
 }

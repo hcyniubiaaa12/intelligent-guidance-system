@@ -92,16 +92,16 @@
         <span>新的咨询</span>
       </button>
 
-      <!-- 我的就诊标题 + 视图切换 + 即时搜索过滤 -->
-      <div class="p-chat__sidehd">
+      <!-- 我的就诊标题 + 视图切换 + 即时搜索过滤（仅已登录态显示） -->
+      <div v-if="!isGuest" class="p-chat__sidehd">
         <div class="p-eyebrow p-chat__lb">
-          我的就诊<template v-if="!isGuest"> · <b>{{ countText }}</b></template>
+          我的就诊 · <b>{{ countText }}</b>
         </div>
         <div class="p-chat__tabs">
           <button :class="{ on: tab === 'all' }" @click="tab = 'all'">全部对话</button>
           <button :class="{ on: tab === 'booked' }" @click="tab = 'booked'">挂号历史</button>
         </div>
-        <div v-if="!isGuest && (total > 0 || archivedDays.length > 0)" class="p-chat__search">
+        <div v-if="total >= 5 || archivedDays.length > 0" class="p-chat__search">
           <svg class="p-chat__searchic" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.4" />
             <path d="m11 11 3.2 3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
@@ -125,7 +125,7 @@
 
       <div class="p-chat__list">
         <!-- 游客态互斥空态 -->
-        <p v-if="isGuest" class="p-chat__nores">登录后查看就诊记录</p>
+        <p v-if="isGuest" class="p-chat__nores">登录后自动保存每次问诊与挂号记录</p>
         <template v-else>
           <template v-for="day in shownDays" :key="day.date">
             <div class="p-day">
@@ -412,20 +412,22 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   gap: 7px;
   margin: 4px 14px 12px;
   min-height: 42px;
-  border: 0;
+  border: 1px solid var(--line-2);
   border-radius: var(--r-md);
-  background: var(--leaf-grad);
-  color: var(--on-accent);
+  background: var(--surface);
+  color: var(--ink);
   cursor: pointer;
   font-family: var(--sans);
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: .04em;
-  box-shadow: var(--sh-primary);
-  transition: background .18s ease, transform .18s var(--ease-out);
+  letter-spacing: .03em;
+  box-shadow: var(--sh-rest);
+  transition: background .18s ease, border-color .18s ease, color .18s ease, transform .18s var(--ease-out);
 }
 .p-chat__new:hover {
-  background: var(--leaf-grad-hover);
+  border-color: var(--leaf);
+  background: var(--leaf-soft);
+  color: var(--leaf-deep);
   transform: translateY(-1px);
 }
 @media (hover: none) {
@@ -815,17 +817,18 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
     justify-content: center;
     width: 36px;
     height: 36px;
-    border: 1px solid var(--leaf-line);
+    border: 1px solid var(--line-2);
     border-radius: 11px;
-    background: var(--leaf-soft);
-    color: var(--leaf-deep);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--sh-rest);
     cursor: pointer;
-    transition: background .18s ease, color .18s ease, transform .18s var(--ease-out);
+    transition: background .18s ease, border-color .18s ease, color .18s ease, transform .18s var(--ease-out);
   }
   .p-chat__railnew:hover {
-    background: var(--leaf);
+    background: var(--leaf-soft);
     border-color: var(--leaf);
-    color: var(--on-accent);
+    color: var(--leaf-deep);
     transform: translateY(-1px);
   }
   .p-chat__railfoot {

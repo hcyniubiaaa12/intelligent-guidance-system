@@ -1,6 +1,6 @@
 <template>
   <div class="patient-root p-reg">
-    <!-- 顶栏：悬浮磨砂抬头 + 返回胶囊 -->
+    <!-- 顶栏：悬浮抬头 + 返回对话 -->
     <header class="p-topbar p-reg__topbar">
       <div class="p-reg__headleft">
         <button type="button" class="p-reg__back" @click="backToChat">← 返回对话</button>
@@ -10,7 +10,7 @@
     </header>
 
     <main class="p-reg__body">
-      <!-- 锁定成功态：数字挂号凭条卡片 -->
+      <!-- 锁定成功态：清晰挂号凭条 -->
       <section v-if="done" class="p-card p-reg__done">
         <div class="p-reg__passhead">
           <span class="p-reg__passbadge">
@@ -19,11 +19,9 @@
             </svg>
             {{ justModified ? '修改科室成功' : '挂号成功' }}
           </span>
-          <button
-            type="button"
-            class="p-reg__passcopy"
-            @click="copyPass"
-          >{{ passCopied ? '已复制凭条 ✓' : '复制挂号凭条' }}</button>
+          <button type="button" class="p-reg__passcopy" @click="copyPass">
+            {{ passCopied ? '已复制凭条 ✓' : '复制挂号凭条' }}
+          </button>
         </div>
 
         <div class="p-card__dept">{{ booked.deptName }}</div>
@@ -85,40 +83,17 @@
           </p>
         </section>
 
-        <!-- 即时科室搜索条 -->
-        <div v-if="!loading && depts.length" class="p-reg__searchbar">
-          <svg class="p-reg__searchic" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.5" />
-            <path d="m11 11 3.2 3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-          </svg>
-          <input
-            v-model="keyword"
-            type="text"
-            class="p-reg__searchin"
-            placeholder="搜索科室名称、门诊位置或看诊简介…"
-            aria-label="搜索科室"
-          />
-          <button
-            v-if="keyword"
-            type="button"
-            class="p-reg__searchclr"
-            aria-label="清空搜索"
-            @click="keyword = ''"
-          >×</button>
-        </div>
+        <p v-else-if="!loading && recommendedDepts.length" class="p-reg__guide">
+          已根据导诊结论为您预选推荐科室，确认无误可直接点击底部「确认挂号」。
+        </p>
 
         <p v-if="loading" class="p-empty">正在加载科室…</p>
         <p v-else-if="!depts.length" class="p-empty">暂无可挂号科室，请稍后重试</p>
 
-        <div v-else-if="!filteredDepts.length" class="p-reg__nohit">
-          <p>未找到与「{{ keyword }}」匹配的科室</p>
-          <button type="button" class="p-btn-outline" @click="keyword = ''">清空搜索</button>
-        </div>
-
         <template v-else>
-          <!-- 分区一：系统优先匹配推荐科室 -->
+          <!-- 推荐科室（主区单列清晰呈现） -->
           <section v-if="recommendedDepts.length" class="p-reg__section">
-            <div class="p-eyebrow p-reg__eb">系统为您优先匹配</div>
+            <div class="p-eyebrow p-reg__eb">为您推荐的科室</div>
             <div class="p-deptlist">
               <button
                 v-for="d in recommendedDepts"
@@ -143,7 +118,7 @@
                     v-if="mode === 'modify' && d.id === currentBooked.deptId"
                     class="p-dept__hint p-reg__badge--cur"
                   >当前已挂</span>
-                  <span v-if="d.id === recMeta.recDeptId" class="p-dept__hint">首选推荐</span>
+                  <span v-if="d.id === recMeta.recDeptId" class="p-dept__hint">推荐</span>
                   <span v-else-if="recRank(d.id)" class="p-dept__hint p-dept__hint--alt">
                     备选 {{ recRank(d.id) }}
                   </span>
@@ -152,40 +127,77 @@
             </div>
           </section>
 
-          <!-- 分区二：全部启用科室（桌面 2 列 Bento 网格） -->
+          <!-- 其他门诊科室：有推荐时默认折叠，点击按需展开，减少视觉压迫 -->
           <section v-if="otherDepts.length" class="p-reg__section">
-            <div class="p-eyebrow p-reg__eb">
-              {{ recommendedDepts.length ? '全部门诊科室' : '科室列表 · 全部启用' }}
-            </div>
-            <div class="p-deptlist p-reg__grid">
-              <button
-                v-for="d in otherDepts"
-                :key="d.id"
-                type="button"
-                class="p-dept"
-                :class="{
-                  'p-dept--cur': mode === 'modify' && d.id === currentBooked.deptId,
-                  'p-dept--on': d.id === selected?.id
-                }"
-                @click="pick(d)"
-              >
-                <span class="p-dept__c" aria-hidden="true"></span>
-                <span class="p-dept__info">
-                  <span class="p-dept__name">{{ d.name }}</span>
-                  <span v-if="d.location" class="p-dept__loc">{{ d.location }}</span>
-                  <span v-if="d.intro" class="p-dept__intro">{{ d.intro }}</span>
-                </span>
-                <span v-if="mode === 'modify' && d.id === currentBooked.deptId" class="p-reg__badges">
-                  <span class="p-dept__hint p-reg__badge--cur">当前已挂</span>
-                </span>
-              </button>
+            <button
+              v-if="recommendedDepts.length"
+              type="button"
+              class="p-reg__morebtn"
+              :aria-expanded="showOtherList"
+              @click="otherExpanded = !otherExpanded"
+            >
+              <span>{{ showOtherList ? '收起其他门诊科室' : `改选其他门诊科室（共 ${otherDepts.length} 个）` }}</span>
+              <span aria-hidden="true">{{ showOtherList ? '▴' : '▾' }}</span>
+            </button>
+            <div v-else class="p-eyebrow p-reg__eb">全部启用科室</div>
+
+            <div v-if="showOtherList" class="p-reg__otherwrap">
+              <div v-if="otherDepts.length > 5" class="p-reg__searchbar">
+                <svg class="p-reg__searchic" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.5" />
+                  <path d="m11 11 3.2 3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+                <input
+                  v-model="keyword"
+                  type="text"
+                  class="p-reg__searchin"
+                  placeholder="搜索科室名称或位置…"
+                  aria-label="搜索其他科室"
+                />
+                <button
+                  v-if="keyword"
+                  type="button"
+                  class="p-reg__searchclr"
+                  aria-label="清空搜索"
+                  @click="keyword = ''"
+                >×</button>
+              </div>
+
+              <div v-if="!filteredOtherDepts.length" class="p-reg__nohit">
+                <span>未找到与「{{ keyword }}」匹配的科室</span>
+                <button type="button" class="p-btn-outline" @click="keyword = ''">清空搜索</button>
+              </div>
+
+              <div v-else class="p-deptlist">
+                <button
+                  v-for="d in filteredOtherDepts"
+                  :key="d.id"
+                  type="button"
+                  class="p-dept"
+                  :class="{
+                    'p-dept--cur': mode === 'modify' && d.id === currentBooked.deptId,
+                    'p-dept--on': d.id === selected?.id
+                  }"
+                  @click="pick(d)"
+                >
+                  <span class="p-dept__c" aria-hidden="true"></span>
+                  <span class="p-dept__info">
+                    <span class="p-dept__name">{{ d.name }}</span>
+                    <span v-if="d.location" class="p-dept__loc">{{ d.location }}</span>
+                    <span v-if="d.intro" class="p-dept__intro">{{ d.intro }}</span>
+                  </span>
+                  <span v-if="mode === 'modify' && d.id === currentBooked.deptId" class="p-reg__badges">
+                    <span class="p-dept__hint p-reg__badge--cur">当前已挂</span>
+                  </span>
+                </button>
+              </div>
             </div>
           </section>
         </template>
       </template>
     </main>
 
-    <!-- 吸底毛玻璃挂号确认坞（选科时常驻可见） -->
+    <!-- 吸底确认条 -->
     <div v-if="!done && !loading && depts.length" class="p-reg__dock">
       <div class="p-reg__dockinfo">
         <template v-if="selected">
@@ -258,6 +270,7 @@ const mode = ref('create')
 const depts = ref([])
 const selected = ref(null)
 const keyword = ref('')
+const otherExpanded = ref(false)
 const loading = ref(false)
 const submitting = ref(false)
 const booked = ref(null)
@@ -318,17 +331,21 @@ const orderedDepts = computed(() => {
     .map((x) => x.d)
 })
 
-const filteredDepts = computed(() => {
+const isRecommended = (d) => d.id === recMeta.value.recDeptId || recRank(d.id) > 0
+const recommendedDepts = computed(() => orderedDepts.value.filter(isRecommended))
+const otherDepts = computed(() => orderedDepts.value.filter((d) => !isRecommended(d)))
+
+const showOtherList = computed(() =>
+  !recommendedDepts.value.length || otherExpanded.value || Boolean(keyword.value.trim())
+)
+
+const filteredOtherDepts = computed(() => {
   const q = keyword.value.trim().toLowerCase()
-  if (!q) return orderedDepts.value
-  return orderedDepts.value.filter((d) =>
+  if (!q) return otherDepts.value
+  return otherDepts.value.filter((d) =>
     [d.name, d.location, d.intro].some((v) => String(v || '').toLowerCase().includes(q))
   )
 })
-
-const isRecommended = (d) => d.id === recMeta.value.recDeptId || recRank(d.id) > 0
-const recommendedDepts = computed(() => filteredDepts.value.filter(isRecommended))
-const otherDepts = computed(() => filteredDepts.value.filter((d) => !isRecommended(d)))
 
 async function copyPass() {
   if (!booked.value) return
@@ -419,6 +436,7 @@ async function loadStatus() {
     statusData.value = status
     const nextMode = resolveRegisterMode(status)
     mode.value = nextMode
+    if (nextMode === 'modify') otherExpanded.value = true
     if (nextMode === 'locked') {
       booked.value = {
         sessionId: status.sessionId || '',
@@ -448,7 +466,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 </script>
 
 <style scoped>
-/* 挂号页 —— 空间 Bento 选科台 + 吸底确认坞 + 数字挂号凭条 */
+/* 挂号页 —— 680px 聚焦单列引导流 + 吸底确认坞 */
 .p-reg {
   display: flex;
   flex-direction: column;
@@ -459,15 +477,15 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 
 .p-reg__topbar,
 .p-reg__steps {
-  padding-left: max(20px, calc((100% - 860px) / 2));
-  padding-right: max(20px, calc((100% - 860px) / 2));
+  padding-left: max(20px, calc((100% - 680px) / 2));
+  padding-right: max(20px, calc((100% - 680px) / 2));
 }
 
 .p-reg__body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px max(20px, calc((100% - 860px) / 2)) 32px;
+  padding: 24px max(20px, calc((100% - 680px) / 2)) 32px;
 }
 
 .p-reg__headleft {
@@ -503,6 +521,17 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   .p-reg__back { min-height: 44px; }
 }
 
+.p-reg__guide {
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
 .p-reg__banner {
   margin-bottom: 18px;
   padding: 14px 18px;
@@ -523,29 +552,60 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   color: var(--ink-2);
 }
 
-/* 搜索条 */
+.p-reg__section + .p-reg__section {
+  margin-top: 20px;
+}
+.p-reg__eb {
+  margin-bottom: 10px;
+}
+
+.p-reg__morebtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: border-color .18s ease, color .18s ease, background .18s ease;
+}
+.p-reg__morebtn:hover {
+  border-color: var(--leaf);
+  background: var(--leaf-soft);
+  color: var(--leaf-deep);
+}
+
+.p-reg__otherwrap {
+  margin-top: 12px;
+}
+
 .p-reg__searchbar {
   position: relative;
   display: flex;
   align-items: center;
-  margin-bottom: 20px;
+  margin-bottom: 12px;
 }
 .p-reg__searchic {
   position: absolute;
-  left: 16px;
+  left: 14px;
   color: var(--ink-3);
   pointer-events: none;
 }
 .p-reg__searchin {
   width: 100%;
-  height: 46px;
-  padding: 0 42px;
+  height: 42px;
+  padding: 0 38px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-full);
   background: var(--surface);
-  box-shadow: var(--sh-rest);
   font-family: var(--sans);
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--ink);
   transition: border-color .18s ease, box-shadow .18s ease;
 }
@@ -553,55 +613,35 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .p-reg__searchin:focus {
   outline: none;
   border-color: var(--leaf);
-  box-shadow: var(--sh-focus);
+  box-shadow: 0 0 0 3px var(--leaf-glow);
 }
 .p-reg__searchclr {
   position: absolute;
-  right: 8px;
+  right: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border: 0;
   border-radius: var(--r-full);
   background: var(--surface-soft);
   color: var(--ink-2);
-  font-size: 17px;
+  font-size: 16px;
   cursor: pointer;
-}
-.p-reg__searchclr:hover {
-  background: var(--leaf-soft);
-  color: var(--leaf-deep);
 }
 
 .p-reg__nohit {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 44px 20px;
+  gap: 10px;
+  padding: 32px 16px;
   border: 1px dashed var(--line-2);
   border-radius: var(--r-lg);
   background: var(--surface);
   color: var(--ink-2);
-  font-size: 13.5px;
-}
-
-.p-reg__section + .p-reg__section {
-  margin-top: 24px;
-}
-.p-reg__eb {
-  margin-bottom: 10px;
-}
-
-/* 2 列 Bento 全部门诊网格（桌面 ≥680px） */
-@media (min-width: 680px) {
-  .p-reg__grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
+  font-size: 13px;
 }
 
 .p-reg__badges {
@@ -620,14 +660,13 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   color: var(--leaf-deep);
 }
 
-/* 吸底确认坞 */
 .p-reg__dock {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px max(20px, calc((100% - 860px) / 2));
+  padding: 12px max(20px, calc((100% - 680px) / 2));
   background: var(--surface-glass-strong);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -673,7 +712,6 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   min-width: 152px;
 }
 
-/* 成功态：数字挂号凭条 */
 .p-reg__done .p-card__dept { margin-top: 10px; }
 .p-reg__passhead {
   display: flex;
