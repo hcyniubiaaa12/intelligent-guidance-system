@@ -134,6 +134,13 @@
         <path v-else d="M82 31Q80 9 100 7Q124 8 118 34Q114 46 100 49Q87 47 82 31" stroke="none" :fill="`url(#${uid}-sphere)`" />
       </g>
 
+      <filter :id="`${uid}-warm-sel`" color-interpolation-filters="sRGB">
+        <feColorMatrix
+          type="matrix"
+          values="0.35 0.35 0.42 0 0.04 0.52 0.32 0.04 0 0.01 0.55 0.22 0.00 0 -0.03 0 0 0 1 0"
+        />
+      </filter>
+
       <clipPath v-if="litHoverAreas.length" :id="`${uid}-clip-hov`">
         <path v-for="area in litHoverAreas" :key="`h-${area.key}`" :d="area.path" />
       </clipPath>
@@ -148,9 +155,9 @@
       <ellipse cx="100" cy="408" rx="49" ry="5.8" stroke="#effdff" stroke-width="1.7" fill="none" />
     </g>
 
-    <!-- 3D 磨砂冰瓷人体雕塑 + 分层裁剪染色光效 -->
+    <!-- 3D 磨砂冰瓷人体雕塑 + 冷暖对比热区光效 -->
     <g class="p-body__sculpture">
-      <use :href="`#${uid}-model`" pointer-events="none" />
+      <use :href="`#${uid}-model`" class="p-body__base" :class="{ 'is-dimmed': hasSelection }" pointer-events="none" />
       <use
         v-if="litHoverAreas.length"
         :href="`#${uid}-model`"
@@ -162,6 +169,7 @@
         v-if="solidSelectedAreas.length"
         :href="`#${uid}-model`"
         :clip-path="`url(#${uid}-clip-sel)`"
+        :filter="`url(#${uid}-warm-sel)`"
         class="p-body__lit p-body__lit--selected"
         pointer-events="none"
       />
@@ -214,10 +222,20 @@
       </g>
     </g>
 
+    <g v-if="solidSelectedAreas.length" class="p-body__selrings" aria-hidden="true">
+      <path v-for="area in solidSelectedAreas" :key="`sh-${area.key}`" :d="area.path" class="p-body__selring-halo" />
+      <path v-for="area in solidSelectedAreas" :key="`se-${area.key}`" :d="area.path" class="p-body__selring-edge" />
+    </g>
+
+    <g v-if="litHoverAreas.length" class="p-body__hoverrings" aria-hidden="true">
+      <path v-for="area in litHoverAreas" :key="`hr-${area.key}`" :d="area.path" class="p-body__hoverring" />
+    </g>
+
     <g class="p-body__badges" aria-hidden="true">
       <g v-for="area in solidSelectedAreas" :key="`b-${area.key}`" :transform="`translate(${area.x} ${area.y})`">
-        <circle r="6.6" />
-        <path d="M-2.9 0L-0.8 2.1L3.2 -2.4" />
+        <circle r="10.2" class="p-body__badgehalo" />
+        <circle r="7" class="p-body__badgebg" />
+        <path d="M-2.9 0.1L-0.8 2.2L3.2 -2.3" class="p-body__badgecheck" />
       </g>
     </g>
 
@@ -345,6 +363,7 @@ function matchesSide(area) {
   return area.part === 'c' || !['左', '右'].includes(side) || bodySide(props.face, area.part) === side
 }
 const solidSelectedAreas = computed(() => areas.value.filter((area) => props.selected(area.id) && matchesSide(area) && props.enabled(area.id)))
+const hasSelection = computed(() => solidSelectedAreas.value.length > 0)
 const softSelectedAreas = computed(() => areas.value.filter((area) => props.selected(area.id) && !matchesSide(area) && props.enabled(area.id)))
 const activeAreas = computed(() => areas.value.filter((area) => area.id === props.active && matchesSide(area) && props.enabled(area.id)))
 const litHoverAreas = computed(() =>
@@ -423,25 +442,33 @@ onBeforeUnmount(() => figureObserver?.disconnect())
 <style scoped>
 .p-body { display: block; width: 100%; height: 100%; min-height: 0; overflow: visible; }
 .p-body__sculpture { filter: drop-shadow(var(--sh-body-drop)); }
+.p-body__base { transition: opacity .2s var(--ease-out); }
+.p-body__base.is-dimmed { opacity: .62; }
 .p-body__lit { transition: opacity .18s var(--ease-out); }
-.p-body__lit--hover { filter: saturate(1.55) brightness(.94); opacity: .9; }
-.p-body__lit--selected { filter: saturate(2.05) brightness(.85); opacity: .96; }
+.p-body__lit--hover { filter: saturate(1.5) brightness(1.04); opacity: .95; }
+.p-body__lit--selected { opacity: .98; }
 .p-body__disabledfill { opacity: .65; pointer-events: none; }
-.p-body__soft { fill: var(--leaf-soft); fill-opacity: .42; stroke: var(--leaf); stroke-width: 1.5; stroke-dasharray: 4 3; pointer-events: none; }
+.p-body__soft { fill: var(--body-sel-soft); fill-opacity: .42; stroke: var(--body-sel); stroke-width: 1.5; stroke-dasharray: 4 3; pointer-events: none; }
 .p-body__patternbase { fill: var(--body-skin); }
 .p-body__patternline { fill: none; stroke: var(--line-2); stroke-width: 1.1; }
 .p-body__area { cursor: pointer; outline: none !important; }
 .p-body__area.is-disabled { cursor: default; }
 .p-body__hit { fill: transparent; stroke: transparent; stroke-width: 8; pointer-events: all; }
+.p-body__selrings, .p-body__hoverrings { pointer-events: none; }
+.p-body__selring-halo { fill: none; stroke: var(--surface); stroke-width: 3.2; stroke-linejoin: round; opacity: .92; }
+.p-body__selring-edge { fill: none; stroke: var(--body-sel-stroke); stroke-width: 1.75; stroke-linejoin: round; }
+.p-body__hoverring { fill: none; stroke: var(--leaf); stroke-width: 1.4; stroke-linejoin: round; opacity: .75; }
 .p-body__badges { pointer-events: none; filter: drop-shadow(var(--sh-rest)); }
-.p-body__badges circle { fill: var(--surface); stroke: var(--leaf-line); stroke-width: 1; }
-.p-body__badges path { fill: none; stroke: var(--leaf-deep); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.p-body__badgehalo { fill: var(--body-sel); opacity: .22; }
+.p-body__badgebg { fill: var(--body-sel); stroke: var(--surface); stroke-width: 1.8; }
+.p-body__badgecheck { fill: none; stroke: var(--on-accent); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .p-body__rings { pointer-events: none; }
-.p-body__ring { fill: none; stroke-width: 2.1; stroke-linejoin: round; transition: stroke .18s ease; }
-.p-body__ring--active { stroke: var(--leaf-deep); filter: drop-shadow(0 0 4px var(--leaf-glow)); }
+.p-body__ring { fill: none; stroke-width: 2.2; stroke-linejoin: round; transition: stroke .18s ease; }
+.p-body__ring--active { stroke: var(--body-sel-deep); filter: drop-shadow(0 0 5px var(--body-sel-glow)); }
 .p-body__ring--focus { stroke: var(--ink); }
 .p-body__sides { fill: var(--ink-2); font-family: var(--sans); pointer-events: none; letter-spacing: 0; }
 @media (prefers-reduced-motion: reduce) {
+  .p-body__base,
   .p-body__lit { transition: none; animation: none !important; }
 }
 </style>

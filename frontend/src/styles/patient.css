@@ -81,6 +81,14 @@
   --pin-line: rgba(126, 164, 182, .66);
   --pin-line-on: #53829D;
   --pin-pill-bg: rgba(249, 253, 255, .84);
+  --body-sel: #C95B40;
+  --body-sel-deep: #9A3E28;
+  --body-sel-stroke: #B84D33;
+  --body-sel-soft: #FFF1EC;
+  --body-sel-line: #F0C2B3;
+  --body-sel-glow: rgba(201, 91, 64, .28);
+  --pin-dot-sel-ring: 0 0 0 5px rgba(201, 91, 64, .26), 0 2px 6px rgba(154, 62, 40, .25);
+  --pin-line-sel: #C95B40;
 
   /* ---------- 7. 圆角与多层光学阴影 ---------- */
   --r-xs: 8px;

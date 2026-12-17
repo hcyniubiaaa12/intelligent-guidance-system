@@ -827,7 +827,7 @@ function toggleDuration(d) {
 .p-studio__pinpill {
   flex: none;
   padding: 5px 8px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--r-xs);
   background: transparent;
   font-family: var(--sans);
@@ -838,7 +838,7 @@ function toggleDuration(d) {
   white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
-  transition: background .15s ease, color .15s ease, box-shadow .15s ease;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;
 }
 
 .p-studio__pinline {
@@ -862,27 +862,39 @@ function toggleDuration(d) {
 
 .p-studio__pinpill:hover,
 .p-studio__pinpill:focus-visible,
-.p-studio__pin.is-hov .p-studio__pinpill,
-.p-studio__pin.is-on .p-studio__pinpill {
+.p-studio__pin.is-hov:not(.is-on) .p-studio__pinpill {
   background: var(--pin-pill-bg);
   color: var(--leaf-deep);
   font-weight: 600;
   box-shadow: var(--sh-rest);
 }
 
-.p-studio__pin.is-on .p-studio__pinpill {
-  background: var(--leaf-soft);
-}
-
-.p-studio__pin.is-hov .p-studio__pinline,
-.p-studio__pin.is-on .p-studio__pinline {
+.p-studio__pin.is-hov:not(.is-on) .p-studio__pinline {
   background: var(--pin-line-on);
 }
 
-.p-studio__pin.is-hov .p-studio__pindot,
-.p-studio__pin.is-on .p-studio__pindot {
+.p-studio__pin.is-hov:not(.is-on) .p-studio__pindot {
   background: var(--pin-dot-on);
   box-shadow: var(--pin-dot-ring-on);
+}
+
+.p-studio__pin.is-on .p-studio__pinpill {
+  background: var(--body-sel-soft);
+  border-color: var(--body-sel-line);
+  color: var(--body-sel-deep);
+  font-weight: 700;
+  box-shadow: var(--sh-rest);
+}
+
+.p-studio__pin.is-on .p-studio__pinline {
+  background: var(--pin-line-sel);
+  height: 1.5px;
+}
+
+.p-studio__pin.is-on .p-studio__pindot {
+  background: var(--body-sel);
+  box-shadow: var(--pin-dot-sel-ring);
+  transform: scale(1.12);
 }
 
 .p-studio__bot {

@@ -367,8 +367,8 @@ onBeforeUnmount(() => {
 .p-map__legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px 20px; color: var(--ink-2); font-size: 12px; }
 .p-map__legend span { display: inline-flex; align-items: center; gap: 8px; }
 .p-map__legend i { width: 10px; height: 10px; border-radius: var(--r-full); background: var(--body-skin); border: 1.5px solid var(--body-gap); }
-.p-map__legend i.is-selected { background: var(--leaf); border-color: var(--leaf); }
-.p-map__legend i.is-active { background: none; border: 2px solid var(--leaf-deep); }
+.p-map__legend i.is-selected { background: var(--body-sel); border-color: var(--body-sel); }
+.p-map__legend i.is-active { background: none; border: 2px solid var(--body-sel-deep); }
 .p-map__legend i.is-disabled { border-radius: 2px; background: repeating-linear-gradient(135deg, var(--body-skin) 0 3px, var(--line-2) 3px 4px); }
 .p-map__global { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
 .p-map__global .p-map__hint { width: 100%; margin: 0; }
