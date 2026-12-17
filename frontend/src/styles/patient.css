@@ -1041,7 +1041,8 @@
   color: var(--ink);
 }
 .p-composer__input::placeholder { color: var(--ink-3); }
-.p-composer__input:focus { outline: none; }
+.p-composer__input:focus,
+.p-composer__input:focus-visible { outline: none; }
 .p-composer__bar {
   display: flex;
   align-items: center;

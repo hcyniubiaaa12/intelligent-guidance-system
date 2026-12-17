@@ -1782,10 +1782,12 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
   padding: 4px 0;
 }
 .p-chat__markset::-webkit-scrollbar { display: none; }
+@supports not selector(::-webkit-scrollbar) {
+  .p-chat__markset { scrollbar-width: none; }
+}
 .p-chat__markset.is-scroll {
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--surface) 10px, var(--surface) calc(100% - 10px), transparent 100%);
   mask-image: linear-gradient(to bottom, transparent 0, var(--surface) 10px, var(--surface) calc(100% - 10px), transparent 100%);
