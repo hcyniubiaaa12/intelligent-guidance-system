@@ -99,7 +99,7 @@
 
                 <div v-else-if="m.type === 'question'" class="p-ai">
                   <span class="p-ai__ava" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16v11H8l-4 4z"/><path d="M12 9v5M9.5 11.5h5"/></svg>
+                    <img :src="guideAvatar" alt="" class="p-ai__avaimg" />
                   </span>
                   <div class="p-ai__bd">
                   <div class="p-ai__tag">导诊助手 · 追问</div>
@@ -115,7 +115,7 @@
 
                 <div v-else-if="m.type === 'info'" class="p-ai">
                   <span class="p-ai__ava" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16v11H8l-4 4z"/><path d="M12 9v5M9.5 11.5h5"/></svg>
+                    <img :src="guideAvatar" alt="" class="p-ai__avaimg" />
                   </span>
                   <div class="p-ai__bd">
                   <div class="p-ai__tag">导诊助手 · 资料</div>
@@ -132,7 +132,7 @@
                 <!-- 本块必须单行书写：.p-ai__text 是 pre-wrap，换行缩进会被原样渲染 -->
                 <div v-else-if="m.type === 'ai'" class="p-ai">
                   <span class="p-ai__ava" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16v11H8l-4 4z"/><path d="M12 9v5M9.5 11.5h5"/></svg>
+                    <img :src="guideAvatar" alt="" class="p-ai__avaimg" />
                   </span>
                   <div class="p-ai__bd">
                   <div class="p-ai__tag" :class="{ 'p-ai__tag--paused': m.paused }">{{ m.paused ? '导诊助手 · 已暂停' : '导诊助手' }}</div>
@@ -395,6 +395,7 @@ import AgentBookingCard from '../../components/patient/AgentBookingCard.vue'
 import HealthProfileOverlay from '../../components/patient/HealthProfileOverlay.vue'
 import BodyMapOverlay from '../../components/patient/BodyMapOverlay.vue'
 import CopyButton from '../../components/patient/CopyButton.vue'
+import guideAvatar from '../../assets/patient/guide-avatar.png'
 import '../../styles/patient.css'
 
 const router = useRouter()
