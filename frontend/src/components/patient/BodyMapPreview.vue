@@ -39,5 +39,5 @@ const miniSideOf = (id) => miniSides.value[id] || ''
 .body-map-preview__content { width: min(360px, calc(100% - 40px)); text-align: center; }
 .body-map-preview__content h1 { margin-bottom: 16px; font-size: 24px; }
 .body-map-preview__content p { margin-bottom: 20px; }
-.body-map-preview__mini { width: 24px; height: 56px; margin: 20px auto 0; }
+.body-map-preview__mini { width: 27px; height: 56px; margin: 20px auto 0; }
 </style>

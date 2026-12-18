@@ -1,7 +1,7 @@
 <template>
   <div class="patient-root p-reg">
-    <!-- 顶栏：病历抬头式 + 返回对话出口（未挂号时患者可回进行中的会话继续补充） -->
-    <header class="p-topbar">
+    <!-- 顶栏：悬浮抬头 + 返回对话 -->
+    <header class="p-topbar p-reg__topbar">
       <div class="p-reg__headleft">
         <button type="button" class="p-reg__back" @click="backToChat">← 返回对话</button>
         <div class="p-topbar__title">{{ mode === 'modify' ? '修改科室' : '挂号' }}</div>
@@ -10,30 +10,52 @@
     </header>
 
     <main class="p-reg__body">
-      <!-- 锁定成功态（自挂完成 / 代挂已改科锁定 / 已锁记录只读回显） -->
+      <!-- 锁定成功态：清晰挂号凭条 -->
       <section v-if="done" class="p-card p-reg__done">
-        <div class="p-eyebrow">{{ justModified ? '修改科室成功' : '挂号成功' }}</div>
-        <div class="p-card__dept">{{ booked.deptName }}</div>
-        <p class="p-card__note">
-          {{ doneNote }}
-        </p>
-        <div class="p-card__foot">
-          <span class="p-eyebrow">就诊信息</span>
-          <p class="p-cite"><span class="p-cite__no">科室</span>　{{ booked.deptName }}</p>
-          <p v-if="booked.location" class="p-cite"><span class="p-cite__no">位置</span>　{{ booked.location }}</p>
-          <p v-if="bookedSourceLabel" class="p-cite"><span class="p-cite__no">方式</span>　{{ bookedSourceLabel }}</p>
-          <p class="p-cite"><span class="p-cite__no">状态</span>　已登记就诊 · 已锁定</p>
+        <div class="p-reg__passhead">
+          <span class="p-reg__passbadge">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+            {{ justModified ? '修改科室成功' : '挂号成功' }}
+          </span>
+          <button type="button" class="p-reg__passcopy" @click="copyPass">
+            {{ passCopied ? '已复制凭条 ✓' : '复制挂号凭条' }}
+          </button>
         </div>
+
+        <div class="p-card__dept">{{ booked.deptName }}</div>
+        <p class="p-card__note">{{ doneNote }}</p>
+
+        <div class="p-reg__passgrid">
+          <div class="p-reg__passcell">
+            <span class="p-reg__passk">就诊科室</span>
+            <strong class="p-reg__passv">{{ booked.deptName }}</strong>
+          </div>
+          <div v-if="booked.location" class="p-reg__passcell">
+            <span class="p-reg__passk">门诊位置</span>
+            <strong class="p-reg__passv">{{ booked.location }}</strong>
+          </div>
+          <div v-if="bookedSourceLabel" class="p-reg__passcell">
+            <span class="p-reg__passk">挂号方式</span>
+            <strong class="p-reg__passv">{{ bookedSourceLabel }}</strong>
+          </div>
+          <div class="p-reg__passcell">
+            <span class="p-reg__passk">登记状态</span>
+            <strong class="p-reg__passv is-ok">已登记就诊 · 已锁定</strong>
+          </div>
+        </div>
+
         <div class="p-reg__actions">
           <button
             v-if="booked.sessionId"
             type="button"
-            class="p-btn p-reg__gap"
+            class="p-btn p-reg__actbtn"
             @click="openSessionReplay"
           >
             查看本次就诊记录
           </button>
-          <button type="button" class="p-btn p-btn--ghost p-reg__gap" @click="startNewChat">
+          <button type="button" class="p-btn p-btn--ghost p-reg__actbtn" @click="startNewChat">
             开始新的咨询
           </button>
         </div>
@@ -41,12 +63,11 @@
 
       <!-- 首次挂号态 / 代挂改科态 -->
       <template v-else>
-        <!-- 缺少导诊记录（直接访问本页）／加载或提交失败：说清原因与下一步 -->
         <div v-if="!recordId" class="p-error p-reg__tip">
           缺少导诊记录，请先在对话页完成一次导诊再来挂号。
           <button type="button" class="p-error__retry" @click="backToChat">返回对话页</button>
         </div>
-        <!-- 失败提示必须给出下一步：列表加载失败可重试，提交失败（已锁定/科室停用/网络）回对话页 -->
+
         <div v-else-if="error" class="p-error p-reg__tip">
           {{ error.message }}
           <button v-if="error.action === 'reload'" type="button" class="p-error__retry" @click="loadDepts">
@@ -55,7 +76,6 @@
           <button v-else type="button" class="p-error__retry" @click="backToChat">返回对话页</button>
         </div>
 
-        <!-- 代挂改科引导横幅：说明当前已代挂科室与「仅限修改 1 次」规则 -->
         <section v-if="mode === 'modify'" class="p-reg__banner" aria-live="polite">
           <div class="p-reg__btitle">修改科室（代挂仅限修改 1 次）</div>
           <p class="p-reg__bdesc">
@@ -63,66 +83,155 @@
           </p>
         </section>
 
-        <div class="p-eyebrow p-reg__eb">
-          {{ orderedDepts.length ? sectionEyebrow : '科室列表 · 全部启用' }}
-        </div>
+        <p v-else-if="!loading && recommendedDepts.length" class="p-reg__guide">
+          已根据导诊结论为您预选推荐科室，确认无误可直接点击底部「确认挂号」。
+        </p>
 
         <p v-if="loading" class="p-empty">正在加载科室…</p>
         <p v-else-if="!depts.length" class="p-empty">暂无可挂号科室，请稍后重试</p>
-        <div v-else class="p-deptlist">
-          <button
-            v-for="d in orderedDepts"
-            :key="d.id"
-            type="button"
-            class="p-dept"
-            :class="{
-              'p-dept--rec': d.id === recMeta.recDeptId,
-              'p-dept--cur': mode === 'modify' && d.id === currentBooked.deptId,
-              'p-dept--on': d.id === selected?.id
-            }"
-            @click="pick(d)"
-          >
-            <span class="p-dept__c" aria-hidden="true"></span>
-            <span class="p-dept__info">
-              <span class="p-dept__name">{{ d.name }}</span>
-              <span v-if="d.location" class="p-cite p-dept__loc">{{ d.location }}</span>
-              <span v-if="d.intro" class="p-dept__intro">{{ d.intro }}</span>
-            </span>
-            <span class="p-reg__badges">
-              <span
-                v-if="mode === 'modify' && d.id === currentBooked.deptId"
-                class="p-dept__hint p-reg__badge--cur"
-              >
-                当前已挂
-              </span>
-              <span v-if="d.id === recMeta.recDeptId" class="p-dept__hint">推荐</span>
-              <span v-else-if="recRank(d.id)" class="p-dept__hint p-dept__hint--alt">
-                备选 {{ recRank(d.id) }}
-              </span>
-            </span>
-          </button>
-        </div>
 
-        <button
-          type="button"
-          class="p-btn p-reg__gap"
-          :disabled="submitState.disabled"
-          :aria-describedby="submitState.hint ? 'p-reg-submit-hint' : undefined"
-          @click="submit"
-        >
-          {{ submitState.label }}
-        </button>
-        <p v-if="submitState.hint" id="p-reg-submit-hint" class="p-reg__hint" role="status">
-          {{ submitState.hint }}
-        </p>
+        <template v-else>
+          <!-- 推荐科室（主区单列清晰呈现） -->
+          <section v-if="recommendedDepts.length" class="p-reg__section">
+            <div class="p-eyebrow p-reg__eb">为您推荐的科室</div>
+            <div class="p-deptlist">
+              <button
+                v-for="d in recommendedDepts"
+                :key="d.id"
+                type="button"
+                class="p-dept"
+                :class="{
+                  'p-dept--rec': d.id === recMeta.recDeptId,
+                  'p-dept--cur': mode === 'modify' && d.id === currentBooked.deptId,
+                  'p-dept--on': d.id === selected?.id
+                }"
+                @click="pick(d)"
+              >
+                <span class="p-dept__c" aria-hidden="true"></span>
+                <span class="p-dept__info">
+                  <span class="p-dept__name">{{ d.name }}</span>
+                  <span v-if="d.location" class="p-dept__loc">{{ d.location }}</span>
+                  <span v-if="d.intro" class="p-dept__intro">{{ d.intro }}</span>
+                </span>
+                <span class="p-reg__badges">
+                  <span
+                    v-if="mode === 'modify' && d.id === currentBooked.deptId"
+                    class="p-dept__hint p-reg__badge--cur"
+                  >当前已挂</span>
+                  <span v-if="d.id === recMeta.recDeptId" class="p-dept__hint">推荐</span>
+                  <span v-else-if="recRank(d.id)" class="p-dept__hint p-dept__hint--alt">
+                    备选 {{ recRank(d.id) }}
+                  </span>
+                </span>
+              </button>
+            </div>
+          </section>
+
+          <!-- 其他门诊科室：有推荐时默认折叠，点击按需展开，减少视觉压迫 -->
+          <section v-if="otherDepts.length" class="p-reg__section">
+            <button
+              v-if="recommendedDepts.length"
+              type="button"
+              class="p-reg__morebtn"
+              :aria-expanded="showOtherList"
+              @click="otherExpanded = !otherExpanded"
+            >
+              <span>{{ showOtherList ? '收起其他门诊科室' : `改选其他门诊科室（共 ${otherDepts.length} 个）` }}</span>
+              <span aria-hidden="true">{{ showOtherList ? '▴' : '▾' }}</span>
+            </button>
+            <div v-else class="p-eyebrow p-reg__eb">全部启用科室</div>
+
+            <div v-if="showOtherList" class="p-reg__otherwrap">
+              <div v-if="otherDepts.length > 5" class="p-reg__searchbar">
+                <svg class="p-reg__searchic" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.5" />
+                  <path d="m11 11 3.2 3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+                <input
+                  v-model="keyword"
+                  type="text"
+                  class="p-reg__searchin"
+                  placeholder="搜索科室名称或位置…"
+                  aria-label="搜索其他科室"
+                />
+                <button
+                  v-if="keyword"
+                  type="button"
+                  class="p-reg__searchclr"
+                  aria-label="清空搜索"
+                  @click="keyword = ''"
+                >×</button>
+              </div>
+
+              <div v-if="!filteredOtherDepts.length" class="p-reg__nohit">
+                <span>未找到与「{{ keyword }}」匹配的科室</span>
+                <button type="button" class="p-btn-outline" @click="keyword = ''">清空搜索</button>
+              </div>
+
+              <div v-else class="p-deptlist">
+                <button
+                  v-for="d in filteredOtherDepts"
+                  :key="d.id"
+                  type="button"
+                  class="p-dept"
+                  :class="{
+                    'p-dept--cur': mode === 'modify' && d.id === currentBooked.deptId,
+                    'p-dept--on': d.id === selected?.id
+                  }"
+                  @click="pick(d)"
+                >
+                  <span class="p-dept__c" aria-hidden="true"></span>
+                  <span class="p-dept__info">
+                    <span class="p-dept__name">{{ d.name }}</span>
+                    <span v-if="d.location" class="p-dept__loc">{{ d.location }}</span>
+                    <span v-if="d.intro" class="p-dept__intro">{{ d.intro }}</span>
+                  </span>
+                  <span v-if="mode === 'modify' && d.id === currentBooked.deptId" class="p-reg__badges">
+                    <span class="p-dept__hint p-reg__badge--cur">当前已挂</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </template>
       </template>
     </main>
 
-    <!-- 进度条与对话页同一份定义（utils/guideStage 的 GUIDE_STEPS / stepState），不再各写一套措辞与判据。
-         挂号页处在「去挂号」这一步：锁定成功后三步全部完成（第 3 步也转 ✓）。 -->
-    <nav class="p-steps p-steps--bottom" aria-label="就诊进度">
+    <!-- 吸底确认条 -->
+    <div v-if="!done && !loading && depts.length" class="p-reg__dock">
+      <div class="p-reg__dockinfo">
+        <template v-if="selected">
+          <div class="p-reg__dockmain">
+            <span class="p-reg__dockk">已选科室</span>
+            <strong class="p-reg__dockv">{{ selected.name }}</strong>
+            <span v-if="selected.location" class="p-reg__dockloc">{{ selected.location }}</span>
+          </div>
+          <p v-if="submitState.hint" id="p-reg-submit-hint" class="p-reg__hint" role="status">
+            {{ submitState.hint }}
+          </p>
+        </template>
+        <span v-else class="p-reg__dockempty">请先点击上方卡片选择一个科室</span>
+      </div>
+      <button
+        type="button"
+        class="p-btn p-reg__dockbtn"
+        :disabled="submitState.disabled"
+        :aria-describedby="submitState.hint ? 'p-reg-submit-hint' : undefined"
+        @click="submit"
+      >
+        {{ submitState.label }}
+      </button>
+    </div>
+
+    <!-- 就诊进度步进条 -->
+    <nav class="p-steps p-steps--bottom p-reg__steps" aria-label="就诊进度">
       <template v-for="(s, i) in steps" :key="s.n">
-        <span v-if="i" class="p-steps__link" aria-hidden="true" />
+        <span
+          v-if="i"
+          class="p-steps__link"
+          :class="{ 'p-steps__link--done': stepState(s.n - 1, stepOpts) === 'done' }"
+          aria-hidden="true"
+        />
         <span
           class="p-steps__item"
           :class="{ 'p-steps__item--now': stepState(s.n, stepOpts) === 'now', 'p-steps__item--done': stepState(s.n, stepOpts) === 'done' }"
@@ -134,10 +243,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listDepts, confirmRegister, modifyRegister, getRegisterStatus } from '../../api/chat'
 import { useChatStore } from '../../stores/chat'
+import { copyToClipboard } from '../../utils/clipboard'
 import {
   resolveRegisterMode,
   resolveRecMeta,
@@ -152,29 +262,27 @@ const route = useRoute()
 const router = useRouter()
 const chat = useChatStore()
 
-// 挂号页恒在「去挂号」这一步（GUIDE_STEPS 第 3 步）；文案与判据与对话页同源，不再各写一套。
 const steps = GUIDE_STEPS
-
-// recordId 是挂号与改科的唯一凭证：由对话页结论卡 / 代挂成功卡 / 历史回放跳转时带上
 const recordId = typeof route.query.recordId === 'string' ? route.query.recordId.trim() : ''
 
 const statusData = ref(null)
-const mode = ref('create') // 'create' | 'modify' | 'locked'
+const mode = ref('create')
 const depts = ref([])
 const selected = ref(null)
+const keyword = ref('')
+const otherExpanded = ref(false)
 const loading = ref(false)
 const submitting = ref(false)
 const booked = ref(null)
 const done = ref(false)
-// 进度：挂号页恒在当前第 3 步，done=true 表示走完（三步全 ✓）。stepState 与对话页同一份判据。
 const stepOpts = computed(() => ({ current: 3, complete: done.value }))
 const justModified = ref(false)
-const error = ref(null) // { message, action: 'reload' | '' }
+const error = ref(null)
+const passCopied = ref(false)
+let copyTimer = null
 
-// 推荐元数据：优先路由参数，缺失时回落 register-status 的 recDeptId / recTop3 快照
 const recMeta = computed(() => resolveRecMeta(route.query, statusData.value))
 
-// 代挂改科态下的当前已挂科室信息
 const currentBooked = computed(() => ({
   deptId: statusData.value?.actualDeptId || '',
   deptName: statusData.value?.actualDept || '',
@@ -206,30 +314,52 @@ const submitState = computed(() =>
   })
 )
 
-/** 某科室是 Top3 的第几位（0 = 不在 Top3 里，即非推荐科室；1 = top1 走「推荐」不显示数字） */
 function recRank(deptId) {
   const i = recMeta.value.recOrder.indexOf(deptId)
   return i > 0 ? i + 1 : 0
 }
 
-/** 推荐科室按推荐次序提到最前，其余保持后端原序 */
 const orderedDepts = computed(() => {
   const order = recMeta.value.recOrder
   const rank = (d) => {
     const i = order.indexOf(d.id)
     return i === -1 ? order.length : i
   }
-  // 稳定排序：同 rank（都是非推荐科室）保持后端返回的先后
   return depts.value
     .map((d, i) => ({ d, i }))
     .sort((a, b) => rank(a.d) - rank(b.d) || a.i - b.i)
     .map((x) => x.d)
 })
 
-// 列表顶部小标题：有推荐科室时说明「推荐在前、其余在后」，否则沿用原来的「全部启用」
-const sectionEyebrow = computed(() =>
-  recMeta.value.recOrder.length ? '系统推荐在前 · 其余科室在下' : '科室列表 · 全部启用'
+const isRecommended = (d) => d.id === recMeta.value.recDeptId || recRank(d.id) > 0
+const recommendedDepts = computed(() => orderedDepts.value.filter(isRecommended))
+const otherDepts = computed(() => orderedDepts.value.filter((d) => !isRecommended(d)))
+
+const showOtherList = computed(() =>
+  !recommendedDepts.value.length || otherExpanded.value || Boolean(keyword.value.trim())
 )
+
+const filteredOtherDepts = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return otherDepts.value
+  return otherDepts.value.filter((d) =>
+    [d.name, d.location, d.intro].some((v) => String(v || '').toLowerCase().includes(q))
+  )
+})
+
+async function copyPass() {
+  if (!booked.value) return
+  const lines = [
+    `就诊科室：${booked.value.deptName}`,
+    booked.value.location ? `门诊位置：${booked.value.location}` : '',
+    bookedSourceLabel.value ? `挂号方式：${bookedSourceLabel.value}` : '',
+    '登记状态：已登记就诊 · 已锁定'
+  ].filter(Boolean)
+  await copyToClipboard(lines.join('\n'))
+  passCopied.value = true
+  clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => { passCopied.value = false }, 1600)
+}
 
 async function loadDepts() {
   loading.value = true
@@ -260,7 +390,6 @@ async function submit() {
   error.value = null
   try {
     if (mode.value === 'modify') {
-      // 代挂单次改科：CAS 更新并永久锁定为 agent_modified，原地切入只读锁定成功态
       const res = await modifyRegister({ recordId, deptId: selected.value.id })
       booked.value = res
       mode.value = 'locked'
@@ -268,7 +397,6 @@ async function submit() {
       done.value = true
       return
     }
-    // 首次手动挂号：写 actual_dept / register_source=manual / 命中标记 / 会话置 closed
     booked.value = await confirmRegister({ recordId, deptId: selected.value.id })
     mode.value = 'locked'
     done.value = true
@@ -283,10 +411,6 @@ async function submit() {
   }
 }
 
-/**
- * 结束当前活动对话并跳回首页打开该会话的只读回放（首次挂号成功收尾与锁定态「查看本次就诊记录」共用）。
- * 先取走 sessionId 再 reset，避免 reset 清空后丢失目标会话。
- */
 function openSessionReplay() {
   const targetSessionId = booked.value?.sessionId
   chat.reset()
@@ -305,12 +429,6 @@ function backToChat() {
   router.push('/')
 }
 
-/**
- * 加载：先按 recordId 查一次挂号状态，区分三态：
- * - create：未挂号，加载科室列表走首次确认
- * - modify：代挂且可改（register_source=agent），加载科室列表进入「修改科室（仅限 1 次）」态
- * - locked：自挂或已改科锁定，直接渲染只读成功态（不提供修改或确认按钮）
- */
 async function loadStatus() {
   if (!recordId) return 'create'
   try {
@@ -318,6 +436,7 @@ async function loadStatus() {
     statusData.value = status
     const nextMode = resolveRegisterMode(status)
     mode.value = nextMode
+    if (nextMode === 'modify') otherExpanded.value = true
     if (nextMode === 'locked') {
       booked.value = {
         sessionId: status.sessionId || '',
@@ -342,64 +461,88 @@ onMounted(async () => {
   if (nextMode === 'locked') return
   loadDepts()
 })
+
+onBeforeUnmount(() => clearTimeout(copyTimer))
 </script>
 
 <style scoped>
-/* 挂号页 —— 方向 04「导诊伙伴」
-   除了「这一页怎么摆」，一律吃共享件 patient.css：科室列表 `.p-dept*`、卡片 `.p-card*`、
-   按钮 `.p-btn*`、步进条 `.p-steps*`、提示 `.p-error*` 都在那里——本页不再各写一份。 */
-
+/* 挂号页 —— 680px 聚焦单列引导流 + 吸底确认坞 */
 .p-reg {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  height: 100dvh; /* 与对话页一样，底部流程条避让动态地址栏 */
-  background: var(--bg);
+  height: 100dvh;
+  background: var(--stage-aura), var(--bg);
 }
+
+.p-reg__topbar,
+.p-reg__steps {
+  padding-left: max(20px, calc((100% - 680px) / 2));
+  padding-right: max(20px, calc((100% - 680px) / 2));
+}
+
 .p-reg__body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  /* 桌面端由本页媒体查询收成 1000px 居中并把左右内边距放宽到 32px */
-  padding: 20px 16px;
+  padding: 24px max(20px, calc((100% - 680px) / 2)) 32px;
 }
+
 .p-reg__headleft {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
 }
+
 .p-reg__back {
   flex: none;
   display: inline-flex;
   align-items: center;
-  min-height: 44px; /* 触控目标 ≥ 44px */
-  padding: 0 12px;
+  min-height: 40px;
+  padding: 0 14px;
   border: 1px solid var(--line);
-  border-radius: var(--r-xs);
-  background: none;
+  border-radius: var(--r-full);
+  background: var(--surface);
+  box-shadow: var(--sh-rest);
   font-family: var(--sans);
-  font-size: 12px;
-  letter-spacing: .06em;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--ink-2);
   cursor: pointer;
-  transition: border-color .18s ease, color .18s ease;
+  transition: border-color .18s ease, color .18s ease, background .18s ease;
 }
 .p-reg__back:hover {
   border-color: var(--leaf);
+  background: var(--leaf-soft);
   color: var(--leaf-deep);
 }
-/* 代挂改科说明横幅：主色浅底 + 3px 玉绿左竖线，与错误提示区分 */
-.p-reg__banner {
-  margin-bottom: 16px;
+@media (hover: none) {
+  .p-reg__back { min-height: 44px; }
+}
+
+.p-reg__guide {
+  margin-bottom: 18px;
   padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.p-reg__banner {
+  margin-bottom: 18px;
+  padding: 14px 18px;
   background: var(--leaf-soft);
   border: 1px solid var(--leaf-line);
-  border-left: 3px solid var(--leaf);
-  border-radius: var(--r-sm);
+  border-left: 3.5px solid var(--leaf);
+  border-radius: var(--r-md);
 }
 .p-reg__btitle {
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 700;
   color: var(--leaf-deep);
 }
 .p-reg__bdesc {
@@ -408,54 +551,254 @@ onMounted(async () => {
   line-height: 1.7;
   color: var(--ink-2);
 }
-/* 右侧标签组：同一科室可能同时是「当前已挂」与「推荐/备选」，横向排开靠右 */
+
+.p-reg__section + .p-reg__section {
+  margin-top: 20px;
+}
+.p-reg__eb {
+  margin-bottom: 10px;
+}
+
+.p-reg__morebtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: border-color .18s ease, color .18s ease, background .18s ease;
+}
+.p-reg__morebtn:hover {
+  border-color: var(--leaf);
+  background: var(--leaf-soft);
+  color: var(--leaf-deep);
+}
+
+.p-reg__otherwrap {
+  margin-top: 12px;
+}
+
+.p-reg__searchbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.p-reg__searchic {
+  position: absolute;
+  left: 14px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.p-reg__searchin {
+  width: 100%;
+  height: 42px;
+  padding: 0 38px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--ink);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.p-reg__searchin::placeholder { color: var(--ink-3); }
+.p-reg__searchin:focus {
+  outline: none;
+  border-color: var(--leaf);
+  box-shadow: 0 0 0 3px var(--leaf-glow);
+}
+.p-reg__searchclr {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--surface-soft);
+  color: var(--ink-2);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.p-reg__nohit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 16px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
 .p-reg__badges {
   flex: none;
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 .p-reg__badges .p-dept__hint {
   margin-left: 0;
 }
 .p-reg__badge--cur {
   background: var(--leaf-soft);
+  border-color: var(--leaf-line);
   color: var(--leaf-deep);
 }
-/* 改科态同科禁用提示：紧贴主按钮下方，说清为何不可提交 */
-.p-reg__hint {
-  margin: 8px 0 0;
-  text-align: center;
+
+.p-reg__dock {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px max(20px, calc((100% - 680px) / 2));
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-top: 1px solid var(--border-subtle);
+}
+.p-reg__dockinfo {
+  flex: 1;
+  min-width: 0;
+}
+.p-reg__dockmain {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.p-reg__dockk {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.p-reg__dockv {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.p-reg__dockloc {
   font-size: 12px;
   color: var(--ink-2);
 }
-/* 成功态：卡里科室名紧跟 eyebrow，别留一道缝 */
-.p-reg__done .p-card__dept { margin-top: 4px; }
-/* 锁定成功态操作区 */
-.p-reg__actions {
+.p-reg__dockempty {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.p-reg__hint {
+  margin: 3px 0 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--alert);
+}
+.p-reg__dockbtn {
+  flex: none;
+  width: auto;
+  min-width: 152px;
+}
+
+.p-reg__done .p-card__dept { margin-top: 10px; }
+.p-reg__passhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.p-reg__passbadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: var(--r-full);
+  background: var(--leaf-soft);
+  border: 1px solid var(--leaf-line);
+  color: var(--leaf-deep);
+  font-size: 12px;
+  font-weight: 700;
+}
+.p-reg__passcopy {
+  padding: 5px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: border-color .16s ease, color .16s ease, background .16s ease;
+}
+.p-reg__passcopy:hover {
+  border-color: var(--leaf);
+  background: var(--leaf-soft);
+  color: var(--leaf-deep);
+}
+.p-reg__passgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 18px;
+}
+.p-reg__passcell {
   display: flex;
   flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
 }
-/* 页面内提示：与科室列表保持间距，不挤在一起 */
-.p-reg__tip { margin-bottom: 12px; }
-/* 区块小标题 */
-.p-reg__eb { margin-bottom: 12px; }
-/* 卡与主按钮之间的间距 */
-.p-reg__gap { margin-top: 16px; }
+.p-reg__passk {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.p-reg__passv {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.p-reg__passv.is-ok {
+  color: var(--leaf-deep);
+}
+.p-reg__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+.p-reg__actbtn {
+  flex: 1 1 200px;
+}
+.p-reg__tip { margin-bottom: 14px; }
 
-@media (min-width: 768px) {
-  .p-reg > .p-topbar,
-  .p-reg__body,
-  .p-reg > .p-steps {
+@media (max-width: 600px) {
+  .p-reg__dock {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 16px;
+  }
+  .p-reg__dockbtn {
     width: 100%;
-    max-width: 1000px;
-    margin-left: auto;
-    margin-right: auto;
-    border-left: 1px solid var(--line);
-    border-right: 1px solid var(--line);
-    padding-left: 32px;
-    padding-right: 32px;
+  }
+  .p-reg__passgrid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

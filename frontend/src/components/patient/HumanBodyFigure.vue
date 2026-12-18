@@ -1,11 +1,198 @@
 <template>
-  <svg ref="figureEl" class="p-body" viewBox="0 0 240 608" role="group" :aria-label="`${faceName}人体图`">
+  <svg ref="figureEl" class="p-body" viewBox="0 0 200 420" role="group" :aria-label="`${faceName}人体图`">
     <defs>
-      <pattern :id="patternId" width="7" height="7" patternUnits="userSpaceOnUse">
+      <linearGradient :id="`${uid}-porcelain`">
+        <stop stop-color="#6da6bf" />
+        <stop offset=".045" stop-color="#a3d2e4" />
+        <stop offset=".17" stop-color="#d4edf7" />
+        <stop offset=".43" stop-color="#b8deed" />
+        <stop offset=".75" stop-color="#97c9dc" />
+        <stop offset=".95" stop-color="#699db4" />
+        <stop offset="1" stop-color="#9ed2e7" />
+      </linearGradient>
+      <linearGradient :id="`${uid}-glassLimb`">
+        <stop stop-color="#75a9be" />
+        <stop offset=".11" stop-color="#d0ebf6" />
+        <stop offset=".25" stop-color="#d5eff9" />
+        <stop offset=".57" stop-color="#a6d0e2" />
+        <stop offset=".9" stop-color="#7aacbf" />
+        <stop offset="1" stop-color="#608ea8" />
+      </linearGradient>
+      <linearGradient :id="`${uid}-glassArm`" x1="0" x2=".94" y1=".43" y2=".74">
+        <stop stop-color="#7eb1c7" />
+        <stop offset=".18" stop-color="#d1ecf9" />
+        <stop offset=".32" stop-color="#e0f5ff" />
+        <stop offset=".54" stop-color="#abd4e4" />
+        <stop offset=".92" stop-color="#80b0c5" />
+        <stop offset="1" stop-color="#628ea4" />
+      </linearGradient>
+      <linearGradient :id="`${uid}-glassCalf`" x1=".1" x2=".83" y1=".44" y2=".368">
+        <stop stop-color="#85b6cc" />
+        <stop offset=".3" stop-color="#daeff9" />
+        <stop offset=".7" stop-color="#9bc6d8" />
+        <stop offset="1" stop-color="#699bb3" />
+      </linearGradient>
+      <radialGradient :id="`${uid}-sphere`" cx=".32" cy=".26" r=".76">
+        <stop stop-color="#f0fcff" />
+        <stop offset=".54" stop-color="#b5dbea" />
+        <stop offset=".88" stop-color="#78a8bf" />
+        <stop offset="1" stop-color="#95c6d9" />
+      </radialGradient>
+      <linearGradient :id="`${uid}-wedge`" x1="0" x2=".18" y1="0" y2="1">
+        <stop stop-color="#f1fbff" stop-opacity=".96" />
+        <stop offset="1" stop-color="#badeec" stop-opacity="0" />
+      </linearGradient>
+      <linearGradient :id="`${uid}-shade`" x1="0" x2=".12" y1="0" y2="1">
+        <stop stop-color="#527e98" stop-opacity=".63" />
+        <stop offset="1" stop-color="#557c96" stop-opacity="0" />
+      </linearGradient>
+
+      <pattern :id="`${uid}-pat-dis`" width="7" height="7" patternUnits="userSpaceOnUse">
         <rect width="7" height="7" class="p-body__patternbase" />
         <path d="M-2 2L2 -2M0 7L7 0M5 9L9 5" class="p-body__patternline" />
       </pattern>
+
+      <g :id="`${uid}-armSide`">
+        <path
+          d="M60 73Q47 74 43 91Q40 99 40 109C38 121 34 133 32 144C25 157 24 162 23 174Q20 196 15 211L10 221L5 230Q4 232 7 232L13 226L10 245Q10 249 13 247L16 236L15 250Q16 253 18 250L20 237L20 248Q22 251 23 247L24 236L25 242Q27 245 28 239L28 217C28 211 31 205 34 198Q46 174 47 157C48 150 56 140 59 128L67 98Q70 81 60 73Z"
+          :fill="`url(#${uid}-glassArm)`"
+        />
+        <path d="M61 78Q46 81 44 107C52 101 59 99 61 78M45 111C39 120 39 135 35 142C43 147 50 122 51 110Z" :fill="`url(#${uid}-wedge)`" stroke="none" />
+        <path d="M32 146Q45 149 43 159C38 178 34 191 25 199C30 181 39 157 32 146" :fill="`url(#${uid}-shade)`" stroke="none" opacity=".55" />
+        <path d="M25 176Q28 149 35 153Q35 165 25 201" stroke="none" :fill="`url(#${uid}-wedge)`" opacity=".7" />
+        <path d="M15 213Q20 218 27 216M33 146Q39 149 47 147" fill="none" stroke="#effbff" opacity=".68" />
+      </g>
+
+      <g :id="`${uid}-legSide`">
+        <path
+          d="M59 183C53 211 60 237 65 265Q67 277 65 294C63 300 57 319 60 335L66 376Q67 382 64 389Q64 394 58 398L54 406Q53 411 65 411L78 410C81 409 80 403 81 401Q85 398 81 389C81 385 80 380 80 373C80 359 89 333 87 317Q85 297 90 280Q96 261 98 224L100 211L100 190Z"
+          :fill="`url(#${uid}-glassLimb)`"
+        />
+        <path d="M61 212C63 202 74 197 87 222Q99 241 89 276C84 284 76 276 72 256Z" :fill="`url(#${uid}-wedge)`" stroke="none" />
+        <path d="M68 290Q76 282 88 287C85 302 86 308 87 315Q89 328 85 346Q81 366 79 381Q73 390 66 381C69 364 55 337 62 309Z" :fill="`url(#${uid}-glassCalf)`" opacity=".83" stroke="none" />
+        <path d="M74 301Q62 319 68 354L74 379L77 309Z" stroke="none" :fill="`url(#${uid}-wedge)`" />
+        <path d="M67 289Q78 278 87 285M66 383Q72 390 80 384" fill="none" stroke="#f1fbff" opacity=".62" />
+        <path d="M63 402Q70 392 69 383Q78 386 78 395L75 404Z" stroke="none" :fill="`url(#${uid}-wedge)`" />
+      </g>
+
+      <g :id="`${uid}-chestSide`">
+        <path d="M59 88Q64 77 83 82L98 86L97 111Q90 119 67 108Q59 107 59 88" :fill="`url(#${uid}-wedge)`" />
+        <path d="M65 112Q81 121 98 113L96 137Q79 130 65 112M68 162Q76 184 92 200Q77 194 64 182Z" :fill="`url(#${uid}-shade)`" opacity=".55" />
+        <path d="M64 85Q76 77 96 84M70 174L88 190" fill="none" stroke="#f3fdff" stroke-width="1.8" opacity=".64" />
+        <path d="M80 58Q88 64 95 80Q86 72 80 58" fill="#739cb1" opacity=".62" />
+        <path d="M75 125Q85 120 97 122L98 155L89 178L80 159Z" :fill="`url(#${uid}-wedge)`" opacity=".43" />
+        <path d="M81 123Q87 110 97 127L97 141Q89 140 81 143ZM74 64L94 78L58 82Z" :fill="`url(#${uid}-wedge)`" opacity=".45" />
+      </g>
+
+      <g :id="`${uid}-backSide`">
+        <path d="M58 83Q70 71 94 89L96 146Q78 141 66 112Z" :fill="`url(#${uid}-wedge)`" />
+        <path d="M64 87L84 94Q80 114 70 120M67 147Q83 127 91 100L95 168L68 180Z" :fill="`url(#${uid}-shade)`" opacity=".57" />
+        <path d="M69 82L92 91Q96 109 77 118M92 146L79 174" fill="none" stroke="#e8f6fc" stroke-width="1.5" />
+        <path d="M61 181Q92 170 99 201Q97 222 63 214" :fill="`url(#${uid}-sphere)`" opacity=".56" />
+        <path d="M67 286Q72 296 87 287L82 299Q75 300 67 286" :fill="`url(#${uid}-shade)`" opacity=".72" />
+        <path d="M66 314Q68 299 83 308L80 348L74 362Z" :fill="`url(#${uid}-wedge)`" />
+      </g>
+
+      <g :id="`${uid}-faceSide`">
+        <path d="M84 25Q89 20 98 26Q91 33 86 27Z" opacity=".56" :fill="`url(#${uid}-shade)`" />
+        <path d="M85 23Q92 19 98 24M92 36L97 35" stroke="#ffffff" stroke-width="1.2" opacity=".75" fill="none" />
+        <path d="M94 41Q89 40 86 30L96 31Z" :fill="`url(#${uid}-wedge)`" opacity=".53" />
+      </g>
+
+      <g :id="`${uid}-model`" stroke="#6494ad" stroke-width=".95" stroke-linejoin="round">
+        <use :href="`#${uid}-legSide`" />
+        <use :href="`#${uid}-legSide`" transform="translate(200 0) scale(-1 1)" />
+        <use :href="`#${uid}-armSide`" />
+        <use :href="`#${uid}-armSide`" transform="translate(200 0) scale(-1 1)" />
+        <path
+          d="M88 42C89 51 88 59 83 62L58 73C47 78 52 92 60 106C62 122 69 130 69 148Q69 159 61 177L58 191C72 195 82 202 93 211L100 215L107 211C118 202 128 195 142 191L139 177Q131 159 131 148C131 130 138 122 140 106C148 92 153 78 142 73L117 62C112 59 111 51 112 42Z"
+          :fill="`url(#${uid}-porcelain)`"
+        />
+        <path d="M87 47Q101 65 113 47L111 63Q101 68 99 79L87 63Z" stroke="none" :fill="`url(#${uid}-shade)`" />
+        <g v-if="face === 'front'" stroke="none">
+          <use :href="`#${uid}-chestSide`" />
+          <use :href="`#${uid}-chestSide`" transform="translate(200 0) scale(-1 1)" />
+          <ellipse cx="100" cy="159" rx="1.6" ry="2.2" fill="#729bb1" />
+          <path d="M100 85L100 153" stroke="#e7f5fb" opacity=".52" />
+        </g>
+        <g v-else stroke="none">
+          <use :href="`#${uid}-backSide`" />
+          <use :href="`#${uid}-backSide`" transform="translate(200 0) scale(-1 1)" />
+          <path d="M100 52Q98 93 100 179" stroke="#608da5" stroke-width="5" opacity=".32" />
+          <path d="M100 61V176" stroke="#e6f6ff" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="2 5" />
+        </g>
+        <path
+          d="M81 27C77 13 86 4 100 4S123 13 119 27Q125 23 119 36L116 38Q114 46 105 52Q100 55 95 52Q86 46 84 38L81 36Q75 23 81 27Z"
+          :fill="`url(#${uid}-sphere)`"
+        />
+        <g v-if="face === 'front'" stroke="none">
+          <use :href="`#${uid}-faceSide`" />
+          <use :href="`#${uid}-faceSide`" transform="translate(200 0) scale(-1 1)" />
+          <path d="M100 24L104 36L97 36L99 24" fill="#f3fdff" opacity=".75" />
+          <path d="M95 41Q100 43 105 41" fill="none" stroke="#7c9eb0" stroke-width="1.1" />
+        </g>
+        <path v-else d="M82 31Q80 9 100 7Q124 8 118 34Q114 46 100 49Q87 47 82 31" stroke="none" :fill="`url(#${uid}-sphere)`" />
+      </g>
+
+      <filter :id="`${uid}-warm-sel`" color-interpolation-filters="sRGB">
+        <feColorMatrix
+          type="matrix"
+          values="0.35 0.35 0.42 0 0.04 0.52 0.32 0.04 0 0.01 0.55 0.22 0.00 0 -0.03 0 0 0 1 0"
+        />
+      </filter>
+
+      <clipPath v-if="litHoverAreas.length" :id="`${uid}-clip-hov`">
+        <path v-for="area in litHoverAreas" :key="`h-${area.key}`" :d="area.path" />
+      </clipPath>
+      <clipPath v-if="solidSelectedAreas.length" :id="`${uid}-clip-sel`">
+        <path v-for="area in solidSelectedAreas" :key="`s-${area.key}`" :d="area.path" />
+      </clipPath>
     </defs>
+
+    <!-- 脚下冰瓷底座光环 -->
+    <g class="p-body__pedestal" aria-hidden="true">
+      <ellipse cx="100" cy="409" rx="60" ry="7" fill="#8cb4c5" opacity=".23" />
+      <ellipse cx="100" cy="408" rx="49" ry="5.8" stroke="#effdff" stroke-width="1.7" fill="none" />
+    </g>
+
+    <!-- 3D 磨砂冰瓷人体雕塑 + 冷暖对比热区光效 -->
+    <g class="p-body__sculpture">
+      <use :href="`#${uid}-model`" class="p-body__base" :class="{ 'is-dimmed': hasSelection }" pointer-events="none" />
+      <use
+        v-if="litHoverAreas.length"
+        :href="`#${uid}-model`"
+        :clip-path="`url(#${uid}-clip-hov)`"
+        class="p-body__lit p-body__lit--hover"
+        pointer-events="none"
+      />
+      <use
+        v-if="solidSelectedAreas.length"
+        :href="`#${uid}-model`"
+        :clip-path="`url(#${uid}-clip-sel)`"
+        :filter="`url(#${uid}-warm-sel)`"
+        class="p-body__lit p-body__lit--selected"
+        pointer-events="none"
+      />
+    </g>
+
+    <!-- 停用斜纹遮罩 / 单侧虚线对侧标记 -->
+    <g v-if="disabledAreas.length || softSelectedAreas.length" aria-hidden="true">
+      <path
+        v-for="area in disabledAreas"
+        :key="`dis-${area.key}`"
+        :d="area.path"
+        :fill="`url(#${uid}-pat-dis)`"
+        class="p-body__disabledfill"
+      />
+      <path
+        v-for="area in softSelectedAreas"
+        :key="`soft-${area.key}`"
+        :d="area.path"
+        class="p-body__soft"
+      />
+    </g>
+
+    <!-- 无障碍 13 区域透明热区层：保留全部点击/键盘漫游/左右方位语义 -->
     <g class="p-body__pieces">
       <g
         v-for="area in areas"
@@ -31,31 +218,36 @@
         @pointerup="touchedKey = null"
         @pointercancel="touchedKey = null"
       >
-        <!-- 刻意**不放 `<title>`**：它在悬停时会弹浏览器原生 tooltip，正好压在人体上——
-             那正是本次要治的遮挡。无障碍名由 `aria-label` 给（ARIA 优先于 title），
-             名字另有图外那一行负责显示。 -->
         <path v-if="enabled(area.id)" class="p-body__hit" :d="area.path" />
-        <path class="p-body__region" :d="area.path" :style="!enabled(area.id) ? { fill: `url(#${patternId})` } : null" />
       </g>
     </g>
-    <g class="p-body__detail" aria-hidden="true">
-      <path :d="DETAIL[face]" />
-      <circle v-if="face === 'front'" cx="120" cy="270" r="1.8" />
+
+    <g v-if="solidSelectedAreas.length" class="p-body__selrings" aria-hidden="true">
+      <path v-for="area in solidSelectedAreas" :key="`sh-${area.key}`" :d="area.path" class="p-body__selring-halo" />
+      <path v-for="area in solidSelectedAreas" :key="`se-${area.key}`" :d="area.path" class="p-body__selring-edge" />
     </g>
+
+    <g v-if="litHoverAreas.length" class="p-body__hoverrings" aria-hidden="true">
+      <path v-for="area in litHoverAreas" :key="`hr-${area.key}`" :d="area.path" class="p-body__hoverring" />
+    </g>
+
     <g class="p-body__badges" aria-hidden="true">
-      <g v-for="area in solidSelectedAreas" :key="area.key" :transform="`translate(${area.x} ${area.y})`">
-        <circle r="8" />
-        <path d="M-3.5 0L-1 2.5L3.8 -3" />
+      <g v-for="area in solidSelectedAreas" :key="`b-${area.key}`" :transform="`translate(${area.x} ${area.y})`">
+        <circle r="10.2" class="p-body__badgehalo" />
+        <circle r="7" class="p-body__badgebg" />
+        <path d="M-2.9 0.1L-0.8 2.2L3.2 -2.3" class="p-body__badgecheck" />
       </g>
     </g>
+
     <!-- 描边最后绘制，避免相邻色块把当前编辑或键盘焦点盖住。 -->
     <g class="p-body__rings" aria-hidden="true">
-      <path v-for="area in activeAreas" :key="area.key" :d="area.path" class="p-body__ring p-body__ring--active" />
+      <path v-for="area in activeAreas" :key="`a-${area.key}`" :d="area.path" class="p-body__ring p-body__ring--active" />
       <path v-if="focusedArea" :d="focusedArea.path" class="p-body__ring p-body__ring--focus" />
     </g>
+
     <g v-if="showSides" class="p-body__sides" aria-hidden="true" :style="{ fontSize: `${12 * textScale}px` }">
-      <text x="8" y="600">{{ face === 'front' ? '右' : '左' }}</text>
-      <text x="232" y="600" text-anchor="end">{{ face === 'front' ? '左' : '右' }}</text>
+      <text x="8" y="413">{{ face === 'front' ? '右' : '左' }}</text>
+      <text x="192" y="413" text-anchor="end">{{ face === 'front' ? '左' : '右' }}</text>
     </g>
   </svg>
 </template>
@@ -74,7 +266,7 @@ const props = defineProps({
   showSides: { type: Boolean, default: true }
 })
 const emit = defineEmits(['select', 'point'])
-const patternId = `body-disabled-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+const uid = `bf-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
 const figureEl = ref(null)
 const areaRefs = new Map()
 const hoveredKey = ref(null)
@@ -85,72 +277,63 @@ const textScale = ref(1)
 const faceName = computed(() => props.face === 'front' ? '正面' : '背面')
 
 const CENTER = {
-  head: 'M120 14 C139 14 151 29 151 50 C151 68 146 82 136 90 C131 94 126 96 120 96 C114 96 109 94 104 90 C94 82 89 68 89 50 C89 29 101 14 120 14 Z',
-  neck: 'M106 89 C111 94 115 96 120 96 C125 96 129 94 134 89 L135 113 C130 116 125 117 120 117 C115 117 110 116 105 113 Z',
-  hip: 'M78 296 C95 302 107 304 120 304 C133 304 145 302 162 296 C166 306 168 316 168 326 C152 330 136 338 123 348 L117 348 C104 338 88 330 72 326 C72 316 74 306 78 296 Z'
+  head: 'M74 3 H126 V46 L118 47 C112 53 106 55 100 55 C94 55 88 53 82 47 L74 46 Z',
+  neck: 'M82 47 C88 53 94 55 100 55 C106 55 112 53 118 47 L122 65 C115 70 107 73 100 73 C93 73 85 70 78 65 Z',
+  hip: 'M61 182 C74 187 87 190 100 190 C113 190 126 187 139 182 L144 198 C130 205 116 212 104 217 L96 217 C84 212 70 205 56 198 Z'
 }
 const TRUNK = {
   front: {
-    chest: 'M105 113 C110 116 115 117 120 117 C125 117 130 116 135 113 C137 120 142 126 148 132 C158 141 164 154 166 168 C163 186 161 204 160 222 C147 226 133 228 120 228 C107 228 93 226 80 222 C79 204 77 186 74 168 C76 154 82 141 92 132 C98 126 103 120 105 113 Z',
-    abd: 'M80 222 C93 226 107 228 120 228 C133 228 147 226 160 222 C160 240 158 256 158 268 C159 278 161 288 162 296 C145 302 133 304 120 304 C107 304 95 302 78 296 C79 288 81 278 82 268 C82 256 80 240 80 222 Z'
+    chest: 'M78 65 C85 70 93 73 100 73 C107 73 115 70 122 65 L122 73 C132 81 138 93 139 106 C138 117 134 124 132 132 C121 136 111 138 100 138 C89 138 79 136 68 132 C66 124 62 117 61 106 C62 93 68 81 78 73 Z',
+    abd: 'M68 132 C79 136 89 138 100 138 C111 138 121 136 132 132 C130 142 131 154 137 171 L139 182 C126 187 113 190 100 190 C87 190 74 187 61 182 L63 171 C69 154 70 142 68 132 Z'
   },
   back: {
     // 腰部从肩胛下缘起，与正面腹部保留不同的分区高度。
-    back: 'M105 113 C110 116 115 117 120 117 C125 117 130 116 135 113 C137 120 142 126 148 132 C158 141 164 154 166 168 C163 190 161 214 160 238 C147 242 133 244 120 244 C107 244 93 242 80 238 C79 214 77 190 74 168 C76 154 82 141 92 132 C98 126 103 120 105 113 Z',
-    waist: 'M80 238 C93 242 107 244 120 244 C133 244 147 242 160 238 C159 252 158 262 158 268 C159 278 161 288 162 296 C145 302 133 304 120 304 C107 304 95 302 78 296 C79 288 81 278 82 268 C82 262 81 252 80 238 Z'
+    back: 'M78 65 C85 70 93 73 100 73 C107 73 115 70 122 65 L122 73 C132 81 138 93 139 106 C137 120 132 131 131 144 C121 147 111 149 100 149 C89 149 79 147 69 144 C68 131 63 120 61 106 C62 93 68 81 78 73 Z',
+    waist: 'M69 144 C79 147 89 149 100 149 C111 149 121 147 131 144 C131 156 134 168 139 182 C126 187 113 190 100 190 C87 190 74 187 61 182 C66 168 69 156 69 144 Z'
   }
 }
 const PAIRED = {
   shoulder: {
-    vl: 'M105 113 C95 117 85 119 75 122 C62 126 54 137 52 152 L51 164 L74 168 C76 154 82 141 92 132 C98 126 103 120 105 113 Z',
-    vr: 'M135 113 C145 117 155 119 165 122 C178 126 186 137 188 152 L189 164 L166 168 C164 154 158 141 148 132 C142 126 137 120 135 113 Z'
+    vl: 'M78 65 L54 71 C41 75 37 88 36 106 L61 106 C62 93 68 81 78 73 Z',
+    vr: 'M122 65 L146 71 C159 75 163 88 164 106 L139 106 C138 93 132 81 122 73 Z'
   },
   arm: {
-    vl: 'M51 164 L74 168 C70 192 64 214 58 236 C53 262 47 290 42 318 L22 316 C27 290 33 262 37 234 C40 214 46 190 51 164 Z',
-    vr: 'M189 164 L166 168 C170 192 176 214 182 236 C187 262 193 290 198 318 L218 316 C213 290 207 262 203 234 C200 214 194 190 189 164 Z'
+    vl: 'M36 106 L61 106 L59 128 C56 141 49 150 48 158 C46 175 35 198 30 214 L10 212 C16 195 18 174 20 162 C22 149 31 128 36 106 Z',
+    vr: 'M164 106 L139 106 L141 128 C144 141 151 150 152 158 C154 175 165 198 170 214 L190 212 C184 195 182 174 180 162 C178 149 169 128 164 106 Z'
   },
   hand: {
-    vl: 'M22 316 L42 318 C45 330 46 342 44 354 C42 366 37 374 30 375 C24 376 19 371 18 363 C17 356 17 350 17 344 C12 342 8 338 8 332 C8 326 13 323 19 325 Z',
-    vr: 'M218 316 L198 318 C195 330 194 342 196 354 C198 366 203 374 210 375 C216 376 221 371 222 363 C223 356 223 350 223 344 C228 342 232 338 232 332 C232 326 227 323 221 325 Z'
+    vl: 'M10 211 L31 214 L31 244 C29 253 21 256 14 255 C5 254 1 244 2 230 C4 222 7 216 10 211 Z',
+    vr: 'M190 211 L169 214 L169 244 C171 253 179 256 186 255 C195 254 199 244 198 230 C196 222 193 216 190 211 Z'
   },
   thigh: {
-    vl: 'M72 326 C88 330 104 338 117 348 C116 376 112 404 108 432 C99 435 89 435 80 432 C75 404 70 376 70 352 C70 343 71 334 72 326 Z',
-    vr: 'M168 326 C152 330 136 338 123 348 C124 376 128 404 132 432 C141 435 151 435 160 432 C165 404 170 376 170 352 C170 343 169 334 168 326 Z'
+    vl: 'M56 198 C70 205 84 212 96 217 L100 217 L98 232 C97 253 94 268 91 278 C83 281 73 281 65 278 C60 252 54 224 56 198 Z',
+    vr: 'M144 198 C130 205 116 212 104 217 L100 217 L102 232 C103 253 106 268 109 278 C117 281 127 281 135 278 C140 252 146 224 144 198 Z'
   },
   knee: {
-    vl: 'M80 432 C89 435 99 435 108 432 C108 444 107 456 106 466 C97 469 89 469 81 466 C80 456 79 444 80 432 Z',
-    vr: 'M160 432 C151 435 141 435 132 432 C132 444 133 456 134 466 C143 469 151 469 159 466 C160 456 161 444 160 432 Z'
+    vl: 'M65 278 C73 281 83 281 91 278 C89 287 87 296 88 304 C80 307 71 307 63 304 C64 295 66 286 65 278 Z',
+    vr: 'M135 278 C127 281 117 281 109 278 C111 287 113 296 112 304 C120 307 129 307 137 304 C136 295 134 286 135 278 Z'
   },
   calf: {
-    vl: 'M81 466 C89 469 97 469 106 466 C110 486 110 506 106 526 C104 536 103 546 103 556 L87 556 C86 546 84 536 81 524 C77 504 76 484 81 466 Z',
-    vr: 'M159 466 C151 469 143 469 134 466 C130 486 130 506 134 526 C136 536 137 546 137 556 L153 556 C154 546 156 536 159 524 C163 504 164 484 159 466 Z'
+    vl: 'M63 304 C71 307 80 307 88 304 C90 324 83 356 81 378 L81 383 C75 386 69 386 64 383 C64 373 59 348 58 331 C57 320 61 311 63 304 Z',
+    vr: 'M137 304 C129 307 120 307 112 304 C110 324 117 356 119 378 L119 383 C125 386 131 386 136 383 C136 373 141 348 142 331 C143 320 139 311 137 304 Z'
   },
   foot: {
-    vl: 'M87 556 L103 556 C105 566 108 576 110 584 C111 591 107 596 100 596 L84 596 C78 596 75 592 77 586 C80 578 84 568 87 556 Z',
-    vr: 'M153 556 L137 556 C135 566 132 576 130 584 C129 591 133 596 140 596 L156 596 C162 596 165 592 163 586 C160 578 156 568 153 556 Z'
+    vl: 'M64 383 C69 386 75 386 81 383 C84 391 85 402 80 411 L55 412 C51 410 53 402 58 397 C62 393 63 388 64 383 Z',
+    vr: 'M136 383 C131 386 125 386 119 383 C116 391 115 402 120 411 L145 412 C149 410 147 402 142 397 C138 393 137 388 136 383 Z'
   }
 }
 const ANCHORS = {
-  head: [120, 54], neck: [120, 106], hip: [120, 318],
-  chest: [120, 176], abd: [120, 264], back: [120, 182], waist: [120, 272],
-  shoulder: [[72, 142], [168, 142]], arm: [[47, 240], [193, 240]],
-  hand: [[30, 348], [210, 348]], thigh: [[93, 388], [147, 388]],
-  knee: [[94, 450], [146, 450]], calf: [[94, 510], [146, 510]],
-  foot: [[93, 580], [147, 580]]
-}
-// 图上的字**就是点一下会落下的词**：名字一律从 utils/bodyMap.js 的区域命名（`label`）取，
-// 不在这里另写一份（"同一份事实只允许一处拼装"）。所以整条下肢（thigh / calf 两块图元）
-// 图上写的都是「腿」、足部写「脚」、髋部写「髋」——图上、已选栏、读屏三处一致，
-// "点一处亮两处"也就不再生疑：你选中的本来就是「腿」这一整块。
-// 命名是前端资产、**不随实时词表漂移**（管理员停用「腿」图上仍写「腿」，落词回落「下肢」）。
-const shapeRegion = (shape) => (['thigh', 'calf'].includes(shape) ? 'leg' : shape)
-const shapeName = (shape) => regionById(shapeRegion(shape))?.label || ''
-const DETAIL = {
-  front: 'M98 124 Q108 128 116 127 M124 127 Q132 128 142 124 M120 236 L120 286 M100 300 Q120 312 140 300',
-  back: 'M120 120 L120 300 M90 150 Q96 176 110 186 M150 150 Q144 176 130 186 M120 322 L120 346'
+  head: [100, 27], neck: [100, 61], hip: [100, 199],
+  chest: [100, 104], abd: [100, 160], back: [100, 108], waist: [100, 166],
+  shoulder: [[53, 88], [147, 88]], arm: [[36, 158], [164, 158]],
+  hand: [[18, 234], [182, 234]], thigh: [[77, 244], [123, 244]],
+  knee: [[76, 291], [124, 291]], calf: [[73, 342], [127, 342]],
+  foot: [[70, 400], [130, 400]]
 }
 
-// 图上的左右是观者视角，提交的方位必须换算成患者身体的左右。
+const shapeRegion = (shape) => (['thigh', 'calf'].includes(shape) ? 'leg' : shape)
+const shapeName = (shape) => regionById(shapeRegion(shape))?.label || ''
+
 function bodySide(face, part) {
   if (part === 'c') return null
   if (face === 'front') return part === 'vl' ? '右' : '左'
@@ -171,28 +354,31 @@ const areas = computed(() => {
   return [...center, ...paired].sort((a, b) => a.y - b.y || a.x - b.x)
 })
 const enabledAreas = computed(() => areas.value.filter((area) => props.enabled(area.id)))
+const disabledAreas = computed(() => areas.value.filter((area) => !props.enabled(area.id)))
 const tabKey = computed(() => enabledAreas.value.find((area) => area.key === rovingKey.value)?.key || enabledAreas.value[0]?.key)
 const focusedArea = computed(() => areas.value.find((area) => area.key === focusedKey.value && props.enabled(area.id)))
-// 方位是**每块一份**，所以这里问的是"这一块"的方位（覆盖层把 `sideOfRegion(区域id)` 传进来）：
-// 记着「左」时，正面图上左边那半块填实、另一半画虚框（`is-soft`）；「两侧」/不标 ⇒ 两块同样对待。
+
 function matchesSide(area) {
   const side = props.sideOf(area.id) || ''
   return area.part === 'c' || !['左', '右'].includes(side) || bodySide(props.face, area.part) === side
 }
 const solidSelectedAreas = computed(() => areas.value.filter((area) => props.selected(area.id) && matchesSide(area) && props.enabled(area.id)))
+const hasSelection = computed(() => solidSelectedAreas.value.length > 0)
+const softSelectedAreas = computed(() => areas.value.filter((area) => props.selected(area.id) && !matchesSide(area) && props.enabled(area.id)))
 const activeAreas = computed(() => areas.value.filter((area) => area.id === props.active && matchesSide(area) && props.enabled(area.id)))
-/**
- * 当前**指向**的这块区域（按触 → 悬停 → 聚焦的优先级取第一个），没指向就是 null。
- * 名称**不画在图里**——画在图里就一定会遮住人体（原先气泡固定在被点区域上方 22 单位处，
- * 悬停"腹部"时盖住的正是"胸部"，还因为小尺寸下反向放大文字而占到图宽的 38%）。
- * 这里只把"指向了谁"告诉父组件，由它在**图外固定那一行**渲染名字。
- */
+const litHoverAreas = computed(() =>
+  areas.value.filter((area) =>
+    !props.selected(area.id) &&
+    props.enabled(area.id) &&
+    (hoveredKey.value === area.key || touchedKey.value === area.key || props.preview(area.id))
+  )
+)
+
 const pointed = computed(() => {
   const key = touchedKey.value || hoveredKey.value || focusedKey.value
   const area = areas.value.find((item) => item.key === key && props.enabled(item.id))
   return area ? area.label : null
 })
-// immediate：切换正反面会换掉组件实例，新实例挂载时要把上一次的指向清掉，否则图外那行会留着旧名字。
 watch(pointed, (label) => emit('point', label), { immediate: true })
 function areaClasses(area) {
   return {
@@ -244,11 +430,9 @@ function onAreaKey(e, area) {
 }
 let figureObserver = null
 onMounted(() => {
-  // SVG 会随画布缩小，反向补偿文字尺寸，让**图下缘的左右方位标注**保持可读。
-  // （原先这套反向放大还被用来给图内气泡推算尺寸，气泡移出图外后只剩这一处消费者。）
   figureObserver = new ResizeObserver(() => {
     const rect = figureEl.value?.getBoundingClientRect()
-    if (rect?.width && rect.height) textScale.value = 1 / Math.min(rect.width / 240, rect.height / 608)
+    if (rect?.width && rect.height) textScale.value = 1 / Math.min(rect.width / 200, rect.height / 420)
   })
   figureObserver.observe(figureEl.value)
 })
@@ -257,34 +441,34 @@ onBeforeUnmount(() => figureObserver?.disconnect())
 
 <style scoped>
 .p-body { display: block; width: 100%; height: 100%; min-height: 0; overflow: visible; }
-.p-body__pieces { filter: drop-shadow(var(--sh-rest)); }
-.p-body__area { cursor: pointer; outline: none !important; }
-.p-body__region { fill: var(--body-skin); stroke: var(--body-gap); stroke-width: 2.4; stroke-linejoin: round; transition: fill .18s ease, opacity .18s ease; }
-.p-body__hit { fill: transparent; stroke: transparent; stroke-width: 10; pointer-events: all; }
-.p-body__area.is-selected .p-body__region { fill: var(--leaf); }
-.p-body__area.is-soft .p-body__region { fill: var(--leaf-soft); stroke: var(--leaf); stroke-dasharray: 4 3; }
-.p-body__area.is-disabled { cursor: default; }
-.p-body__area.is-disabled .p-body__region { opacity: .55; }
+.p-body__sculpture { filter: drop-shadow(var(--sh-body-drop)); }
+.p-body__base { transition: opacity .2s var(--ease-out); }
+.p-body__base.is-dimmed { opacity: .62; }
+.p-body__lit { transition: opacity .18s var(--ease-out); }
+.p-body__lit--hover { filter: saturate(1.5) brightness(1.04); opacity: .95; }
+.p-body__lit--selected { opacity: .98; }
+.p-body__disabledfill { opacity: .65; pointer-events: none; }
+.p-body__soft { fill: var(--body-sel-soft); fill-opacity: .42; stroke: var(--body-sel); stroke-width: 1.5; stroke-dasharray: 4 3; pointer-events: none; }
 .p-body__patternbase { fill: var(--body-skin); }
-.p-body__patternline { fill: none; stroke: var(--line-2); stroke-width: 1.2; }
-.p-body__detail { fill: none; stroke: var(--leaf-deep); stroke-width: 1; opacity: .28; pointer-events: none; }
-.p-body__badges { pointer-events: none; }
-.p-body__badges circle { fill: var(--surface); }
-.p-body__badges path { fill: none; stroke: var(--leaf-deep); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.p-body__patternline { fill: none; stroke: var(--line-2); stroke-width: 1.1; }
+.p-body__area { cursor: pointer; outline: none !important; }
+.p-body__area.is-disabled { cursor: default; }
+.p-body__hit { fill: transparent; stroke: transparent; stroke-width: 8; pointer-events: all; }
+.p-body__selrings, .p-body__hoverrings { pointer-events: none; }
+.p-body__selring-halo { fill: none; stroke: var(--surface); stroke-width: 3.2; stroke-linejoin: round; opacity: .92; }
+.p-body__selring-edge { fill: none; stroke: var(--body-sel-stroke); stroke-width: 1.75; stroke-linejoin: round; }
+.p-body__hoverring { fill: none; stroke: var(--leaf); stroke-width: 1.4; stroke-linejoin: round; opacity: .75; }
+.p-body__badges { pointer-events: none; filter: drop-shadow(var(--sh-rest)); }
+.p-body__badgehalo { fill: var(--body-sel); opacity: .22; }
+.p-body__badgebg { fill: var(--body-sel); stroke: var(--surface); stroke-width: 1.8; }
+.p-body__badgecheck { fill: none; stroke: var(--on-accent); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .p-body__rings { pointer-events: none; }
-.p-body__ring { fill: none; stroke-width: 2.5; stroke-linejoin: round; transition: stroke .18s ease; }
-/* 「正在编辑」环：只靠描边颜色与投影区分，不做任何几何动效——
-   点一下就缩一圈（1.025→1）会让患者以为图在动、以为自己点错了。 */
-.p-body__ring--active { stroke: var(--leaf-deep); filter: drop-shadow(0 0 4px var(--leaf-glow)); }
+.p-body__ring { fill: none; stroke-width: 2.2; stroke-linejoin: round; transition: stroke .18s ease; }
+.p-body__ring--active { stroke: var(--body-sel-deep); filter: drop-shadow(0 0 5px var(--body-sel-glow)); }
 .p-body__ring--focus { stroke: var(--ink); }
 .p-body__sides { fill: var(--ink-2); font-family: var(--sans); pointer-events: none; letter-spacing: 0; }
-.p-body__area.is-preview:not(.is-disabled) .p-body__region { fill: var(--body-skin-hover); }
-@media (hover: hover) {
-  .p-body__area.is-hovered:not(.is-disabled) .p-body__region { fill: var(--body-skin-hover); }
-  .p-body__area.is-selected.is-hovered:not(.is-disabled) .p-body__region { fill: var(--leaf-deep); }
-  .p-body__area.is-soft.is-hovered:not(.is-disabled) .p-body__region { fill: var(--leaf-soft); }
-}
 @media (prefers-reduced-motion: reduce) {
-  .p-body__region { transition: none; animation: none !important; }
+  .p-body__base,
+  .p-body__lit { transition: none; animation: none !important; }
 }
 </style>

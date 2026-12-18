@@ -441,15 +441,15 @@ async function submit() {
   pointer-events: none;
   overflow: hidden;
   background:
-    radial-gradient(circle at 28% 36%, rgba(20, 184, 166, .10) 0%, transparent 48%),
-    radial-gradient(circle at 76% 78%, rgba(217, 125, 50, .08) 0%, transparent 44%),
-    radial-gradient(circle at 60% 12%, rgba(15, 123, 108, .07) 0%, transparent 40%),
+    radial-gradient(circle at 28% 36%, rgba(182, 211, 223, .36) 0%, transparent 48%),
+    radial-gradient(circle at 76% 78%, rgba(184, 115, 36, .06) 0%, transparent 44%),
+    radial-gradient(circle at 60% 12%, rgba(31, 110, 140, .09) 0%, transparent 40%),
     var(--bg);
 }
 .p-login__grid {
   position: absolute;
   inset: 0;
-  background-image: radial-gradient(rgba(15, 123, 108, .11) 1px, transparent 1px);
+  background-image: radial-gradient(rgba(91, 116, 130, .14) 1px, transparent 1px);
   background-size: 28px 28px;
   -webkit-mask-image: radial-gradient(ellipse 80% 76% at 44% 50%, #000 18%, transparent 86%);
   mask-image: radial-gradient(ellipse 80% 76% at 44% 50%, #000 18%, transparent 86%);
@@ -498,15 +498,15 @@ async function submit() {
   border-radius: 50%;
   background: var(--leaf);
   border: 2px solid var(--surface);
-  box-shadow: 0 0 0 4px rgba(15, 123, 108, .18), 0 4px 12px rgba(15, 123, 108, .25);
+  box-shadow: 0 0 0 4px rgba(31, 110, 140, .18), 0 4px 12px rgba(31, 110, 140, .24);
 }
 .p-login__hud-node.is-apricot .p-login__hud-anchor {
   background: var(--apricot);
-  box-shadow: 0 0 0 4px rgba(217, 125, 50, .22), 0 4px 12px rgba(217, 125, 50, .28);
+  box-shadow: 0 0 0 4px rgba(184, 115, 36, .20), 0 4px 12px rgba(184, 115, 36, .26);
 }
 .p-login__hud-node.is-alert .p-login__hud-anchor {
   background: var(--alert);
-  box-shadow: 0 0 0 4px rgba(196, 69, 54, .22), 0 4px 12px rgba(196, 69, 54, .28);
+  box-shadow: 0 0 0 4px rgba(158, 59, 59, .20), 0 4px 12px rgba(158, 59, 59, .26);
 }
 .p-login__hud-anchor::after {
   content: '';
@@ -529,12 +529,12 @@ async function submit() {
   top: 4px;
   width: 24px;
   height: 1px;
-  background: linear-gradient(90deg, rgba(15, 123, 108, .48), rgba(15, 123, 108, .14));
+  background: linear-gradient(90deg, rgba(31, 110, 140, .48), rgba(31, 110, 140, .14));
 }
 .p-login__hud-node.is-left .p-login__hud-stem {
   left: auto;
   right: 10px;
-  background: linear-gradient(270deg, rgba(15, 123, 108, .48), rgba(15, 123, 108, .14));
+  background: linear-gradient(270deg, rgba(31, 110, 140, .48), rgba(31, 110, 140, .14));
 }
 .p-login__hud-card {
   position: absolute;
@@ -547,9 +547,9 @@ async function submit() {
   padding: 6px 12px;
   border-radius: var(--r-full);
   border: 1px solid rgba(255, 255, 255, .88);
-  background: rgba(255, 255, 255, .78);
+  background: rgba(252, 254, 255, .82);
   backdrop-filter: blur(12px);
-  box-shadow: 0 8px 24px rgba(17, 38, 32, .08), inset 0 1px 0 rgba(255, 255, 255, .9);
+  box-shadow: 0 8px 24px rgba(24, 32, 38, .08), inset 0 1px 0 rgba(255, 255, 255, .9);
   font-size: 11.5px;
   font-weight: 500;
   color: var(--ink);
@@ -650,8 +650,8 @@ async function submit() {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #14B8A6;
-  box-shadow: 0 0 8px #14B8A6;
+  background: #4BA3C3;
+  box-shadow: 0 0 8px #4BA3C3;
 }
 .p-login__ghost-link {
   display: inline-flex;
@@ -763,8 +763,8 @@ async function submit() {
   color: var(--ink);
 }
 .p-login__chapter.is-on {
-  border-color: rgba(15, 123, 108, .36);
-  background: rgba(255, 255, 255, .94);
+  border-color: rgba(31, 110, 140, .34);
+  background: rgba(252, 254, 255, .94);
   color: var(--leaf-deep);
   font-weight: 600;
   box-shadow: var(--sh-rest);
@@ -780,7 +780,7 @@ async function submit() {
   bottom: 0;
   width: 100%;
   height: 2.5px;
-  background: linear-gradient(90deg, var(--leaf), #14B8A6);
+  background: linear-gradient(90deg, var(--leaf), #4BA3C3);
   transform-origin: left center;
   animation: loginChapterBar linear forwards;
 }
@@ -802,13 +802,13 @@ async function submit() {
   position: relative;
   width: 100%;
   padding: 30px 28px 22px;
-  background: rgba(255, 255, 255, .86);
+  background: rgba(252, 254, 255, .88);
   backdrop-filter: blur(22px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, .9);
   border-radius: var(--r-lg);
   box-shadow:
-    0 24px 60px rgba(17, 38, 32, .10),
-    0 4px 14px rgba(17, 38, 32, .04),
+    0 24px 60px rgba(24, 32, 38, .09),
+    0 4px 14px rgba(24, 32, 38, .04),
     inset 0 1px 0 rgba(255, 255, 255, .95);
 }
 .p-login__card::before {
@@ -819,8 +819,8 @@ async function submit() {
   padding: 1.5px;
   background: radial-gradient(
     340px circle at var(--mx, 50%) var(--my, 15%),
-    rgba(20, 184, 166, .45),
-    rgba(217, 125, 50, .16) 35%,
+    rgba(31, 110, 140, .38),
+    rgba(184, 115, 36, .14) 35%,
     transparent 70%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
@@ -835,7 +835,7 @@ async function submit() {
   right: 28px;
   height: 3px;
   border-radius: 0 0 4px 4px;
-  background: linear-gradient(90deg, var(--leaf), #14B8A6 70%, var(--apricot));
+  background: linear-gradient(90deg, var(--leaf), #4BA3C3 70%, var(--apricot));
 }
 .p-login__hd {
   display: flex;

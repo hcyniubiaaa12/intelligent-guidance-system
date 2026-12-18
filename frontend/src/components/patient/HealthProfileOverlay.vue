@@ -1004,11 +1004,12 @@ async function saveThenClose() {
 }
 .p-hp__side {
   flex: none;
-  width: 224px;
+  width: 228px;
   display: flex;
   flex-direction: column;
-  padding: 18px 12px 16px;
-  background: var(--stage);
+  padding: 20px 14px 16px;
+  background: var(--rail);
+  border-right: 1px solid var(--border-subtle);
   overflow-y: auto;
 }
 .p-hp__brand {
@@ -1056,16 +1057,20 @@ async function saveThenClose() {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 9px 10px;
-  border: 0;
+  padding: 10px 11px;
+  border: 1px solid transparent;
   border-radius: var(--r-sm);
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: background .18s ease;
+  transition: background .18s ease, box-shadow .18s ease, border-color .18s ease;
 }
-.p-hp__tab:hover { background: var(--hover-soft); }
-.p-hp__tab.is-on { background: var(--leaf-soft); }
+.p-hp__tab:hover { background: var(--hover-rail); }
+.p-hp__tab.is-on {
+  background: var(--surface);
+  border-color: var(--border-subtle);
+  box-shadow: var(--sh-pill);
+}
 .p-hp__tabicon {
   flex: none;
   display: flex;
@@ -1127,10 +1132,9 @@ async function saveThenClose() {
 /* 关闭按钮浮在右栏右上角（参考控制台的 X 位），页头右侧留出它的宽度 */
 .p-hp__close {
   position: absolute;
-  top: 12px;
-  right: 14px;
+  top: 14px;
+  right: 16px;
   z-index: 2;
-  border-radius: var(--r-xs);
 }
 
 /* ---------- 右栏 ---------- */
@@ -1139,7 +1143,7 @@ async function saveThenClose() {
   min-width: 0;
   min-height: 0; /* 窄屏 column 布局下，内容区要靠它才能自己滚 */
   display: flex;
-  background: var(--bg);
+  background: var(--stage);
 }
 /* 第二、三页的插槽：v-show 的容器只要 flex:1，真正的页布局由子组件的
    `.p-hp__panel`（patient.css §3.11）承担——不套两层同名容器 */
@@ -1492,12 +1496,12 @@ async function saveThenClose() {
 .p-hp__btn:disabled { color: var(--ink-3); cursor: not-allowed; }
 .p-hp__btn--primary {
   border-color: transparent;
-  background: var(--leaf);
+  background: var(--leaf-grad);
   color: var(--on-accent);
   font-weight: 600;
   box-shadow: var(--sh-primary);
 }
-.p-hp__btn--primary:hover:not(:disabled) { background: var(--leaf-deep); color: var(--on-accent); }
+.p-hp__btn--primary:hover:not(:disabled) { background: var(--leaf-grad-hover); color: var(--on-accent); }
 .p-hp__btn--primary:disabled { background: var(--line); color: var(--ink-3); box-shadow: none; }
 .p-hp__btn--danger { border-color: transparent; background: transparent; color: var(--alert); }
 .p-hp__btn--danger:hover:not(:disabled) { border-color: var(--alert); color: var(--alert); }
@@ -1522,6 +1526,8 @@ async function saveThenClose() {
   .p-hp__side {
     width: auto;
     padding: 12px 12px 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
     overflow: visible;
   }
   .p-hp__brand { padding: 0 4px 12px; padding-right: 66px; }

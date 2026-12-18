@@ -1,6 +1,6 @@
 <template>
   <section class="p-card">
-    <!-- 档案硬警报：先说冲突，再给结论。无 alerts 不渲染空条（工单 10） -->
+    <!-- 档案硬警报：最高优先级，先于结论呈现 -->
     <div v-if="card.alerts && card.alerts.length" class="p-card__alerts">
       <p
         v-for="(a, i) in card.alerts.slice(0, 3)"
@@ -12,18 +12,28 @@
       </p>
     </div>
 
+    <!-- 1. 核心结论：大号科室名 + 把握度胶囊 -->
     <div class="p-card__head">
-      <div>
-        <div class="p-eyebrow">给您的导诊结论</div>
+      <div class="p-conc__titlecol">
+        <div class="p-eyebrow">建议挂号科室</div>
         <div class="p-card__dept">{{ card.dept }}</div>
       </div>
-      <div class="p-card__conf" :class="{ 'p-card__conf--low': isLow(card) }">
-        {{ confText(card.confidence) }}
+      <div class="p-card__conf p-conc__conf" :class="{ 'p-card__conf--low': isLow(card) }">
+        <span class="p-conc__conflabel">参考把握度</span>
+        <span>{{ confText(card.confidence) }}</span>
       </div>
     </div>
 
-    <!-- 置信度条列表 Top3 -->
-    <div class="p-bars">
+    <!-- 2. 一句话导诊理由 -->
+    <p v-if="card.note" class="p-card__note p-conc__note">{{ card.note }}</p>
+
+    <!-- 3. 健康档案参考行 -->
+    <p v-if="card.profileText" class="p-card__profile">
+      已参考您的健康档案：{{ card.profileText }}
+    </p>
+
+    <!-- 4. Top3 候选科室匹配条 -->
+    <div v-if="card.top3 && card.top3.length" class="p-bars p-conc__bars">
       <div
         v-for="(c, k) in rankedTop3(card)"
         :key="c.deptId || c.name"
@@ -37,40 +47,14 @@
       </div>
     </div>
 
-    <p class="p-card__note">{{ card.note }}</p>
-
-    <!-- 脚注区：判断依据（无引用片段时不渲染空标题） -->
-    <div v-if="card.cites && card.cites.length" class="p-card__foot">
-      <span class="p-eyebrow">判断依据</span>
-      <p v-for="c in card.cites" :key="c.no" class="p-cite">
-        <span class="p-cite__no">注{{ c.no }}</span>
-        <span class="p-cite__title">{{ c.title }}</span>
-        <span class="p-cite__body">{{ c.content }}</span>
-      </p>
-    </div>
-
-    <!-- 健康档案：患者自述，不是医学证据。单独一行、标成「健康档案」，与「判断依据」分开 -->
-    <p v-if="card.profileText" class="p-card__profile">
-      已参考您的健康档案：{{ card.profileText }}
-    </p>
-
     <p v-if="isLow(card)" class="p-card__lowhint">
       信息有限，结果仅供参考，建议进一步咨询医生。
     </p>
 
-    <!-- 一键复制结论单（科室＋置信度＋依据），学 DS 的块级复制 -->
-    <CopyButton
-      class="p-card__copy"
-      :copied="copied"
-      aria-label="复制这条导诊结论"
-      text="复制结论"
-      @copy="copy"
-    />
-
-    <!-- 已挂号信息（实时与回放统一展示）：代挂且未改科可点「修改科室」，自挂或已改科一律只读锁定 -->
-    <div v-if="card.booked" class="p-card__visit">
-      <div class="p-card__visitmain">
-        <span class="p-card__visittxt">
+    <!-- 5. 已挂号状态条 -->
+    <div v-if="card.booked" class="p-conc__visit">
+      <div class="p-conc__visitmain">
+        <span class="p-conc__visittxt">
           就诊　{{ card.actualDept }}<template v-if="card.actualDeptLocation"> · {{ card.actualDeptLocation }}</template>
         </span>
         <span
@@ -90,15 +74,45 @@
       </button>
     </div>
 
-    <!-- 进度提示只在页面顶部那一处（.p-steps）；卡内不再重复"三步陪伴带"，避免同一条流程讲两遍。 -->
-    <button
-      v-if="!replay && !card.booked"
-      class="p-btn p-card__go"
-      :disabled="!canRegister"
-      @click="emit('register')"
-    >
-      我陪您 · 去挂号
-    </button>
+    <!-- 6. 主行动坞：去挂号放在最顺手的位置 -->
+    <div class="p-conc__dock">
+      <CopyButton
+        class="p-conc__copy"
+        :copied="copied"
+        aria-label="复制这条导诊结论"
+        text="复制结论"
+        @copy="copy"
+      />
+      <button
+        v-if="!replay && !card.booked"
+        class="p-btn p-conc__go"
+        :disabled="!canRegister"
+        @click="emit('register')"
+      >
+        <span>去挂号</span>
+        <span aria-hidden="true">→</span>
+      </button>
+    </div>
+
+    <!-- 7. 判断依据默认折叠，按需展开，避免长卡片产生压迫感 -->
+    <div v-if="card.cites && card.cites.length" class="p-card__foot p-conc__foot">
+      <button
+        type="button"
+        class="p-conc__citetoggle"
+        :aria-expanded="citesOpen"
+        @click="citesOpen = !citesOpen"
+      >
+        <span>查看判断依据（共 {{ card.cites.length }} 条医学参考）</span>
+        <span aria-hidden="true">{{ citesOpen ? '▴' : '▾' }}</span>
+      </button>
+      <div v-if="citesOpen" class="p-conc__citelist">
+        <p v-for="c in card.cites" :key="c.no" class="p-cite">
+          <span class="p-cite__no">注{{ c.no }}</span>
+          <span class="p-cite__title">{{ c.title }}</span>
+          <span class="p-cite__body">{{ c.content }}</span>
+        </p>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -109,29 +123,17 @@ import { copyToClipboard } from '../../utils/clipboard'
 import CopyButton from './CopyButton.vue'
 
 /**
- * 分诊结论卡（链路 A 的结论单，签名部件）。
- *
- * 卡体本身的样式（科室名、置信度块、Top3 并列条、判断依据、健康档案行）是**共享件**
- * `.p-card*`，见 `patient.css` §3.2；本组件只补三处页面私有的东西：
- * 复制按钮常显、就诊信息行、去挂号按钮的间距。
- *
- * 顶部三条并列候选的置信度条 = 侧栏标识里那三条横线，**与产品最强的记忆点同源**。
- *
- * 三处「只读」的口径由父页面用 props 决定，本组件不自己判断：
- * - `replay` 回放态：不出陪伴带、不出挂号按钮（翻旧账不该往前推流程）
- * - `canRegister` 只有**最新一张**卡能继续挂号（一个聊天页可先后承载多个会话与多张卡）
+ * 导诊结论卡：重点突出推荐科室与「去挂号」下一步，判断依据默认折叠收起。
  */
 const props = defineProps({
-  /** 对话条目本身：{ recordId, card } —— 挂号跳转要 recordId 与 card 一起带走 */
   entry: { type: Object, required: true },
-  /** 正在看历史（只读回放） */
   replay: { type: Boolean, default: false },
-  /** 是否是最新一张卡（决定去挂号按钮可用） */
   canRegister: { type: Boolean, default: false }
 })
 const emit = defineEmits(['register', 'modify'])
 
 const card = computed(() => props.entry.card)
+const citesOpen = ref(false)
 
 const bookedBadgeText = computed(() => {
   if (card.value.modifiable) return '已代挂 · 可改 1 次'
@@ -139,7 +141,6 @@ const bookedBadgeText = computed(() => {
   return '已挂号 · 已锁定'
 })
 
-/** 复制态自己管：这张卡的复制与对话流里那些气泡的复制互不相干，1.5s 后复位 */
 const copied = ref(false)
 let timer = null
 async function copy() {
@@ -153,31 +154,130 @@ onBeforeUnmount(() => clearTimeout(timer))
 </script>
 
 <style scoped>
-/* 结论卡的复制**常显**：卡是"交代"，hover 才出现会让人找不到 */
-.p-card__copy { margin-top: 12px; opacity: 1; }
-/* 已挂号就诊信息行（实时与回放统一：1px 实线与上方内容分开——它是"这次真的挂了号"的事实） */
-.p-card__visit {
+.p-conc__titlecol {
+  min-width: 0;
+}
+
+.p-conc__conf {
+  gap: 6px;
+}
+
+.p-conc__conflabel {
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: .85;
+}
+
+.p-conc__note {
+  margin-bottom: 16px;
+}
+
+.p-conc__bars {
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
+.p-conc__visit {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding: 12px 16px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-2);
 }
-.p-card__visitmain {
+
+.p-conc__visitmain {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.p-card__visittxt {
-  letter-spacing: .04em;
+
+.p-conc__visittxt {
+  font-weight: 600;
+  color: var(--ink);
 }
-/* 卡里最后那个主操作（陪伴带之后），与陪伴带保持一个档位的间距 */
-.p-card__go { margin-top: 16px; }
+
+.p-conc__dock {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.p-conc__copy {
+  flex: none;
+  margin-top: 0;
+  min-height: 46px;
+  padding: 0 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-weight: 600;
+  opacity: 1;
+}
+
+.p-conc__copy:hover {
+  border-color: var(--leaf);
+  background: var(--leaf-soft);
+  color: var(--leaf-deep);
+}
+
+.p-conc__go {
+  flex: 1;
+}
+
+.p-conc__foot {
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+.p-conc__citetoggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: color .16s ease;
+}
+
+.p-conc__citetoggle:hover {
+  color: var(--leaf-deep);
+}
+
+.p-conc__citelist {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .p-conc__conflabel {
+    display: none;
+  }
+  .p-conc__dock {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .p-conc__copy {
+    justify-content: center;
+  }
+}
 </style>

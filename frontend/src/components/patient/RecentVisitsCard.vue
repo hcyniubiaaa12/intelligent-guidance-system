@@ -57,15 +57,8 @@
 import { computed } from 'vue'
 import { normalizeVisits, visitBadge } from '../../utils/recentVisits'
 
-/**
- * 近期就诊速览卡（`recent_visits` 工具的轻量结构化呈现）。
- *
- * 视觉层级刻意轻于导诊结论卡（`ConclusionCard`）：无 3px 玉绿顶边、无杏色读数、无大主按钮，
- * 避免与「本次导诊结论」抢主视觉；带 `sessionId` 且非当前会话时支持一键跳转回放。
- */
 const props = defineProps({
   visits: { type: Array, default: () => [] },
-  /** 当前正在查看的会话 id：避免点自己触发无意义重载 */
   currentSessionId: { type: String, default: '' }
 })
 const emit = defineEmits(['openSession'])
@@ -77,13 +70,13 @@ const canOpen = (v) => Boolean(v.sessionId && v.sessionId !== props.currentSessi
 
 <style scoped>
 .p-visits {
-  margin-left: 42px; /* 与导诊助手正文列左缘对齐（30px 头像 + 12px 间距） */
+  margin-left: 46px;
   max-width: 620px;
-  padding: 14px 16px 10px;
+  padding: 16px 18px 10px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  box-shadow: var(--sh-rest);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-card);
 }
 .p-visits__hd {
   display: flex;
@@ -91,38 +84,39 @@ const canOpen = (v) => Boolean(v.sessionId && v.sessionId !== props.currentSessi
   justify-content: space-between;
   gap: 12px;
   padding-bottom: 10px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .p-visits__title {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .06em;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
   color: var(--leaf-deep);
 }
 .p-visits__meta {
   font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-3);
 }
 .p-visits__list {
   list-style: none;
-  margin: 4px 0 0;
+  margin: 6px 0 0;
   padding: 0;
 }
 .p-visits__item + .p-visits__item {
-  border-top: 1px dashed var(--line);
+  border-top: 1px solid var(--border-subtle);
 }
 .p-visits__row {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 44px; /* 触控目标 ≥ 44px */
-  padding: 8px 6px;
+  min-height: 44px;
+  padding: 8px 8px;
   border: 0;
-  border-radius: var(--r-xs);
+  border-radius: var(--r-sm);
   background: transparent;
   font-family: var(--sans);
   text-align: left;
@@ -133,11 +127,11 @@ const canOpen = (v) => Boolean(v.sessionId && v.sessionId !== props.currentSessi
   transition: background .18s ease, color .18s ease;
 }
 .p-visits__row--link:hover {
-  background: var(--hover-soft);
+  background: var(--surface-soft);
 }
 .p-visits__row--link:hover .p-visits__go {
   color: var(--leaf-deep);
-  transform: translateX(2px);
+  transform: translateX(3px);
 }
 .p-visits__dot {
   flex: none;
@@ -150,6 +144,7 @@ const canOpen = (v) => Boolean(v.sessionId && v.sessionId !== props.currentSessi
 .p-visits__dot.is-followed {
   border-color: var(--leaf);
   background: var(--leaf);
+  box-shadow: 0 0 0 3px var(--leaf-glow);
 }
 .p-visits__main {
   flex: 1;
@@ -161,7 +156,7 @@ const canOpen = (v) => Boolean(v.sessionId && v.sessionId !== props.currentSessi
 }
 .p-visits__dept {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ink);
 }
 .p-visits__badge {
@@ -169,11 +164,12 @@ const canOpen = (v) => Boolean(v.sessionId && v.sessionId !== props.currentSessi
   line-height: 1.5;
 }
 .p-visits__badge--followed {
-  padding: 1px 8px;
+  padding: 2px 9px;
   border-radius: var(--r-full);
   background: var(--leaf-soft);
+  border: 1px solid var(--leaf-line);
   color: var(--leaf-deep);
-  font-weight: 500;
+  font-weight: 600;
 }
 .p-visits__badge--switched {
   color: var(--ink-3);
@@ -191,15 +187,15 @@ const canOpen = (v) => Boolean(v.sessionId && v.sessionId !== props.currentSessi
 }
 .p-visits__go {
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--ink-2);
-  transition: color .18s ease, transform .18s ease;
+  transition: color .18s ease, transform .18s var(--ease-out);
 }
 
 @media (max-width: 520px) {
   .p-visits {
     margin-left: 0;
-    padding: 12px 14px 8px;
+    padding: 14px;
   }
   .p-visits__row {
     flex-wrap: wrap;

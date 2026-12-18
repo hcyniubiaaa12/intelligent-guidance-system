@@ -1,102 +1,134 @@
 /* ============================================================
-   患者端「导诊伙伴」（方向 04）—— 令牌与共享部件
-   规范：.claude/rules/前端设计方案.md 第 1–5 章
-   视觉参考稿：前端方案/重设计-四方向草案/04-导诊伙伴-亲和陪伴.html
-              （点时间产物，落地后不维护；与本文冲突以规范为准）
-   作用域：全部规则挂在 .patient-root 下，与管理端样式互不干扰。
-           患者端令牌只在 .patient-root 一处定义——**不能挂 :root**：
-           管理端 element-override.css 已在 :root 定义了 --bg / --ink / --line 等同名令牌，
-           挂 :root 会与它撞名。患者端浮层都是页面内浮层（不 teleport），单作用域够用。
+   患者端「冬日冰瓷 · Spatial Porcelain & Otaru Ice」设计系统
+   色调基准：岩井俊二 +2EV（#EBF4F8 / #B6D3DF / #5B7482 / #182026）+ #1F6E8C 冰川青焦点
+   作用域：全部令牌仅定义在 .patient-root（严禁定义 :root），与管理端互不干扰。
    ============================================================ */
 
 .patient-root {
-  /* ---------- §2.1 色板 · 青竹绿「导诊伙伴」（每项一个值，零硬编码散落）---------- */
-  --bg: #F0F2F1;              /* 页面底：中性雾白，避免青绿背景与主色叠加发闷 */
-  --stage: #FFFFFF;           /* 对话舞台：与页面底拉开干净的明度差 */
-  --stage-aura: radial-gradient(ellipse 74% 40% at 50% 0%, rgba(0, 124, 88, .075), transparent 72%);
-  --rail: #E7EAE9;            /* 左侧栏：中性薄荷灰；不再抢主按钮的绿色 */
-  --rail-pill: rgba(0, 124, 88, .065); /* 分段切换器凹槽底 */
-  --body-skin: #E8ECEA;       /* 人体图未选区域：灰青肤色，在白色舞台上清楚分区 */
-  --body-skin-hover: #D2E7DE; /* 人体图悬停：青竹浅底 */
-  --body-gap: var(--stage);   /* 人体分块之间的缝，与画布底色相同 */
-  --surface: #FFFFFF;         /* 卡片 / 结论卡 / 输入区 / 浮层 */
-  --ink: #17211C;             /* 主文字：深墨绿 */
-  --ink-2: #495A51;           /* 次要文字、标签、说明 */
-  --ink-3: #5F7268;           /* 三级文字：时间、占位、小标注 */
-  --line: #DCE2DE;            /* 分隔线、卡片描边 */
-  --line-2: #C0CBC5;           /* 强调描边：悬停/选中边界、浮动件轮廓 */
-  --leaf: #007C58;            /* 唯一主色（青竹绿）：主按钮、用户气泡、当前态、Top1 */
-  --leaf-deep: #055C41;       /* 主色深一档：hover、选中与强调文字 */
-  --leaf-grad: linear-gradient(135deg, #007C58 0%, #128165 100%); /* 主行动卡柔和斜光 */
-  --leaf-soft: #E2F2EA;       /* 主色浅底：陪伴带底、引用竖线、注号底、助手头像底 */
-  --leaf-line: #B4DDC9;       /* 派生：浅青，用在条形填充与连接线 */
-  --leaf-glow: rgba(0, 124, 88, .16); /* 派生：主色光晕（当前节点、聚焦）*/
-  --apricot: #C38410;         /* 读数暖金：置信度读数与健康档案行 */
-  --apricot-deep: #804F06;    /* 派生：暖金文字（apricot-soft 上保持高对比）*/
-  --apricot-soft: #FFF3D7;    /* 派生：浅金底（置信度读数块、健康档案行、推荐标签）*/
-  --alert: #970C25;           /* 危险色（深莓红）：错误、硬警报、低置信度、"退出"hover */
-  --alert-soft: #FFF0F1;      /* 危险色浅底 */
-  --mask: rgba(14, 22, 19, .46); /* 浮层遮罩 */
-  --on-accent: #FFFFFF;       /* 派生：主色实心底上的文字/图标 */
-  --scroll-thumb: rgba(0, 124, 88, .28);       /* 派生：滚动条滑块（与青竹绿配色协调） */
-  --scroll-thumb-hover: rgba(0, 124, 88, .48); /* 派生：滚动条滑块悬停/拖拽态 */
-  --hover-rail: rgba(255, 255, 255, .78);      /* 派生：侧栏条目悬停 */
-  --hover-soft: rgba(0, 124, 88, .06);      /* 派生：浅底条目悬停 */
-  --accent-wash: rgba(255, 255, 255, .18);     /* 主色按钮上的图标浅底 */
-  --on-accent-muted: rgba(255, 255, 255, .86); /* 主色按钮上的次要说明 */
-  --surface-soft: #F6F9F7;                     /* 画布直选：柔纸底 */
-  --canvas-bg: radial-gradient(circle at 50% 48%, rgba(0, 124, 88, .075) 0%, rgba(226, 242, 234, .24) 46%, transparent 74%), linear-gradient(180deg, #F6FAF8 0%, #EFF5F2 100%);
-  --arch-bg: linear-gradient(180deg, rgba(226, 243, 235, .95) 0%, rgba(239, 247, 243, .52) 100%);
-  --ring-line: rgba(0, 124, 88, .08);         /* 画布标尺内环 */
-  --ring-line-dash: rgba(0, 124, 88, .09);     /* 画布标尺虚线外环 */
-  --glass-chip: rgba(255, 255, 255, .88);      /* 悬浮热点胶囊底 */
-  --glass-pill-bg: rgba(22, 38, 31, .06);      /* 正反面切换凹槽底 */
-  --border-subtle: rgba(22, 38, 31, .09);      /* 极轻描边 */
-  --border-ready: rgba(0, 124, 88, .42);       /* 已解锁输入区描边 */
-  --border-arch: rgba(0, 124, 88, .11);        /* 导诊员圆拱底座描边 */
+  /* ---------- 1. 空间分层底色与磨砂玻璃 ---------- */
+  --bg: #EBF4F8;
+  --bg-subtle: #DFECF2;
+  --stage: #FCFEFF;
+  --stage-aura: radial-gradient(ellipse 84% 48% at 50% -6%, rgba(182, 211, 223, .34), rgba(31, 110, 140, .05) 48%, transparent 74%);
+  --stage-fade: linear-gradient(180deg, rgba(252, 254, 255, 0) 0%, rgba(252, 254, 255, .92) 40%, #FCFEFF 100%);
+  --rail: #EBF4F8;
+  --rail-pill: rgba(24, 32, 38, .055);
+  --surface: #FFFFFF;
+  --surface-soft: #EFF6F9;
+  --surface-hover: #E4F0F6;
+  --surface-glass: rgba(252, 254, 255, .82);
+  --surface-glass-strong: rgba(252, 254, 255, .94);
 
-  /* ---------- §2.2 字体（全局无衬线；字阶 26/19/14.5/13.5/12.5/11.5/10.5/10）---------- */
-  --sans: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  /* ---------- 2. 墨色与可读性层级（冬衣墨黑 / 浅雾青灰） ---------- */
+  --ink: #182026;
+  --ink-2: #4A606D;
+  --ink-3: #5B7482;
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
 
-  /* ---------- §2.3 圆角阶梯（部件只取一档）---------- */
+  /* ---------- 3. 光学细线与描边 ---------- */
+  --line: rgba(91, 116, 130, .16);
+  --line-2: rgba(91, 116, 130, .28);
+  --border-subtle: rgba(91, 116, 130, .11);
+  --border-glass: rgba(255, 255, 255, .88);
+  --border-ready: rgba(31, 110, 140, .42);
+  --border-arch: rgba(182, 211, 223, .45);
+
+  /* ---------- 4. 冰川青主焦点与小樽冰蓝（Otaru Ice & Glacier） ---------- */
+  --leaf: #1F6E8C;
+  --leaf-deep: #16536B;
+  --leaf-grad: linear-gradient(135deg, #257D9F 0%, #1B6582 100%);
+  --leaf-grad-hover: linear-gradient(135deg, #1F6E8C 0%, #155169 100%);
+  --leaf-soft: #E3F1F7;
+  --leaf-wash: rgba(31, 110, 140, .065);
+  --leaf-line: #B6D3DF;
+  --leaf-glow: rgba(31, 110, 140, .16);
+
+  /* ---------- 5. 语义辅色：微暖琥珀与冷暖平衡急症红 ---------- */
+  --apricot: #B87324;
+  --apricot-deep: #7C4A0E;
+  --apricot-soft: #FDF5EA;
+  --apricot-line: #EED4B0;
+  --alert: #9E3B3B;
+  --alert-soft: #FFF5F5;
+  --alert-line: #ECC6C2;
+
+  /* ---------- 6. 解剖画布与通用交互令牌 ---------- */
+  --body-skin: #CEE2EC;
+  --body-skin-hover: #B6D3DF;
+  --body-gap: #F4F9FC;
+  --canvas-bg: radial-gradient(circle at 50% 44%, rgba(182, 211, 223, .32) 0%, rgba(235, 244, 248, .55) 48%, transparent 76%), linear-gradient(180deg, #F3F8FB 0%, #EBF4F8 100%);
+  --canvas-grid: radial-gradient(rgba(91, 116, 130, .15) 1px, transparent 1px);
+  --arch-bg: linear-gradient(180deg, #E5F1F7 0%, rgba(235, 244, 248, .48) 100%);
+  --ring-line: rgba(91, 116, 130, .14);
+  --ring-line-dash: rgba(91, 116, 130, .18);
+  --glass-chip: rgba(252, 254, 255, .90);
+  --glass-pill-bg: rgba(24, 32, 38, .055);
+  --mask: rgba(24, 32, 38, .42);
+  --on-accent: #FCFEFF;
+  --accent-wash: rgba(252, 254, 255, .20);
+  --on-accent-muted: rgba(252, 254, 255, .86);
+  --hover-rail: rgba(252, 254, 255, .78);
+  --hover-soft: rgba(31, 110, 140, .065);
+  --scroll-thumb: rgba(91, 116, 130, .28);
+  --scroll-thumb-hover: rgba(31, 110, 140, .48);
+  --diagram-halo: radial-gradient(ellipse at center, rgba(182, 217, 234, .44), transparent 68%);
+  --sh-body-drop: 0 5px 7px rgba(102, 151, 175, .22);
+  --pin-dot: #528CA8;
+  --pin-dot-ring: 0 0 0 3.5px rgba(81, 137, 161, .20), 0 2px 3px rgba(90, 131, 148, .25);
+  --pin-dot-on: #1976A5;
+  --pin-dot-ring-on: 0 0 0 5px rgba(51, 126, 159, .33), 0 0 8px rgba(130, 223, 239, .85);
+  --pin-line: rgba(126, 164, 182, .66);
+  --pin-line-on: #53829D;
+  --pin-pill-bg: rgba(249, 253, 255, .84);
+  --body-sel: #C95B40;
+  --body-sel-deep: #9A3E28;
+  --body-sel-stroke: #B84D33;
+  --body-sel-soft: #FFF1EC;
+  --body-sel-line: #F0C2B3;
+  --body-sel-glow: rgba(201, 91, 64, .28);
+  --pin-dot-sel-ring: 0 0 0 5px rgba(201, 91, 64, .26), 0 2px 6px rgba(154, 62, 40, .25);
+  --pin-line-sel: #C95B40;
+
+  /* ---------- 7. 圆角与多层光学阴影 ---------- */
   --r-xs: 8px;
   --r-sm: 12px;
   --r-md: 16px;
-  --r-lg: 18px;
-  --r-xl: 22px;
+  --r-lg: 20px;
+  --r-xl: 24px;
+  --r-2xl: 28px;
   --r-full: 999px;
 
-  /* ---------- §2.5 阴影（细腻多层青墨柔影）---------- */
-  --sh-rest: 0 2px 10px rgba(17, 38, 32, .05), 0 1px 2px rgba(17, 38, 32, .03);
-  --sh-raised: 0 2px 8px rgba(17, 38, 32, .08);
-  --sh-primary: 0 6px 18px rgba(0, 124, 88, .2);
-  --sh-overlay: 0 20px 50px rgba(17, 38, 32, .16);
-  --sh-studio: 0 14px 38px -10px rgba(15, 42, 33, .075), 0 2px 8px rgba(15, 42, 33, .03);
-  --sh-focus: 0 0 0 4px rgba(0, 124, 88, .11), 0 12px 32px -8px rgba(0, 124, 88, .14);
-  --sh-avatar: 0 6px 12px rgba(13, 52, 39, .08);
-  --sh-pill: 0 2px 6px rgba(15, 42, 33, .05);
-  --sh-chip-on: 0 4px 12px rgba(0, 124, 88, .22);
+  --sh-rest: 0 1px 2px rgba(24, 32, 38, .035), 0 4px 14px -2px rgba(24, 32, 38, .045);
+  --sh-card: 0 1px 3px rgba(24, 32, 38, .04), 0 14px 36px -10px rgba(24, 32, 38, .065), inset 0 1px 0 rgba(255, 255, 255, .94);
+  --sh-raised: 0 2px 6px rgba(24, 32, 38, .05), 0 10px 24px -6px rgba(24, 32, 38, .065);
+  --sh-omnibox: 0 2px 8px rgba(24, 32, 38, .04), 0 18px 42px -10px rgba(24, 32, 38, .085), inset 0 1px 0 rgba(255, 255, 255, .96);
+  --sh-primary: 0 6px 16px -3px rgba(31, 110, 140, .28), 0 1px 2px rgba(31, 110, 140, .16), inset 0 1px 0 rgba(255, 255, 255, .24);
+  --sh-user-bubble: 0 6px 18px -4px rgba(31, 110, 140, .14), 0 1px 2px rgba(24, 32, 38, .05);
+  --sh-overlay: 0 28px 70px -14px rgba(24, 32, 38, .22), 0 4px 16px rgba(24, 32, 38, .08);
+  --sh-studio: 0 2px 6px rgba(24, 32, 38, .03), 0 22px 54px -14px rgba(24, 32, 38, .08), inset 0 1px 0 rgba(255, 255, 255, .96);
+  --sh-focus: 0 0 0 4px rgba(31, 110, 140, .13), 0 16px 38px -8px rgba(31, 110, 140, .15);
+  --sh-avatar: 0 8px 18px rgba(24, 32, 38, .09);
+  --sh-pill: 0 2px 8px rgba(24, 32, 38, .05), inset 0 1px 0 rgba(255, 255, 255, .88);
+  --sh-chip-on: 0 4px 14px -2px rgba(31, 110, 140, .26);
+  --sh-stage: 0 0 0 1px rgba(91, 116, 130, .11), 0 14px 40px -12px rgba(24, 32, 38, .075);
 
   min-height: 100vh;
-  min-height: 100dvh; /* 地址栏变化时仍保留可见的输入区，旧浏览器回落到 vh */
+  min-height: 100dvh;
   background: var(--bg);
   color: var(--ink);
   font-family: var(--sans);
   font-size: 15px;
-  line-height: 1.75;
+  line-height: 1.7;
   -webkit-font-smoothing: antialiased;
 }
 
-/* 键盘可达：focus-visible 用主色 2px 描边 */
 .patient-root *:focus-visible {
   outline: 2px solid var(--leaf);
   outline-offset: 2px;
 }
 
-/* 患者端统一滚动条：未滑动时完全隐藏，仅在滚动（.is-scrolling）或悬停/拖拽滑块时
-   显示青竹绿圆角细滑块，彻底消除各页原生灰轨道滚动条。
-   注意：Chromium 121+ 识别 scrollbar-width 会禁用 ::-webkit-scrollbar，因此仅用
-   @supports not selector(::-webkit-scrollbar) 为 Firefox 单独兜底。 */
+/* 患者端统一自适应滚动条（仅滚动或悬停时显现） */
 .patient-root::-webkit-scrollbar,
 .patient-root *::-webkit-scrollbar {
   width: 8px;
@@ -140,122 +172,195 @@
 }
 
 /* ============================================================
-   §3.x 共享部件
+   共享标签与顶栏
    ============================================================ */
-
-/* 标签保留小幅字距，文字本身不插空格，保证复制、搜索和读屏都连贯。 */
 .p-eyebrow {
   font-family: var(--sans);
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: .08em;
   color: var(--ink-2);
 }
 
-/* ---------- 顶栏（病历抬头式；对话页桌面端整条不渲染，见 §4.1）---------- */
 .p-topbar {
+  position: relative;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
+  padding: 10px 16px;
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .p-topbar__title {
-  font-size: 19px;
-  font-weight: 600;
-  letter-spacing: .02em;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  color: var(--ink);
 }
 .p-topbar__sub {
   font-family: var(--sans);
   font-size: 12px;
-  letter-spacing: .08em;
+  font-weight: 500;
+  letter-spacing: .04em;
   color: var(--ink-2);
 }
 .p-topbar__ops {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-height: 44px;
 }
-/* 昵称 = 入口：做成下划线文本而不是按钮，保持抬头式的安静。
-   触控目标靠 min-height 补足到 44px，下划线用 text-decoration 贴着文字，
-   不把 44px 的框画出来。 */
 .p-topbar__nick {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  padding: 0;
+  padding: 0 4px;
   background: none;
   border: none;
   font-family: var(--sans);
-  font-size: 12px;
-  letter-spacing: .08em;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--ink-2);
-  text-decoration: underline dashed var(--ink-3);
-  text-underline-offset: 3px;
+  text-decoration: underline dashed var(--line-2);
+  text-underline-offset: 4px;
   cursor: pointer;
   transition: color .18s ease;
 }
-.p-topbar__nick:hover { color: var(--leaf); }
+.p-topbar__nick:hover { color: var(--leaf-deep); }
 .p-topbar__logout {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  padding: 0 12px;
-  background: none;
+  min-height: 38px;
+  padding: 0 14px;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--r-xs);
+  border-radius: var(--r-full);
+  box-shadow: var(--sh-rest);
   font-family: var(--sans);
   font-size: 12px;
-  letter-spacing: .08em;
+  font-weight: 500;
   color: var(--ink-2);
   cursor: pointer;
-  transition: color .18s ease, border-color .18s ease;
+  transition: color .18s ease, border-color .18s ease, background .18s ease;
 }
 .p-topbar__logout:hover {
   color: var(--alert);
-  border-color: var(--alert);
+  border-color: var(--alert-line);
+  background: var(--alert-soft);
 }
-/* 游客态顶栏与左栏用户区同一口径：一句身份 + 唯一的「去登录」。
-   身份行是**文字不是入口**（它不指向任何地方，做成按钮就是个点不动的假控件）。 */
 .p-topbar__who {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   font-family: var(--sans);
   font-size: 12px;
-  letter-spacing: .08em;
   color: var(--ink-3);
 }
-/* 上下文修饰：这个位置已登录时是「退出」（危险色 hover），游客态是「去登录」——
-   同一形状、不同语义，不能沿用危险色的 hover。 */
-.p-topbar__logout--guest { color: var(--leaf-deep); }
-.p-topbar__logout--guest:hover { color: var(--leaf-deep); border-color: var(--leaf); }
+.p-topbar__logout--guest {
+  color: var(--leaf-deep);
+  border-color: var(--leaf-line);
+  background: var(--leaf-soft);
+  font-weight: 600;
+}
+.p-topbar__logout--guest:hover {
+  color: var(--on-accent);
+  border-color: var(--leaf);
+  background: var(--leaf);
+}
 
-/* ---------- §3.1 消息气泡与消息流 ---------- */
+/* ============================================================
+   消息流与对话气泡
+   ============================================================ */
 .p-thread {
   display: flex;
   flex-direction: column;
-  gap: 20px; /* 消息轮之间 20px */
-  padding: 20px 16px 8px;
+  gap: 24px;
+  padding: 24px 16px 16px;
 }
 
-/* 助手消息：直排文字，不带底色 */
+.p-ai,
+.p-notice {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.p-ai__ava,
+.p-notice__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-top: 2px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--sh-pill);
+}
+.p-ai__ava {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.p-ai__avaimg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.p-ai__bd,
+.p-notice__body {
+  flex: 1;
+  min-width: 0;
+}
+.p-notice__icon {
+  background: var(--alert-soft);
+  border-color: var(--alert-line);
+  color: var(--alert);
+}
+.p-notice__body {
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--alert-line);
+  background: var(--alert-soft);
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.p-notice__label {
+  margin-bottom: 2px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--alert);
+}
+
 .p-ai__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-family: var(--sans);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: .06em;
+  letter-spacing: .04em;
   color: var(--leaf-deep);
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 .p-ai__tag--paused {
   color: var(--ink-2);
 }
 .p-ai__text {
   font-size: 15px;
-  line-height: 1.75; /* 中老年患者阅读的正文统一字号与行高 */
+  line-height: 1.78;
+  color: var(--ink);
   white-space: pre-wrap;
 }
 .p-ai__paused-note {
@@ -269,176 +374,177 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 .p-ai__resume-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 44px; /* 触控目标 ≥ 44px */
-  padding: 0 16px;
+  min-height: 44px;
+  padding: 0 18px;
   border: 1px solid var(--leaf);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-full);
   background: var(--leaf-soft);
   color: var(--leaf-deep);
   font-family: var(--sans);
   font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: .06em;
+  letter-spacing: .04em;
   cursor: pointer;
-  transition: background .18s ease, border-color .18s ease, color .18s ease;
+  transition: background .18s ease, border-color .18s ease, color .18s ease, transform .18s var(--ease-out);
 }
 .p-ai__resume-btn:hover {
   background: var(--leaf);
   border-color: var(--leaf);
   color: var(--on-accent);
+  transform: translateY(-1px);
 }
 .p-ai__resume-hint {
   font-size: 12px;
   color: var(--ink-3);
 }
 
-/* 共用头像列 + 正文列。用语提醒只标红身份，不与医疗硬警报争夺正文层级。 */
-.p-ai, .p-notice { display: flex; gap: 12px; }
-.p-ai__ava, .p-notice__icon {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  margin-top: 4px;
-  border-radius: var(--r-full);
-}
-.p-ai__ava { background: var(--leaf-soft); color: var(--leaf-deep); }
-.p-ai__bd, .p-notice__body { flex: 1; min-width: 0; }
-.p-notice__icon { background: var(--alert-soft); color: var(--alert); }
-.p-notice__body {
-  font-size: 14px;
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-.p-notice__label {
-  margin-bottom: 4px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .06em;
-  color: var(--alert);
-}
-
-/* 用户消息：实心主色气泡，右下角小圆角（开口朝着说话的人，方向不许反）*/
 .p-user {
   align-self: flex-end;
-  max-width: 64%;
-  background: var(--leaf);
-  color: var(--on-accent);
-  padding: 12px 16px;
-  border-radius: var(--r-lg) var(--r-lg) 6px var(--r-lg);
+  max-width: 68%;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--leaf-line);
+  padding: 12px 18px;
+  border-radius: 20px 20px 6px 20px;
+  box-shadow: var(--sh-rest);
   font-size: 15px;
-  line-height: 1.75;
+  line-height: 1.7;
 }
 
-/* 追问：与普通回复同款，只加左侧竖线——这套语言里竖线表示"追问 / 引用" */
 .p-ask {
-  border-left: 3px solid var(--leaf-soft);
-  padding-left: 16px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--leaf);
+  border-radius: 4px var(--r-md) var(--r-md) 4px;
+  background: var(--leaf-wash);
   color: var(--ink);
 }
 
-/* SSE error：危险色描边块，说清原因与下一步 */
 .p-error {
-  border: 1px solid var(--alert);
+  border: 1px solid var(--alert-line);
+  border-left: 3.5px solid var(--alert);
   background: var(--alert-soft);
-  border-radius: var(--r-sm);
-  padding: 12px 16px;
+  border-radius: var(--r-md);
+  padding: 13px 16px;
   font-size: 13.5px;
-  line-height: 1.85;
+  line-height: 1.75;
   color: var(--alert);
 }
 .p-error__retry {
-  margin-left: 8px;
+  margin-left: 10px;
+  padding: 4px 12px;
+  border: 1px solid var(--alert-line);
+  border-radius: var(--r-full);
+  background: var(--surface);
   font-family: var(--sans);
   font-size: 12px;
-  letter-spacing: .06em;
+  font-weight: 600;
   color: var(--alert);
-  text-decoration: underline;
   cursor: pointer;
-  background: none;
-  border: none;
-  padding: 0;
+  transition: background .18s ease, border-color .18s ease;
+}
+.p-error__retry:hover {
+  border-color: var(--alert);
+  background: var(--alert-soft);
 }
 
-/* 一键复制（学 DS）：**桌面 hover 才浮现**，触屏常显。
-   放共享件而不是各页面自己写——用户气泡、AI 回复、追问、资料、结论卡五处都在用，
-   规则分裂在两处的话，改了共享件那几处会悄悄用旧的。
-   `.p-q`（用户气泡那一列）是对话页私有的，hover 浮现的那条选择器随它留在页面里。 */
 .p-act__btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  padding: 4px 0;
-  border: none;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-full);
   background: none;
   cursor: pointer;
   font-family: var(--sans);
   font-size: 12px;
-  letter-spacing: .08em;
+  font-weight: 500;
   color: var(--ink-3);
   opacity: 0;
-  transition: opacity .18s ease, color .18s ease;
+  transition: opacity .18s ease, color .18s ease, background .18s ease, border-color .18s ease;
 }
 .p-act__btn:hover,
 .p-act__btn.is-copied,
-.p-act__btn:focus-visible { color: var(--leaf-deep); }
+.p-act__btn:focus-visible {
+  color: var(--leaf-deep);
+  background: var(--hover-soft);
+  border-color: var(--leaf-line);
+}
 .p-act__btn.is-copied { opacity: 1; }
-/* 触屏没有 hover：复制按钮常显——这时候它就是**真控件**，命中区必须补到 44px
-   （桌面端是 hover 才出现的辅助动作，鼠标不需要那么大的靶子，保持紧凑） */
 @media (hover: none) {
   .p-act__btn { opacity: 1; min-height: 44px; }
 }
 
-/* ---------- §3.2 推荐卡 ---------- */
+/* ============================================================
+   导诊结论卡（Editorial Clinical Card）
+   ============================================================ */
 .p-card {
+  position: relative;
+  overflow: hidden;
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-top: 3px solid var(--leaf);
-  border-radius: var(--r-lg);
-  padding: 20px 22px;
-  box-shadow: var(--sh-rest);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-xl);
+  padding: 24px 26px;
+  box-shadow: var(--sh-card);
+}
+.p-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: var(--leaf-grad);
 }
 .p-card__head {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: 16px;
+  margin-bottom: 18px;
 }
 .p-card__dept {
-  margin-top: 8px;
-  font-size: 26px; /* 巨型：一屏最大的那句话 */
-  font-weight: 600;
-  letter-spacing: .01em;
-  line-height: 1.3;
+  margin-top: 6px;
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  line-height: 1.25;
+  color: var(--ink);
 }
-/* 结论读数：暖金专属用途。紧凑版（不换标记也能吃到新语言）*/
 .p-card__conf {
   flex: none;
   display: inline-flex;
   align-items: center;
-  padding: 8px 12px;
+  padding: 8px 14px;
   background: var(--apricot-soft);
-  border-radius: var(--r-sm);
+  border: 1px solid var(--apricot-line);
+  border-radius: var(--r-md);
   font-family: var(--sans);
-  font-size: 19px;
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 1.2;
   color: var(--apricot-deep);
 }
-.p-card__conf--low { color: var(--alert); }
+.p-card__conf--low {
+  background: var(--alert-soft);
+  border-color: var(--alert-line);
+  color: var(--alert);
+}
 
-/* 并列候选条（Top3）*/
 .p-bars {
-  margin: 0 0 16px;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
   display: flex;
   flex-direction: column;
   gap: 11px;
@@ -446,32 +552,34 @@
 .p-bar {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
 }
-/* 名次：序号圆点。Top1 用主色实心——顺序一旦乱了，患者得看得出哪条是首选 */
 .p-bar__rank {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--r-full);
-  background: var(--rail);
+  background: var(--surface);
+  border: 1px solid var(--line);
   color: var(--ink-2);
   font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 700;
   line-height: 1;
 }
 .p-bar--top .p-bar__rank {
-  background: var(--leaf);
+  background: var(--leaf-grad);
+  border-color: transparent;
   color: var(--on-accent);
+  box-shadow: var(--sh-chip-on);
 }
 .p-bar__name {
-  width: 112px;
+  width: 116px;
   flex: none;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
@@ -479,8 +587,8 @@
 }
 .p-bar__track {
   flex: 1;
-  height: 9px;
-  background: var(--rail);
+  height: 10px;
+  background: var(--bg-subtle);
   border-radius: var(--r-full);
   overflow: hidden;
 }
@@ -489,179 +597,193 @@
   height: 100%;
   background: var(--leaf-line);
   border-radius: var(--r-full);
-  transition: width .36s ease;
+  transition: width .42s var(--ease-out);
 }
 .p-bar__pct {
   flex: none;
-  width: 44px;
+  width: 46px;
   text-align: right;
   font-family: var(--sans);
-  font-size: 12px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-2);
 }
 .p-bar--top .p-bar__name {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 700;
 }
-.p-bar--top .p-bar__fill { background: var(--leaf); }
+.p-bar--top .p-bar__fill { background: var(--leaf-grad); }
 .p-bar--top .p-bar__pct {
   color: var(--leaf-deep);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .p-card__note {
-  font-size: 13.5px;
-  line-height: 1.85;
+  font-size: 14px;
+  line-height: 1.82;
   color: var(--ink);
 }
 
-/* 判断依据脚注：1px 实线（旧方案的 dashed 作废）+ 注N + 标题 + 原文 */
 .p-card__foot {
-  margin-top: 16px;
+  margin-top: 18px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
 .p-card__foot .p-eyebrow {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 .p-cite {
-  font-size: 12px;
-  line-height: 1.8;
+  padding: 10px 14px;
+  border-radius: var(--r-sm);
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  line-height: 1.75;
   color: var(--ink-2);
 }
 .p-cite + .p-cite { margin-top: 8px; }
 .p-cite__no {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   margin-right: 8px;
-  padding: 4px 8px;
-  border-radius: var(--r-xs);
+  padding: 2px 8px;
+  border-radius: var(--r-full);
   background: var(--leaf-soft);
   color: var(--leaf-deep);
   font-family: var(--sans);
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 700;
   line-height: 1.5;
 }
-/* 标题一行，原文另起一段：原文可能 400 字，跟标题挤在一行会读不成句 */
 .p-cite__title {
   color: var(--ink);
   font-weight: 600;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .p-cite__body {
   display: block;
-  margin-top: 4px;
+  margin-top: 6px;
   color: var(--ink-2);
-  /* 原文是"引用"，用左侧细线把它与结论正文区分开——与追问同一套语言 */
-  border-left: 2px solid var(--leaf-soft);
+  border-left: 2px solid var(--leaf-line);
   padding-left: 12px;
 }
 .p-card__lowhint {
   margin-top: 12px;
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--alert);
 }
 
-/* ---------- 结论卡顶部：档案硬警报（工单 10）----------
-   先说冲突、再给结论：患者不该滚到卡片底部才知道"片段提到的药我过敏"。
-   无 alerts 时整块不渲染（前端不画空警示条）。最多 3 条由后端与控制双保险。*/
 .p-card__alerts {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 .p-card__alert {
   margin: 0;
   padding: 12px 16px;
-  border-left: 3px solid var(--alert);
-  border-radius: var(--r-xs);
+  border: 1px solid var(--alert-line);
+  border-left: 3.5px solid var(--alert);
+  border-radius: var(--r-sm);
   background: var(--alert-soft);
   color: var(--alert);
-  font-size: 12.5px;
-  line-height: 1.8;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.75;
 }
-/* 相关提醒（advisory）走主色浅底：它说的是"与您提到的 X 相关"，不是禁忌 */
 .p-card__alert--advisory {
+  border-color: var(--leaf-line);
   border-left-color: var(--leaf);
   background: var(--leaf-soft);
   color: var(--leaf-deep);
 }
 
-/* 健康档案行：患者自述、不是证据。用暖金底块与「判断依据」分开
-   （旧方案靠"实线 vs 虚线"区分，这里改用"暖金块 vs 脚注"区分，效果同一件事）*/
 .p-card__profile {
   margin-top: 16px;
   padding: 12px 16px;
   background: var(--apricot-soft);
-  border-radius: var(--r-sm);
-  font-size: 12px;
-  line-height: 1.8;
+  border: 1px solid var(--apricot-line);
+  border-radius: var(--r-md);
+  font-size: 12.5px;
+  line-height: 1.75;
   color: var(--apricot-deep);
 }
 
-/* ---------- §3.3（原「三步陪伴带」已移除）----------
-   同一进度全端只呈现一处：§3.4 的步进条（对话页顶部、挂号页底部），不再在结论卡里
-   重复一条措辞不同的陪伴带——重复是隐藏的复杂度来源（改文案要改两处、患者以为是两套流程）。 */
-
-/* ---------- 按钮 ---------- */
+/* ============================================================
+   按钮族
+   ============================================================ */
 .p-btn {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   width: 100%;
-  min-height: 44px; /* 触控目标 ≥ 44px */
+  min-height: 46px;
+  padding: 0 20px;
   border: 0;
-  border-radius: var(--r-sm);
-  background: var(--leaf);
+  border-radius: var(--r-md);
+  background: var(--leaf-grad);
   color: var(--on-accent);
   font-family: var(--sans);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: .08em;
+  letter-spacing: .04em;
   cursor: pointer;
-  transition: background .18s ease;
+  transition: transform .18s var(--ease-out), box-shadow .18s var(--ease-out), background .18s ease;
   box-shadow: var(--sh-primary);
 }
-.p-btn:hover { background: var(--leaf-deep); }
+.p-btn:hover:not(:disabled) {
+  background: var(--leaf-grad-hover);
+  transform: translateY(-1px);
+}
 .p-btn--ghost {
-  background: transparent;
+  background: var(--surface);
   color: var(--leaf-deep);
   border: 1px solid var(--line-2);
-  box-shadow: none;
+  box-shadow: var(--sh-rest);
 }
-.p-btn--ghost:hover {
-  background: transparent;
+.p-btn--ghost:hover:not(:disabled) {
+  background: var(--leaf-soft);
   border-color: var(--leaf);
+  transform: translateY(-1px);
 }
 .p-btn:disabled {
-  background: var(--line);
+  background: var(--bg-subtle);
   color: var(--ink-3);
   box-shadow: none;
   cursor: not-allowed;
 }
-/* 紧凑主色描边按钮（代挂成功卡与结论卡「修改科室」共用；遵循全局 2px --leaf :focus-visible 外环） */
 .p-btn-outline {
   flex: none;
-  min-height: 44px; /* 触控目标 ≥ 44px */
-  padding: 8px 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 6px 16px;
   border: 1px solid var(--leaf);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-full);
   background: var(--surface);
   color: var(--leaf-deep);
   font-family: var(--sans);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background .18s ease, color .18s ease, border-color .18s ease;
+  transition: background .18s ease, color .18s ease, border-color .18s ease, transform .18s var(--ease-out);
 }
 .p-btn-outline:hover {
   background: var(--leaf-soft);
   border-color: var(--leaf-deep);
+  transform: translateY(-1px);
+}
+@media (hover: none) {
+  .p-btn-outline { min-height: 44px; }
 }
 
-/* 挂号来源状态胶囊（代挂成功卡与结论卡已挂号行共用） */
 .p-source-pill {
   flex: none;
-  padding: 4px 8px;
+  padding: 4px 10px;
   border-radius: var(--r-full);
   font-size: 11.5px;
   font-weight: 600;
@@ -669,72 +791,109 @@
 }
 .p-source-pill--agent {
   background: var(--leaf-soft);
+  border: 1px solid var(--leaf-line);
   color: var(--leaf-deep);
 }
 .p-source-pill--locked {
-  background: var(--rail);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
   color: var(--ink-2);
 }
 
-/* ---------- §3.4 步进条（全局位置指示）---------- */
+/* ============================================================
+   全局就诊进度步进条
+   ============================================================ */
 .p-steps {
+  position: relative;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 0;
   padding: 12px 16px;
-  background: var(--surface);
+  background: transparent;
   font-family: var(--sans);
   font-size: 12px;
-  letter-spacing: .04em;
+  font-weight: 500;
+  letter-spacing: .02em;
   color: var(--ink-3);
 }
-.p-steps__item { display: inline-flex; align-items: center; gap: 8px; }
+.p-steps__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+  transition: background .18s ease, color .18s ease, transform .18s var(--ease-out);
+}
+.p-steps__item--btn {
+  cursor: pointer;
+}
+.p-steps__item--btn:hover {
+  background: var(--hover-soft);
+  color: var(--leaf-deep);
+}
 .p-steps__no {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 20px;
   height: 20px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-2);
   border-radius: var(--r-full);
-  font-size: 12px;
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 .p-steps__link {
-  width: 26px;
-  height: 1px;
-  margin: 0 8px;
+  width: 28px;
+  height: 1.5px;
+  margin: 0 6px;
+  border-radius: var(--r-full);
   background: var(--line);
 }
+.p-steps__link--done {
+  background: var(--leaf-line);
+}
 .p-steps__item--now {
+  padding: 4px 12px 4px 5px;
+  background: var(--leaf-soft);
   color: var(--leaf-deep);
-  font-weight: 600;
+  font-weight: 700;
 }
 .p-steps__item--now .p-steps__no {
   border-color: var(--leaf);
-  color: var(--leaf-deep);
+  background: var(--leaf-grad);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 3px var(--leaf-glow);
 }
-.p-steps__item--done { color: var(--leaf-deep); }
+.p-steps__item--done {
+  color: var(--leaf-deep);
+  font-weight: 600;
+}
 .p-steps__item--done .p-steps__no {
   border-color: var(--leaf);
   background: var(--leaf);
   color: var(--on-accent);
 }
-/* 同一步进条在不同页面贴的边不同：对话页在**顶部**（向下分一条线），
-   挂号页在**底部**（向上分一条线）。基线不自带 border，用位置修饰类各加一条——
-   仍是共享类里的一份定义（不用 `.p-chat .p-steps` 之类跨页面根名，避免被判"重写页面根类"）。 */
-.p-steps--top { border-bottom: 1px solid var(--line); }
-.p-steps--bottom { border-top: 1px solid var(--line); }
+.p-steps--top { border-bottom: 1px solid var(--border-subtle); }
+.p-steps--bottom { border-top: 1px solid var(--border-subtle); }
 
-/* ---------- §3.5 输入区（书写卡）---------- */
+/* ============================================================
+   悬浮全能输入卡（Omnibox）与禁言条
+   ============================================================ */
 .p-composer {
-  padding: 12px 16px 16px;
-  padding-bottom: max(12px, env(safe-area-inset-bottom)); /* 避让手机底部手势区 */
-  background: var(--stage);
-  border-top: 1px solid var(--line);
+  padding: 10px 16px 16px;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  background: var(--stage-fade);
 }
-
-/* 视觉隐藏但保留无障碍树，给一轮回复摘要播报复用。 */
 .p-sr-only {
   position: absolute;
   width: 1px;
@@ -748,32 +907,79 @@
 }
 .p-composer__box {
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  box-shadow: var(--sh-rest);
-  transition: border-color .18s ease, box-shadow .18s ease;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-omnibox);
+  transition: border-color .2s ease, box-shadow .2s var(--ease-out);
 }
-/* 聚焦时**整块**变主色描边，不画内层输入框的边 */
 .p-composer__box:focus-within {
   border-color: var(--leaf);
-  box-shadow: var(--sh-primary);
+  box-shadow: var(--sh-focus);
 }
-/* 禁言态：整块输入区换成禁用条（不另画一套外框，复用输入卡尺寸与圆角） */
+.p-composer__box--ready {
+  border-color: var(--border-ready);
+  box-shadow: var(--sh-focus);
+}
+.p-composer__box--awaiting {
+  background: var(--surface-soft);
+  border-color: var(--line);
+  box-shadow: none;
+}
 .p-composer__box--muted {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 13px 16px;
-  background: var(--rail);
+  padding: 14px 18px;
+  background: var(--surface-soft);
   border-color: var(--line);
   box-shadow: none;
 }
+
+/* Omnibox 上下文部位附件栏 */
+.p-composer__ctx {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-soft);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+}
+.p-composer__ctxbadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--leaf-deep);
+  margin-right: 2px;
+}
+.p-composer__ctxchip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--r-full);
+  background: var(--surface);
+  border: 1px solid var(--leaf-line);
+  color: var(--leaf-deep);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--sh-rest);
+}
+.p-composer__ctxnote {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
 .p-mute__icon {
   flex: none;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--r-full);
   background: var(--alert-soft);
   color: var(--alert);
@@ -785,13 +991,13 @@
   justify-content: space-between;
   gap: 12px;
 }
-.p-mute__title { font-size: 14px; font-weight: 600; color: var(--ink); }
+.p-mute__title { font-size: 14px; font-weight: 700; color: var(--ink); }
 .p-mute__time {
   flex: none;
   min-width: 52px;
   text-align: right;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: .04em;
   color: var(--alert);
   font-variant-numeric: tabular-nums;
@@ -803,51 +1009,36 @@
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
+
 .p-composer__input {
   display: block;
   width: 100%;
-  min-height: 44px;
-  max-height: 120px; /* 长高封顶后自己滚 */
+  min-height: 48px;
+  max-height: 128px;
   overflow-y: auto;
   resize: none;
   border: 0;
   background: none;
-  padding: 12px 16px 4px;
+  padding: 13px 18px 6px;
   font-family: var(--sans);
   font-size: 15px;
-  line-height: 1.75;
+  line-height: 1.65;
   color: var(--ink);
 }
 .p-composer__input::placeholder { color: var(--ink-3); }
-.p-composer__input:focus { outline: none; }
+.p-composer__input:disabled {
+  cursor: not-allowed;
+  color: var(--ink-3);
+}
+.p-composer__input:focus,
+.p-composer__input:focus-visible { outline: none; }
 .p-composer__bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 12px 12px 16px;
+  gap: 10px;
+  padding: 4px 12px 10px 14px;
 }
-/* 「人体图选部位」小按钮（草案 06 的 tbtn）：次级描边件，等待态与锁定态都在——
-   它是"随时重开图"的口。禁用态压透明度即可（本身就不是主操作） */
-.p-composer__map {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px; /* 触控目标 ≥ 44px */
-  padding: 0 11px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-sm);
-  background: none;
-  font-family: var(--sans);
-  font-size: 12px;
-  color: var(--leaf-deep);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color .18s ease, background .18s ease;
-}
-.p-composer__map:hover:not(:disabled) { border-color: var(--leaf); background: var(--leaf-soft); }
-.p-composer__map:disabled { opacity: .45; cursor: not-allowed; }
 .p-composer__hint {
   flex: 1;
   min-width: 0;
@@ -855,191 +1046,144 @@
   color: var(--ink-3);
   text-align: right;
 }
-/* 游客态：这一格换成「登录后我才能给您导诊 · 去登录」——**同位置、同角色，不新增一行**
-   （工单 05）。它是个按钮而不是纯文本：点发送那一刻焦点要交给「去登录」。
-   视觉上仍是一句安静的小字（不变成主操作），只有「去登录」三个字着主色；
-   整句的可点范围靠 padding 补齐到 44px，不把那圈框画出来。 */
 .p-composer__hint--guest {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  min-height: 44px; /* 触控目标 ≥ 44px */
-  /* 左右 8px 内边距 + 等量负外边距：高亮时那圈底色不贴着字，且**文字位置一动不动** */
-  padding: 0 8px;
-  margin: 0 -8px;
+  min-height: 40px;
+  padding: 0 10px;
+  margin: 0 -6px;
   border: 0;
   background: none;
   cursor: pointer;
   font-family: var(--sans);
-  transition: color .18s ease;
+  transition: color .18s ease, background .18s ease;
 }
 .p-composer__hint--guest:hover { color: var(--ink-2); }
 .p-composer__hintlink {
   color: var(--leaf-deep);
-  font-weight: 600;
+  font-weight: 700;
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
-/* 游客点发送：这一格"高亮一下"（1.5s 后复位），把注意力引到「去登录」上。
-   不新造浮层、不新开一行——提示本来就是常驻的，这里只是让它亮一次。
-   用底色而不是位移/描边：一份说明文字闪一下就够了，做到"弹出"反而像错误弹窗。 */
 .p-composer__hint--guest.is-nudged {
   background: var(--leaf-soft);
-  border-radius: var(--r-xs);
+  border-radius: var(--r-full);
   color: var(--ink-2);
 }
 
-/* 375px 下说明换到下一行，给选图和发送保留完整触控宽度。 */
-@media (max-width: 480px) {
-  .p-composer__bar { flex-wrap: wrap; gap: 6px 12px; }
-  .p-composer__send { margin-left: auto; }
-  .p-composer__hint { flex-basis: 100%; order: 3; text-align: left; }
-  /* 换到下一行时贴左边排：flex 容器里 `justify-content:flex-end` 会把短句顶到右缘 */
-  .p-composer__hint--guest { justify-content: flex-start; }
-  .p-topbar { gap: 6px; }
-  .p-topbar__ops { gap: 4px; }
-  .p-topbar__nick { max-width: 74px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; letter-spacing: 0; }
-  .p-topbar__logout { padding: 0 8px; }
-  .p-steps { padding: 10px 12px; letter-spacing: 0; }
-  .p-steps__item { gap: 4px; }
-  .p-steps__link { width: 12px; margin: 0 5px; }
-  .p-card { padding: 16px; }
-  .p-bar__name { width: 88px; }
-  .p-prof__ghead { flex-wrap: wrap; }
-}
 .p-composer__send {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  padding: 0;
   border: 0;
-  border-radius: var(--r-sm);
-  background: var(--leaf);
+  border-radius: var(--r-full);
+  background: var(--leaf-grad);
   color: var(--on-accent);
+  box-shadow: var(--sh-primary);
   cursor: pointer;
-  transition: background .18s ease;
+  transition: background .18s ease, transform .18s var(--ease-out), box-shadow .18s ease;
 }
-.p-composer__send:hover { background: var(--leaf-deep); }
+.p-composer__send:hover:not(:disabled) {
+  background: var(--leaf-grad-hover);
+  transform: translateY(-1px);
+}
 .p-composer__send:disabled {
-  background: var(--line);
+  background: var(--bg-subtle);
   color: var(--ink-3);
+  box-shadow: none;
   cursor: not-allowed;
 }
 .p-composer__send.is-pause {
   background: var(--surface);
   color: var(--leaf-deep);
   border: 1px solid var(--leaf-line);
+  box-shadow: var(--sh-rest);
 }
 .p-composer__send.is-pause:hover:not(:disabled) {
   background: var(--leaf-soft);
   border-color: var(--leaf);
 }
 .p-composer__send.is-pause:disabled {
-  background: var(--rail);
-  color: var(--ink-3);
-  border-color: var(--line);
-}
-/* 等待态（草案 06 的 is-guide）：新会话还没声明部位——整块灰掉，只读；
-   不是"能打字但发不出去"（那会让人输完一整段才发现发不了），而是**明确的等待** */
-.p-composer.is-waiting .p-composer__box {
-  background: var(--rail);
-  border-color: var(--line);
-  box-shadow: none;
-}
-.p-composer.is-waiting .p-composer__input { cursor: default; }
-.p-composer.is-waiting .p-composer__box:focus-within {
-  border-color: var(--line);
-  box-shadow: none;
-}
-/* 画布直选首屏的轻等待槽：替代呆板的只读灰框与重复人体图按钮，引导点选上方人体画布解锁 */
-.p-composer__await {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 13px 16px;
   background: var(--surface-soft);
-  border: 1px dashed var(--line-2);
-  border-radius: var(--r-md);
   color: var(--ink-3);
-  font-size: 13px;
+  border-color: var(--line);
 }
-.p-composer__await-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.p-composer__await-ic {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--r-full);
-  background: var(--leaf-soft);
-  color: var(--leaf);
-  display: grid;
-  place-items: center;
-}
-.p-composer__await .p-composer__hint { flex: none; }
-/* 已选部位解锁后的高亮书写卡 */
-.p-composer__box--ready {
-  border-color: var(--border-ready);
-  box-shadow: var(--sh-focus);
-}
-@media (max-width: 480px) {
-  .p-composer__await {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 12px 14px;
-  }
-  .p-composer__await .p-composer__hint { text-align: left; }
+@media (hover: none), (max-width: 767px) {
+  .p-composer__send { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 }
 
-/* ---------- 科室列表（模拟挂号页）---------- */
-.p-deptlist { display: flex; flex-direction: column; gap: 11px; }
+@media (max-width: 480px) {
+  .p-composer__input { min-height: 52px; font-size: 14.5px; }
+  .p-composer__bar { flex-wrap: wrap; gap: 6px 10px; }
+  .p-composer__send { margin-left: auto; }
+  .p-composer__hint { flex-basis: 100%; order: 3; text-align: left; }
+  .p-composer__hint--guest { justify-content: flex-start; min-height: 44px; }
+  .p-topbar { gap: 6px; }
+  .p-topbar__ops { gap: 6px; }
+  .p-topbar__nick { max-width: 78px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .p-topbar__logout { padding: 0 10px; }
+  .p-steps { padding: 8px 10px; font-size: 11.5px; }
+  .p-steps__item { gap: 4px; padding: 3px 6px; }
+  .p-steps__item--now { padding: 3px 9px 3px 4px; }
+  .p-steps__link { width: 12px; margin: 0 3px; }
+  .p-card { padding: 18px; }
+  .p-card__dept { font-size: 23px; }
+  .p-bar__name { width: 86px; }
+}
+
+/* ============================================================
+   科室选择卡（Bento Clinic Cards）
+   ============================================================ */
+.p-deptlist { display: flex; flex-direction: column; gap: 10px; }
 .p-dept {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
-  min-height: 48px;
-  padding: 12px 16px;
+  min-height: 54px;
+  padding: 15px 18px;
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--surface);
+  box-shadow: var(--sh-rest);
   cursor: pointer;
   text-align: left;
   font-family: var(--sans);
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--ink);
-  transition: border-color .18s ease, background .18s ease;
+  transition: border-color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s var(--ease-out);
 }
-/* **不要用 justify-content: space-between**：那会把"科室名"顶到最右——
-   它前面有个可选的圆点、后面有个可选的标记，两端对齐一开，中间那个就被推走了。
-   让尾部的标记自己 `margin-left: auto` 靠右（2026-10-07 加了圆点之后踩到）。*/
-.p-dept:hover { border-color: var(--line-2); }
-/* 推荐科室：暖金竖条 + 暖金「推荐」标。
-   主色描边留给「选中态」——两者同时出现时要分得清"系统推的"和"我选的" */
-.p-dept--rec { box-shadow: inset 3px 0 0 var(--apricot); }
-/* 选中态：主色描边 + 主色浅底（**不再是实心主色底**，所以白色文字一律要改）*/
+.p-dept:hover {
+  border-color: var(--line-2);
+  box-shadow: var(--sh-raised);
+  transform: translateY(-1px);
+}
+.p-dept--rec {
+  box-shadow: inset 3.5px 0 0 var(--apricot), var(--sh-rest);
+}
 .p-dept--on {
   border-color: var(--leaf);
   background: var(--leaf-soft);
+  box-shadow: 0 0 0 1px var(--leaf), var(--sh-raised);
 }
 .p-dept--on .p-dept__hint { color: var(--leaf-deep); }
-/* 选中标记：一个圆。未选是空心圈（看得出"这是可以选一个的"），选中是主色实心 + 白勾 */
 .p-dept__c {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
-  border: 1px solid var(--line-2);
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  border: 1.5px solid var(--line-2);
   border-radius: var(--r-full);
   background: var(--surface);
+  transition: border-color .18s ease, background .18s ease;
 }
 .p-dept--on .p-dept__c {
   border-color: var(--leaf);
@@ -1047,13 +1191,12 @@
 }
 .p-dept--on .p-dept__c::after {
   content: "";
-  width: 8px;
-  height: 4px;
+  width: 9px;
+  height: 4.5px;
   border-left: 2px solid var(--on-accent);
   border-bottom: 2px solid var(--on-accent);
   transform: rotate(-45deg) translate(1px, -1px);
 }
-/* 科室主体信息：名称 + 位置 + 简介，纵向排布、超出自动换行不挤压右侧推荐标签 */
 .p-dept__info {
   flex: 1;
   min-width: 0;
@@ -1062,56 +1205,55 @@
   gap: 4px;
 }
 .p-dept__name {
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   color: var(--ink);
 }
-/* 科室位置：块级小字，跟在科室名后面。选中态是浅底，文字色与常态一致即可 */
 .p-dept__loc {
   display: block;
   font-size: 12px;
+  font-weight: 500;
   color: var(--ink-2);
 }
-/* 科室简介：帮助患者判断该科看什么，弱于位置一档、最多两行 */
 .p-dept__intro {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.65;
   color: var(--ink-3);
 }
 .p-dept__hint {
   flex: none;
-  margin-left: auto; /* 尾部标记自己靠右——见 .p-dept 上那条注释 */
-  padding: 4px 8px;
+  margin-left: auto;
+  padding: 4px 10px;
   border-radius: var(--r-full);
   background: var(--apricot-soft);
+  border: 1px solid var(--apricot-line);
   color: var(--apricot-deep);
   font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .08em;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
 }
-/* 备选（Top2/Top3）：比「推荐」弱一档，排在推荐科室之后 */
 .p-dept__hint--alt {
-  background: var(--rail);
+  background: var(--surface-soft);
+  border-color: var(--line);
   color: var(--ink-2);
-  font-weight: 400;
+  font-weight: 600;
 }
 
-/* ---------- 空状态 ---------- */
 .p-empty {
   padding: 48px 20px;
   text-align: center;
   color: var(--ink-2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
-/* ---------- §3.8 浮层语言（共享部件：抽屉 / 覆盖层）----------
-   全端只有这一种浮层语言。健康档案抽屉、人体图覆盖层都复用它，
-   页面**不各自实现**遮罩、容器、关闭方式与进出节奏。
-   浮层是页面内浮层（不 teleport），可以安稳吃 .patient-root 上的令牌。*/
+/* ============================================================
+   统一模态浮层语言
+   ============================================================ */
 .p-overlay {
   position: fixed;
   inset: 0;
@@ -1121,8 +1263,8 @@
   justify-content: center;
   padding: 20px;
   background: var(--mask);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 .p-overlay__box {
   width: 100%;
@@ -1131,12 +1273,11 @@
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-lg);
+  border: 1px solid var(--border-glass);
+  border-radius: var(--r-xl);
   box-shadow: var(--sh-overlay);
-  animation: p-rise .18s ease;
+  animation: p-rise .22s var(--ease-out);
 }
-/* 抽屉变体：贴边、满高 */
 .p-overlay--drawer {
   align-items: stretch;
   justify-content: flex-end;
@@ -1146,22 +1287,15 @@
   max-width: 420px;
   max-height: none;
   height: 100%;
-  border-radius: var(--r-lg) 0 0 var(--r-lg);
+  border-radius: var(--r-xl) 0 0 var(--r-xl);
 }
-/* 宽体变体：宽表单类浮层（健康档案）用它 */
 .p-overlay--wide .p-overlay__box { max-width: 560px; }
-/* 超宽变体：人体图覆盖层正反两面并列。收到 860px 让"图 + 右栏"收紧成一张居中卡，
-   消除原 960px 时图与右栏之间那片空场（spec patient-flow-guidance §B）。 */
-.p-overlay--xl .p-overlay__box { max-width: 860px; }
-/* 小册变体：健康档案的三页导航（左栏书签 + 右栏内容）。
-   定高而不是 max-height——两栏布局要靠一条稳定的底边把保存条钉住，
-   高度随内容变会让"保存条在哪"每次打开都不一样。 */
+.p-overlay--xl .p-overlay__box { max-width: 880px; }
 .p-overlay--console .p-overlay__box {
-  max-width: 820px;
+  max-width: 840px;
   height: min(760px, calc(100vh - 48px));
-  overflow: hidden; /* 圆角裁切左栏 rail 底色 */
+  overflow: hidden;
 }
-/* 窄屏：整屏做，书签换到顶部（见 §3.11 的横向 tab） */
 @media (max-width: 720px) {
   .p-overlay--console { padding: 0; }
   .p-overlay--console .p-overlay__box {
@@ -1172,73 +1306,75 @@
     border-radius: 0;
   }
 }
-/* 高体变体：图要占到视口大部分高度，否则 13 个区域挤在一屏里点不准 */
 .p-overlay--tall .p-overlay__box { height: calc(100vh - 40px); }
 .p-overlay__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 20px 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .p-overlay__title {
   font-family: var(--sans);
-  font-size: 12px;
-  letter-spacing: .08em;
-  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--ink);
 }
 .p-overlay__sub {
   margin-top: 4px;
-  font-size: 12px;
-  color: var(--ink-3);
+  font-size: 12.5px;
+  color: var(--ink-2);
 }
 .p-overlay__close {
   flex: none;
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  padding: 0 8px;
-  background: none;
-  border: 0;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-full);
   font-family: var(--sans);
   font-size: 12px;
-  letter-spacing: .08em;
+  font-weight: 600;
   color: var(--ink-2);
   cursor: pointer;
-  transition: color .18s ease;
+  transition: color .18s ease, background .18s ease, border-color .18s ease;
 }
-.p-overlay__close:hover { color: var(--leaf-deep); }
+.p-overlay__close:hover {
+  color: var(--leaf-deep);
+  background: var(--leaf-soft);
+  border-color: var(--leaf-line);
+}
+@media (hover: none) {
+  .p-overlay__close { min-height: 44px; }
+}
 .p-overlay__body {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 20px;
+  padding: 18px 22px;
 }
 .p-overlay__foot {
-  padding: 12px 20px 16px;
-  border-top: 1px solid var(--line);
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
 }
-/* 进出节奏：面板自带「淡入 + 上浮」（纯 CSS，任何调用方都白拿）；
-   遮罩的淡入**淡出**要靠调用方的过渡组件（Vue 的 <Transition name="p-fade">），
-   因为纯 CSS animation 只在挂载时跑、管不到卸载。这四个类因此也放在这里，
-   和浮层语言一起共享——页面只写 <Transition name="p-fade">，不自己定义节奏。*/
 .p-fade-enter-active,
-.p-fade-leave-active { transition: opacity .18s ease; }
+.p-fade-leave-active { transition: opacity .2s ease; }
 .p-fade-enter-from,
 .p-fade-leave-to { opacity: 0; }
 
 @keyframes p-rise {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(10px) scale(.985); }
   to { opacity: 1; transform: none; }
 }
 
-/* ---------- §3.9 表单控件：自绘下拉（`components/patient/PatientSelect.vue`）----------
-   **不用原生 `<select>`**：原生控件的外观由浏览器决定（Windows 灰凹面 / macOS 圆角胶囊），
-   与本方案的控件语言对不上，同一套截图换台机器就变了。
-   高度与朝向由组件按"到最近滚动容器的可用空间"实测后写成行内 max-height /
-   `--up` 类，所以这里只给默认形态，**不写死 max-height**。 */
-/* 表单控件默认**填满所在的一行**（flex 容器里跟标签并排的那种）。要按内容收窄
-   就把它裹进一个 `width: fit-content` 的壳里——不要靠组件自己猜该多宽。 */
+/* ============================================================
+   自绘下拉选择框（PatientSelect）
+   ============================================================ */
 .p-sel { position: relative; flex: 1; min-width: 0; }
 .p-sel__btn {
   display: flex;
@@ -1246,27 +1382,26 @@
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  min-height: 44px; /* 触控目标 ≥ 44px（§5） */
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 0 13px;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface);
   cursor: pointer;
   font-family: var(--sans);
   font-size: 13.5px;
-  line-height: 1.7;
+  line-height: 1.6;
   color: var(--ink);
   text-align: left;
   transition: border-color .18s ease, box-shadow .18s ease;
 }
 .p-sel__btn:hover:not(:disabled) { border-color: var(--line-2); }
-/* 展开态：主色描边 + 一圈极淡的主色光晕（不是加粗边框——那会让控件突然变大）*/
 .p-sel__btn.is-open {
   border-color: var(--leaf);
   box-shadow: 0 0 0 4px var(--leaf-glow);
 }
 .p-sel__btn.is-empty { color: var(--ink-3); }
-.p-sel__btn:disabled { background: var(--line); color: var(--ink-3); cursor: not-allowed; }
+.p-sel__btn:disabled { background: var(--bg-subtle); color: var(--ink-3); cursor: not-allowed; }
 .p-sel__val { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .p-sel__caret { flex: none; color: var(--ink-3); transition: transform .18s ease; }
 .p-sel__btn.is-open .p-sel__caret { transform: rotate(180deg); }
@@ -1279,34 +1414,31 @@
   right: 0;
   overflow-y: auto;
   margin: 0;
-  padding: 4px;
+  padding: 5px;
   list-style: none;
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   background: var(--surface);
-  box-shadow: var(--sh-overlay); /* 浮在内容之上：没有阴影就会和下面的表单糊在一起 */
+  box-shadow: var(--sh-overlay);
 }
-/* 向上翻：下面放不下时（浮层表单区是 overflow-y:auto，滚动到一半就会遇到） */
 .p-sel__panel--up { top: auto; bottom: calc(100% + 4px); }
 .p-sel__opt {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px; /* 选项也是控件，同样 ≥44px */
-  padding: 0 8px;
+  min-height: 44px;
+  padding: 0 10px;
   border-radius: var(--r-xs);
   font-family: var(--sans);
-  font-size: 12.5px;
-  line-height: 1.7;
+  font-size: 13px;
+  line-height: 1.6;
   color: var(--ink);
   cursor: pointer;
-  white-space: nowrap; /* 「不填」这类带字距的文案不许断行 */
-  transition: background .18s ease, color .18s ease;
+  white-space: nowrap;
+  transition: background .15s ease, color .15s ease;
 }
-/* 高亮（键盘正在走的那条）与选中（当前值）是两回事，颜色上用底与字重分开 */
 .p-sel__opt.on { background: var(--leaf-soft); }
 .p-sel__opt.sel { color: var(--leaf-deep); font-weight: 600; }
-/* 勾占一个固定宽度的位：勾与不勾的行，文字才会对齐 */
 .p-sel__tick {
   flex: none;
   display: flex;
@@ -1318,17 +1450,16 @@
 .p-sel__optx { flex: 1; min-width: 0; }
 .p-sel__none { padding: 12px 8px; font-size: 12px; color: var(--ink-3); }
 
-/* 过渡时长统一 .18s（§2.5），不另立一个"下拉专用"的节奏 */
 .p-sel-rise-enter-active,
-.p-sel-rise-leave-active { transition: opacity .18s ease, transform .18s ease; }
+.p-sel-rise-leave-active { transition: opacity .18s var(--ease-out), transform .18s var(--ease-out); }
 .p-sel-rise-enter-from,
 .p-sel-rise-leave-to { opacity: 0; transform: translateY(-4px); }
 .p-sel__panel--up.p-sel-rise-enter-from,
 .p-sel__panel--up.p-sel-rise-leave-to { transform: translateY(4px); }
 
-/* ---------- §3.10 表单控件：出生日期选择器（`components/patient/PatientDatePicker.vue`）----------
-   与 PatientSelect 同一套语言：触发按钮是控件，面板是浮层；焦点留在触发按钮。
-   日期格 44px 是触控底线：日历本身密，但误点会选错生日，不能按"密集面板"豁免。 */
+/* ============================================================
+   自绘日期 / 年月选择器（PatientDatePicker）
+   ============================================================ */
 .p-dp { position: relative; flex: 1; min-width: 0; }
 .p-dp__btn {
   display: flex;
@@ -1350,7 +1481,7 @@
 .p-dp__btn:hover:not(:disabled) { border-color: var(--line-2); }
 .p-dp__btn.is-open { border-color: var(--leaf); box-shadow: 0 0 0 4px var(--leaf-glow); }
 .p-dp__btn.is-empty { color: var(--ink-3); }
-.p-dp__btn:disabled { background: var(--line); color: var(--ink-3); cursor: not-allowed; }
+.p-dp__btn:disabled { background: var(--bg-subtle); color: var(--ink-3); cursor: not-allowed; }
 .p-dp__icon, .p-dp__caret { flex: none; color: var(--ink-3); }
 .p-dp__btn.is-open .p-dp__caret { transform: rotate(180deg); }
 .p-dp__val { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -1368,13 +1499,10 @@
   background: var(--surface);
   box-shadow: var(--sh-overlay);
   animation: p-dp-fade .18s ease;
-  /* 浮层里的滚动容器可能比面板矮：组件把 max-height 压到可用空间后，
-     面板自己滚，而不是超出容器被裁掉（见 §3.10 的 measureDirection） */
   overflow-y: auto;
 }
 .p-dp__panel.is-up { top: auto; bottom: calc(100% + 6px); }
-/* 年月模式只有 12 格：面板不必占日历的宽度，窄一点才不会把条目行挤乱 */
-.p-dp__panel--month { width: 248px; }
+.p-dp__panel--month { width: 252px; }
 .p-dp__hd { display: flex; align-items: center; gap: 2px; margin-bottom: 6px; }
 .p-dp__nav {
   flex: none;
@@ -1398,7 +1526,7 @@
   border-radius: var(--r-xs);
   background: transparent;
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   cursor: pointer;
@@ -1413,7 +1541,7 @@
   font-size: 12px;
   color: var(--ink-2);
 }
-.p-dp__grid { display: grid; gap: 2px; }
+.p-dp__grid { display: grid; gap: 3px; }
 .p-dp__grid--day { grid-template-columns: repeat(7, 1fr); }
 .p-dp__grid--month, .p-dp__grid--year { grid-template-columns: repeat(3, 1fr); }
 .p-dp__week {
@@ -1432,8 +1560,10 @@
   background: transparent;
   font-family: var(--sans);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
   cursor: pointer;
+  transition: background .15s ease, color .15s ease;
 }
 .p-dp__cell:hover:not(:disabled) { background: var(--hover-soft); }
 .p-dp__cell.is-on { background: var(--leaf); color: var(--on-accent); font-weight: 600; }
@@ -1446,16 +1576,17 @@
   gap: 8px;
   margin-top: 6px;
   padding-top: 8px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border-subtle);
 }
 .p-dp__clear {
   min-height: 36px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: none;
   border-radius: var(--r-xs);
   background: transparent;
   font-family: var(--sans);
   font-size: 12px;
+  font-weight: 600;
   color: var(--leaf-deep);
   cursor: pointer;
 }
@@ -1464,8 +1595,6 @@
 .p-dp__hint { font-family: var(--sans); font-size: 10.5px; color: var(--ink-3); }
 @keyframes p-dp-fade { from { opacity: 0; } to { opacity: 1; } }
 
-/* 紧凑形态：只写 `2024-03`、不带日历图标（面板里本来就有），给单行条目用。
-   一行里要同时放下药名、开始、结束、至今、删除——「2024 年 3 月」放不下两次。 */
 .p-dp--compact .p-dp__btn {
   gap: 6px;
   padding: 0 10px;
@@ -1475,13 +1604,9 @@
 .p-dp--compact .p-dp__icon { display: none; }
 .p-dp--compact .p-dp__val { font-variant-numeric: tabular-nums; }
 
-/* ---------- §3.11 健康档案：三页小册的页头与滚动区（共享部件）----------
-   健康档案是一本三页的小册子：左栏三个书签（我填写的 / 它记住的 / 待确认），
-   右栏一次只看一页。三页**性质不同，不是步骤**，所以书签不编号。
-   **页头（eyebrow + 一句话说明 + 右端状态位）与滚动区三页共用**——
-   `HealthProfileOverlay` / `MemorySection` / `CandidateSection` 不许各自再画一份
-   （同名类不许两处实现）。
-   页头始终固定、只有内容区滚动：切页后患者始终知道自己在哪一页。 */
+/* ============================================================
+   健康档案三页共享页头与区块卡（.p-hp__panel / __block）
+   ============================================================ */
 .p-hp__panel {
   flex: 1;
   min-width: 0;
@@ -1494,43 +1619,41 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  /* 右侧留出浮层右上角的「关闭」：它与页头同一行，不另起一条抬头 */
-  padding: 18px 88px 14px 24px;
+  padding: 20px 88px 16px 26px;
 }
 .p-hp__phdtext { min-width: 0; }
 .p-hp__eb {
   display: block;
   font-family: var(--sans);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: .24em;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .2em;
   color: var(--leaf-deep);
 }
 .p-hp__h {
-  margin: 6px 0 0;
+  margin: 5px 0 0;
   font-family: var(--sans);
-  font-size: 19px;
-  font-weight: 600;
-  letter-spacing: .01em;
-  line-height: 1.35;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  line-height: 1.3;
   color: var(--ink);
 }
 .p-hp__lead {
   margin: 6px 0 0;
   font-family: var(--sans);
-  font-size: 12px;
-  line-height: 1.75;
+  font-size: 12.5px;
+  line-height: 1.7;
   color: var(--ink-2);
 }
-/* 区块卡：右栏浅底上的白卡，一页里按"基本信息 / 过敏 / 用药 / 手术"或
-   "偏好 / 长期背景"切成若干块。三页共用这一组类，不各自再画一份。 */
 .p-hp__block {
-  padding: 16px 18px;
+  padding: 18px 20px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-rest);
 }
-.p-hp__block + .p-hp__block { margin-top: 12px; }
+.p-hp__block + .p-hp__block { margin-top: 14px; }
 .p-hp__blockhd {
   display: flex;
   align-items: flex-start;
@@ -1541,15 +1664,15 @@
 .p-hp__bt {
   margin: 0;
   font-family: var(--sans);
-  font-size: 14.5px;
-  font-weight: 600;
-  letter-spacing: .01em;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -.005em;
   color: var(--ink);
 }
 .p-hp__bnote {
   margin: 3px 0 0;
   font-family: var(--sans);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.65;
   color: var(--ink-3);
 }
@@ -1557,14 +1680,12 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* 顶部不再留白：页头的 padding-bottom 已经给出与第一张区块卡的间距 */
-  padding: 0 24px 24px;
+  padding: 0 26px 26px;
 }
-/* 三页共用的三态文案（加载 / 失败 / 重试） */
 .p-hp__state {
   margin: 0;
   font-family: var(--sans);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.7;
   color: var(--ink-3);
 }
@@ -1575,13 +1696,14 @@
   gap: 12px;
 }
 .p-hp__retry {
-  min-height: 44px; /* 触控目标 ≥ 44px */
-  padding: 0 16px;
+  min-height: 44px;
+  padding: 0 18px;
   border: 1px solid var(--line-2);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-full);
   background: var(--surface);
   font-family: var(--sans);
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--leaf-deep);
   cursor: pointer;
   transition: border-color .18s ease, background .18s ease;
@@ -1593,24 +1715,19 @@
 
 @media (max-width: 720px) {
   .p-hp__phd { padding: 14px 72px 12px 16px; flex-wrap: wrap; }
-  .p-hp__h { font-size: 17px; }
+  .p-hp__h { font-size: 18px; }
   .p-hp__scroll { padding: 0 16px 20px; }
 }
 
-/* ---------- §3.12 表单控件：标签输入框（`components/patient/TagInput.vue`）----------
-   **一个字段只有一个写入口**：写进去的字按回车/逗号就变成一枚标签，点标签上的 × 就是删。
-   词表以**建议列表**的形式出现（聚焦即列出、打字即过滤），不再常驻一整排 chips——
-   常驻 chips 既当「可选项」又当「已选态」，同一个值在屏幕上出现两遍；
-   再配一个「其他」输入框，就等于给一个字段开了两条路。
-
-   建议列表**在流里**（不绝对定位）：推下去一点，总比被浮层的滚动容器裁掉、点不到好。
-   遮罩浮层里的绝对定位下拉要自己量可用空间（见 §3.9），这里没必要付那个成本。 */
+/* ============================================================
+   标签输入框（TagInput）
+   ============================================================ */
 .p-tagbox {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 8px;
+  padding: 8px 10px;
   min-height: 60px;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
@@ -1621,7 +1738,7 @@
 .p-tagbox__in {
   flex: 1;
   min-width: 140px;
-  height: 44px; /* 触控目标 ≥ 44px */
+  height: 44px;
   padding: 0 6px;
   border: 0;
   outline: 0;
@@ -1631,25 +1748,22 @@
   color: var(--ink);
 }
 .p-tagbox__in::placeholder { color: var(--ink-3); }
-/* 焦点指示由外层 `.p-tagbox:focus-within` 的描边承担（与 §3.9 对 EP 内部原生元素的口径一致：
-   wrapper 描边即焦点，不再叠一层内框——真机上那会变成「两个绿框」） */
 .p-tagbox__in:focus,
 .p-tagbox__in:focus-visible { outline: none; }
-/* 标签就是已选值：浅底 + 主色字（与科室列表选中态同一口径，不是实心底） */
 .p-tag {
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-height: 44px; /* 触控目标 ≥ 44px */
+  min-height: 40px;
   padding: 0 42px 0 14px;
   border-radius: var(--r-full);
+  border: 1px solid var(--leaf-line);
   background: var(--leaf-soft);
   color: var(--leaf-deep);
   font-family: var(--sans);
   font-size: 12.5px;
   font-weight: 600;
 }
-/* × 的**热区**撑到 44×44（贴右缘、纵向居中），视觉仍是那枚小叉 */
 .p-tag__x {
   position: absolute;
   top: 50%;
@@ -1660,8 +1774,6 @@
   justify-content: center;
   width: 44px;
   height: 44px;
-  /* 按钮必须显式去掉 UA 的边框与内边距：否则那 2px 边框会把视觉盒子撑出去，
-     压到标签文字上（真机第一版就是「皮肤过敏」被打了个叉） */
   box-sizing: border-box;
   padding: 0;
   border: 0;
@@ -1672,11 +1784,10 @@
 }
 .p-tag__x:hover { color: var(--alert); }
 .p-tag__x svg { width: 10px; height: 10px; }
-/* 建议区整行落下（flex-basis 100%），与标签框共用同一条边框——它是这个字段的一部分 */
 .p-tagbox__sugbox {
   flex: 1 0 100%;
-  padding-top: 4px;
-  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
 }
 .p-tagbox__sug {
   margin: 0;
@@ -1684,22 +1795,24 @@
   list-style: none;
 }
 .p-tagbox__suglb {
-  padding: 8px 6px 4px;
+  padding: 6px 8px 4px;
   font-family: var(--sans);
-  font-size: 10px;
-  letter-spacing: .18em;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .16em;
   color: var(--ink-3);
 }
 .p-tagbox__opt {
   display: flex;
   align-items: center;
-  min-height: 44px; /* 触控目标 ≥ 44px */
+  min-height: 44px;
   padding: 0 10px;
   border-radius: var(--r-xs);
   font-family: var(--sans);
   font-size: 13px;
   color: var(--ink);
   cursor: pointer;
+  transition: background .15s ease, color .15s ease;
 }
 .p-tagbox__opt.is-hl {
   background: var(--leaf-soft);
@@ -1707,7 +1820,6 @@
   font-weight: 600;
 }
 
-/* ---------- 动效降级 ---------- */
 @media (prefers-reduced-motion: reduce) {
   .patient-root *,
   .patient-root *::before,
@@ -1716,8 +1828,3 @@
     animation: none !important;
   }
 }
-
-/* ---------- 桌面端适配 ----------
-   **共享件不带页面布局**：各页在 ≥768px 收成什么样，是各页自己的事——
-   挂号页的一列居中写在 `SimRegister.vue`，对话页的整页全宽（侧栏贴最左 + 舞台收 1000px）
-   写在 `Chat.vue`，登录页就是一张居中窄卡。见设计文档 §5。 */

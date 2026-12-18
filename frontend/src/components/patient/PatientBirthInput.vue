@@ -108,6 +108,7 @@ function onInput(field, event) {
   background: var(--surface);
   font-family: var(--sans);
   font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
   text-align: center;
   outline: none;
