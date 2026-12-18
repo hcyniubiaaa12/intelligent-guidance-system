@@ -107,8 +107,7 @@
         <footer class="p-overlay__foot p-map__ft">
           <p class="p-map__preview" aria-live="polite"><span class="p-map__previewk">您的描述</span><b>{{ previewText }}</b></p>
           <div class="p-map__acts">
-            <button type="button" class="p-map__ghost" @click="giveUp">说不清在哪儿 · 直接描述</button>
-            <span class="p-map__reason" :class="{ 'is-off': canFill }" :aria-hidden="canFill ? 'true' : 'false'">先选一个部位，或点「说不清在哪儿」</span>
+            <span class="p-map__reason" :class="{ 'is-off': canFill }" :aria-hidden="canFill ? 'true' : 'false'">请先在图上选择至少一个部位</span>
             <button type="button" class="p-map__prime" :disabled="!canFill" @click="fill">确认部位 <span aria-hidden="true">→</span></button>
           </div>
         </footer>
@@ -255,7 +254,6 @@ function fill() {
   })
   close()
 }
-function giveUp() { emit('submit', { locations: [], sentence: '', feelings: [] }); close() }
 function close() { emit('update:open', false) }
 function focusables() {
   return [...dialogEl.value?.querySelectorAll('button:not([disabled]), [tabindex="0"], input:not([disabled]), textarea:not([disabled]), select:not([disabled])') || []]
@@ -296,7 +294,7 @@ function releaseScroll() {
 function returnFocus() {
   const opener = restoreFocus.value
   const target = opener?.isConnected && opener.getClientRects().length && opener !== document.body ? opener
-    : returnRoot?.querySelector('.p-composer__map, .p-studio__zoom, .body-map-preview__content .p-btn')
+    : returnRoot?.querySelector('.p-studio__zoom, .body-map-preview__content .p-btn')
   target?.focus({ preventScroll: true })
   restoreFocus.value = null
 }
@@ -411,8 +409,6 @@ onBeforeUnmount(() => {
 .p-map__preview b { height: 23px; overflow-y: auto; font-weight: 500; color: var(--leaf-deep); overflow-wrap: anywhere; }
 .p-map__acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .p-map__acts > .p-map__prime { margin-left: auto; }
-.p-map__ghost { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-soft); font-family: var(--sans); font-size: 13px; font-weight: 500; color: var(--ink-2); cursor: pointer; transition: border-color .18s ease, background .18s ease, color .18s ease; }
-.p-map__ghost:hover { border-color: var(--line-2); background: var(--surface); color: var(--ink); }
 .p-map__prime { display: inline-flex; justify-content: center; align-items: center; gap: 16px; min-height: 44px; padding: 8px 28px; border: 0; border-radius: var(--r-sm); background: var(--leaf-grad); color: var(--on-accent); font-family: var(--sans); font-size: 13.5px; font-weight: 600; cursor: pointer; box-shadow: var(--sh-primary); transition: background .18s ease, transform .18s var(--ease-out); }
 .p-map__prime:not(:disabled):hover { background: var(--leaf-grad-hover); transform: translateY(-1px); }
 .p-map__prime:disabled { background: var(--rail); color: var(--ink-3); box-shadow: none; cursor: not-allowed; }
@@ -453,12 +449,11 @@ onBeforeUnmount(() => {
   .p-map__box .p-overlay__title { font-size: 17px; }
   .p-map__figurehead { align-items: flex-start; gap: 8px; font-size: 13px; }
   .p-map__count { flex: none; }
-  .p-map__ghost { min-height: 36px; padding: 0; border: 0; }
   .p-map__ft { padding: 10px 16px max(12px, env(safe-area-inset-bottom)); gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .p-map__face { animation: none; }
-  .p-map__chip, .p-map__prime, .p-map__ghost { transition: none; }
+  .p-map__chip, .p-map__prime { transition: none; }
   /* 高亮退化成**静态色块**、而不是消失——运动偏好不该把"点完该看哪儿"这条信息一起拿走。 */
   .p-map__sec.is-pulse { animation: none; background: var(--leaf-soft); box-shadow: inset 3px 0 0 var(--leaf); }
 }

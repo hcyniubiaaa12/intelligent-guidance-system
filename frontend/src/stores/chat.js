@@ -2,8 +2,9 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 let nextEntryId = 1
-// 标签页只记住正在看的会话 ID。内容和是否可续聊始终从本人会话详情读取。
+// 标签页只记住正在看的会话 ID 与该会话首轮选定的只读部位。内容和是否可续聊始终从本人会话详情读取。
 const ACTIVE_SESSION_KEY = 'p-chat-active-session'
+const SESSION_PARTS_PREFIX = 'p-chat-session-parts:'
 
 // 会话状态 store：当前会话、对话条目、SSE 流式状态
 // entries 为对话条目数组（一个聊天页可先后承载多个会话与多张结论卡），形态：
@@ -68,6 +69,42 @@ export const useChatStore = defineStore('chat', () => {
 
   function rememberedSession() {
     return globalThis.sessionStorage?.getItem(ACTIVE_SESSION_KEY) || ''
+  }
+
+  function saveSessionParts(id, locations) {
+    if (!id || !Array.isArray(locations) || !locations.length) return
+    try {
+      globalThis.sessionStorage?.setItem(SESSION_PARTS_PREFIX + id, JSON.stringify(locations))
+    } catch {
+      // 忽略隐私模式下 storage 写入受限
+    }
+  }
+
+  function loadSessionParts(id) {
+    if (!id) return []
+    try {
+      const raw = globalThis.sessionStorage?.getItem(SESSION_PARTS_PREFIX + id)
+      if (!raw) return []
+      const arr = JSON.parse(raw)
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()) : []
+    } catch {
+      return []
+    }
+  }
+
+  function clearSessionParts() {
+    const storage = globalThis.sessionStorage
+    if (!storage) return
+    try {
+      const keys = []
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i)
+        if (k && k.startsWith(SESSION_PARTS_PREFIX)) keys.push(k)
+      }
+      for (const k of keys) storage.removeItem(k)
+    } catch {
+      // 忽略存储清理异常
+    }
   }
 
   function restoreSession(id, restoredEntries) {
@@ -140,7 +177,7 @@ export const useChatStore = defineStore('chat', () => {
 
   return {
     sessionId, entries, streaming, activeCheckpoint, pendingReplay, guestDraft,
-    pushEntry, removeEntry, setSession, rememberedSession, restoreSession,
+    pushEntry, removeEntry, setSession, rememberedSession, saveSessionParts, loadSessionParts, clearSessionParts, restoreSession,
     setCheckpoint, clearCheckpoint, reset, requestReplay, consumeReplay,
     saveGuestDraft, consumeGuestDraft, clearGuestDraft
   }

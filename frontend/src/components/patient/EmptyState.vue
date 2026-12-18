@@ -10,7 +10,7 @@
     <!-- 极简双区引导卡：左选症状与感受，右看干净人体图 -->
     <section class="p-studio" aria-label="描述不适引导卡">
       <div class="p-studio__left">
-        <!-- 状态 A：未选部位 → 5 颗清晰单行常见症状胶囊 + 1 句自由输入入口 -->
+        <!-- 状态 A：未选部位 → 5 颗清晰单行常见症状胶囊（必选部位才可开启对话） -->
         <div v-if="!locations.length" class="p-studio__guide">
           <div class="p-studio__sechead">常见症状 · 点一下快速开始</div>
           <div class="p-studio__chips">
@@ -29,13 +29,6 @@
               <span>{{ item.label }}</span>
             </button>
           </div>
-          <button
-            type="button"
-            class="p-studio__freebtn"
-            @click="emit('focus-input')"
-          >
-            发热、乏力或说不清位置？直接打字描述 →
-          </button>
         </div>
 
         <!-- 状态 B：已选部位 → 部位摘要 + 可选感受/时长 + 明确下一步提示 -->
@@ -201,7 +194,7 @@ const props = defineProps({
     default: () => ({ locations: [], sentence: '', feelings: [], duration: '' })
   }
 })
-const emit = defineEmits(['change', 'clear', 'open-detail', 'focus-input'])
+const emit = defineEmits(['change', 'clear', 'open-detail'])
 
 const FACES = Object.freeze([
   { id: 'front', label: '正面' },
@@ -252,7 +245,7 @@ const headingText = computed(() => {
 })
 const leadText = computed(() => {
   if (!locations.value.length) {
-    return '点选常见症状或身体部位，也可以直接在底部输入框打字'
+    return '请先点选常见症状，或在右侧人体图上选择不适部位'
   }
   return '可点选感受或时长快速拼句，或在输入框补充细节'
 })
@@ -552,26 +545,6 @@ function toggleDuration(d) {
 .p-studio__starter:hover .p-studio__starterdot,
 .p-studio__starter:focus-visible .p-studio__starterdot {
   background: var(--leaf);
-}
-
-.p-studio__freebtn {
-  align-self: flex-start;
-  min-height: 36px;
-  padding: 4px 2px;
-  border: 0;
-  background: transparent;
-  font-family: var(--sans);
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ink-2);
-  cursor: pointer;
-  text-decoration: underline dashed var(--line-2);
-  text-underline-offset: 4px;
-  transition: color .18s ease;
-}
-
-.p-studio__freebtn:hover {
-  color: var(--leaf-deep);
 }
 
 /* 已选部位状态横幅 */
@@ -946,7 +919,6 @@ function toggleDuration(d) {
   }
   .p-studio__starter,
   .p-studio__chip,
-  .p-studio__freebtn,
   .p-studio__facebtn,
   .p-studio__sidebtn,
   .p-studio__clear,

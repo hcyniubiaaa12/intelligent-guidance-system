@@ -76,7 +76,6 @@
               @change="onInlinePartsChange"
               @clear="rechooseParts"
               @open-detail="mapOpen = true"
-              @focus-input="focusComposer"
             />
             <p v-else-if="opening && isEmpty" class="p-empty" role="status">正在打开就诊记录…</p>
 
@@ -231,26 +230,27 @@
               </div>
             </div>
 
-            <div v-else class="p-composer__box" :class="{ 'p-composer__box--ready': isEmpty && parts.locations.length > 0 }">
-              <!-- 部位上下文附件条：仅在非流式多轮对话且尚有未发出部位时展示，首屏避免与引导卡重复 -->
-              <div v-if="!isEmpty && !chat.streaming && parts.locations.length && !partsSubmitted" class="p-composer__ctx">
+            <div
+              v-else
+              class="p-composer__box"
+              :class="{
+                'p-composer__box--ready': isEmpty && parts.locations.length > 0,
+                'p-composer__box--awaiting': awaitingParts
+              }"
+            >
+              <!-- 只读已选部位横幅：进入多轮对话后持续标识首轮所选部位，对话期间锁定不可再选 -->
+              <div v-if="!isEmpty && parts.locations.length" class="p-composer__ctx">
                 <span class="p-composer__ctxbadge">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
                     <path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Z" />
                     <circle cx="12" cy="11" r="2.2" />
                   </svg>
-                  已标部位
+                  已选部位
                 </span>
                 <span v-for="(loc, idx) in parts.locations" :key="`${loc}-${idx}`" class="p-composer__ctxchip">
                   <span>{{ loc }}</span>
-                  <button
-                    type="button"
-                    class="p-composer__ctxdel"
-                    :aria-label="`移除已选部位 ${loc}`"
-                    @click="removeChipAt(idx)"
-                  >×</button>
                 </span>
-                <button type="button" class="p-composer__ctxedit" @click="mapOpen = true">调整部位</button>
+                <span class="p-composer__ctxnote">本次咨询已锁定</span>
               </div>
 
               <textarea
@@ -258,23 +258,13 @@
                 v-model="draft"
                 class="p-composer__input"
                 rows="1"
+                :disabled="awaitingParts"
                 :placeholder="composerPlaceholder"
                 @input="autoGrow"
                 @keydown.enter.exact="onEnter"
               />
 
               <div class="p-composer__bar">
-                <button
-                  v-if="!isEmpty"
-                  type="button"
-                  class="p-composer__map"
-                  :disabled="chat.streaming"
-                  @click="mapOpen = true"
-                >
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="12" cy="4.6" rx="2.6" ry="2.9"/><path d="M8.2 8.6c1.1-.6 2.4-.9 3.8-.9s2.7.3 3.8.9c1 .5 1.5 1.5 1.5 2.6v4.2c0 .6-.5 1-1 1h-.6l-.5 5.6c-.1.6-.6 1-1.2 1h-4c-.6 0-1.1-.4-1.2-1l-.5-5.6h-.6c-.5 0-1-.4-1-1v-4.2c0-1.1.5-2.1 1.5-2.6z"/></svg>
-                  人体图选部位
-                </button>
-
                 <span v-if="!user.isGuest" class="p-composer__hint">导诊建议，不能替代医生诊断</span>
                 <button
                   v-else
@@ -303,7 +293,7 @@
                 <button
                   v-else
                   class="p-composer__send"
-                  :disabled="chat.streaming || !draft.trim()"
+                  :disabled="chat.streaming || awaitingParts || !draft.trim()"
                   aria-label="发送"
                   title="发送"
                   @click="send()"
@@ -362,7 +352,7 @@
       </nav>
 
       <HealthProfileOverlay v-model:open="profileOpen" />
-      <BodyMapOverlay v-model:open="mapOpen" :initial="parts" @submit="onPartsSubmit" />
+      <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onPartsSubmit" />
     </div>
   </div>
 </template>
@@ -377,12 +367,7 @@ import { pauseTurn, getRestriction } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { copyToClipboard } from '../../utils/clipboard'
-import {
-  buildGuidedSentence,
-  declarationLocations,
-  replaceDeclaredSentence,
-  stateFromLocations
-} from '../../utils/bodyMap'
+import { replaceDeclaredSentence } from '../../utils/bodyMap'
 import { guideStep, stepState, GUIDE_STEPS } from '../../utils/guideStage'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import { formatCountdown, MUTE_TICK_MS, normalizeRestriction } from '../../utils/muteState'
@@ -511,17 +496,12 @@ function emptyParts() {
   return { locations: [], sentence: '', feelings: [], duration: '' }
 }
 
-function focusComposer() {
-  nextTick(() => inputEl.value?.focus())
-}
+const awaitingParts = computed(() => isEmpty.value && parts.value.locations.length === 0)
 
 const composerPlaceholder = computed(() => {
   if (chat.activeCheckpoint) return '输入「继续」接着回答，或补充新情况…'
-  if (isEmpty.value) {
-    return parts.value.locations.length
-      ? '补充疼痛性质、诱因或伴随症状，按 Enter 发送…'
-      : '描述哪里不舒服、持续多久，可直接发送…'
-  }
+  if (awaitingParts.value) return '请先在上方人体图或常见症状中选择不适部位…'
+  if (isEmpty.value) return '补充疼痛性质、诱因或伴随症状，按 Enter 发送…'
   return '还有什么想补充的，慢慢说…'
 })
 
@@ -550,30 +530,6 @@ function onPartsSubmit(result) {
   partStage.value = 'locked'
   partsSubmitted.value = false
   const nextDraft = replaceDeclaredSentence(draft.value, previous.sentence, result.sentence)
-  if (nextDraft !== draft.value) {
-    draft.value = nextDraft
-    nextTick(autoGrow)
-  }
-}
-
-function removeChipAt(idx) {
-  const previous = parts.value
-  const nextLocations = previous.locations.filter((_, i) => i !== idx)
-  if (!nextLocations.length) {
-    rechooseParts()
-    return
-  }
-  const restored = stateFromLocations(nextLocations, [])
-  const nextSentence = buildGuidedSentence(restored.picked, previous.feelings, restored.sides, previous.duration)
-  parts.value = {
-    locations: declarationLocations(restored.picked, restored.sides),
-    sentence: nextSentence,
-    feelings: [...previous.feelings],
-    duration: previous.duration
-  }
-  partStage.value = 'locked'
-  partsSubmitted.value = false
-  const nextDraft = replaceDeclaredSentence(draft.value, previous.sentence, nextSentence)
   if (nextDraft !== draft.value) {
     draft.value = nextDraft
     nextTick(autoGrow)
@@ -729,7 +685,6 @@ async function openSession(id, mode = 'select') {
     }
     const entries = toReplayEntries(d)
     if (id !== chat.sessionId) draft.value = ''
-    parts.value = emptyParts()
     mapOpen.value = false
     if (live) {
       replay.value = null
@@ -737,9 +692,14 @@ async function openSession(id, mode = 'select') {
       chat.restoreSession(id, cp ? applyPausedBubble(entries, cp) : entries)
       if (cp) chat.setCheckpoint(cp)
       const started = d.messages.some(m => m.role === 'user') || Boolean(cp)
-      partStage.value = started ? 'locked' : 'awaiting'
+      const savedParts = started ? chat.loadSessionParts(id) : []
+      parts.value = savedParts.length
+        ? { locations: savedParts, sentence: '', feelings: [], duration: '' }
+        : emptyParts()
+      partStage.value = started || savedParts.length ? 'locked' : 'awaiting'
       partsSubmitted.value = started
     } else {
+      parts.value = emptyParts()
       chat.reset()
       replay.value = { session: d.session, entries, questions: d.questions || [], justBooked: mode === 'booked' }
     }
@@ -960,11 +920,12 @@ function scrollToBottom(force = false) {
 
 function send(text) {
   const content = (typeof text === 'string' ? text : draft.value).trim()
-  if (!content || chat.streaming || mute.value) return
+  if (!content || chat.streaming || awaitingParts.value || mute.value) return
   if (user.isGuest) {
     nudgeLogin()
     return
   }
+  mapOpen.value = false
   draft.value = ''
   nextTick(autoGrow)
 
@@ -1093,7 +1054,6 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
     if (partsDelivered || !partsToSend.length || turnErrored) return
     partsDelivered = true
     partsSubmitted.value = true
-    parts.value = emptyParts()
   }
 
   let pendingVisits = Array.isArray(reuseBubble?.pendingVisits) ? [...reuseBubble.pendingVisits] : []
@@ -1125,6 +1085,7 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
       {
         onSession: ({ sessionId, firstTurn }) => {
           chat.setSession(sessionId)
+          if (parts.value.locations.length) chat.saveSessionParts(sessionId, parts.value.locations)
           if (firstTurn && !resumeCheckpointId && !parts.value.locations.length) partStage.value = 'awaiting'
         },
 
@@ -1170,7 +1131,6 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
           if (!partsDelivered && partsToSend.length) {
             partsDelivered = true
             partsSubmitted.value = true
-            parts.value = emptyParts()
           }
           if (pendingVisits.length) {
             bubble.pendingVisits = [...pendingVisits]
@@ -1437,6 +1397,7 @@ async function onLogout() {
   } finally {
     startNew()
     chat.clearGuestDraft()
+    chat.clearSessionParts()
     user.logout()
     if (router.currentRoute.value.path !== '/') router.push('/')
   }

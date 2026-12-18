@@ -342,8 +342,8 @@ check('游客态与 401 口径：发送按钮不按游客禁用，登出带 skip
     }
   }
   assert.ok(
-    sendButtons.some(([, attrs]) => /:disabled="chat\.streaming \|\| !draft\.trim\(\)"/.test(attrs)),
-    'Chat.vue 发送按钮必须保留 :disabled="chat.streaming || !draft.trim()"'
+    sendButtons.some(([, attrs]) => /:disabled="chat\.streaming \|\| awaitingParts \|\| !draft\.trim\(\)"/.test(attrs)),
+    'Chat.vue 发送按钮必须保留 :disabled="chat.streaming || awaitingParts || !draft.trim()"'
   )
 
   const authApi = readFileSync(join(FRONTEND_DIR, 'src/api/auth.js'), 'utf8')
@@ -379,14 +379,20 @@ check('游客态与 401 口径：发送按钮不按游客禁用，登出带 skip
   }
 })
 
-check('首屏去冗余与纯图标发送：无提示条残留、空态不重复工具条且发送按钮纯 SVG 图标', () => {
+check('首屏必选部位与对话期只读锁定：无直输跳过入口、对话禁重选人体图且发送按钮纯 SVG 图标', () => {
   const emptySrc = readFileSync(join(FRONTEND_DIR, 'src/components/patient/EmptyState.vue'), 'utf8')
-  assert.equal(/p-studio__nextcue|已填入下方输入框/.test(emptySrc), false, 'EmptyState.vue 不得残留冗余提示条 .p-studio__nextcue')
+  assert.equal(
+    /p-studio__nextcue|已填入下方输入框|p-studio__freebtn|直接打字描述/.test(emptySrc),
+    false,
+    'EmptyState.vue 不得残留冗余提示条或跳过选部位的直输入口'
+  )
 
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
   const chatTpl = stripHtmlComments(extractSections(chat, 'template'))
+  assert.equal(/\bp-composer__map\b/.test(chatTpl), false, 'Chat.vue 对话区禁止保留「人体图选部位」入口')
+  assert.match(chatTpl, /<BodyMapOverlay\b[^>]*v-if="isEmpty"/, 'Chat.vue <BodyMapOverlay> 仅允许在首轮 isEmpty 时挂载')
   assert.match(chatTpl, /<div\b[^>]*v-if="!isEmpty[^"]*"[^>]*class="[^"]*\bp-composer__ctx\b/, 'Chat.vue .p-composer__ctx 须带 !isEmpty 门控')
-  assert.match(chatTpl, /<button\b[^>]*v-if="!isEmpty[^"]*"[^>]*class="[^"]*\bp-composer__map\b/, 'Chat.vue .p-composer__map 须带 !isEmpty 门控')
+  assert.equal(/removeChipAt|调整部位/.test(chat), false, 'Chat.vue 对话期间只读部位横幅不得保留删改按钮')
 
   const sendButtons = [...chatTpl.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)]
     .filter((m) => /\bp-composer__send\b/.test(m[1]))
@@ -459,16 +465,20 @@ check('容器查询与移动防裁切：@container 挂父包裹层、移动空�
   assert.ok(sideOpenRule && /visibility\s*:\s*visible\b/i.test(sideOpenRule.body), 'SideRail.vue 手机抽屉展开态 .p-chat__side.is-open 必须声明 visibility: visible')
 })
 
-check('人体图回显接线与 CSS 细节防坑：initial 回显、声明句替换、多轮部位复位、关闭按钮复位与无双焦点环', () => {
+check('人体图首轮必选门禁与回显接线：门禁硬拦截、对话期保留只读横幅、关闭按钮复位与无双焦点环', () => {
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
   const chatTpl = stripHtmlComments(extractSections(chat, 'template'))
   assert.match(chatTpl, /<BodyMapOverlay\b[^>]*:initial="parts"/, 'Chat.vue 必须向 BodyMapOverlay 传入 :initial="parts"')
-  assert.match(chatTpl, /<div\b[^>]*v-if="[^"]*!chat\.streaming[^"]*"[^>]*class="[^"]*\bp-composer__ctx\b/, 'Chat.vue .p-composer__ctx 须带 !chat.streaming 门控')
+  assert.match(chatTpl, /<textarea\b[^>]*:disabled="awaitingParts"/, 'Chat.vue 输入框未选部位时必须 :disabled="awaitingParts"')
+  const sendBody = chat.match(/function send\s*\([^)]*\)\s*\{([\s\S]*?)\n\}/)
+  assert.ok(sendBody && /awaitingParts\.value/.test(sendBody[1]), 'Chat.vue send() 入口必须硬拦截 awaitingParts.value')
   assert.match(chat, /\breplaceDeclaredSentence\s*\(/, 'Chat.vue 必须调用 replaceDeclaredSentence() 替换旧部位声明句')
   const deliveredMatch = chat.match(/const markPartsDelivered\s*=\s*\(\)\s*=>\s*\{([\s\S]*?)\}/)
   assert.ok(
-    deliveredMatch && /parts\.value\s*=\s*emptyParts\(\)/.test(deliveredMatch[1]),
-    'Chat.vue markPartsDelivered 交付后必须重置 parts.value = emptyParts()'
+    deliveredMatch &&
+    /partsSubmitted\.value\s*=\s*true/.test(deliveredMatch[1]) &&
+    !/parts\.value\s*=/.test(deliveredMatch[1]),
+    'Chat.vue markPartsDelivered 须标记已提交且保留 parts.value，确保对话期间顶部只读部位横幅持续可见'
   )
 
   const overlay = readFileSync(join(FRONTEND_DIR, 'src/components/patient/BodyMapOverlay.vue'), 'utf8')
@@ -477,6 +487,7 @@ check('人体图回显接线与 CSS 细节防坑：initial 回显、声明句替
     /stateFromLocations\(\s*props\.initial\.locations\s*,\s*props\.initial\.feelings\s*\)/,
     'BodyMapOverlay.vue 必须使用 stateFromLocations(props.initial.locations, props.initial.feelings) 回显'
   )
+  assert.equal(/说不清在哪儿|\bgiveUp\b/.test(overlay), false, 'BodyMapOverlay.vue 不得保留跳过选部位的「说不清在哪儿」出口')
 
   const cssBlocks = extractRuleBlocks(patientCssClean)
   const tagX = findRulesForSelector(cssBlocks, '.p-tag__x')[0]
