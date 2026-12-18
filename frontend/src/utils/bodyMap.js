@@ -297,7 +297,7 @@ export function pickedLabel(picked = [], sides = {}) {
 export function replaceDeclaredSentence(draft = '', oldSentence = '', newSentence = '') {
   const text = typeof draft === 'string' ? draft : ''
   if (oldSentence && text.startsWith(oldSentence)) return newSentence + text.slice(oldSentence.length)
-  if (newSentence && !oldSentence) return text ? newSentence + text : newSentence
+  if (newSentence && (!oldSentence || !text.trim())) return text.trim() ? newSentence + text : newSentence
   return text
 }
 

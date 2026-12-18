@@ -459,11 +459,17 @@ check('容器查询与移动防裁切：@container 挂父包裹层、移动空�
   assert.ok(sideOpenRule && /visibility\s*:\s*visible\b/i.test(sideOpenRule.body), 'SideRail.vue 手机抽屉展开态 .p-chat__side.is-open 必须声明 visibility: visible')
 })
 
-check('人体图回显接线与 CSS 细节防坑：initial 回显、声明句替换、关闭按钮复位与无双焦点环', () => {
+check('人体图回显接线与 CSS 细节防坑：initial 回显、声明句替换、多轮部位复位、关闭按钮复位与无双焦点环', () => {
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
   const chatTpl = stripHtmlComments(extractSections(chat, 'template'))
   assert.match(chatTpl, /<BodyMapOverlay\b[^>]*:initial="parts"/, 'Chat.vue 必须向 BodyMapOverlay 传入 :initial="parts"')
+  assert.match(chatTpl, /<div\b[^>]*v-if="[^"]*!chat\.streaming[^"]*"[^>]*class="[^"]*\bp-composer__ctx\b/, 'Chat.vue .p-composer__ctx 须带 !chat.streaming 门控')
   assert.match(chat, /\breplaceDeclaredSentence\s*\(/, 'Chat.vue 必须调用 replaceDeclaredSentence() 替换旧部位声明句')
+  const deliveredMatch = chat.match(/const markPartsDelivered\s*=\s*\(\)\s*=>\s*\{([\s\S]*?)\}/)
+  assert.ok(
+    deliveredMatch && /parts\.value\s*=\s*emptyParts\(\)/.test(deliveredMatch[1]),
+    'Chat.vue markPartsDelivered 交付后必须重置 parts.value = emptyParts()'
+  )
 
   const overlay = readFileSync(join(FRONTEND_DIR, 'src/components/patient/BodyMapOverlay.vue'), 'utf8')
   assert.match(

@@ -232,8 +232,8 @@
             </div>
 
             <div v-else class="p-composer__box" :class="{ 'p-composer__box--ready': isEmpty && parts.locations.length > 0 }">
-              <!-- 部位上下文附件条：仅在进入多轮对话后且尚有未发出部位时展示，首屏避免与上方引导卡重复 -->
-              <div v-if="!isEmpty && parts.locations.length && !partsSubmitted" class="p-composer__ctx">
+              <!-- 部位上下文附件条：仅在非流式多轮对话且尚有未发出部位时展示，首屏避免与引导卡重复 -->
+              <div v-if="!isEmpty && !chat.streaming && parts.locations.length && !partsSubmitted" class="p-composer__ctx">
                 <span class="p-composer__ctxbadge">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
                     <path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Z" />
@@ -1088,8 +1088,12 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
   const partsToSend = !resumeCheckpointId && !partsSubmitted.value && parts.value.locations.length
     ? parts.value.locations
     : []
+  let partsDelivered = false
   const markPartsDelivered = () => {
-    if (partsToSend.length && !turnErrored) partsSubmitted.value = true
+    if (partsDelivered || !partsToSend.length || turnErrored) return
+    partsDelivered = true
+    partsSubmitted.value = true
+    parts.value = emptyParts()
   }
 
   let pendingVisits = Array.isArray(reuseBubble?.pendingVisits) ? [...reuseBubble.pendingVisits] : []
@@ -1163,7 +1167,11 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
           turnCtl.paused = true
           clearPauseTimer()
           pausing.value = false
-          if (partsToSend.length) partsSubmitted.value = true
+          if (!partsDelivered && partsToSend.length) {
+            partsDelivered = true
+            partsSubmitted.value = true
+            parts.value = emptyParts()
+          }
           if (pendingVisits.length) {
             bubble.pendingVisits = [...pendingVisits]
           }
