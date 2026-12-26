@@ -1,7 +1,7 @@
 /**
  * 登录页 3D 光学雕塑交互引擎（纯原生 WebGL，零外部依赖）。
  *
- * 将「点选部位」「有据推荐」「安全守护」三幕程序化粒子形态、自定义旋涡形变着色器、
+ * 将「选部位」「看建议」「健康档案」三幕程序化粒子形态、自定义旋涡形变着色器、
  * 3D-to-2D 空间投影浮标、鼠标视差/拖拽旋转与无障碍降级封装在此模块，并在销毁时彻底释放资源。
  */
 
@@ -10,50 +10,37 @@ export const SWITCH_INTERVAL_MS = 7000
 export const LOGIN_SCENES = [
   {
     key: 'bodymap',
-    label: '点选部位',
-    kicker: '01 · 点选部位',
-    titlePrefix: '哪里不舒服点哪里，',
-    titleAccent: '描述不清',
-    titleLead: '告别',
-    desc: '在人体图上点选不适位置，再用平常话补充症状，导诊助手更快听懂您。',
+    label: '选部位',
+    title: '哪里不舒服，就点哪里',
+    desc: '从人体图选一个部位，再用自己的话说说感受。',
     anchors: [
-      { pos: [0.06, 0.36, 0.42], text: '胸口 · 不适标记', tag: '已选部位', tone: 'apricot', side: 'right' },
-      { pos: [-0.88, 0.24, 0.12], text: '左侧上肢 · 点选位置', tag: '体表标选', tone: 'leaf', side: 'left' },
-      { pos: [0.55, -0.25, 0.34], text: '直观标明不适范围', tag: '表达更轻松', tone: 'leaf', side: 'right' }
+      { pos: [0.06, 0.36, 0.42], text: '胸口', side: 'right' },
+      { pos: [-0.72, -0.18, 0.12], text: '上肢', side: 'left' }
     ]
   },
   {
     key: 'evidence',
-    label: '有据推荐',
-    kicker: '02 · 有据推荐',
-    titlePrefix: '参考医学资料，',
-    titleAccent: '对的科室',
-    titleLead: '找到',
-    desc: '结合权威医学指南为您推荐合适科室，每条建议都附带参考依据，看病更有底。',
+    label: '看建议',
+    title: '先了解建议，再选择科室',
+    desc: '在导诊建议中查看科室、推荐理由和可用的参考资料。',
     anchors: [
-      { pos: [0.0, 0.92, 0.18], text: '参考呼吸科临床指南', tag: '证据引用', tone: 'leaf', side: 'right' },
-      { pos: [0.22, 0.05, 0.55], text: '呼吸内科 · 优先推荐', tag: '把握度 92%', tone: 'apricot', side: 'right' },
-      { pos: [-0.62, -0.58, 0.24], text: '支持展开查看参考原文', tag: '有据可查', tone: 'leaf', side: 'left' }
+      { pos: [0.48, 0.48, 0.18], text: '推荐理由', side: 'right' },
+      { pos: [-0.62, -0.43, 0.24], text: '参考资料', side: 'left' }
     ]
   },
   {
     key: 'guard',
-    label: '安全守护',
-    kicker: '03 · 安全守护',
-    titlePrefix: '记住过敏与用药，',
-    titleAccent: '更安心',
-    titleLead: '就医提醒',
-    desc: '结合您的过敏、用药与手术记录主动提醒潜在风险，确认科室后还能直接帮您挂号。',
+    label: '健康档案',
+    title: '重要的健康信息，随时更新',
+    desc: '过敏史、近期用药和手术记录，都可以在档案里补充。',
     anchors: [
-      { pos: [0.74, 0.42, 0.36], text: '青霉素过敏提醒', tag: '安全提示', tone: 'alert', side: 'right' },
-      { pos: [-0.72, 0.12, 0.44], text: '近期用药 · 二甲双胍', tag: '健康档案', tone: 'leaf', side: 'left' },
-      { pos: [0.35, -0.78, 0.42], text: '确认科室后直接挂号', tag: '快捷挂号', tone: 'apricot', side: 'right' }
+      { pos: [0.56, 0.39, 0.36], text: '过敏史', side: 'right' },
+      { pos: [-0.58, -0.18, 0.44], text: '近期用药', side: 'left' }
     ]
   }
 ]
 
 const PARTICLE_COUNT = 5600
-const DESKTOP_BREAKPOINT = 1024
 
 function mat4Perspective(fovRad, aspect, near, far) {
   const f = 1.0 / Math.tan(fovRad * 0.5)
@@ -117,9 +104,9 @@ function setPoint(pos, col, siz, i, x, y, z, colorType, sizeScale) {
   pos[i3] = x
   pos[i3 + 1] = y
   pos[i3 + 2] = z
-  let r = 0.12, g = 0.43, b = 0.55
+  let r = 0.02, g = 0.5, b = 0.53
   if (colorType === 1) {
-    r = 0.26; g = 0.54; b = 0.67
+    r = 0.18; g = 0.64; b = 0.77
   } else if (colorType === 2) {
     r = 0.72; g = 0.45; b = 0.14
   } else if (colorType === 3) {
@@ -348,7 +335,7 @@ const VS_SOURCE = `
     pos *= (1.0 - uPrivacy * 0.14);
 
     float mouseDist = length(pos.xy - uMouse * 1.15);
-    float repel = smoothstep(0.55, 0.0, mouseDist) * 0.085;
+    float repel = (1.0 - smoothstep(0.0, 0.55, mouseDist)) * 0.065;
     pos.xy += normalize(pos.xy - uMouse * 1.15 + vec2(0.001)) * repel;
 
     float pAge = uTime - uPulseTime;
@@ -380,13 +367,13 @@ const FS_SOURCE = `
     vec2 d = gl_PointCoord - vec2(0.5);
     float r = length(d);
     if (r > 0.5) discard;
-    float core = smoothstep(0.5, 0.08, r);
-    float sparkle = smoothstep(0.22, 0.0, r) * 0.25;
+    float core = 1.0 - smoothstep(0.08, 0.5, r);
+    float sparkle = (1.0 - smoothstep(0.0, 0.22, r)) * 0.12;
     gl_FragColor = vec4(vColor + sparkle, core * vAlpha);
   }
 `
 
-export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPointer }) {
+export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange }) {
   const reducedMotion = Boolean(
     typeof window !== 'undefined' &&
     window.matchMedia &&
@@ -418,13 +405,14 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
   }
 
   let dpr = Math.min(window.devicePixelRatio || 1, 2)
-  let vw = window.innerWidth
-  let vh = window.innerHeight
+  let vw = canvas.clientWidth
+  let vh = canvas.clientHeight
   let rafId = 0
   let autoTimer = null
+  let sceneTime = 0
   let destroyed = false
 
-  const gl = canvas ? canvas.getContext('webgl', { alpha: true, antialias: true, powerPreference: 'high-performance' }) : null
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: true, powerPreference: 'low-power' })
   let glReady = false
   let program = null
   let vs = null
@@ -436,8 +424,8 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
   function resize() {
     if (!canvas) return
     dpr = Math.min(window.devicePixelRatio || 1, 2)
-    vw = window.innerWidth
-    vh = window.innerHeight
+    vw = canvas.clientWidth
+    vh = canvas.clientHeight
     canvas.width = Math.floor(vw * dpr)
     canvas.height = Math.floor(vh * dpr)
     if (gl && glReady) gl.viewport(0, 0, canvas.width, canvas.height)
@@ -498,12 +486,14 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
         uPixelRatio = gl.getUniformLocation(program, 'uPixelRatio')
 
         gl.enable(gl.BLEND)
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       }
     }
   }
 
   resize()
+  const sizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null
+  sizeObserver?.observe(canvas)
 
   function uploadMorphPair(fromIdx, toIdx) {
     if (!glReady) return
@@ -530,8 +520,8 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
     state.sceneIdx = normalized
     state.morphT = reducedMotion ? 1 : 0
     state.morphStart = performance.now()
-    if (triggerPulse) {
-      state.pulseTime = performance.now() * 0.001
+    if (triggerPulse && !state.paused) {
+      state.pulseTime = sceneTime
     }
     uploadMorphPair(state.fromIdx, state.toIdx)
     onSceneChange?.(normalized)
@@ -539,9 +529,9 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
 
   function restartAutoTimer() {
     if (autoTimer) clearInterval(autoTimer)
-    if (reducedMotion || destroyed) return
+    if (reducedMotion || destroyed || !glReady) return
     autoTimer = setInterval(() => {
-      if (!state.paused && !state.dragging) {
+      if (!document.hidden && !state.paused && !state.dragging) {
         switchScene((state.sceneIdx + 1) % LOGIN_SCENES.length, false)
       }
     }, SWITCH_INTERVAL_MS)
@@ -549,8 +539,9 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
   restartAutoTimer()
 
   function onPointerMove(e) {
-    state.mouseX = (e.clientX / Math.max(1, vw)) * 2 - 1
-    state.mouseY = -(e.clientY / Math.max(1, vh)) * 2 + 1
+    const rect = canvas.getBoundingClientRect()
+    state.mouseX = ((e.clientX - rect.left) / Math.max(1, vw)) * 2 - 1
+    state.mouseY = -((e.clientY - rect.top) / Math.max(1, vh)) * 2 + 1
     if (state.dragging) {
       const dx = e.clientX - state.lastDragX
       const dy = e.clientY - state.lastDragY
@@ -559,11 +550,10 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
       state.lastDragX = e.clientX
       state.lastDragY = e.clientY
     }
-    onCardPointer?.(e.clientX, e.clientY)
   }
 
   function onPointerDown(e) {
-    if (vw <= DESKTOP_BREAKPOINT) return
+    if (!e.isPrimary || e.button !== 0) return
     state.dragging = true
     state.lastDragX = e.clientX
     state.lastDragY = e.clientY
@@ -579,22 +569,27 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
   }
 
   window.addEventListener('resize', resize)
-  window.addEventListener('pointermove', onPointerMove)
+  canvas.addEventListener('pointermove', onPointerMove)
   canvas?.addEventListener('pointerdown', onPointerDown)
   canvas?.addEventListener('pointerup', endDrag)
   canvas?.addEventListener('pointercancel', endDrag)
 
+  let lastFrame = 0
   function render(now) {
     if (destroyed) return
     rafId = requestAnimationFrame(render)
-    const sec = now * 0.001
+    if (!vw || !vh || document.hidden || (!state.dragging && now - lastFrame < 30)) return
+    const elapsed = Math.min(64, now - lastFrame)
+    lastFrame = now
+    if (!state.paused) sceneTime += elapsed * .001
+    const sec = sceneTime
 
     if (state.morphT < 1) {
       state.morphT = Math.min(1, (now - state.morphStart) / 920)
     }
 
-    if (!state.dragging && !reducedMotion) {
-      state.autoSpinY += 0.0032
+    if (!state.dragging && !state.paused && !reducedMotion) {
+      state.autoSpinY += elapsed * 0.00014
     }
     state.privacyTight += (state.privacyTarget - state.privacyTight) * 0.08
 
@@ -603,13 +598,8 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
     state.rotX += (aimX - state.rotX) * 0.075
     state.rotY += (aimY - state.rotY) * 0.075
 
-    const isDesktop = vw > DESKTOP_BREAKPOINT
-    const modelX = isDesktop ? -0.92 : 0.0
-    const modelY = isDesktop ? 0.06 : 0.48
-    const modelZ = isDesktop ? -4.35 : -5.1
-
     const proj = mat4Perspective((42 * Math.PI) / 180, vw / Math.max(1, vh), 0.1, 100)
-    const model = mat4Model(modelX, modelY, modelZ, state.rotX, state.rotY)
+    const model = mat4Model(0, -0.15, -3.63, state.rotX, state.rotY)
     const mvp = mat4Mul(proj, model)
 
     if (glReady) {
@@ -626,7 +616,7 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
     }
 
     const nodes = getHudNodes?.() || []
-    if (isDesktop && state.morphT > 0.72) {
+    if (state.morphT > 0.72) {
       const anchors = LOGIN_SCENES[state.sceneIdx].anchors
       nodes.forEach((el, i) => {
         if (!el || !anchors[i]) return
@@ -636,10 +626,10 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
           return
         }
         const isLeftCard = anchors[i].side === 'left'
-        const minX = isLeftCard ? 236 : 24
-        const maxX = isLeftCard ? vw - 24 : vw - 236
+        const minX = isLeftCard ? 114 : 12
+        const maxX = isLeftCard ? vw - 12 : vw - 114
         const x = Math.max(minX, Math.min(maxX, p.x))
-        const y = Math.max(76, Math.min(vh - 48, p.y))
+        const y = Math.max(20, Math.min(vh - 20, p.y))
         el.style.transform = `translate3d(${(x - 5).toFixed(1)}px, ${(y - 5).toFixed(1)}px, 0)`
         el.classList.add('is-visible')
       })
@@ -647,10 +637,10 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
       nodes.forEach((el) => el?.classList.remove('is-visible'))
     }
   }
-  rafId = requestAnimationFrame(render)
+  if (glReady) rafId = requestAnimationFrame(render)
 
   return {
-    reducedMotion,
+    ready: glReady,
     switchScene(idx, pulse = true) {
       switchScene(idx, pulse)
       restartAutoTimer()
@@ -659,17 +649,20 @@ export function mountLoginScene3d({ canvas, getHudNodes, onSceneChange, onCardPo
       state.privacyTarget = active ? 1 : 0
     },
     triggerPulse() {
-      state.pulseTime = performance.now() * 0.001
+      if (state.paused) return
+      state.pulseTime = sceneTime
     },
     setPaused(paused) {
       state.paused = Boolean(paused)
+      if (state.paused) state.pulseTime = -10
     },
     destroy() {
       destroyed = true
       if (rafId) cancelAnimationFrame(rafId)
       if (autoTimer) clearInterval(autoTimer)
       window.removeEventListener('resize', resize)
-      window.removeEventListener('pointermove', onPointerMove)
+      canvas.removeEventListener('pointermove', onPointerMove)
+      sizeObserver?.disconnect()
       canvas?.removeEventListener('pointerdown', onPointerDown)
       canvas?.removeEventListener('pointerup', endDrag)
       canvas?.removeEventListener('pointercancel', endDrag)
