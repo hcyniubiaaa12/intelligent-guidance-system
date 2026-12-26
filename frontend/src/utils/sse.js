@@ -7,7 +7,7 @@
 import { onUnauthorized } from './authRedirect'
 import { buildChatBody } from './chatBody'
 
-// SSE 事件名 → handlers 回调名（旧八事件 + agent 阶段/轨迹/元信息四事件；未传回调时静默忽略）
+// SSE 事件名 → handlers 回调名（未传回调时静默忽略）
 const HANDLER = {
   session: 'onSession',
   status: 'onStatus',
@@ -28,22 +28,20 @@ const HANDLER = {
 // 401 的处置与 `api/http.js` 同一个入口：`utils/authRedirect.js`。
 // 别在这里重建判据——它曾经自持一份、不看 meta.public，公开路由上游客一发消息就被踹去登录页。
 
-// 非 2xx：尽力读出可读错误（后端 Result 体 / 纯文本 / 兜底状态码）
+// 错误响应只能读取一次。兼容 HTTP 200 的 Result 与网关返回的短纯文本。
 async function readFailure(res) {
+  const raw = await res.text().catch(() => '')
+  const text = raw.trim()
   let code = null
   let message = ''
   try {
-    const body = await res.json()
+    const body = JSON.parse(text)
     code = body?.code ?? null
-    message = body?.message || ''
+    if (typeof body?.message === 'string') message = body.message.trim()
   } catch {
-    try {
-      message = (await res.text()).trim()
-    } catch {
-      // 响应体不可读：走下面的状态码兜底文案
-    }
+    if (text.length <= 180 && !/[<>\r\n]/.test(text) && !text.startsWith('{') && !text.startsWith('[')) message = text
   }
-  if (!message) message = `请求失败（HTTP ${res.status}）`
+  if (!message) message = res.status === 401 ? '请重新登录' : '暂时无法获取导诊回复，请稍后再试'
   return { code, message }
 }
 
@@ -99,18 +97,12 @@ export async function streamChat({ sessionId, content, parts, resumeCheckpointId
     return
   }
 
-  if (!res.ok) {
-    const { code, message } = await readFailure(res)
-    // 401 与业务码 2000 = 未登录/登录已过期，与 http.js 同一口径
-    if (res.status === 401 || code === 2000) onUnauthorized()
-    fail(message)
-    return
-  }
-  // 后端全局异常处理会把业务异常/参数校验失败包成 HTTP 200 + Result JSON：
-  // 那种响应不是事件流，必须按 Result 解析并报错，否则错误会被当成空流静默吞掉
+  if (signal?.aborted) return
   const contentType = res.headers.get('content-type') || ''
-  if (!contentType.includes('text/event-stream')) {
+  if (!res.ok || !contentType.toLowerCase().includes('text/event-stream')) {
     const { code, message } = await readFailure(res)
+    // 已离开的旧页面不能用迟到的 401 清掉新登录态。
+    if (signal?.aborted) return
     if (res.status === 401 || code === 2000) onUnauthorized()
     fail(message)
     return
@@ -132,18 +124,25 @@ export async function streamChat({ sessionId, content, parts, resumeCheckpointId
     const raw = dataLines.join('\n')
     eventName = ''
     dataLines = []
-    const handler = name ? handlers[HANDLER[name]] : null
-    if (signal?.aborted || !raw) return
-    if (name === 'done' || name === 'error' || name === 'paused') settled = true
-    if (!handler) return
+    if (signal?.aborted || settled || !Object.hasOwn(HANDLER, name)) return
+    const terminal = name === 'done' || name === 'error' || name === 'paused'
+    const handler = handlers[HANDLER[name]]
+    if (!handler && !terminal) return
     let payload
     try {
       payload = JSON.parse(raw)
-      // 兼容载荷被二次编码成 JSON 字符串（后端把已序列化的 String 交给 JSON 转换器时会多一层引号）
+      // 兼容后端把已序列化的 String 再次编码成 JSON 字符串。
       if (typeof payload === 'string') payload = JSON.parse(payload)
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('无效的事件载荷')
     } catch {
-      return // 单条载荷不合法：丢弃该条，不打断整条流
+      // 进度等非关键帧损坏时继续收流。不能把损坏的结论或终态当成正常结束。
+      if (terminal || ['result', 'muted', 'question', 'info'].includes(name)) {
+        fail('回复不完整，请稍后重试')
+      }
+      return
     }
+    if (terminal) settled = true
+    if (!handler) return
     try {
       handler(payload)
     } catch (e) {
@@ -184,17 +183,14 @@ export async function streamChat({ sessionId, content, parts, resumeCheckpointId
       feed(decoder.decode(value, { stream: true }))
     }
     feed(decoder.decode()) // 冲掉解码器余量
-    if (buffer) {
-      // 末事件没有收尾空行：按最后一行收尾并分发，避免丢结果
-      feedLine(buffer.endsWith('\r') ? buffer.slice(0, -1) : buffer)
-      buffer = ''
-      dispatch()
-    }
+    if (buffer) feedLine(buffer.endsWith('\r') ? buffer.slice(0, -1) : buffer)
+    // 末行只有一个换行时 buffer 为空，但已收到 data，仍要分发。
+    dispatch()
     // 流结束但没收到任何终态事件（服务端超时/被中断）：必须报错，
     // 否则页面留下一个空白气泡，患者既看不到原因也没有重试入口
-    if (!settled) fail('连接中断，请重新发送')
+    if (!settled) fail('连接已中断，请检查网络后再试')
   } catch (e) {
     if (e?.name === 'AbortError') return
-    fail('连接中断，请重新发送')
+    fail('连接已中断，请检查网络后再试')
   }
 }
