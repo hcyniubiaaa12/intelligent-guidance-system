@@ -112,31 +112,31 @@ const DEFAULT_FEELING = '不舒服'
  */
 export const QUICK_PICKS = Object.freeze([
   { label: '肚子疼', region: 'abd', word: '腹部' },
-  { label: '头疼头晕', region: 'head', word: '头' },
-  { label: '心慌胸闷', region: 'chest', word: '胸口' },
-  { label: '腰背酸痛', region: 'waist', word: '腰' },
+  { label: '头疼', region: 'head', word: '头' },
+  { label: '胸口闷', region: 'chest', word: '胸口' },
+  { label: '腰部酸痛', region: 'waist', word: '腰' },
   { label: '皮肤起疹', region: null, word: '皮肤' }
 ])
 
 /** 只转述患者点选的症状。疼痛性质、气短或瘙痒等细节需本人另选。 */
 export const QUICK_PICK_DEFAULTS = Object.freeze({
   腹部: '疼',
-  头: '疼、头晕',
-  胸口: '发闷、心慌',
+  头: '疼',
+  胸口: '发闷',
   腰: '酸痛',
   皮肤: '起疹'
 })
 
 /** 按解剖区域推荐的高频临床感受词（首屏画布直选二拍引导使用，纯前端呈现层词表） */
 export const REGION_FEELINGS = Object.freeze({
-  head: Object.freeze(['昏沉发晕', '跳痛胀痛', '咽痛鼻塞', '眼干不适']),
+  head: Object.freeze(['晕', '跳痛', '胀痛', '昏沉']),
   neck: Object.freeze(['酸胀僵硬', '转头受限', '连带肩背酸', '咽喉异物感']),
   shoulder: Object.freeze(['酸痛抬臂难', '僵硬发紧', '受凉加重']),
-  chest: Object.freeze(['发闷气短', '心慌心悸', '深呼吸刺痛', '伴咳嗽有痰']),
-  abd: Object.freeze(['隐隐作痛', '胃胀反酸', '阵发绞痛', '饭后加重']),
+  chest: Object.freeze(['心慌', '气短', '深呼吸时刺痛', '咳嗽']),
+  abd: Object.freeze(['隐隐作痛', '胀', '反酸', '阵发绞痛', '饭后加重']),
   hip: Object.freeze(['走路酸痛', '久坐起立疼', '活动受限']),
   back: Object.freeze(['酸胀发紧', '牵扯痛', '久坐加重']),
-  waist: Object.freeze(['酸痛发僵', '弯腰受限', '连带腿发麻', '久站加重']),
+  waist: Object.freeze(['发僵', '弯腰受限', '腿发麻', '久站加重']),
   arm: Object.freeze(['酸痛乏力', '发麻', '活动疼']),
   hand: Object.freeze(['手指发麻', '关节肿痛', '晨起僵硬']),
   leg: Object.freeze(['酸胀乏力', '抽筋发麻', '水肿发沉']),
@@ -146,12 +146,12 @@ export const REGION_FEELINGS = Object.freeze({
 
 /** 全身性不适词对应的推荐感受 */
 export const GLOBAL_FEELINGS = Object.freeze({
-  皮肤: Object.freeze(['起疹瘙痒', '发红脱皮', '连片扩散']),
-  关节: Object.freeze(['关节酸痛', '晨起僵硬', '活动弹响'])
+  皮肤: Object.freeze(['瘙痒', '发红', '脱皮', '范围扩大']),
+  关节: Object.freeze(['酸痛', '晨起僵硬', '活动时有响声'])
 })
 
 /** 首屏二拍引导的可选持续时长 */
-export const GUIDED_DURATIONS = Object.freeze(['今天刚起', '持续两三天', '一周以上', '反复发作'])
+export const GUIDED_DURATIONS = Object.freeze(['今天开始', '持续两三天', '一周以上', '反复发作'])
 
 const FALLBACK_FEELINGS = Object.freeze(['疼', '胀', '酸', '麻'])
 const SIDE_CYCLE = Object.freeze(['', '左', '右', '两侧'])
@@ -212,7 +212,7 @@ export function pickedWordsOf(regionId, picked = []) {
 /**
  * 结构化声明：**每块各自的方位前缀 + 部位词**（全身词不加前缀，未标方位的块也不加）。
  * 这是随首条输入提交一次的部位声明字段，只装部位——感觉留在患者那句话的文本里。
- * 没选部位 ⇒ 空数组（走"说不清在哪儿"那条出口，链路回落到今天的行为）。
+ * 没选部位 ⇒ 空数组，首轮输入框保持禁用。
  */
 export function declarationLocations(picked = [], sides = {}) {
   return normalizeWords(picked).map((w) => {
@@ -233,7 +233,9 @@ export function sentence(picked = [], feelings = [], sides = {}) {
   if (!locations.length) return ''
   const feels = (Array.isArray(feelings) ? feelings : [])
     .filter((f) => typeof f === 'string' && f !== FEELING_UNSURE)
-  return locations.join('、') + (feels.length ? feels.join('、') : DEFAULT_FEELING) + '，'
+  // 快捷项带入的「疼」在细化为「隐隐作痛」等描述后无需再写一遍，保留原选择供撤销。
+  const details = feels.some(f => f.endsWith('痛')) ? feels.filter(f => f !== '疼') : feels
+  return locations.join('、') + (details.length ? details.join('、') : DEFAULT_FEELING) + '，'
 }
 
 /**
@@ -290,7 +292,7 @@ export function cycleRegionSide(current = '') {
 
 /**
  * 「位置已锁定」回执里的部位串（如「左腹部」）：结构化声明的展示形态。
- * 没声明（走了"说不清"出口）⇒ 空串，回执据此换文案。
+ * 未声明部位时返回空串。
  */
 export function pickedLabel(picked = [], sides = {}) {
   const locations = declarationLocations(picked, sides)
@@ -304,7 +306,7 @@ export function pickedLabel(picked = [], sides = {}) {
  * 处理，草稿会变成「腹部疼，腹部疼，两天了」。声明句是程序写进去的前缀，替换它不碰患者正文。
  *
  *   oldSentence 为空            ⇒ 维持原行为：新声明拼在最前面（首次声明 / 游客草稿没存句子的路径）
- *   草稿以 oldSentence 开头      ⇒ 用新声明替换该前缀；新声明为空（走了"说不清"）⇒ 整段撤掉
+ *   草稿以 oldSentence 开头      ⇒ 用新声明替换该前缀；新声明为空（清空选择）⇒ 整段撤掉
  *   草稿不以 oldSentence 开头    ⇒ 患者已经改过开头，原文不动（不再二次注入，免出现两段矛盾声明）
  */
 export function replaceDeclaredSentence(draft = '', oldSentence = '', newSentence = '') {

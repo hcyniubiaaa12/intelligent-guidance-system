@@ -104,9 +104,14 @@ eq(stateFromLocations(['认不出的词']), emptyState(), '认不出的词跳过
 eq(stateFromLocations(['腹部'], ['不存在的感觉']).feelings, [], '认不出的感觉跳过')
 eq(stateFromLocations(['左上腹'], ['隐隐作痛', '疼', '心慌心悸']).feelings, ['隐隐作痛', '疼'],
   '细分位置时保留对应部位的快捷感受和普通感受，去掉无关感受')
-eq(stateFromLocations(['皮肤'], ['发红脱皮']).feelings, ['发红脱皮'], '全身性词也能恢复快捷感受')
+eq(stateFromLocations(['皮肤'], ['发红', '脱皮']).feelings, ['发红', '脱皮'], '全身性词也能恢复分别选择的感受')
 eq(quickPickMeta('腹部'), '疼', '肚子疼不推断成隐痛')
-eq(quickPickMeta('胸口'), '发闷、心慌', '心慌胸闷不额外添加气短')
+eq(quickPickMeta('头'), '疼', '头疼不自动带上头晕')
+eq(quickPickMeta('胸口'), '发闷', '胸口闷不自动带上心慌、气短')
+ok(suggestedFeelingsFor(['头']).includes('晕') && suggestedFeelingsFor(['胸口']).includes('心慌'),
+  '头晕与心慌可以单独点选')
+eq(sentence(['腹部'], ['疼', '隐隐作痛']), '腹部隐隐作痛，', '细化疼痛描述后不重复泛称')
+eq(sentence(['腹部'], ['疼', '饭后加重']), '腹部疼、饭后加重，', '其他补充不挤掉原来的感受')
 eq(quickPickMeta('皮肤'), '起疹', '起疹不默认伴有瘙痒')
 for (const q of QUICK_PICKS) {
   const feel = quickPickMeta(q.word)

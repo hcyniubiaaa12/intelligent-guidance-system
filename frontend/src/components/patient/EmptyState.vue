@@ -4,7 +4,7 @@
       <div class="p-studio__left">
         <header :key="hasPicks" class="p-studio__head">
           <h1 ref="titleEl" class="p-studio__title" tabindex="-1">{{ hasPicks ? '感觉怎么样？' : '哪里不舒服？' }}</h1>
-          <p class="p-studio__lead">{{ hasPicks ? '选填感受和时长，也可以直接补充描述。' : '点选常见症状，或在人体图上选择部位。' }}</p>
+          <p class="p-studio__lead">{{ hasPicks ? '可以点选感受和时长，也可以直接输入。' : '点选常见症状，或在人体图上选择部位。' }}</p>
         </header>
 
         <div v-if="!hasPicks" class="p-studio__guide">
