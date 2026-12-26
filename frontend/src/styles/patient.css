@@ -541,7 +541,8 @@
   background: var(--hover-soft);
   border-color: var(--leaf-line);
 }
-.p-act__btn.is-copied { opacity: 1; }
+.p-act__btn:is(.is-copied, .is-failed, :focus-visible) { opacity: 1; }
+.p-act__btn.is-failed { color: var(--ink); border-color: var(--line-2); }
 @media (hover: none) {
   .p-act__btn { opacity: 1; min-height: 44px; }
 }

@@ -88,9 +88,8 @@
                   <div class="p-q__col">
                     <div class="p-user">{{ m.content }}</div>
                     <CopyButton
-                      :copied="copiedKey === m.id"
+                      :content="m.content"
                       aria-label="复制这条主诉"
-                      @copy="copyText(m.id, m.content)"
                     />
                   </div>
                 </div>
@@ -104,9 +103,8 @@
                   <div class="p-ai__text p-ask">{{ m.content }}</div>
                   <CopyButton
                     v-if="m.content"
-                    :copied="copiedKey === m.id"
+                    :content="m.content"
                     aria-label="复制这条追问"
-                    @copy="copyText(m.id, m.content)"
                   />
                   </div>
                 </div>
@@ -120,9 +118,8 @@
                   <div class="p-ai__text">{{ m.content }}</div>
                   <CopyButton
                     v-if="m.content"
-                    :copied="copiedKey === m.id"
+                    :content="m.content"
                     aria-label="复制这条资料回答"
-                    @copy="copyText(m.id, m.content)"
                   />
                   </div>
                 </div>
@@ -138,9 +135,8 @@
                   <p v-else-if="m.paused" class="p-ai__paused-note">{{ pausedPlaceholderText(m.stage) }}</p>
                   <CopyButton
                     v-if="m.content"
-                    :copied="copiedKey === m.id"
+                    :content="m.content"
                     aria-label="复制这条回复"
-                    @copy="copyText(m.id, m.content)"
                   />
                   <div
                     v-if="!isReplay && m.paused && !chat.streaming && chat.activeCheckpoint?.checkpointId === m.checkpointId"
@@ -369,7 +365,6 @@ import { logout as apiLogout } from '../../api/auth'
 import { pauseTurn, getRestriction } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
-import { copyToClipboard } from '../../utils/clipboard'
 import { replaceDeclaredSentence } from '../../utils/bodyMap'
 import { guideStep, stepState, GUIDE_STEPS } from '../../utils/guideStage'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
@@ -732,7 +727,6 @@ async function openSession(id, mode = 'select') {
     opening.value = false
     hasNewReply.value = false
     followingBottom.value = live
-    clearCopied()
     activeQ.value = null
     qRefs.value = {}
     markRefs.value = {}
@@ -766,7 +760,6 @@ function startNew() {
   chat.reset()
   followingBottom.value = true
   hasNewReply.value = false
-  clearCopied()
   parts.value = emptyParts()
   partStage.value = 'awaiting'
   partsSubmitted.value = false
@@ -866,21 +859,6 @@ function jump(no) {
   if (!el) return
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
-}
-
-// ---------------------------------------------------------------- 一键复制
-
-const copiedKey = ref('')
-let copiedTimer = null
-function clearCopied() {
-  clearTimeout(copiedTimer)
-  copiedKey.value = ''
-}
-async function copyText(key, text) {
-  await copyToClipboard(text)
-  copiedKey.value = key
-  clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => { copiedKey.value = '' }, 1500)
 }
 
 // ---------------------------------------------------------------- 进度条交互与对话
@@ -1505,7 +1483,6 @@ onBeforeUnmount(() => {
   clearMuteTimers()
   turnAbort?.abort()
   marksRO?.disconnect()
-  clearTimeout(copiedTimer)
   clearTimeout(loginNudgeTimer)
   cancelAnimationFrame(vvRaf)
   window.removeEventListener('focus', onWindowFocus)

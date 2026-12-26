@@ -78,10 +78,9 @@
     <div class="p-conc__dock">
       <CopyButton
         class="p-conc__copy"
-        :copied="copied"
+        :content="cardText(card)"
         aria-label="复制这条导诊结论"
         text="复制结论"
-        @copy="copy"
       />
       <button
         v-if="!replay && !card.booked"
@@ -119,9 +118,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { cardText, confText, isLow, rankedTop3 } from '../../utils/conclusion'
-import { copyToClipboard } from '../../utils/clipboard'
 import CopyButton from './CopyButton.vue'
 
 /**
@@ -151,17 +149,6 @@ const bookedBadgeText = computed(() => {
   if (card.value.registerSource === 'agent_modified') return '代挂·已改 · 已锁定'
   return '已挂号 · 已锁定'
 })
-
-const copied = ref(false)
-let timer = null
-async function copy() {
-  await copyToClipboard(cardText(card.value))
-  copied.value = true
-  clearTimeout(timer)
-  timer = setTimeout(() => { copied.value = false }, 1500)
-}
-
-onBeforeUnmount(() => clearTimeout(timer))
 </script>
 
 <style scoped>

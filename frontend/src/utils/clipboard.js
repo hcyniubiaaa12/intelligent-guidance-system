@@ -13,18 +13,23 @@ export async function copyToClipboard(text) {
     await navigator.clipboard.writeText(text)
     return true
   } catch {
+    const previous = document.activeElement
+    const ta = document.createElement('textarea')
     try {
-      const ta = document.createElement('textarea')
+      ta.readOnly = true
+      ta.tabIndex = -1
       ta.value = text
       ta.style.position = 'fixed'
       ta.style.opacity = '0'
+      ta.style.inset = '0 auto auto 0'
       document.body.appendChild(ta)
       ta.select()
-      const ok = document.execCommand('copy')
-      ta.remove()
-      return ok
+      return document.execCommand('copy')
     } catch {
       return false
+    } finally {
+      ta.remove()
+      previous?.focus?.({ preventScroll: true })
     }
   }
 }
