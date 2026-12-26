@@ -157,7 +157,7 @@ import { computed, ref, watch } from 'vue'
 import HumanBodyFigure from './HumanBodyFigure.vue'
 import {
   PARTS,
-  FEELINGS,
+  relevantFeelings,
   QUICK_PICKS,
   GUIDED_DURATIONS,
   quickPickMeta,
@@ -217,7 +217,10 @@ const locations = computed(() => declarationLocations(picked.value, sides.value)
 
 const quickStarters = QUICK_PICKS
 const durationOptions = GUIDED_DURATIONS.slice(0, 3)
-const suggestedFeelings = computed(() => suggestedFeelingsFor(locations.value).slice(0, 4))
+// 选中的词始终可见且能取消，即使最近选择的已是另一个部位。
+const suggestedFeelings = computed(() =>
+  [...new Set([...suggestedFeelingsFor(locations.value), ...feelings.value])]
+)
 const calloutPins = computed(() => {
   const specs = face.value === 'front'
     ? [
@@ -285,15 +288,6 @@ function regionSide(id) {
   return sideOfRegion(id, sides.value)
 }
 
-function retainRelevantFeelings(nextPicked, curFeelings) {
-  if (!nextPicked.length) return []
-  const allowed = new Set([...FEELINGS])
-  for (const w of nextPicked) {
-    for (const f of suggestedFeelingsFor([w])) allowed.add(f)
-  }
-  return curFeelings.filter((f) => allowed.has(f))
-}
-
 function emitUpdate(nextPicked, nextSides, nextFeelings, nextDuration) {
   const nextLocations = declarationLocations(nextPicked, nextSides)
   emit('change', {
@@ -331,7 +325,7 @@ function onFigureSelect(id, meta = {}) {
     actRegion.value = id
   }
 
-  const nextFeelings = retainRelevantFeelings(nextPicked, feelings.value)
+  const nextFeelings = relevantFeelings(nextPicked, feelings.value)
   const nextDuration = nextPicked.length ? duration.value : ''
   emitUpdate(nextPicked, nextSides, nextFeelings, nextDuration)
 }
@@ -398,7 +392,7 @@ function removeWordAt(word) {
   const nextPicked = picked.value.filter((w) => w !== word)
   const nextSides = { ...sides.value }
   if (reg && !pickedWordsOf(reg.id, nextPicked).length) delete nextSides[reg.id]
-  const nextFeelings = retainRelevantFeelings(nextPicked, feelings.value)
+  const nextFeelings = relevantFeelings(nextPicked, feelings.value)
   const nextDuration = nextPicked.length ? duration.value : ''
   emitUpdate(nextPicked, nextSides, nextFeelings, nextDuration)
 }

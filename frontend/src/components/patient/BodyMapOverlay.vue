@@ -119,7 +119,12 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import HumanBodyFigure from './HumanBodyFigure.vue'
-import { PARTS, GLOBAL_WORDS, FEELINGS, SIDES, NO_LOCATION_HINT, regionById, regionOfWord, sentence, sideLabel, declarationLocations, visibleWords, regionHasWords, landingWord, faceOfRegion, pickedWordsOf, sideOfRegion, setRegionSide, clickOutcome, emptyState, selectWord, selectFeeling, removeWord, removeFeeling, clearAll, stateFromLocations } from '../../utils/bodyMap'
+import {
+  PARTS, GLOBAL_WORDS, FEELINGS, SIDES, NO_LOCATION_HINT, regionById, regionOfWord,
+  buildGuidedSentence, relevantFeelings, sideLabel, declarationLocations, visibleWords,
+  regionHasWords, landingWord, faceOfRegion, pickedWordsOf, sideOfRegion, setRegionSide,
+  clickOutcome, emptyState, selectWord, selectFeeling, removeWord, removeFeeling, clearAll, stateFromLocations
+} from '../../utils/bodyMap'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -132,6 +137,7 @@ const FACES = [{ id: 'front', label: '正面' }, { id: 'back', label: '背面' }
 // 词表由人体图自己持有（`PARTS`）：**不调后端、没有加载态**——它跟术语表没有关系，
 // 也就没有"加载中 / 取不到 / 全被停用"这三种状态要照顾。
 const state = ref(emptyState())
+const duration = ref('')
 const isMobile = ref(false)
 const locationPulse = ref(false)
 const pointedLabel = ref(null)
@@ -169,7 +175,9 @@ const recordedLabel = computed(() => {
   return `已记录：${recorded.join('、')}${alt.length ? ` · 可改成${alt.join(' / ')}` : ''}`
 })
 const globalWords = computed(() => visibleWords({ words: [...GLOBAL_WORDS] }, PARTS))
-const previewText = computed(() => sentence(state.value.picked, state.value.feelings, state.value.sides) || NO_LOCATION_HINT)
+const previewText = computed(() =>
+  buildGuidedSentence(state.value.picked, state.value.feelings, state.value.sides, duration.value) || NO_LOCATION_HINT
+)
 const canFill = computed(() => state.value.picked.length > 0)
 const visibleFaces = computed(() => isMobile.value ? FACES.filter(face => face.id === state.value.view) : FACES)
 function isRegionEnabled(id) { return regionHasWords(regionById(id), PARTS) }
@@ -232,6 +240,9 @@ watch(() => state.value.picked, (picked) => {
   const alive = new Set(picked.map((w) => regionOfWord(w)?.id).filter(Boolean))
   const sides = Object.fromEntries(Object.entries(state.value.sides).filter(([rid]) => alive.has(rid)))
   const patch = {}
+  const remaining = relevantFeelings(picked, state.value.feelings)
+  if (remaining.length !== state.value.feelings.length) patch.feelings = remaining
+  if (!picked.length) duration.value = ''
   if (Object.keys(sides).length !== Object.keys(state.value.sides).length) patch.sides = sides
   if (state.value.act && !pickedWordsOf(state.value.act, picked).length) patch.act = null
   if (Object.keys(patch).length) state.value = { ...state.value, ...patch }
@@ -248,7 +259,8 @@ function fill() {
   if (!canFill.value) return
   emit('submit', {
     locations: declarationLocations(state.value.picked, state.value.sides),
-    sentence: sentence(state.value.picked, state.value.feelings, state.value.sides),
+    sentence: previewText.value,
+    duration: duration.value,
     // 感觉单独带出去：页面存着它，重开时才能把「疼 / 胀」也一起回显
     feelings: [...state.value.feelings]
   })
@@ -308,6 +320,7 @@ watch(() => props.open, async open => {
     state.value = emptyState()
     mobileOpen.value = { location: true, side: false, feeling: false }
     const preset = props.preset
+    duration.value = preset?.word ? '' : (props.initial?.duration || '')
     if (preset?.word) state.value = { ...state.value, view: faceOfRegion(preset.region), act: preset.region || null, picked: [preset.word] }
     // 快捷词是一次性预选，优先于回显；否则把上次已提交的声明还原出来
     else if (props.initial) state.value = stateFromLocations(props.initial.locations, props.initial.feelings)

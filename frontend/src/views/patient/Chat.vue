@@ -352,7 +352,7 @@
       </nav>
 
       <HealthProfileOverlay v-model:open="profileOpen" />
-      <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onPartsSubmit" />
+      <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onInlinePartsChange" />
     </div>
   </div>
 </template>
@@ -544,18 +544,6 @@ function onInlinePartsChange(result) {
   partStage.value = nextLocations.length > 0 ? 'locked' : 'awaiting'
   partsSubmitted.value = false
   const nextDraft = replaceDeclaredSentence(draft.value, previous.sentence, nextSentence)
-  if (nextDraft !== draft.value) {
-    draft.value = nextDraft
-    nextTick(autoGrow)
-  }
-}
-
-function onPartsSubmit(result) {
-  const previous = parts.value
-  parts.value = { locations: result.locations, sentence: result.sentence, feelings: result.feelings || [], duration: '' }
-  partStage.value = 'locked'
-  partsSubmitted.value = false
-  const nextDraft = replaceDeclaredSentence(draft.value, previous.sentence, result.sentence)
   if (nextDraft !== draft.value) {
     draft.value = nextDraft
     nextTick(autoGrow)
@@ -1430,7 +1418,10 @@ async function onLogout() {
 }
 
 function goLogin() {
-  if (user.isGuest) chat.saveGuestDraft({ draft: draft.value, parts: parts.value.locations, partStage: partStage.value })
+  if (user.isGuest) {
+    const { locations, sentence, feelings, duration } = parts.value
+    chat.saveGuestDraft({ draft: draft.value, parts: locations, partStage: partStage.value, sentence, feelings, duration })
+  }
   sideOpen.value = false
   router.push({ path: '/login', query: { redirect: '/' } })
 }
@@ -1453,7 +1444,10 @@ onMounted(() => {
   const saved = chat.consumeGuestDraft()
   if (saved) {
     draft.value = saved.draft
-    parts.value = { locations: saved.parts, sentence: '', feelings: [], duration: '' }
+    parts.value = {
+      locations: saved.parts, sentence: saved.sentence || '',
+      feelings: saved.feelings || [], duration: saved.duration || ''
+    }
     partStage.value = saved.partStage
     nextTick(autoGrow)
   }

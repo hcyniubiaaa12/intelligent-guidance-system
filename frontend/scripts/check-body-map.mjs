@@ -102,6 +102,16 @@ eq(stateFromLocations(['皮肤']),
 eq(stateFromLocations([]), emptyState(), '没声明 ⇒ 与"什么都没选"完全一致')
 eq(stateFromLocations(['认不出的词']), emptyState(), '认不出的词跳过，不抛')
 eq(stateFromLocations(['腹部'], ['不存在的感觉']).feelings, [], '认不出的感觉跳过')
+eq(stateFromLocations(['左上腹'], ['隐隐作痛', '疼', '心慌心悸']).feelings, ['隐隐作痛', '疼'],
+  '细分位置时保留对应部位的快捷感受和普通感受，去掉无关感受')
+eq(stateFromLocations(['皮肤'], ['发红脱皮']).feelings, ['发红脱皮'], '全身性词也能恢复快捷感受')
+eq(quickPickMeta('腹部'), '疼', '肚子疼不推断成隐痛')
+eq(quickPickMeta('胸口'), '发闷、心慌', '心慌胸闷不额外添加气短')
+eq(quickPickMeta('皮肤'), '起疹', '起疹不默认伴有瘙痒')
+for (const q of QUICK_PICKS) {
+  const feel = quickPickMeta(q.word)
+  eq(stateFromLocations([q.word], [feel]).feelings, [feel], q.label + ' 可在人体图完整回显')
+}
 eq(stateFromLocations(['说不上来']), emptyState(), '感觉词不会被当成部位词')
 
 const restored = stateFromLocations(['左上腹', '两侧上肢'], ['胀'])

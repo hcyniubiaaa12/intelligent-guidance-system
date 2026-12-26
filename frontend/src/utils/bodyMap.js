@@ -118,13 +118,13 @@ export const QUICK_PICKS = Object.freeze([
   { label: '皮肤起疹', region: null, word: '皮肤' }
 ])
 
-/** 常见不适快捷起步词默认带入的高频临床感受，与首屏画布直选联动（不改变 QUICK_PICKS 自身结构） */
+/** 只转述患者点选的症状。疼痛性质、气短或瘙痒等细节需本人另选。 */
 export const QUICK_PICK_DEFAULTS = Object.freeze({
-  腹部: '隐隐作痛',
-  头: '昏沉发晕',
-  胸口: '发闷气短',
-  腰: '酸痛发僵',
-  皮肤: '起疹瘙痒'
+  腹部: '疼',
+  头: '疼、头晕',
+  胸口: '发闷、心慌',
+  腰: '酸痛',
+  皮肤: '起疹'
 })
 
 /** 按解剖区域推荐的高频临床感受词（首屏画布直选二拍引导使用，纯前端呈现层词表） */
@@ -269,6 +269,19 @@ export function suggestedFeelingsFor(locations = []) {
   return FALLBACK_FEELINGS
 }
 
+/** 细分位置仍沿用该区域的感受。最后一个部位移除时一并清空，避免下次误带。 */
+export function relevantFeelings(picked, feelings) {
+  if (!picked.length) return []
+  const allowed = new Set(FEELINGS)
+  for (const word of picked) {
+    const region = regionOfWord(word)
+    const quick = quickPickMeta(region?.label || word)
+    if (quick) allowed.add(quick)
+    for (const f of suggestedFeelingsFor([word])) allowed.add(f)
+  }
+  return normalizeWords(feelings).filter(f => allowed.has(f))
+}
+
 /** 中心/对称部位快捷轮换方位：'' → 左 → 右 → 两侧 → '' */
 export function cycleRegionSide(current = '') {
   const idx = SIDE_CYCLE.indexOf(current)
@@ -325,7 +338,7 @@ export function stateFromLocations(locations = [], feelings = []) {
     act: actRegion ? actRegion.id : null,
     picked,
     sides,
-    feelings: (Array.isArray(feelings) ? feelings : []).filter((f) => FEELINGS.includes(f))
+    feelings: relevantFeelings(picked, feelings)
   }
 }
 

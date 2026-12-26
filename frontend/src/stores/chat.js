@@ -44,7 +44,7 @@ export const useChatStore = defineStore('chat', () => {
    *      以及登出时调 `clearGuestDraft()`——登出根本不经过对话页挂载，取走那条兜不到它。
    *   ③ **不落 localStorage**：共用设备上会给下一个人看到上一位患者写的主诉。
    *
-   * 形状 `{ draft, parts, partStage }`，读写方式照搬下面的 `consumeReplay()`。
+   * 除正文、部位和阶段，还保留自动声明原文与选项。只存在内存中，不从患者文字反推选择。
    */
   const guestDraft = ref(null)
 
@@ -157,7 +157,11 @@ export const useChatStore = defineStore('chat', () => {
       guestDraft.value = null
       return
     }
-    guestDraft.value = { draft, parts: [...parts], partStage: next.partStage || 'awaiting' }
+    const snapshot = { draft, parts: [...parts], partStage: next.partStage || 'awaiting' }
+    if (next.sentence) snapshot.sentence = next.sentence
+    if (next.duration) snapshot.duration = next.duration
+    if (Array.isArray(next.feelings)) snapshot.feelings = [...next.feelings]
+    guestDraft.value = snapshot
   }
 
   /** 取走游客草稿并清空（一次性：对话页挂载时调那一次。取走即清让时序单向，不赌登录跳转的先后） */
