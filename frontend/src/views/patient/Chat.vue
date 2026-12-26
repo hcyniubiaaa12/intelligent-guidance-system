@@ -440,12 +440,16 @@ function syncMobileViewport() {
       }
       return
     }
-    if (isEmpty.value && document.activeElement === inputEl.value) {
-      inputEl.value?.closest('.p-composer__box')?.scrollIntoView({ block: 'nearest' })
-    } else if (!isEmpty.value && followingBottom.value && threadEl.value) {
-      revealLatest(threadEl.value)
-    }
+    keepComposerInView()
   })
+}
+
+function keepComposerInView() {
+  if (isEmpty.value && document.activeElement === inputEl.value) {
+    inputEl.value?.closest('.p-composer__box')?.scrollIntoView({ block: 'nearest' })
+  } else if (!isEmpty.value && followingBottom.value && threadEl.value) {
+    revealLatest(threadEl.value)
+  }
 }
 
 function closeSide() {
@@ -579,8 +583,11 @@ function rechooseParts() {
 function autoGrow() {
   const el = inputEl.value
   if (!el) return
+  const before = el.offsetHeight
   el.style.height = 'auto'
   el.style.height = `${Math.min(el.scrollHeight, 128)}px`
+  // 软键盘已弹出后输入多行文字，视口不再触发 resize，发送键仍需可见。
+  if (el.offsetHeight !== before && document.activeElement === el) keepComposerInView()
 }
 
 function onEnter(e) {
@@ -1918,6 +1925,34 @@ onBeforeUnmount(() => {
     .p-chat__topbar .p-topbar__title { display: none; }
     .p-chat__topbar .p-chat__login { max-width: 76px; }
     .p-chat .p-steps { align-self: center; margin-top: -44px; }
+  }
+}
+/* 手机横屏输入时，可见区可能只够放两行内容。键盘收起后恢复完整导航。 */
+@media (min-height: 420px) {
+  @container chat-stage (max-height: 360px) and (max-width: 559px) {
+    .p-chat__stage:has(.p-composer__input) .p-steps { display: none; }
+  }
+}
+@media (min-height: 280px) {
+  @container chat-stage (max-height: 269px) {
+    .p-chat .p-chat__stage:has(.p-composer__input) .p-chat__topbar,
+    .p-chat .p-chat__stage:has(.p-composer__input) .p-steps { display: none; }
+    .p-chat .p-chat__thread { padding-block: 4px; }
+    .p-chat .p-composer { padding-block: 3px; }
+    .p-chat .p-composer__box--reply .p-composer__bar { padding-block: 2px; }
+  }
+  @container chat-stage (min-width: 440px) and (max-height: 269px) {
+    .p-chat .p-composer__box--reply:has(.p-composer__ctx) {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+    }
+    .p-chat .p-composer__ctx {
+      grid-column: auto;
+      max-width: 34cqw;
+      padding-inline: 10px;
+      border: 0;
+      background: none;
+    }
+    .p-chat .p-composer__ctxnote { display: none; }
   }
 }
 </style>

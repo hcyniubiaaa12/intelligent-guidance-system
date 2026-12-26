@@ -110,7 +110,7 @@
                 :key="pin.id"
                 class="p-studio__pin"
                 :class="[`is-${pin.side}`, { 'is-on': isRegionSelected(pin.id), 'is-hov': isPinHovered(pin) }]"
-                :style="{ '--pin-top': `${(pin.y / 420) * 100}%`, '--pin-shift': `${(pin.dx / 200) * 100}%` }"
+                :style="{ '--pin-top': pin.top, '--pin-shift': `${(pin.dx / 200) * 100}%` }"
               >
                 <button
                   type="button"
@@ -200,13 +200,15 @@ const suggestedFeelings = computed(() => {
 })
 const calloutPins = computed(() => {
   const back = face.value === 'back'
+  // 右侧三枚标注始终相隔至少 46px，避免短屏缩放后点中相邻部位。
+  const chest = '24.5%'
   const specs = [
-    { id: 'head', side: 'east', y: 27, dx: 13 },
-    { id: 'neck', side: 'west', y: 58, dx: 9 },
-    { id: back ? 'back' : 'chest', side: 'east', y: 102, dx: 19 },
-    { id: 'arm', side: 'west', y: 151, dx: 60 },
-    { id: back ? 'waist' : 'abd', side: 'east', y: 164, dx: 16 },
-    { id: 'leg', side: 'west', y: 324, dx: 27 }
+    { id: 'head', side: 'east', top: `min(6.4%, ${chest} - 46px)`, dx: 13 },
+    { id: 'neck', side: 'west', top: '13.8%', dx: 9 },
+    { id: back ? 'back' : 'chest', side: 'east', top: chest, dx: 19 },
+    { id: 'arm', side: 'west', top: '36%', dx: 60 },
+    { id: back ? 'waist' : 'abd', side: 'east', top: `max(39%, ${chest} + 46px)`, dx: 16 },
+    { id: 'leg', side: 'west', top: '77%', dx: 27 }
   ]
   return specs.map(s => ({ ...s, label: regionById(s.id).label }))
 })
@@ -700,8 +702,8 @@ function toggleDuration(d) {
     border-radius: var(--r-sm);
   }
   .p-studio__starter svg { width: 22px; }
-  .p-studio__canvas { gap: 9px; }
-  .p-studio__figure { height: clamp(240px, calc(100dvh - 548px), 372px); }
+  .p-studio__canvas { gap: 11px; }
+  .p-studio__figure { height: clamp(240px, calc(100dvh - 553px), 372px); }
   .p-studio__stage::before { width: min(98%, 360px, max(240px, 100dvh - 542px)); }
   .p-studio__stage::after { width: min(54%, 210px); }
   .p-studio__pin { width: calc(50% - var(--pin-shift) + 57px); }
@@ -725,11 +727,40 @@ function toggleDuration(d) {
 }
 @container (max-width: 279px) {
   .p-studio__starters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .p-studio__figure { height: 230px; }
+  .p-studio__figure { height: 240px; }
 }
 @media (max-height: 675px) {
   .p-studio__guide { margin-top: 12px; }
   .p-studio__followup { gap: 12px; margin-top: 10px; }
   .p-studio__followup .p-studio__sechead { margin-bottom: 6px; }
+}
+
+@media (pointer: coarse) {
+  .p-studio__chip, .p-studio__pill, .p-studio__edit button, .p-studio__tools button, .p-studio__pinpill {
+    min-height: 44px;
+    min-width: 44px;
+    justify-content: center;
+  }
+  .p-studio__chip { min-width: 60px; }
+}
+@media (max-height: 500px) {
+  @container (min-width: 520px) {
+    .p-studio:not(.has-picks) {
+      grid-template-columns: minmax(0, 1.08fr) minmax(236px, 1fr);
+      gap: 12px;
+      padding-inline: 0;
+    }
+    .p-studio__title { font-size: 24px; }
+    .p-studio__lead { font-size: 13px; margin-top: 4px; }
+    .p-studio__guide .p-studio__sechead { display: none; }
+    .p-studio__starters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .p-studio__starter { min-height: 46px; justify-content: center; gap: 7px; padding: 0 6px; font-size: 14px; }
+    .p-studio__starter svg { width: 21px; }
+    .p-studio__canvas { gap: 11px; }
+    .p-studio__figure { height: clamp(240px, 100dvh - 120px, 340px); }
+    .p-studio__stage::before { width: min(98%, 100dvh - 108px); }
+    .p-studio__pin { width: calc(50% - var(--pin-shift) + 55px); }
+    .p-studio__pinpill { min-width: 46px; font-size: 14px; }
+  }
 }
 </style>

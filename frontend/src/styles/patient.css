@@ -175,9 +175,8 @@
 .p-switch > button[aria-selected="true"],
 .p-switch > button[aria-pressed="true"] { color: var(--on-accent); }
 @media (hover: none), (max-width: 767px) {
-  .p-switch > button { min-height: 38px; }
-  .p-switch > button::before { content: ''; position: absolute; inset: -3px 0; }
-  .p-switch > button { position: relative; }
+  .p-switch { padding-block: 0; }
+  .p-switch > button { min-height: 44px; }
 }
 @keyframes p-arrive {
   from { opacity: 0; transform: translateY(7px); filter: blur(2px); }
@@ -383,6 +382,20 @@
 .p-notice__body {
   flex: 1;
   min-width: 0;
+}
+/* 把回复的复制入口放在署名旁，短屏输入时能读到追问的最后一行。 */
+.p-ai__bd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  row-gap: 4px;
+}
+.p-ai__bd > * { grid-column: 1 / -1; }
+.p-ai__bd > .p-ai__tag { grid-area: 1 / 1; min-height: 32px; margin: 0; }
+.p-ai__bd > .p-act__btn { grid-area: 1 / 2; margin: 0; }
+@media (hover: none) {
+  .p-ai__bd > .p-ai__tag { min-height: 44px; }
+  .p-ai .p-ai__ava { margin-top: 6px; }
 }
 .p-notice__icon {
   background: var(--alert-soft);
@@ -994,6 +1007,9 @@
 .p-composer__box:focus-within {
   border-color: var(--leaf);
   box-shadow: var(--sh-focus);
+}
+.p-composer__box:not(.p-composer__box--reply) .p-composer__input {
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
 }
 .p-composer__box--awaiting { background: var(--surface-glass-strong); }
 .p-composer__disclaimer {
