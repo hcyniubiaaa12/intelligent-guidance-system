@@ -18,7 +18,7 @@
  *
  * 输出形状：`{ locations, sentence }`
  *   - `locations` —— **每块各自的**方位前缀 + 部位词，进请求的部位声明字段（**结构化、只装部位**）
- *   - `sentence`  —— 部位 + 感觉 +「，」，进患者那句话（`content`，患者可继续编辑）
+ *   - `sentence`  —— 部位 + 感觉 + 可选时长，填入患者可编辑的完整主诉
  *
  * 为什么是两份而不是一份：患者随后可能改掉输入框里那句话，但"他在图上标过 X"这个事实始终为真。
  * 声明字段因此**不随患者的编辑变化**（见 Chat.vue 的提交处），且只在新会话首条输入携带一次。
@@ -221,13 +221,7 @@ export function declarationLocations(picked = [], sides = {}) {
   })
 }
 
-/**
- * 拼成患者那句话：部位段（顿号连接）+ 感觉 +「，」。
- *
- * 结尾那个「，」是刻意的——患者要在后面接着补"两天了，一阵一阵的"，
- * 句子本身就是主诉的开头。感觉里已过滤掉"说不上来"；一个感觉都没选时回落成「不舒服」。
- * 没选部位 ⇒ 空串（页面此时不该允许提交）。
- */
+/** 部位和感受组成主诉短语。时长与句末标点由 buildGuidedSentence 统一补齐。 */
 export function sentence(picked = [], feelings = [], sides = {}) {
   const locations = declarationLocations(picked, sides)
   if (!locations.length) return ''
@@ -235,18 +229,18 @@ export function sentence(picked = [], feelings = [], sides = {}) {
     .filter((f) => typeof f === 'string' && f !== FEELING_UNSURE)
   // 快捷项带入的「疼」在细化为「隐隐作痛」等描述后无需再写一遍，保留原选择供撤销。
   const details = feels.some(f => f.endsWith('痛')) ? feels.filter(f => f !== '疼') : feels
-  return locations.join('、') + (details.length ? details.join('、') : DEFAULT_FEELING) + '，'
+  return locations.join('、') + (details.length ? details.join('、') : DEFAULT_FEELING)
 }
 
 /**
  * 画布直选引导句：在基础部位+感觉句后按需追加持续时长。
- * 未选部位 ⇒ 空串；无时长 ⇒ 与 `sentence()` 完全一致。
+ * 输入框、详情预览和直接发送共用同一句话，之后不再改写患者输入的标点。
  */
 export function buildGuidedSentence(picked = [], feelings = [], sides = {}, duration = '') {
   const base = sentence(picked, feelings, sides)
   if (!base) return ''
   const dur = typeof duration === 'string' ? duration.trim() : ''
-  return dur ? `${base}${dur}，` : base
+  return dur ? `${base}，${dur}。` : `${base}。`
 }
 
 /** 获取快捷起步词的默认临床感受 */

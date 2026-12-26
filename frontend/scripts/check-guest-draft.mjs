@@ -52,7 +52,7 @@ eq(chat.guestDraft, null, '取走即清：store 里不再留着')
 eq(chat.consumeGuestDraft(), null, '再取一次 ⇒ 空（一次性，不是"读"）')
 
 // 游客返回后，自动声明仍需可替换。不能靠解析患者自行编辑过的文字猜测原始选项。
-const guided = { ...SAMPLE, sentence: '左腹部疼，持续两三天，', feelings: ['疼'], duration: '持续两三天' }
+const guided = { ...SAMPLE, sentence: '左腹部疼，持续两三天。', feelings: ['疼'], duration: '持续两三天' }
 chat.saveGuestDraft(guided)
 guided.feelings.push('胀')
 const saved = chat.consumeGuestDraft()

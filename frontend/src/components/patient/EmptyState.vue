@@ -761,6 +761,12 @@ function toggleDuration(d) {
   .p-studio__followup .p-studio__sechead { margin-bottom: 6px; }
 }
 
+/* 小屏选好部位后，优先留出完整的输入框和发送键。 */
+@container chat-stage (max-width: 559px) and (max-height: 610px) {
+  .has-picks .p-studio__lead { display: none; }
+  .p-studio__followup { margin-top: 8px; gap: 8px; }
+}
+
 @media (pointer: coarse) {
   .p-studio__chip, .p-studio__pill, .p-studio__edit button, .p-studio__tools button, .p-studio__pinpill {
     min-height: 44px;

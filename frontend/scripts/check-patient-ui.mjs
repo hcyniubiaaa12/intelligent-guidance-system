@@ -252,6 +252,15 @@ check('物理隔离与 401 单入口：患者端禁止 import admin/element-plus
   assert.match(sseJs, /onUnauthorized\s*\(/, 'sse.js 必须调用 onUnauthorized()')
 })
 
+check('助手正文：追问、资料和普通回复共用正文排版，保留文本转义与复制', () => {
+  const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
+  const tpl = stripHtmlComments(extractSections(chat, 'template'))
+  assert.doesNotMatch(tpl, /\bp-ask\b|\bp-ai__tag\b/, '普通回答不需要额外标题和强调色块')
+  assert.equal((tpl.match(/class="p-ai__text"/g) || []).length, 1)
+  assert.match(tpl, /class="p-ai__text">\{\{ m\.content \}\}/)
+  assert.match(tpl, /<CopyButton[^>]*:content="m\.content"[^>]*:aria-label="[^"]*replyLabels\[m\.type\]/)
+})
+
 check('系统提示：回放保留 notice 定性，流结束清掉空助手占位', () => {
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
   assert.match(chat, /v-else-if="m\.type === 'notice'"[^>]*class="p-notice"/)
@@ -335,6 +344,9 @@ check('游客态与 401 口径：发送按钮不按游客禁用，登出带 skip
   const sendButtons = [...chatTpl.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)]
     .filter((m) => /\bp-composer__send\b/.test(m[1]))
   assert.ok(sendButtons.length >= 1, 'Chat.vue 未找到 .p-composer__send 按钮')
+  assert.doesNotMatch(chatTpl, /p-composer__hint--guest/, '游客发送时不再需要二次点击提示')
+  assert.match(chat, /function send\(text\)[\s\S]*?if \(user\.isGuest\)\s*\{\s*goLogin\(\)\s*return\s*\}/,
+    '游客点击发送应直接打开登录弹窗，并在提交主诉前返回')
   for (const [, attrs] of sendButtons) {
     const disMatch = attrs.match(/:disabled="([^"]*)"/)
     if (disMatch) {

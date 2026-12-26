@@ -55,13 +55,13 @@ eq(declarationLocations(['上肢', '腿'], { arm: '两侧', leg: '左' }), ['两
 eq(declarationLocations(['上肢', '腿'], { arm: '左', leg: '右' }), ['左上肢', '右腿'], '两块各记各的侧')
 eq(declarationLocations(['腹部', '腿'], { leg: '左' }), ['腹部', '左腿'], '没标方位的那块不跟着别人加前缀')
 
-eq(sentence(['腹部'], ['疼'], { abd: '左' }), '左腹部疼，', '拼句：部位段 + 感觉 + 「，」')
-eq(sentence(['上腹'], ['疼'], { abd: '左' }), '左上腹疼，', '「上腹 + 左」拼成临床规范的「左上腹」')
-eq(sentence(['腹部', '腰'], ['疼', '胀'], { abd: '两侧', waist: '两侧' }), '两侧腹部、两侧腰疼、胀，', '多个部位顿号连接')
-eq(sentence(['上肢', '腿'], ['疼'], { arm: '两侧', leg: '左' }), '两侧上肢、左腿疼，', '★ 用户给的目标序列（拼成一句话）')
-eq(sentence(['腹部'], [], { abd: '左' }), '左腹部不舒服，', '没选感觉 ⇒ 回落"不舒服"（不是所有不适都疼）')
-eq(sentence(['腹部'], ['说不上来'], {}), '腹部不舒服，', '「说不上来」是占位项，不进句子')
-eq(sentence(['腹部'], ['疼', '说不上来'], {}), '腹部疼，', '「说不上来」可与其他感觉并存，但不进句子')
+eq(sentence(['腹部'], ['疼'], { abd: '左' }), '左腹部疼', '主诉短语只包含部位与感受')
+eq(sentence(['上腹'], ['疼'], { abd: '左' }), '左上腹疼', '「上腹 + 左」拼成临床规范的「左上腹」')
+eq(sentence(['腹部', '腰'], ['疼', '胀'], { abd: '两侧', waist: '两侧' }), '两侧腹部、两侧腰疼、胀', '多个部位顿号连接')
+eq(sentence(['上肢', '腿'], ['疼'], { arm: '两侧', leg: '左' }), '两侧上肢、左腿疼', '★ 用户给的目标序列（拼成一句话）')
+eq(sentence(['腹部'], [], { abd: '左' }), '左腹部不舒服', '没选感觉 ⇒ 回落"不舒服"（不是所有不适都疼）')
+eq(sentence(['腹部'], ['说不上来'], {}), '腹部不舒服', '「说不上来」是占位项，不进句子')
+eq(sentence(['腹部'], ['疼', '说不上来'], {}), '腹部疼', '「说不上来」可与其他感觉并存，但不进句子')
 eq(sentence([], ['疼'], { abd: '左' }), '', '没选部位 ⇒ 空串（页面此时不该允许提交）')
 
 eq(pickedLabel(['腹部'], { abd: '左' }), '左腹部', '「位置已锁定」回执里的部位串')
@@ -110,8 +110,8 @@ eq(quickPickMeta('头'), '疼', '头疼不自动带上头晕')
 eq(quickPickMeta('胸口'), '发闷', '胸口闷不自动带上心慌、气短')
 ok(suggestedFeelingsFor(['头']).includes('晕') && suggestedFeelingsFor(['胸口']).includes('心慌'),
   '头晕与心慌可以单独点选')
-eq(sentence(['腹部'], ['疼', '隐隐作痛']), '腹部隐隐作痛，', '细化疼痛描述后不重复泛称')
-eq(sentence(['腹部'], ['疼', '饭后加重']), '腹部疼、饭后加重，', '其他补充不挤掉原来的感受')
+eq(sentence(['腹部'], ['疼', '隐隐作痛']), '腹部隐隐作痛', '细化疼痛描述后不重复泛称')
+eq(sentence(['腹部'], ['疼', '饭后加重']), '腹部疼、饭后加重', '其他补充不挤掉原来的感受')
 eq(quickPickMeta('皮肤'), '起疹', '起疹不默认伴有瘙痒')
 for (const q of QUICK_PICKS) {
   const feel = quickPickMeta(q.word)
@@ -121,7 +121,7 @@ eq(stateFromLocations(['说不上来']), emptyState(), '感觉词不会被当成
 
 const restored = stateFromLocations(['左上腹', '两侧上肢'], ['胀'])
 eq(declarationLocations(restored.picked, restored.sides), ['左上腹', '两侧上肢'], '声明 → 状态 → 声明 往返不变')
-eq(sentence(restored.picked, restored.feelings, restored.sides), '左上腹、两侧上肢胀，',
+eq(sentence(restored.picked, restored.feelings, restored.sides), '左上腹、两侧上肢胀',
   '重开后再确认，拼出的句子与上次一致（不会退化成"不舒服"）')
 
 /* ---------- ①d 重选部位时的草稿拼接（不叠第二句声明） ---------- */
@@ -265,15 +265,20 @@ eq(suggestedFeelingsFor(['未知部位']), ['疼', '胀', '酸', '麻'], '未知
 ok(GUIDED_DURATIONS.length >= 3, '时长选项不少于 3 项')
 ok(QUICK_PICKS.every((q) => typeof quickPickMeta(q.word) === 'string' && quickPickMeta(q.word).length > 0), '每个快捷起步词都有默认临床感受')
 
-eq(buildGuidedSentence(['腹部'], ['隐隐作痛'], { abd: '左' }, '持续两三天'), '左腹部隐隐作痛，持续两三天，', '引导拼句：部位+感受+时长')
-eq(buildGuidedSentence(['腹部'], [], { abd: '左' }, ''), '左腹部不舒服，', '无时长无感受时与 sentence() 口径一致')
+eq(buildGuidedSentence(['腹部'], ['隐隐作痛'], { abd: '左' }, '持续两三天'), '左腹部隐隐作痛，持续两三天。', '引导拼句：部位+感受+时长')
+eq(buildGuidedSentence(['腹部'], [], { abd: '左' }, ''), '左腹部不舒服。', '无时长无感受时用完整句收尾')
 eq(buildGuidedSentence([], ['隐隐作痛'], {}, '持续两三天'), '', '未选部位不拼空句')
 
 eq(
-  replaceDeclaredSentence('左腹部不舒服，饭后加重', '左腹部不舒服，', buildGuidedSentence(['腹部'], ['隐隐作痛'], { abd: '左' }, '持续两三天')),
-  '左腹部隐隐作痛，持续两三天，饭后加重',
+  replaceDeclaredSentence('左腹部不舒服。饭后加重', '左腹部不舒服。', buildGuidedSentence(['腹部'], ['隐隐作痛'], { abd: '左' }, '持续两三天')),
+  '左腹部隐隐作痛，持续两三天。饭后加重',
   '追加感受与时长时无缝升级前缀、保留患者手写正文'
 )
+
+const abdomen = buildGuidedSentence(['腹部'], ['疼'])
+eq(abdomen, '腹部疼。', '选好感觉后，预填文字不悬挂逗号')
+eq(replaceDeclaredSentence(abdomen + '饭后明显。', abdomen, ''), '饭后明显。', '重选后只移除自动生成的句子')
+eq(replaceDeclaredSentence('腹部疼，饭后明显', abdomen, '左腹部疼。'), '腹部疼，饭后明显', '已经修改过声明句的标点，保留手写内容')
 
 eq(cycleRegionSide(''), '左', '方位轮换：无 → 左')
 eq(cycleRegionSide('左'), '右', '方位轮换：左 → 右')

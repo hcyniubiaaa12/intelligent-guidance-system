@@ -86,67 +86,35 @@
                     <CopyButton
                       :content="m.content"
                       aria-label="复制这条主诉"
+                      text=""
                     />
                   </div>
                 </div>
 
-                <div v-else-if="m.type === 'question'" class="p-ai">
-                  <span class="p-ai__ava" aria-hidden="true">
-                    <img :src="guideAvatar" alt="" class="p-ai__avaimg" />
-                  </span>
+                <div v-else-if="replyLabels[m.type]" class="p-ai" role="group" :aria-label="`导诊助手的${replyLabels[m.type]}`">
+                  <img :src="guideAvatar" alt="" class="p-ai__ava" />
                   <div class="p-ai__bd">
-                  <div class="p-ai__tag">导诊助手 · 追问</div>
-                  <div class="p-ai__text p-ask">{{ m.content }}</div>
-                  <CopyButton
-                    v-if="m.content"
-                    :content="m.content"
-                    aria-label="复制这条追问"
-                  />
-                  </div>
-                </div>
-
-                <div v-else-if="m.type === 'info'" class="p-ai">
-                  <span class="p-ai__ava" aria-hidden="true">
-                    <img :src="guideAvatar" alt="" class="p-ai__avaimg" />
-                  </span>
-                  <div class="p-ai__bd">
-                  <div class="p-ai__tag">导诊助手 · 资料</div>
-                  <div class="p-ai__text">{{ m.content }}</div>
-                  <CopyButton
-                    v-if="m.content"
-                    :content="m.content"
-                    aria-label="复制这条资料回答"
-                  />
-                  </div>
-                </div>
-
-                <!-- 本块必须单行书写：.p-ai__text 是 pre-wrap，换行缩进会被原样渲染 -->
-                <div v-else-if="m.type === 'ai'" class="p-ai">
-                  <span class="p-ai__ava" aria-hidden="true">
-                    <img :src="guideAvatar" alt="" class="p-ai__avaimg" />
-                  </span>
-                  <div class="p-ai__bd">
-                  <div class="p-ai__tag" :class="{ 'p-ai__tag--paused': m.paused }">{{ m.paused ? '导诊助手 · 已暂停' : '导诊助手' }}</div>
-                  <div v-if="m.content || (!isReplay && chat.streaming && i === shown.length - 1)" class="p-ai__text">{{ m.content }}<span v-if="!isReplay && chat.streaming && i === shown.length - 1 && !m.content" class="p-ai__wait" role="status"><span class="p-ai__dot" aria-hidden="true" />{{ turnStatus }}</span></div>
-                  <p v-else-if="m.paused" class="p-ai__paused-note">{{ pausedPlaceholderText(m.stage) }}</p>
-                  <CopyButton
-                    v-if="m.content"
-                    :content="m.content"
-                    aria-label="复制这条回复"
-                  />
-                  <div
-                    v-if="!isReplay && m.paused && !chat.streaming && chat.activeCheckpoint?.checkpointId === m.checkpointId"
-                    class="p-ai__resume-bar"
-                  >
-                    <button
-                      type="button"
-                      class="p-ai__resume-btn"
-                      @click="resumeFromCheckpoint(m.checkpointId)"
+                    <div v-if="m.paused && m.content" class="p-ai__paused-note">已暂停</div>
+                    <div v-if="m.content" class="p-ai__text">{{ m.content }}</div>
+                    <span v-else-if="!isReplay && chat.streaming && i === shown.length - 1" class="p-ai__wait" role="status">
+                      <span class="p-ai__dot" aria-hidden="true" />{{ turnStatus }}
+                    </span>
+                    <p v-else-if="m.paused" class="p-ai__paused-note">{{ pausedPlaceholderText(m.stage) }}</p>
+                    <CopyButton
+                      v-if="m.content && (isReplay || !chat.streaming || i !== shown.length - 1)"
+                      :content="m.content"
+                      :aria-label="`复制这条${replyLabels[m.type]}`"
+                      text=""
+                    />
+                    <div
+                      v-if="!isReplay && m.paused && !chat.streaming && chat.activeCheckpoint?.checkpointId === m.checkpointId"
+                      class="p-ai__resume-bar"
                     >
-                      继续回答
-                    </button>
-                    <span class="p-ai__resume-hint">也可直接在下方补充新情况</span>
-                  </div>
+                      <button type="button" class="p-ai__resume-btn" @click="resumeFromCheckpoint(m.checkpointId)">
+                        继续回答
+                      </button>
+                      <span class="p-ai__resume-hint">也可直接在下方补充新情况</span>
+                    </div>
                   </div>
                 </div>
 
@@ -254,22 +222,11 @@
                 :disabled="awaitingParts"
                 :placeholder="composerPlaceholder"
                 @input="autoGrow"
+                @focus="keepComposerInView()"
                 @keydown.enter.exact="onEnter"
               />
 
               <div class="p-composer__bar">
-                <span v-if="isEmpty && !user.isGuest" class="p-composer__hint">{{ awaitingParts ? '' : '发送前可以修改描述' }}</span>
-                <button
-                  v-if="user.isGuest"
-                  ref="loginHintEl"
-                  type="button"
-                  class="p-composer__hint p-composer__hint--guest"
-                  :class="{ 'is-nudged': loginNudged }"
-                  @click="goLogin"
-                >
-                  登录后可发送<span class="p-composer__hintlink">去登录</span>
-                </button>
-
                 <button
                   v-if="chat.streaming && canPauseTurn"
                   type="button"
@@ -287,8 +244,9 @@
                   v-else
                   class="p-composer__send"
                   :disabled="chat.streaming || awaitingParts || !draft.trim()"
-                  aria-label="发送"
-                  title="发送"
+                  :aria-label="user.isGuest ? '发送，需先登录' : '发送'"
+                  :aria-haspopup="user.isGuest ? 'dialog' : undefined"
+                  :title="user.isGuest ? '登录后发送' : '发送'"
                   @click="send()"
                 >
                   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -365,7 +323,7 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '../../stores/user'
 import { useChatStore } from '../../stores/chat'
@@ -412,6 +370,8 @@ const router = useRouter()
 const user = useUserStore()
 const chat = useChatStore()
 
+// 流式正文、追问和资料回答共用同一布局。消息类型仍用于读屏和复制。
+const replyLabels = { ai: '回复', question: '追问', info: '资料回答' }
 const draft = ref('')
 const turnAnnouncement = ref('')
 const turnStatus = ref(DEFAULT_WAIT_TEXT)
@@ -442,6 +402,8 @@ function syncMobileViewport() {
     root.style.removeProperty('--vv-height')
     return
   }
+  // 键盘引起的重排也会触发 scroll。按重排前的阅读位置决定是否跟随最后一行。
+  const wasFollowing = followingBottom.value
   root.style.setProperty('--vv-height', Math.round(vv.height) + 'px')
   cancelAnimationFrame(vvRaf)
   vvRaf = requestAnimationFrame(() => {
@@ -457,14 +419,14 @@ function syncMobileViewport() {
       }
       return
     }
-    keepComposerInView()
+    keepComposerInView(wasFollowing)
   })
 }
 
-function keepComposerInView() {
+function keepComposerInView(follow = followingBottom.value) {
   if (isEmpty.value && document.activeElement === inputEl.value) {
     inputEl.value?.closest('.p-composer__box')?.scrollIntoView({ block: 'nearest' })
-  } else if (!isEmpty.value && followingBottom.value && threadEl.value) {
+  } else if (!isEmpty.value && follow && threadEl.value) {
     revealLatest(threadEl.value)
   }
 }
@@ -472,17 +434,6 @@ function keepComposerInView() {
 function closeSide() {
   sideOpen.value = false
   nextTick(() => menuEl.value?.focus({ preventScroll: true }))
-}
-
-const loginHintEl = ref(null)
-const loginNudged = ref(false)
-let loginNudgeTimer = null
-
-function nudgeLogin() {
-  loginNudged.value = true
-  clearTimeout(loginNudgeTimer)
-  loginNudgeTimer = setTimeout(() => { loginNudged.value = false }, 1500)
-  nextTick(() => loginHintEl.value?.focus())
 }
 
 const parts = ref(emptyParts())
@@ -563,9 +514,9 @@ function emptyParts() {
 const awaitingParts = computed(() => isEmpty.value && parts.value.locations.length === 0)
 
 const composerPlaceholder = computed(() => {
-  if (chat.activeCheckpoint) return '输入「继续」接着回答，或补充新情况…'
-  if (awaitingParts.value) return '选好部位后，在这里补充不适的感受…'
-  if (isEmpty.value) return '可以补充什么时候开始、有什么感受…'
+  if (chat.activeCheckpoint) return '输入「继续」或补充新情况…'
+  if (awaitingParts.value) return '请先选择不适部位…'
+  if (isEmpty.value) return '补充感受或开始时间…'
   return '还有什么想补充的，慢慢说…'
 })
 
@@ -596,6 +547,24 @@ function rechooseParts() {
   draft.value = nextDraft
   nextTick(autoGrow)
 }
+
+// 旋转屏幕或折叠侧栏也会让草稿重新换行。仅在可用宽度变化时重新量取高度。
+watch(inputEl, (el, _, onCleanup) => {
+  if (!el || typeof ResizeObserver === 'undefined') return
+  let width = 0
+  let frame
+  const observer = new ResizeObserver(([entry]) => {
+    if (width === entry.contentRect.width) return
+    width = entry.contentRect.width
+    cancelAnimationFrame(frame)
+    if (el.value) frame = requestAnimationFrame(autoGrow)
+  })
+  observer.observe(el)
+  onCleanup(() => {
+    observer.disconnect()
+    cancelAnimationFrame(frame)
+  })
+})
 
 function autoGrow() {
   const el = inputEl.value
@@ -1015,12 +984,10 @@ function scrollToBottom(force = false) {
 }
 
 function send(text) {
-  const input = (typeof text === 'string' ? text : draft.value).trim()
-  // 自动填入的末尾逗号方便继续书写，直接发送时才收句。用户自己编辑的内容照原样发送。
-  const content = isEmpty.value && input === parts.value.sentence ? input.replace(/，$/, '。') : input
+  const content = (typeof text === 'string' ? text : draft.value).trim()
   if (!content || chat.streaming || awaitingParts.value || mute.value) return
   if (user.isGuest) {
-    nudgeLogin()
+    goLogin()
     return
   }
   mapOpen.value = false
@@ -1572,7 +1539,6 @@ onBeforeUnmount(() => {
   clearMuteTimers()
   turnAbort?.abort()
   marksRO?.disconnect()
-  clearTimeout(loginNudgeTimer)
   cancelAnimationFrame(vvRaf)
   window.removeEventListener('focus', onWindowFocus)
   mobileMQ?.removeEventListener?.('change', syncMobileViewport)
@@ -1644,35 +1610,25 @@ onBeforeUnmount(() => {
   z-index: 2;
 }
 
-/* 流式等待胶囊 */
+/* 只在首字到达之前显示进度，和正文共用首行基线。 */
 .p-ai__wait {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 12px;
-  border-radius: var(--r-full);
-  background: var(--surface-soft);
-  border: 1px solid var(--border-subtle);
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: .04em;
-  color: var(--ink-2);
+  min-height: 28px;
+  font-size: 14px;
+  color: var(--ink-3);
 }
 .p-ai__dot {
   flex: none;
-  width: 10px;
-  height: 10px;
+  width: 7px;
+  height: 7px;
   border-radius: var(--r-full);
-  background: radial-gradient(circle at 30% 24%, var(--leaf-line), var(--leaf) 54%, var(--leaf-deep));
-  animation: p-wait-pulse 1.65s ease-in-out infinite;
+  background: var(--leaf);
 }
-@keyframes p-wait-pulse {
-  0%, 100% { transform: scale(.85); box-shadow: 0 0 0 0 var(--leaf-glow); }
-  50% { transform: scale(1); box-shadow: 0 0 0 5px var(--leaf-glow); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .p-ai__dot { animation: none; opacity: .7; }
+@media (prefers-reduced-motion: no-preference) {
+  .p-ai__dot { animation: p-wait-pulse 1.4s ease-in-out infinite; }
+  @keyframes p-wait-pulse { 50% { opacity: .35; } }
 }
 .p-chat__openfail {
   flex: none;
@@ -1708,13 +1664,6 @@ onBeforeUnmount(() => {
   max-width: var(--studio-width);
   margin: 0 auto;
 }
-.p-chat__main.is-empty .p-composer__hint {
-  flex: 0 1 auto;
-  text-align: left;
-  justify-content: flex-start;
-  margin: 0;
-  padding-inline: 4px;
-}
 @media (max-width: 767px) {
   .p-chat__stage.is-intake { background: var(--stage-mobile-aura), var(--stage); }
   .p-chat__main.is-empty .p-chat__thread {
@@ -1727,8 +1676,8 @@ onBeforeUnmount(() => {
     padding: clamp(12px, 2.6dvh, 26px) max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
     margin-bottom: 0;
   }
-  @container chat-stage (min-height: 760px) {
-    .p-composer__box--ready .p-composer__input { min-height: 72px; }
+  @container chat-stage (max-height: 610px) {
+    .p-chat__main.is-empty .p-composer__disclaimer { margin-top: 4px; }
   }
   @container chat-stage (max-height: 675px) {
     .p-chat__main.is-empty .p-chat__thread { padding-top: 8px; }
@@ -1783,13 +1732,13 @@ onBeforeUnmount(() => {
 
 .p-q__col {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  max-width: 68%;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(68% + 40px);
 }
-.p-q__col .p-user { max-width: 100%; }
-.p-q:hover .p-act__btn,
-.p-ai:hover .p-act__btn { opacity: 1; }
+.p-q__col .p-user { min-width: 0; max-width: 100%; }
+.p-q:hover .p-act__btn { opacity: 1; }
 .p-q { position: relative; display: flex; justify-content: flex-end; }
 .p-q.is-active::before {
   content: '';
@@ -1943,7 +1892,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 767px) {
   .p-chat__thread { overscroll-behavior: contain; }
-  .p-q__col { max-width: 90%; }
+  .p-q__col { max-width: 96%; }
   .p-chat .p-chat__topbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);

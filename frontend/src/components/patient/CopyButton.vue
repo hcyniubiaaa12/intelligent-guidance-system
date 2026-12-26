@@ -2,12 +2,19 @@
   <button
     type="button"
     class="p-act__btn"
-    :class="{ 'is-copied': copied, 'is-failed': status && !copied }"
+    :class="{ 'p-act__btn--icon': !text, 'is-copied': copied, 'is-failed': status && !copied }"
     :aria-label="status ? ariaLabel + '，' + status : ariaLabel"
+    :title="text ? undefined : status || ariaLabel"
     @click="copy"
   >
-    <svg v-if="!copied" width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" fill="none" stroke="currentColor"/><path d="M8.5 3.5v-2h-7v7h2" fill="none" stroke="currentColor"/></svg>
-    <svg v-else width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 5 9.5 10 3.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+      stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+      <path v-if="copied" d="m4 12 5 5L20 6" />
+      <g v-else>
+        <rect x="8" y="8" width="13" height="13" rx="2.5" />
+        <path d="M15.5 5V4.8A1.8 1.8 0 0 0 13.7 3H5.5A2.5 2.5 0 0 0 3 5.5v8.2a1.8 1.8 0 0 0 1.8 1.8H5" />
+      </g>
+    </svg>
     <span aria-live="polite">{{ status || text }}</span>
   </button>
 </template>
