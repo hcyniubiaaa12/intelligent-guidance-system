@@ -19,7 +19,7 @@
         <div class="p-card__dept">{{ card.dept }}</div>
       </div>
       <div class="p-card__conf p-conc__conf" :class="{ 'p-card__conf--low': isLow(card) }">
-        <span class="p-conc__conflabel">参考把握度</span>
+        <span class="p-conc__conflabel">参考<span>把握度</span></span>
         <span>{{ confText(card.confidence) }}</span>
       </div>
     </div>
@@ -100,10 +100,12 @@
         type="button"
         class="p-conc__citetoggle"
         :aria-expanded="citesOpen"
-        @click="citesOpen = !citesOpen"
+        @click="toggleCites"
       >
-        <span>查看判断依据（共 {{ card.cites.length }} 条医学参考）</span>
-        <span aria-hidden="true">{{ citesOpen ? '▴' : '▾' }}</span>
+        <span>{{ citesOpen ? '收起' : '查看' }}判断依据（{{ card.cites.length }} 条参考）</span>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
       </button>
       <div v-if="citesOpen" class="p-conc__citelist">
         <p v-for="c in card.cites" :key="c.no" class="p-cite">
@@ -117,7 +119,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { cardText, confText, isLow, rankedTop3 } from '../../utils/conclusion'
 import { copyToClipboard } from '../../utils/clipboard'
 import CopyButton from './CopyButton.vue'
@@ -134,6 +136,15 @@ const emit = defineEmits(['register', 'modify'])
 
 const card = computed(() => props.entry.card)
 const citesOpen = ref(false)
+
+async function toggleCites(event) {
+  const button = event.currentTarget
+  citesOpen.value = !citesOpen.value
+  if (citesOpen.value) {
+    await nextTick()
+    button.scrollIntoView({ block: 'start' })
+  }
+}
 
 const bookedBadgeText = computed(() => {
   if (card.value.modifiable) return '已代挂 · 可改 1 次'
@@ -257,6 +268,11 @@ onBeforeUnmount(() => clearTimeout(timer))
   transition: color .16s ease;
 }
 
+.p-conc__citetoggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .p-conc__citetoggle svg { transition: transform .22s var(--ease-out); }
+}
+
 .p-conc__citetoggle:hover {
   color: var(--leaf-deep);
 }
@@ -269,15 +285,14 @@ onBeforeUnmount(() => clearTimeout(timer))
 }
 
 @media (max-width: 520px) {
-  .p-conc__conflabel {
-    display: none;
-  }
-  .p-conc__dock {
-    flex-direction: column-reverse;
-    align-items: stretch;
-  }
+  .p-conc__conflabel > span { display: none; }
   .p-conc__copy {
     justify-content: center;
+    padding-inline: 12px;
+  }
+  .p-conc__go {
+    min-height: 46px;
+    padding-inline: 12px;
   }
   .p-conc__citetoggle {
     min-height: 44px;

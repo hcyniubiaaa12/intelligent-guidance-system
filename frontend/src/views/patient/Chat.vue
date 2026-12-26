@@ -232,6 +232,7 @@
               v-else
               class="p-composer__box"
               :class="{
+                'p-composer__box--reply': !isEmpty,
                 'p-composer__box--ready': isEmpty && parts.locations.length > 0,
                 'p-composer__box--awaiting': awaitingParts
               }"
@@ -265,9 +266,9 @@
               />
 
               <div class="p-composer__bar">
-                <span v-if="!user.isGuest" class="p-composer__hint">{{ isEmpty ? (awaitingParts ? '' : '发送前可以修改描述') : '导诊建议仅供参考，不能替代医生诊断' }}</span>
+                <span v-if="isEmpty && !user.isGuest" class="p-composer__hint">{{ awaitingParts ? '' : '发送前可以修改描述' }}</span>
                 <button
-                  v-else
+                  v-if="user.isGuest"
                   ref="loginHintEl"
                   type="button"
                   class="p-composer__hint p-composer__hint--guest"
@@ -304,7 +305,7 @@
                 </button>
               </div>
             </div>
-            <p v-if="isEmpty && !mute" class="p-composer__disclaimer">导诊建议仅供参考，不能替代医生诊断</p>
+            <p v-if="!mute" class="p-composer__disclaimer">导诊建议仅供参考，不能替代医生诊断</p>
           </footer>
 
           <div v-else-if="!opening && isReplay" class="p-chat__lock">
@@ -440,7 +441,7 @@ function syncMobileViewport() {
     if (isEmpty.value && document.activeElement === inputEl.value) {
       inputEl.value?.closest('.p-composer__box')?.scrollIntoView({ block: 'nearest' })
     } else if (!isEmpty.value && followingBottom.value && threadEl.value) {
-      threadEl.value.scrollTop = threadEl.value.scrollHeight
+      revealLatest(threadEl.value)
     }
   })
 }
@@ -914,7 +915,7 @@ function onStepClick(n) {
   const behavior = reduced ? 'auto' : 'smooth'
   if (n === 2 && hasConclusion.value) {
     const cards = threadEl.value?.querySelectorAll('.p-card')
-    cards?.[cards.length - 1]?.scrollIntoView({ behavior, block: 'center' })
+    cards?.[cards.length - 1]?.scrollIntoView({ behavior, block: 'start' })
     return
   }
   if (n === 3) {
@@ -924,7 +925,7 @@ function onStepClick(n) {
     }
     if (isBooked.value) {
       const bookings = threadEl.value?.querySelectorAll('.p-booking, .p-card')
-      bookings?.[bookings.length - 1]?.scrollIntoView({ behavior, block: 'center' })
+      bookings?.[bookings.length - 1]?.scrollIntoView({ behavior, block: 'start' })
     }
   }
 }
@@ -939,6 +940,16 @@ function onThreadScroll() {
   followingBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80
   if (followingBottom.value) hasNewReply.value = false
 }
+// 长结论和代挂卡先展示开头的提醒，普通消息仍然跟随到末尾。
+function revealLatest(el) {
+  const last = el.lastElementChild
+  if (last?.matches('.p-card, .p-booking')) {
+    el.scrollTop += last.getBoundingClientRect().top - el.getBoundingClientRect().top - 10
+  } else {
+    el.scrollTop = el.scrollHeight
+  }
+}
+
 function scrollToBottom(force = false) {
   if (force) {
     forceScrollPending = true
@@ -953,13 +964,15 @@ function scrollToBottom(force = false) {
   nextTick(() => {
     scrollScheduled = false
     const el = threadEl.value
-    if (el && (forceScrollPending || followingBottom.value)) el.scrollTop = el.scrollHeight
+    if (el && (forceScrollPending || followingBottom.value)) revealLatest(el)
     forceScrollPending = false
   })
 }
 
 function send(text) {
-  const content = (typeof text === 'string' ? text : draft.value).trim()
+  const input = (typeof text === 'string' ? text : draft.value).trim()
+  // 自动填入的末尾逗号方便继续书写，直接发送时才收句。用户自己编辑的内容照原样发送。
+  const content = isEmpty.value && input === parts.value.sentence ? input.replace(/，$/, '。') : input
   if (!content || chat.streaming || awaitingParts.value || mute.value) return
   if (user.isGuest) {
     nudgeLogin()
@@ -1114,7 +1127,7 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
       pendingBooking = null
       pushed = true
     }
-    if (pushed) scrollToBottom(true)
+    if (pushed) scrollToBottom()
   }
 
   const abortController = new AbortController()
@@ -1229,7 +1242,6 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
               alerts: data.alerts || []
             }
           })
-          scrollToBottom(true)
           endTurn(`已给出导诊结论：建议就诊 ${data.dept || '所推荐科室'}`)
         },
 
@@ -1240,7 +1252,7 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
           bubble.paused = false
           if (!turnMuted) markPartsDelivered()
           flushPendingTools()
-          endTurn(bubble.content ? `助手已回复：${bubble.content.slice(0, 40)}` : '')
+          if (!announced) endTurn(bubble.content ? `助手已回复：${bubble.content.slice(0, 40)}` : '')
         },
 
         onError: ({ message }) => {
@@ -1520,6 +1532,7 @@ onBeforeUnmount(() => {
 }
 .p-chat__body { position: relative; display: flex; height: 100%; }
 .p-chat__stage {
+  container: chat-stage / size;
   position: relative;
   flex: 1;
   min-width: 0;
@@ -1917,9 +1930,28 @@ onBeforeUnmount(() => {
     padding: 12px 14px max(12px, env(safe-area-inset-bottom));
   }
 }
-@media (max-height: 500px) {
-  .p-chat .p-steps { padding-block: 3px; min-height: 34px; }
+/* 横屏和虚拟键盘都可能让实际可用高度变小。主区按真实高度收紧。 */
+@container chat-stage (max-height: 500px) {
+  .p-chat .p-steps { padding-block: 0; min-height: 44px; }
   .p-chat .p-composer { padding-block: 4px max(4px, env(safe-area-inset-bottom)); }
-  .p-chat .p-composer__input { max-height: min(90px, 22dvh); }
+  .p-chat .p-composer__input { max-height: min(90px, 18cqh); }
+  .p-chat .p-composer__ctx { padding-block: 4px; flex-wrap: nowrap; overflow-x: auto; }
+  .p-chat .p-composer__ctx > * { flex: none; }
+  .p-chat .p-composer__disclaimer { margin-top: 4px; font-size: 12px; }
+  .p-chat .p-chat__thread { padding-bottom: 10px; }
+}
+@media (max-width: 767px) {
+  @container chat-stage (min-width: 560px) and (max-height: 500px) {
+    .p-chat .p-chat__topbar {
+      grid-template-columns: 1fr 1fr;
+      padding-block: 0;
+      z-index: 2;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+    .p-chat__topbar .p-topbar__title { display: none; }
+    .p-chat__topbar .p-chat__login { max-width: 76px; }
+    .p-chat .p-steps { align-self: center; margin-top: -44px; }
+  }
 }
 </style>

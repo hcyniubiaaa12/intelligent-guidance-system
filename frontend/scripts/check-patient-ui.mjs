@@ -405,6 +405,12 @@ check('首屏必选部位与对话期只读锁定：无直输跳过入口、对�
   }
 })
 
+check('长对话中的卡片保持完整高度，避免内部的挂号与提醒被裁切', () => {
+  const entries = findRulesForSelector(extractRuleBlocks(patientCssClean), '.p-thread > *')
+  assert.ok(entries.some(({ body }) => /\bflex\s*:\s*(none|0\s+0\s+auto)\s*;|\bflex-shrink\s*:\s*0\s*;/.test(body)),
+    '消息项不应收缩，须让 .p-thread 滚动')
+})
+
 check('结论卡信息层级：警报与档案独立前置，去挂号先于参考依据且依据默认折叠', () => {
   const card = readFileSync(join(FRONTEND_DIR, 'src/components/patient/ConclusionCard.vue'), 'utf8')
   const script = extractSections(card, 'script')
