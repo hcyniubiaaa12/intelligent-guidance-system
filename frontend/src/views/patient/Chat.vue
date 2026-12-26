@@ -6,6 +6,7 @@
       <!-- ---------- 左：我的就诊（透明空间导航坞，桌面常驻 / 64px 精简轨 / 手机抽屉） ---------- -->
       <SideRail
         ref="rail"
+        :inert="profileOpen || mapOpen"
         :active-session-id="activeSessionId"
         :nickname="user.nickname"
         :mobile-open="sideOpen"
@@ -317,6 +318,7 @@
       <nav
         v-if="isReplay && marks.length"
         class="p-chat__marks"
+        :inert="sideOpen || profileOpen || mapOpen"
         :class="{ 'is-open': marksOpen }"
         aria-label="用户问题"
         @mouseenter="marksOpen = true"
@@ -351,7 +353,7 @@
         </div>
       </nav>
 
-      <HealthProfileOverlay v-model:open="profileOpen" />
+      <HealthProfileOverlay :open="profileOpen" @update:open="closeProfile" />
       <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onInlinePartsChange" />
     </div>
   </div>
@@ -420,14 +422,21 @@ function syncMobileViewport() {
   const root = chatRootEl.value
   const vv = window.visualViewport
   if (!root) return
-  if (!mobileMQ?.matches || !vv || vv.scale > 1.01) {
+  if (!mobileMQ?.matches) sideOpen.value = false
+  if (!vv || vv.scale > 1.01) {
     root.style.removeProperty('--vv-height')
-    if (!mobileMQ?.matches) sideOpen.value = false
     return
   }
   root.style.setProperty('--vv-height', Math.round(vv.height) + 'px')
   cancelAnimationFrame(vvRaf)
   vvRaf = requestAnimationFrame(() => {
+    if (profileOpen.value || mapOpen.value) {
+      const focused = document.activeElement
+      if (focused?.matches('input,textarea') && focused.closest('[role="dialog"]')) {
+        focused.scrollIntoView({ block: 'nearest' })
+      }
+      return
+    }
     if (isEmpty.value && document.activeElement === inputEl.value) {
       inputEl.value?.closest('.p-composer__box')?.scrollIntoView({ block: 'nearest' })
     } else if (!isEmpty.value && followingBottom.value && threadEl.value) {
@@ -778,9 +787,20 @@ function openBooked() {
   sideOpen.value = Boolean(mobileMQ?.matches)
 }
 
+let profileOpener = null
 function openProfile() {
+  profileOpener = sideOpen.value ? menuEl.value : document.activeElement
   profileOpen.value = true
   sideOpen.value = false
+}
+
+function closeProfile() {
+  profileOpen.value = false
+  nextTick(() => {
+    const target = profileOpener?.getClientRects().length ? profileOpener : menuEl.value
+    target?.focus({ preventScroll: true })
+    profileOpener = null
+  })
 }
 
 // ---------------------------------------------------------------- 书签

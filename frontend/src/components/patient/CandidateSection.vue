@@ -2,10 +2,9 @@
   <div class="p-hp__panel" role="region" aria-label="待确认">
     <header class="p-hp__phd">
       <div class="p-hp__phdtext">
-        <span class="p-hp__eb">待 确 认</span>
-        <h2 class="p-hp__h">还没写进档案的健康信息</h2>
+        <h2 class="p-hp__h">待确认的健康信息</h2>
         <p class="p-hp__lead">
-          系统从对话里听到了这些。确认之前，它们不会参与回答。
+          这些信息来自咨询对话，确认后才会加入档案并用于导诊。
         </p>
       </div>
     </header>

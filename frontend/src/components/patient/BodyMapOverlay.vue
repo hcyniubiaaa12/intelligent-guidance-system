@@ -13,7 +13,7 @@
         <header class="p-overlay__head">
           <div>
             <div id="body-map-title" ref="titleEl" class="p-overlay__title" tabindex="-1">选择不适部位 <span class="p-map__must">必填</span></div>
-            <p id="body-map-sub" class="p-overlay__sub">点图上的位置，可以选多处。选完还能在对话里补充。</p>
+            <p id="body-map-sub" class="p-overlay__sub">可选择多处，也可以稍后补充感受。</p>
           </div>
           <button type="button" class="p-overlay__close" aria-label="关闭人体图" @click="close">×</button>
         </header>
@@ -27,8 +27,8 @@
               <span class="p-map__pointer" :class="{ 'is-on': !!pointedLabel }">{{ pointedLabel || '点一下不舒服的位置' }}</span>
               <span class="p-map__count" aria-live="polite">{{ state.picked.length ? `已选 ${state.picked.length} 个部位` : '可多选' }}</span>
             </div>
-            <div v-if="isMobile" class="p-map__tabs" role="tablist" aria-label="人体图正反面">
-              <button v-for="face in FACES" :key="face.id" type="button" role="tab" :aria-selected="state.view === face.id" :tabindex="state.view === face.id ? 0 : -1" :class="{ 'is-on': state.view === face.id }" @click="state = { ...state, view: face.id }" @keydown="onFaceTabKey($event, face.id)">{{ face.label }}</button>
+            <div v-if="isMobile" class="p-switch p-map__tabs" :class="{ 'is-second': state.view === 'back' }" role="tablist" aria-label="人体图正反面">
+              <button v-for="face in FACES" :key="face.id" type="button" role="tab" :aria-selected="state.view === face.id" :tabindex="state.view === face.id ? 0 : -1" @click="state = { ...state, view: face.id }" @keydown="onFaceTabKey($event, face.id)">{{ face.label }}</button>
             </div>
             <div class="p-map__canvas">
               <figure v-for="face in visibleFaces" :key="face.id" class="p-map__face">
@@ -48,11 +48,10 @@
               <span><i />未选</span><span><i class="is-selected" />已选</span><span><i class="is-active" />正在编辑</span><span><i class="is-disabled" />暂不可选</span>
             </div>
             <div class="p-map__global">
-              <span>全身性不适（不分部位）</span>
+              <span>其他部位</span>
               <div class="p-map__chips">
                 <button v-for="w in globalWords" :key="w" type="button" class="p-map__chip" :class="{ 'is-on': state.picked.includes(w) }" :aria-pressed="state.picked.includes(w)" @click="pick(w)">{{ w }}</button>
               </div>
-              <p class="p-map__hint">胃、心、肺、肠等内脏不适，可以在咨询时直接描述。</p>
             </div>
           </div>
 
@@ -107,7 +106,6 @@
         <footer class="p-overlay__foot p-map__ft">
           <p class="p-map__preview" aria-live="polite"><span class="p-map__previewk">您的描述</span><b>{{ previewText }}</b></p>
           <div class="p-map__acts">
-            <span class="p-map__reason" :class="{ 'is-off': canFill }" :aria-hidden="canFill ? 'true' : 'false'">请先在图上选择至少一个部位</span>
             <button type="button" class="p-map__prime" :disabled="!canFill" @click="fill">确认部位 <span aria-hidden="true">→</span></button>
           </div>
         </footer>
@@ -118,6 +116,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { trapDialogTab } from '../../utils/dialogFocus'
 import HumanBodyFigure from './HumanBodyFigure.vue'
 import {
   PARTS, GLOBAL_WORDS, FEELINGS, SIDES, NO_LOCATION_HINT, regionById, regionOfWord,
@@ -171,8 +170,7 @@ const sideHint = computed(() => state.value.act
 const recordedLabel = computed(() => {
   const recorded = recordedWords.value
   if (!recorded.length) return '尚未选择'
-  const alt = subWords.value.filter(w => !recorded.includes(w))
-  return `已记录：${recorded.join('、')}${alt.length ? ` · 可改成${alt.join(' / ')}` : ''}`
+  return recorded.join('、')
 })
 const globalWords = computed(() => visibleWords({ words: [...GLOBAL_WORDS] }, PARTS))
 const previewText = computed(() =>
@@ -267,20 +265,9 @@ function fill() {
   close()
 }
 function close() { emit('update:open', false) }
-function focusables() {
-  return [...dialogEl.value?.querySelectorAll('button:not([disabled]), [tabindex="0"], input:not([disabled]), textarea:not([disabled]), select:not([disabled])') || []]
-    .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && el.tabIndex >= 0)
-}
 function onDialogKeydown(e) {
   if (e.key === 'Escape') { e.preventDefault(); close(); return }
-  if (e.key !== 'Tab') return
-  const list = focusables()
-  if (!list.length) return
-  const first = list[0]
-  const last = list[list.length - 1]
-  if (!list.includes(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus() }
-  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
-  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+  trapDialogTab(e)
 }
 function onFaceTabKey(e, id) {
   if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return
@@ -342,10 +329,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .p-map__box { container-type: inline-size; overflow: hidden; }
-/* 居中卡片：不再钉死满屏高（那样在 1440×900 上是 h=860 的面板，读起来像贴边而不是"一张卡"）。
-   让盒子随内容定高、只设上限，浮层 flex 已把盒子水平垂直居中；上限留够上下对称呼吸区，
-   矮视口仍由 .p-map__fig 内滚兜底（图高 clamp 已按视口收敛）。 */
-.p-overlay--tall .p-map__box { max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); }
+/* 小屏与横屏给图和选项保留同一块滚动区。 */
+.p-overlay--tall .p-map__box { max-height: calc(100vh - 48px); max-height: min(840px, 100dvh - 48px); }
 .p-map__box .p-overlay__head { align-items: center; flex: none; padding: 16px 22px; }
 .p-map__box .p-overlay__title { font-size: 19px; font-weight: 600; color: var(--ink); letter-spacing: 0; }
 .p-map__box .p-overlay__sub { font-size: 12.5px; color: var(--ink-2); }
@@ -358,17 +343,10 @@ onBeforeUnmount(() => {
 .p-map__pointer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color .15s ease; }
 .p-map__pointer.is-on { color: var(--leaf-deep); }
 .p-map__count { font-size: 12px; font-weight: 600; color: var(--leaf-deep); background: var(--leaf-soft); padding: 2px 10px; border-radius: var(--r-full); border: 1px solid var(--leaf-line); }
-/* 图的尺寸只由**视口**决定（定高 + 固定宽高比），**不占 flex 剩余空间**——
-   否则页脚一变高（点选后多一行「已选」）就会逐级把图挤矮，患者看到"点一下就缩了一圈"。
-   空间不够时由 .p-map__fig 自身滚动，而不是把图压小。这套写法先在窄屏验证过，现上移到桌面。
-   三个约束各管一件事：`62vh` 是窄屏验证过的比例；`460px` 是上限；
-   `100dvh - 510px` 是"浮层里除了图还有固定开销"——头 + 页脚 + 图例 +「全身性不适」那一排
-   + 三段间距 + 画布与图区自己的内边距 ≈ 500px（1440×900 与 1280×800 实测溢出反推），
-   减掉它才不至于在常见桌面尺寸上**默认就要滚一下**才看得见"全身性不适"；220px 是地板，防极矮视口把图压没。
-   注意：窄屏与桌面共用这一条（同一份事实只允许一处拼装），不再各写一份。 */
+/* 选择前后图高保持稳定，适配窄屏时只显示一个方向。 */
 .p-map__canvas { flex: none; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; background-image: var(--canvas-grid), var(--canvas-bg); background-size: 20px 20px, auto; border-radius: var(--r-md); border: 1px solid var(--line); }
 .p-map__face { display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 0; gap: 8px; }
-.p-map__face .p-body { flex: none; width: auto; max-width: 100%; height: clamp(200px, min(58vh, 100dvh - 540px), 440px); aspect-ratio: 200 / 420; margin: auto; }
+.p-map__face .p-body { flex: none; width: auto; max-width: 100%; height: clamp(216px, calc(100dvh - 472px), 418px); aspect-ratio: 200 / 420; margin: auto; }
 .p-map__fig > :not(.p-map__canvas) { flex-shrink: 0; }
 .p-map__canvas { overflow: hidden; }
 .p-map__box .p-overlay__title:focus { outline: none; }
@@ -404,7 +382,7 @@ onBeforeUnmount(() => {
 .p-map__chip.is-current::before { content: '✓ '; font-weight: 700; }
 .p-map__chip.is-unsure { border-style: dashed; }
 .p-map__chip:disabled { cursor: default; opacity: .55; }
-.p-map__ft { flex: none; display: flex; flex-direction: column; gap: 10px; }
+.p-map__ft { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 /* 「已选」收编进侧栏——原来这行在页脚里，点选后页脚一变高就把图挤矮（"点一下就缩一圈"的根源）。
    贴顶吸住：滚侧栏时"我选了哪些"也一直看得见，不必额外滚动去找。 */
 .p-map__pickedbox { position: sticky; top: 0; z-index: 1; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface-glass-strong); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
@@ -420,49 +398,60 @@ onBeforeUnmount(() => {
 .p-map__preview { display: flex; align-items: baseline; gap: 12px; font-size: 13px; line-height: 1.7; color: var(--ink-2); }
 .p-map__previewk { flex: none; font-weight: 600; }
 .p-map__preview b { height: 23px; overflow-y: auto; font-weight: 500; color: var(--leaf-deep); overflow-wrap: anywhere; }
-.p-map__acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.p-map__acts { flex: none; }
 .p-map__acts > .p-map__prime { margin-left: auto; }
 .p-map__prime { display: inline-flex; justify-content: center; align-items: center; gap: 16px; min-height: 44px; padding: 8px 28px; border: 0; border-radius: var(--r-sm); background: var(--leaf-grad); color: var(--on-accent); font-family: var(--sans); font-size: 13.5px; font-weight: 600; cursor: pointer; box-shadow: var(--sh-primary); transition: background .18s ease, transform .18s var(--ease-out); }
 .p-map__prime:not(:disabled):hover { background: var(--leaf-grad-hover); transform: translateY(-1px); }
 .p-map__prime:disabled { background: var(--rail); color: var(--ink-3); box-shadow: none; cursor: not-allowed; }
-.p-map__reason { flex: 1; min-width: 180px; color: var(--ink-2); font-size: 12px; }
-/* 页脚要恒定高度：这句提示在"能确认"时只是看不见，**位置照旧占着**——
-   用 v-if 摘掉它，窄屏下 acts 会少一整行，页脚仍然会变矮。 */
-.p-map__reason.is-off { visibility: hidden; }
 @keyframes p-map-pulse { 0% { background: var(--surface); } 16% { background: var(--leaf-soft); } 100% { background: var(--surface); } }
 @container (max-width: 700px) {
   .p-map__bd { flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
   .p-map__fig { flex: 0 0 auto; padding: 12px 16px; overflow: visible; }
   .p-map__canvas { overflow: visible; }
-  .p-map__tabs { display: flex; align-self: center; padding: 3px; border-radius: var(--r-full); background: var(--rail); }
-  .p-map__tabs button { min-width: 92px; min-height: 44px; border: 0; border-radius: var(--r-full); background: none; color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer; }
-  .p-map__tabs button.is-on { background: var(--leaf); color: var(--on-accent); }
+  .p-map__tabs { width: 168px; align-self: center; }
+  .p-map__face .p-body { height: clamp(232px, 35dvh, 344px); }
   .p-map__canvas { display: block; min-height: 0; padding: 12px; }
   .p-map__face { animation: p-map-face .18s ease; }
   .p-map__face figcaption { display: none; }
   .p-map__pick { width: auto; min-height: 0; border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
-  .p-map__mobilehead { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink); text-align: left; cursor: pointer; }
+  .p-map__mobilehead { display: flex; min-height: 44px; justify-content: space-between; align-items: center; width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink); text-align: left; cursor: pointer; }
   .p-map__mobilehead + .p-map__lb { display: none; }
   .p-map__chip { min-height: 44px; }
-  .p-map__sectionbody { margin-top: 10px; }
+  .p-map__sec { padding-block: 6px; }
+  .p-map__sectionbody { padding-block: 4px 8px; animation: p-arrive .21s var(--ease-out); }
   .p-map__x { width: 44px; height: 44px; }
   .p-map__clear { min-height: 44px; }
-  .p-map__ft { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
-  .p-map__acts { display: grid; grid-template-columns: 1fr; gap: 8px; }
-  .p-map__prime { grid-row: 1; width: 100%; }
-  .p-map__reason { min-width: 0; text-align: center; }
-  /* 描述预览钉死两行高：否则"还没选…"的引导语与选完后的句子行数不同，页脚仍会跳。 */
+  .p-map__ft { flex-direction: column; align-items: stretch; gap: 6px; }
+  .p-map__prime { width: 100%; }
   .p-map__preview b { height: 44px; overflow-y: auto; }
 }
 @keyframes p-map-face { from { opacity: 0; } to { opacity: 1; } }
 @media (max-width: 600px) {
   .p-overlay { padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
   .p-overlay.p-overlay--tall .p-map__box { height: 100%; max-height: 100%; }
-  .p-map__box .p-overlay__head { padding: 12px 16px; }
+  .p-map__box .p-overlay__head { padding: 8px 16px; }
+  .p-map__box .p-overlay__sub, .p-map__figurehead { display: none; }
+  .p-map__fig { padding: 12px 16px; }
+  .p-map__legend { gap: 8px 14px; }
   .p-map__box .p-overlay__title { font-size: 17px; }
   .p-map__figurehead { align-items: flex-start; gap: 8px; font-size: 13px; }
   .p-map__count { flex: none; }
   .p-map__ft { padding: 10px 16px max(12px, env(safe-area-inset-bottom)); gap: 6px; }
+}
+@media (max-height: 520px) and (min-width: 570px) {
+  .p-overlay.p-overlay--tall { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  .p-overlay.p-overlay--tall .p-map__box { height: 100%; max-height: 100%; border-radius: 0; }
+  .p-map__box .p-overlay__head { padding: 4px 16px; }
+  .p-map__box .p-overlay__sub, .p-map__figurehead { display: none; }
+  .p-map__box { position: relative; }
+  .p-map__tabs { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); }
+  .p-map__bd { flex-direction: row; }
+  .p-map__fig { flex: 1; min-height: 0; overflow-y: auto; }
+  .p-map__pick { width: min(300px, 46%); overflow-y: auto; border-left: 1px solid var(--line); border-top: 0; }
+  .p-map__face .p-body { height: clamp(190px, calc(100dvh - 164px), 310px); }
+  .p-map__ft { flex-direction: row; align-items: center; padding: 6px 16px max(6px, env(safe-area-inset-bottom)); }
+  .p-map__preview b { height: 44px; }
+  .p-map__prime { padding-inline: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .p-map__face { animation: none; }

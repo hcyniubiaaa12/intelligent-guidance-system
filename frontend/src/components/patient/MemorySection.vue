@@ -1,10 +1,9 @@
 <template>
-  <div class="p-hp__panel" role="region" aria-label="它记住的">
+  <div class="p-hp__panel" role="region" aria-label="导诊记忆">
     <header class="p-hp__phd">
       <div class="p-hp__phdtext">
-        <span class="p-hp__eb">它 记 住 的</span>
-        <h2 class="p-hp__h">系统从聊天里记下的笔记</h2>
-        <p class="p-hp__lead">每条都带着您的原话；您可以改、可以删。</p>
+        <h2 class="p-hp__h">已保存的导诊记忆</h2>
+        <p class="p-hp__lead">您可以查看原话、修改或删除记录。</p>
       </div>
     </header>
 

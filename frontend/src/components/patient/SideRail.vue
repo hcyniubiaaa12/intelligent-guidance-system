@@ -6,7 +6,7 @@
     :aria-modal="mobileOpen || undefined"
     aria-label="会话列表"
     @keydown.esc="mobileOpen && emit('close-mobile')"
-    @keydown.tab="onDrawerTab"
+    @keydown.tab="mobileOpen && trapDialogTab($event)"
     :class="{ 'is-open': mobileOpen, 'is-collapsed': isDesktop && sideHidden }"
     @click.self="emit('close-mobile')"
   >
@@ -216,6 +216,7 @@
 <script setup>
 import guideAvatar from '../../assets/patient/guide-avatar.png'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { trapDialogTab } from '../../utils/dialogFocus'
 import { listSessions, archiveSession } from '../../api/records'
 
 /**
@@ -336,16 +337,6 @@ watch(() => props.mobileOpen, async open => {
   closeButton.value?.focus({ preventScroll: true })
 })
 
-function onDrawerTab(event) {
-  if (!props.mobileOpen) return
-  const buttons = [...event.currentTarget.querySelectorAll('button:enabled, input:enabled')]
-    .filter(el => el.getClientRects().length)
-  const from = event.shiftKey ? buttons[0] : buttons.at(-1)
-  if (!from || event.target !== from) return
-  event.preventDefault()
-  const to = event.shiftKey ? buttons.at(-1) : buttons[0]
-  to.focus()
-}
 
 function openSession(id) {
   emit('select', id)

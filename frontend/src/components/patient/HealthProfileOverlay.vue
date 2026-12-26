@@ -1,7 +1,7 @@
 <template>
   <Transition name="p-fade">
     <div v-if="open" class="p-overlay p-overlay--console" @click.self="requestClose">
-      <div class="p-overlay__box p-hp" role="dialog" aria-label="健康档案">
+      <div class="p-overlay__box p-hp" role="dialog" aria-modal="true" aria-label="健康档案" @keydown="dialogKeydown">
         <!-- 左侧导航：整条通顶（不再有横跨的抬头），小屏收成顶部一行药丸 -->
         <aside class="p-hp__side">
           <div class="p-hp__brand">
@@ -12,8 +12,8 @@
               </svg>
             </span>
             <div class="p-hp__brandtext">
-              <div class="p-hp__title">健 康 档 案</div>
-              <p class="p-hp__sub">系统对您的了解，随时可改。</p>
+              <div class="p-hp__title">健康档案</div>
+              <p class="p-hp__sub">由您管理，随时可修改。</p>
             </div>
           </div>
 
@@ -61,7 +61,7 @@
           <p class="p-hp__navnote">这些内容只用来帮您导诊。</p>
         </aside>
 
-        <button type="button" class="p-overlay__close p-hp__close" aria-label="关闭健康档案" @click="requestClose">
+        <button type="button" ref="closeButton" class="p-overlay__close p-hp__close" aria-label="关闭健康档案" @click="requestClose">
           关闭
         </button>
 
@@ -76,9 +76,8 @@
             >
               <header class="p-hp__phd">
                 <div>
-                  <span class="p-hp__eb">您 填 写 的</span>
-                  <h2 class="p-hp__h">这几项会用在每一次回答里</h2>
-                  <p class="p-hp__lead">由您亲口确认，系统不会自己改。</p>
+                  <h2 class="p-hp__h">我的健康资料</h2>
+                  <p class="p-hp__lead">以下信息均为选填，保存后可用于导诊。</p>
                 </div>
               </header>
 
@@ -99,7 +98,7 @@
                     @click="active = 'candidates'"
                   >
                     <span class="p-hp__bannerdot" aria-hidden="true">{{ candidates.length }}</span>
-                    <span class="p-hp__bannertext">有 {{ candidates.length }} 条从对话里听来的健康信息，等您确认</span>
+                    <span class="p-hp__bannertext">有 {{ candidates.length }} 条健康信息待确认</span>
                     <span class="p-hp__bannerlink">去看看 →</span>
                   </button>
 
@@ -113,7 +112,7 @@
                       <div class="p-hp__row">
                         <div class="p-hp__rowtext">
                           <span id="p-hp-l-gender" class="p-hp__rowt">性别</span>
-                          <p class="p-hp__rownote">选填 · 再点一下取消</p>
+                          <p class="p-hp__rownote">再次点选可取消</p>
                         </div>
                         <!-- 两个选项，用分段按钮比下拉少一层交互；选项仍由读回体下发 -->
                         <div class="p-hp__seg" role="group" aria-labelledby="p-hp-l-gender">
@@ -154,7 +153,7 @@
                     <div class="p-hp__blockhd">
                       <div>
                         <h3 class="p-hp__bt">过敏史</h3>
-                        <p class="p-hp__bnote">资料里提到您过敏的东西时，我会在结论里先提醒您。</p>
+                        <p class="p-hp__bnote">可添加药品、食物和接触物等过敏原。</p>
                       </div>
                       <div class="p-hp__gstat">
                         <span class="p-hp__quota">{{ form.allergyTags.length }} / {{ limits.tagMax }}</span>
@@ -177,7 +176,7 @@
                     <div class="p-hp__blockhd">
                       <div>
                         <h3 class="p-hp__bt">近期用药</h3>
-                        <p class="p-hp__bnote">结束月份留空就是「至今」，表示还在吃。</p>
+                        <p class="p-hp__bnote">仍在用药时，结束月份留空。</p>
                       </div>
                       <div class="p-hp__gstat">
                         <span class="p-hp__quota">{{ filledCount('medicationEntries') }} / {{ limits.tagMax }}</span>
@@ -417,6 +416,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { trapDialogTab } from '../../utils/dialogFocus'
 import { getHealthProfile, saveHealthProfile, listHealthTags } from '../../api/profile'
 import { getMemory } from '../../api/memory'
 import CandidateSection from './CandidateSection.vue'
@@ -458,6 +458,19 @@ const props = defineProps({
   open: { type: Boolean, default: false }
 })
 const emit = defineEmits(['update:open'])
+const closeButton = ref(null)
+let openId = 0
+
+function dialogKeydown(e) {
+  if (e.defaultPrevented || e.isComposing) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    if (closing.value) closing.value = false
+    else requestClose()
+  } else {
+    trapDialogTab(e)
+  }
+}
 
 /** 现在的月份（`YYYY-MM`）：用药/手术都不允许选未来 */
 const currentMonth = todayMonth()
@@ -466,9 +479,9 @@ const currentMonth = todayMonth()
 
 const active = ref('profile')
 const TAB_DEFS = [
-  { key: 'profile', name: '我填写的', desc: '性别、生日、过敏、用药、手术' },
-  { key: 'memory', name: '它记住的', desc: '偏好与长期背景' },
-  { key: 'candidates', name: '待确认', desc: '从对话里听来的健康信息' }
+  { key: 'profile', name: '我的资料', desc: '性别、生日、过敏、用药、手术' },
+  { key: 'memory', name: '导诊记忆', desc: '偏好与长期背景' },
+  { key: 'candidates', name: '待确认', desc: '从咨询中提取的信息' }
 ]
 
 const tabs = computed(() =>
@@ -604,13 +617,17 @@ const ageHint = computed(() => {
 watch(
   () => props.open,
   (v) => {
-    if (v) openLoad()
+    openId++
+    if (!v) return
+    openLoad()
+    nextTick(() => closeButton.value?.focus({ preventScroll: true }))
   },
   { immediate: true }
 )
 
 async function openLoad() {
   active.value = 'profile'
+  dirty.value = false
   closing.value = false
   formError.value = ''
   clearSavedTip()
@@ -619,10 +636,12 @@ async function openLoad() {
 }
 
 async function loadProfile() {
+  const current = openId
   profileState.value = 'loading'
   profileError.value = ''
   try {
     const [data, tagList] = await Promise.all([getHealthProfile(), listHealthTags()])
+    if (current !== openId) return
     tags.value = tagList || []
     limits.value = { tagMax: data.limits?.tagMax ?? 10 }
     options.value = data.options || { genders: [], ageRanges: [] }
@@ -634,8 +653,8 @@ async function loadProfile() {
     dirty.value = false
     profileState.value = 'ready'
   } catch (e) {
-    console.error('[profile] 健康档案加载失败', e)
-    profileError.value = e.message || '档案加载失败，请稍后重试'
+    if (current !== openId) return
+    profileError.value = e.code ? e.message : '档案加载失败，请检查网络后重试。'
     profileState.value = 'failed'
   }
 }
@@ -677,29 +696,23 @@ function readIntoForm(data) {
 
 async function loadMemory() {
   memoryState.value = 'loading'
+  await refreshMemory()
+}
+
+async function refreshMemory() {
+  const current = openId
   try {
-    memoryData.value = await getMemory()
+    const data = await getMemory()
+    if (current !== openId) return
+    memoryData.value = data
     memoryState.value = 'ready'
-  } catch (e) {
-    console.error('[memory] 记忆加载失败', e)
+  } catch {
+    if (current !== openId) return
     memoryData.value = null
     memoryState.value = 'failed'
   }
 }
 
-/**
- * 写操作后的刷新：**静默**（不回到 loading），避免整页闪一下。
- * 失败则退回 failed 态给重试——写已经生效，不能报成"没成功"。
- */
-async function refreshMemory() {
-  try {
-    memoryData.value = await getMemory()
-    memoryState.value = 'ready'
-  } catch (e) {
-    console.error('[memory] 写入后刷新失败', e)
-    memoryState.value = 'failed'
-  }
-}
 
 /* ---------------- 改动快照 ---------------- */
 
@@ -1530,7 +1543,8 @@ async function saveThenClose() {
     border-bottom: 1px solid var(--border-subtle);
     overflow: visible;
   }
-  .p-hp__brand { padding: 0 4px 12px; padding-right: 66px; }
+  .p-hp__brand { padding: 0 66px 10px 4px; align-items: center; min-height: 44px; }
+  .p-hp__sub { display: none; }
   .p-hp__title { font-size: 16px; }
   .p-hp__mark { width: 32px; height: 32px; }
   .p-hp__nav {
@@ -1551,7 +1565,7 @@ async function saveThenClose() {
   .p-hp__tabtext { flex: 0 1 auto; }
   .p-hp__tabdesc { display: none; }
   .p-hp__navnote { display: none; }
-  .p-hp__tabname { font-size: 12.5px; }
+  .p-hp__tabname { font-size: 14px; }
   .p-hp__close { top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); }
 
   /* 设置行在窄屏改成上下：标签与说明一行，控件撑满下一行 */
@@ -1566,9 +1580,27 @@ async function saveThenClose() {
   .p-hp__ename { font-size: 16px; }
   .p-hp__etimes { grid-column: 1 / -1; grid-row: 2; }
   .p-hp__mon { flex: 1 1 0; min-width: 0; }
-  .p-hp__foot { padding: 12px 16px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
-  .p-hp__bar { flex-wrap: wrap; }
-  .p-hp__actions { width: 100%; justify-content: flex-end; }
+  .p-hp__foot { padding: 8px 14px max(8px, env(safe-area-inset-bottom)); }
+  .p-hp__bar { flex-wrap: wrap; gap: 6px; min-height: 28px; }
+  .p-hp__barstate { font-size: 13px; }
+  .p-hp__actions { margin-left: auto; gap: 6px; }
+  .p-hp__actions .p-hp__btn { padding-inline: 10px; }
+  .p-hp__close { min-height: 44px; }
   .p-hp__banner { flex-wrap: wrap; }
+}
+@media (max-width: 370px) {
+  .p-hp__actions .p-hp__btn { padding-inline: 7px; }
+  .p-hp__tab { padding-inline: 4px; gap: 4px; }
+  .p-hp__tabname { font-size: 13px; }
+}
+@media (max-height: 500px) {
+  .p-hp__foot { padding-block: 6px max(6px, env(safe-area-inset-bottom)); max-height: 40dvh; overflow-y: auto; }
+  .p-hp__bar { min-height: 24px; }
+}
+@media (max-width: 720px) and (max-height: 500px) {
+  .p-hp__brand { display: none; }
+  .p-hp__side { padding-block: max(6px, env(safe-area-inset-top)) 6px; }
+  .p-hp__nav { padding-right: 60px; }
+  .p-hp__close { top: max(6px, env(safe-area-inset-top)); }
 }
 </style>
