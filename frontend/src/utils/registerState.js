@@ -2,12 +2,14 @@
 
 /**
  * 根据 GET /api/chat/register-status 的返回结果判定挂号页模式：
+ * - 'unknown'：没拿到有效的挂号标记，只能重查，不能发起写操作
  * - 'create'：尚未挂号，走首次确认挂号（POST /api/chat/register）
  * - 'modify'：已由代挂工具挂号且尚未修改过（booked && modifiable），可修改 1 次（PUT /api/chat/register）
  * - 'locked'：已锁定（manual / agent_modified / 缺 modifiable 的已挂记录），只读展示成功态
  */
 export function resolveRegisterMode(status) {
-  if (!status?.booked) return 'create'
+  if (typeof status?.booked !== 'boolean') return 'unknown'
+  if (!status.booked) return 'create'
   return status.modifiable === true ? 'modify' : 'locked'
 }
 
@@ -33,12 +35,8 @@ export function resolveRecMeta(query, status) {
       .map((item) => (typeof item?.deptId === 'string' ? item.deptId.trim() : ''))
       .filter(Boolean)
   }
-  if (!order.length && recDeptId) {
-    order = [recDeptId]
-  }
-
-  // 去重并保序
-  const recOrder = [...new Set(order)]
+  // 保留显式推荐为首项。仅有备选列表时不自行指定主推科室。
+  const recOrder = [...new Set(recDeptId ? [recDeptId, ...order] : order)]
   return { recDeptId, recOrder }
 }
 

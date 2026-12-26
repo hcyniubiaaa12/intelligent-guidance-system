@@ -12,7 +12,7 @@ import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
 import com.guide.common.util.RedisUtil;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -73,7 +73,7 @@ public class AuthService {
         user.setStatus(UserStatus.NORMAL);
         try {
             userMapper.insert(user);
-        } catch (DataIntegrityViolationException e) {
+        } catch (DuplicateKeyException e) {
             throw new BizException(ErrorCode.USERNAME_EXISTS);
         }
         // 选填的性别 / 出生日期顺手写进档案（都为空则不建档，空档案行没有意义）

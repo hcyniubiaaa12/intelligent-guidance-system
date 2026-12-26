@@ -16,7 +16,10 @@ function check(name, fn) {
 }
 
 check('resolveRegisterMode：区分未挂号(create)、可改代挂(modify)、已锁定(locked)三态', () => {
-  assert.equal(resolveRegisterMode(null), 'create')
+  assert.equal(resolveRegisterMode(null), 'unknown')
+  assert.equal(resolveRegisterMode({}), 'unknown')
+  assert.equal(resolveRegisterMode({ booked: 'false' }), 'unknown')
+  assert.equal(getRegisterSubmitState({ mode: 'unknown', recordId: 'rec', selectedDeptId: 'dept' }).disabled, true)
   assert.equal(resolveRegisterMode({ booked: false, modifiable: false }), 'create')
   assert.equal(
     resolveRegisterMode({ booked: true, registerSource: 'agent', modifiable: true }),
@@ -58,6 +61,10 @@ check('resolveRecMeta：路由 query 缺省时回落 register-status 的 recDept
     ),
     { recDeptId: 'd-cardio', recOrder: ['d-cardio', 'd-resp', 'd-gi'] }
   )
+
+  // Top3 顺序异常或遗漏主推时，显式 Top1 仍要排第一，保留所有有效备选。
+  assert.deepEqual(resolveRecMeta({ deptId: 'd-a', rec: 'd-b, d-a, d-b' }, {}).recOrder, ['d-a', 'd-b'])
+  assert.equal(resolveRecMeta({}, { recTop3: [{ deptId: 'd-a' }] }).recDeptId, '')
 
   // 老记录无 recTop3 但有 recDeptId 时，至少把 Top1 置顶
   assert.deepEqual(

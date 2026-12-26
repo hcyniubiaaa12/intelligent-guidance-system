@@ -4,9 +4,13 @@ import com.guide.common.api.ErrorCode;
 import com.guide.common.api.Result;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 /**
@@ -37,11 +41,25 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public Result<Void> handleValid(MethodArgumentNotValidException e) {
+        // 校验注解已包含字段中文名，Java 属性名（尤其是 @AssertTrue 方法名）不面向用户。
         String msg = e.getBindingResult().getFieldErrors().stream()
-                .map(f -> f.getField() + " " + f.getDefaultMessage())
+                .filter(f -> !f.isBindingFailure())
+                .map(FieldError::getDefaultMessage)
+                .filter(message -> message != null && !message.isBlank())
                 .findFirst()
                 .orElse(ErrorCode.PARAM_INVALID.getMessage());
         return Result.fail(ErrorCode.PARAM_INVALID.getCode(), msg);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public Result<Void> handleMissingParameter() {
+        return Result.fail(ErrorCode.PARAM_INVALID.getCode(), "缺少必要参数");
+    }
+
+    /** 类型转换异常可能包含请求原文。格式问题只返回固定提示，避免写入通用错误日志。 */
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    public Result<Void> handleInvalidFormat() {
+        return Result.fail(ErrorCode.PARAM_INVALID.getCode(), "请检查填写的内容和格式");
     }
 
     @ExceptionHandler(Exception.class)

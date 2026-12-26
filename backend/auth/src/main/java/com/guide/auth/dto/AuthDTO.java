@@ -35,6 +35,7 @@ public final class AuthDTO {
         private String password;
 
         /** 昵称，非必填 */
+        @Size(max = 64, message = "昵称不能超过 64 个字符")
         private String nickname;
 
         /** 性别（选填）：male / female；注册成功后随档案一起写入 */

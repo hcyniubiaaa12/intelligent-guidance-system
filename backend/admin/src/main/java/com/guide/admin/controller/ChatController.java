@@ -78,6 +78,9 @@ public class ChatController {
      */
     @GetMapping("/register-status")
     public Result<RecordDTO.RegisterStatusVO> registerStatus(@RequestParam String recordId) {
+        if (recordId.isBlank()) {
+            throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "缺少导诊记录");
+        }
         return Result.ok(recordService.registerStatus(currentUserId(), recordId));
     }
 

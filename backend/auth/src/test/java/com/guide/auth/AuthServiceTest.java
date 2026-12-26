@@ -13,6 +13,8 @@ import com.guide.common.exception.BizException;
 import com.guide.common.util.RedisUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -162,6 +164,21 @@ class AuthServiceTest {
         dto.setPassword("123456");
         BizException e = assertThrows(BizException.class, () -> authService.register(dto));
         assertEquals(2002, e.getCode());
+    }
+
+    @Test
+    void concurrentDuplicateIsReportedButOtherWriteErrorsAreNotUsernameConflicts() {
+        when(userMapper.selectCount(any())).thenReturn(0L);
+        when(userMapper.insert(any(User.class)))
+                .thenThrow(new DuplicateKeyException("uk_user_username"))
+                .thenThrow(new DataIntegrityViolationException("unexpected constraint"));
+
+        AuthDTO.Register dto = new AuthDTO.Register();
+        dto.setUsername("patient");
+        dto.setPassword("example");
+        assertEquals(2002, assertThrows(BizException.class, () -> authService.register(dto)).getCode());
+        assertThrows(DataIntegrityViolationException.class, () -> authService.register(dto));
+        verifyNoInteractions(healthProfileService, redisUtil);
     }
 
     @Test
