@@ -1,25 +1,5 @@
-/**
- * 游客草稿纯规则自检 —— 与 `check-body-map.mjs` / `check-chat-body.mjs` 共用一个闸
- * （`npm run check` + pre-commit 通配 `scripts/check-*.mjs`）。
- *
- * 钉的是什么：游客在对话页写的字与在人体图上选好的部位，必须活过「去登录 → 登录 → 回来」
- * 这一趟。它当初丢过：`draft` / `parts` / `partStage` 都是对话页的局部状态，跳登录那一刻
- * 组件卸载，三样全没了——**而这是我们要求他去登录的，不是他改了主意**。
- *
- * 四条规则（工单 02）：
- *   ① 取走即清：`consumeGuestDraft()` 给回上次存的内容，再取一次是空；
- *   ② `reset()` 不碰草稿：它的语义是"清空这次会话"（开新咨询 / 挂号成功 / 登出三处调用），
- *      草稿恰恰是要保住的——塞进去的后果正是"游客点了去登录、回来一看输入框空了"；
- *   ③ 登出清空：登出根本不经过对话页挂载，`consumeGuestDraft()` 兜不到它，必须显式清；
- *   ④ 空草稿不算草稿：否则登录回来会用空值覆写输入框。
- *
- * 为什么直接 import store（而不是把规则抽成零依赖 utils）：Pinia 的 setup store 在 Node 里
- * 能拉起来（`createPinia()` + `setActivePinia()`，本脚本首行即验），而**要钉的规则就是 store
- * 的公开行为**（尤其「`reset()` 不碰它」只有对着真 store 才断言得了）。抽成纯函数会让脚本
- * 断言一个和线上调用路径并不相同的副本——那样绿了也不算数。node_modules 是 dev 的既有前提。
- *
- * 用法：node scripts/check-guest-draft.mjs
- */
+// 验证真实 Pinia 草稿的生命周期，并静态检查首页登录、取消和退出的处理函数。
+import { babelParse, parse, walk } from 'vue/compiler-sfc'
 import { readFileSync } from 'node:fs'
 import { createPinia, setActivePinia } from 'pinia'
 import { useChatStore } from '../src/stores/chat.js'
@@ -78,13 +58,35 @@ chat.clearGuestDraft()
 eq(chat.guestDraft, null, 'clearGuestDraft() 清空草稿')
 eq(chat.consumeGuestDraft(), null, '…清完再取也是空')
 
-// 动作为什么要单独断言接线：登出根本不经过对话页挂载，没有人调它 = 草稿不落进下一个人眼里
-// 这条就落空。动作本身对、调用点漏写，是这类"显式清除"最常见的失败形态。
+// 从语法树读取操作，避免注释、代码换行或嵌套分支影响检查。
 const chatVue = readFileSync(new URL('../src/views/patient/Chat.vue', import.meta.url), 'utf8')
-const logoutBody = chatVue.match(/async function onLogout\(\)\s*\{([\s\S]*?)\n\}/)
-ok(logoutBody, '在 Chat.vue 里找得到 onLogout（找不到就没法确认登出清草稿这条接线）')
-ok(logoutBody && /clearGuestDraft\(\)/.test(logoutBody[1]),
-  '★ 登出路径（Chat.vue 的 onLogout）必须显式调 clearGuestDraft()')
+const { descriptor } = parse(chatVue, { filename: 'Chat.vue' })
+const { body } = babelParse(descriptor.scriptSetup.content, { sourceType: 'module' }).program
+
+function checkAction(name, requiredCall) {
+  const action = body.find(node => node.type === 'FunctionDeclaration' && node.id.name === name)
+  if (!action) return ok(false, 'Chat.vue 缺少处理函数 ' + name)
+  let found = false
+  walk(action.body, {
+    enter(node) {
+      if (node.type === 'CallExpression' && node.callee.object?.name === 'chat' &&
+          node.callee.property?.name === requiredCall) found = true
+      if (name === 'onLogout') return
+      if (node.type === 'Identifier' && ['send', 'runTurn', 'streamChat', 'startNew'].includes(node.name)) {
+        failures.push(name + ' 不应自动发送主诉或重置会话，发现 ' + node.name)
+      }
+      if (node.type === 'AssignmentExpression' && ['draft', 'parts', 'partStage'].includes(node.left.object?.name)) {
+        failures.push(name + ' 不应覆盖患者已输入的文字或部位选项')
+      }
+    }
+  })
+  ok(found, name + ' 应调用 chat.' + requiredCall + '() 管理临时草稿')
+}
+
+checkAction('onLogout', 'clearGuestDraft')
+checkAction('goLogin', 'saveGuestDraft')
+checkAction('dismissLogin', 'clearGuestDraft')
+checkAction('finishLogin', 'clearGuestDraft')
 
 /* ---------- ④ 空草稿不算草稿 ---------- */
 
@@ -112,4 +114,4 @@ if (failures.length) {
   for (const f of failures) console.error(`  ✗ ${f}\n`)
   process.exit(1)
 }
-console.log(`\n✓ 游客草稿纯规则 ${passed} 条断言全部通过`)
+console.log(`\n✓ 游客草稿与登录交互 ${passed} 条断言全部通过`)

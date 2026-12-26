@@ -255,10 +255,28 @@ check('物理隔离与 401 单入口：患者端禁止 import admin/element-plus
 check('助手正文：追问、资料和普通回复共用正文排版，保留文本转义与复制', () => {
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
   const tpl = stripHtmlComments(extractSections(chat, 'template'))
+  const labels = extractSections(chat, 'script').match(/\breplyLabels\s*=\s*\{([^}]*)\}/)?.[1] || ''
+  for (const role of ['ai', 'question', 'info']) {
+    assert.match(labels, new RegExp('\\b' + role + '\\s*:'), role + ' 必须使用统一的助手正文')
+  }
+  assert.doesNotMatch(labels, /\bnotice\s*:/, '系统提示须独立展示')
+  assert.match(tpl, /<div\b[^>]*v-else-if="replyLabels\[m\.type\]"[^>]*:aria-label=/, '助手正文应保留读屏说明')
   assert.doesNotMatch(tpl, /\bp-ask\b|\bp-ai__tag\b/, '普通回答不需要额外标题和强调色块')
   assert.equal((tpl.match(/class="p-ai__text"/g) || []).length, 1)
-  assert.match(tpl, /class="p-ai__text">\{\{ m\.content \}\}/)
+  assert.match(tpl, /class="p-ai__text">\s*\{\{\s*m\.content\s*\}\}/)
   assert.match(tpl, /<CopyButton[^>]*:content="m\.content"[^>]*:aria-label="[^"]*replyLabels\[m\.type\]/)
+
+  // 仅限助手正文及其容器。警告、暂停操作和患者自己的气泡各自保留样式。
+  const blocks = extractRuleBlocks(patientCssClean + '\n' + extractSections(chat, 'style'))
+  assert.ok(findRulesForSelector(blocks, '.p-ai__text').some(({ body }) =>
+    /\bwhite-space\s*:\s*(?:pre-wrap|pre-line|break-spaces)\b/.test(body)), '助手正文应支持原文换行')
+  for (const { selector, body } of blocks) {
+    if (!selector.split(',').some(s => /(?:^|[\s>])\.p-ai(?:__bd|__text)?$/.test(s.trim()))) continue
+    for (const [, prop, value] of body.matchAll(/(?:^|;)\s*(background(?:-color|-image)?|border(?:-left|-inline-start)?|box-shadow)\s*:\s*([^;]+)/gi)) {
+      assert.match(value.trim(), /^(?:none|transparent|0|initial|unset)(?:\s*!important)?$/i,
+        selector + ' 的 ' + prop + ' 给普通回答添加了装饰，请保留纯正文')
+    }
+  }
 })
 
 check('系统提示：回放保留 notice 定性，流结束清掉空助手占位', () => {
@@ -338,6 +356,33 @@ check('Chromium 121+ 滚动条保护：scrollbar-width/color 仅允许写在 Fir
   assert.deepEqual(hits, [], `禁止在 @supports not selector(::-webkit-scrollbar) 之外使用 scrollbar-width/color:\n${hits.join('\n')}`)
 })
 
+check('首页登录弹窗保留草稿，轮播只提供选图指示点，编辑时停止自动切换', () => {
+  const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
+  const login = readFileSync(join(FRONTEND_DIR, 'src/views/common/Login.vue'), 'utf8')
+  const carousel = readFileSync(join(FRONTEND_DIR, 'src/components/patient/LoginCarousel.vue'), 'utf8')
+  const modal = stripHtmlComments(extractSections(chat, 'template')).match(/<LoginDialog\b[^>]*>/)?.[0] || ''
+  assert.match(modal, /v-if="loginOpen"/, '登录应在导诊首页打开')
+  assert.match(modal, /:has-draft="[^"]*chat\.guestDraft"/, '弹窗应获知已有草稿')
+  assert.match(modal, /@close="dismissLogin"/)
+  assert.match(modal, /@authenticated="finishLogin"/)
+  const form = stripHtmlComments(extractSections(login, 'template'))
+  assert.match(form, /<dialog\b[\s\S]*<LoginCarousel\b[^>]*:editing="[^"]*\bediting\b[\s\S]*<form\b/)
+  assert.match(extractSections(login, 'script'), /\.showModal\(\)/)
+
+  const tpl = stripHtmlComments(extractSections(carousel, 'template'))
+  const controls = tpl.match(/<button\b[^>]*>/gi) || []
+  assert.ok(controls.length && controls.every(tag => /\bp-tour__dot\b/.test(tag) && /:aria-current=/.test(tag)),
+    '轮播只保留标记当前图片的指示点，不显示方向或暂停按钮')
+  const script = extractSections(carousel, 'script')
+  const playing = script.match(/\bplaying\s*=\s*computed\(\s*\(\)\s*=>\s*([^)]+)\)/)?.[1] || ''
+  assert.match(script, /prefers-reduced-motion:\s*reduce/)
+  assert.match(playing, /!props\.editing\b/, '输入期间应停止自动切换')
+  assert.match(playing, /!reduced\.value\b/, '减少动态效果时应停止自动切换')
+  assert.match(playing, /!hidden\.value\b/, '页面进入后台时应停止自动切换')
+  assert.match(script, /\bwatch\(\s*\[[^\]]*\bplaying\b[^\]]*\][\s\S]*?\bsetTimeout\([\s\S]*?\bclearTimeout\(/,
+    '自动轮播应跟随播放条件启动并清理计时器')
+})
+
 check('游客态与 401 口径：发送按钮不按游客禁用，登出带 skipAuthRedirect 且 401 真值表严格收敛', () => {
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
   const chatTpl = stripHtmlComments(extractSections(chat, 'template'))
@@ -345,6 +390,9 @@ check('游客态与 401 口径：发送按钮不按游客禁用，登出带 skip
     .filter((m) => /\bp-composer__send\b/.test(m[1]))
   assert.ok(sendButtons.length >= 1, 'Chat.vue 未找到 .p-composer__send 按钮')
   assert.doesNotMatch(chatTpl, /p-composer__hint--guest/, '游客发送时不再需要二次点击提示')
+  assert.match(chatTpl, /@keydown\.enter\.exact="onEnter"/, '输入框回车应经过输入法检查')
+  assert.match(chat, /function onEnter\(\w+\)\s*\{\s*if\s*\([^)]*\bisComposing\b[^)]*\)\s*return\s+[^}]*\bsend\(\)/,
+    '中文输入法选词时应跳过发送')
   assert.match(chat, /function send\(text\)[\s\S]*?if \(user\.isGuest\)\s*\{\s*goLogin\(\)\s*return\s*\}/,
     '游客点击发送应直接打开登录弹窗，并在提交主诉前返回')
   for (const [, attrs] of sendButtons) {
