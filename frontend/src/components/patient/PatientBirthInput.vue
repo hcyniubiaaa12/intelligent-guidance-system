@@ -137,4 +137,20 @@ function onInput(field, event) {
   line-height: 1.7;
   color: var(--alert);
 }
+
+@media (max-width: 767px) {
+  .p-birth__row {
+    gap: 6px;
+  }
+  .p-birth__in {
+    font-size: 16px;
+    padding: 0 8px;
+  }
+  .p-birth__in--year {
+    width: 88px;
+  }
+  .p-birth__in--short {
+    width: 58px;
+  }
+}
 </style>

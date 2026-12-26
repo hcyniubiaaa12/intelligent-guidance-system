@@ -1,5 +1,5 @@
 <template>
-  <div class="patient-root p-chat">
+  <div ref="chatRootEl" class="patient-root p-chat">
     <!-- 只播报一轮结束的摘要，逐字流式文本会让读屏反复打断患者。 -->
     <div class="p-sr-only" aria-live="polite" aria-atomic="true">{{ turnAnnouncement }}</div>
     <div class="p-chat__body">
@@ -405,11 +405,36 @@ const chat = useChatStore()
 const draft = ref('')
 const turnAnnouncement = ref('')
 const turnStatus = ref(DEFAULT_WAIT_TEXT)
+const chatRootEl = ref(null)
 const threadEl = ref(null)
 const inputEl = ref(null)
 const rail = ref(null)
 const sideOpen = ref(false)
 const profileOpen = ref(false)
+let mobileMQ = null
+let lastVisualHeight = 0
+let vvRaf = 0
+
+function syncMobileViewport() {
+  const root = chatRootEl.value
+  const vv = window.visualViewport
+  if (!root) return
+  if (!mobileMQ?.matches || !vv) {
+    root.style.removeProperty('--vv-height')
+    lastVisualHeight = 0
+    return
+  }
+  const h = Math.round(vv.height)
+  root.style.setProperty('--vv-height', `${h}px`)
+  const shrunk = lastVisualHeight > 0 && h < lastVisualHeight - 80
+  lastVisualHeight = h
+  if (shrunk && !isEmpty.value && followingBottom.value) {
+    cancelAnimationFrame(vvRaf)
+    vvRaf = requestAnimationFrame(() => {
+      if (threadEl.value) threadEl.value.scrollTop = threadEl.value.scrollHeight
+    })
+  }
+}
 
 const loginHintEl = ref(null)
 const loginNudged = ref(false)
@@ -1435,6 +1460,10 @@ onMounted(() => {
 
   if (!user.isGuest) refreshRestriction()
   window.addEventListener('focus', onWindowFocus)
+  mobileMQ = window.matchMedia('(max-width: 767px)')
+  syncMobileViewport()
+  mobileMQ.addEventListener?.('change', syncMobileViewport)
+  window.visualViewport?.addEventListener('resize', syncMobileViewport)
 })
 
 onBeforeUnmount(() => {
@@ -1446,7 +1475,10 @@ onBeforeUnmount(() => {
   marksRO?.disconnect()
   clearTimeout(copiedTimer)
   clearTimeout(loginNudgeTimer)
+  cancelAnimationFrame(vvRaf)
   window.removeEventListener('focus', onWindowFocus)
+  mobileMQ?.removeEventListener?.('change', syncMobileViewport)
+  window.visualViewport?.removeEventListener('resize', syncMobileViewport)
 })
 </script>
 
@@ -1828,17 +1860,22 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 767px) {
+  .p-chat { --vv-height: 100dvh; height: var(--vv-height); }
+  .p-chat__body { overflow-x: clip; }
+  .p-chat__thread { overscroll-behavior: contain; }
+  .p-q__col { max-width: 84%; }
   .p-chat__marks { width: 34px; right: 4px; }
   .p-chat__markspanel { width: 186px; }
+  .p-mark { min-height: 44px; }
   .p-chat__replaypill { display: none; }
   .p-chat__menubtn {
     flex: none;
-    margin-right: 8px;
+    margin-right: 4px;
     min-height: 40px;
     border: 1px solid var(--line);
     border-radius: var(--r-full);
     background: var(--surface);
-    padding: 0 14px;
+    padding: 0 12px;
     cursor: pointer;
     font-family: var(--sans);
     font-size: 12px;
@@ -1847,6 +1884,10 @@ onBeforeUnmount(() => {
     transition: border-color .18s ease, color .18s ease;
   }
   .p-chat__menubtn:hover { border-color: var(--leaf); color: var(--leaf-deep); }
+  .p-chat__lock { flex-wrap: wrap; gap: 8px 12px; padding: 12px 14px max(12px, env(safe-area-inset-bottom)); }
   .p-chat .p-topbar__title { flex: 1; }
+}
+@media (hover: none) and (max-width: 767px) {
+  .p-chat__menubtn { min-height: 44px; }
 }
 </style>

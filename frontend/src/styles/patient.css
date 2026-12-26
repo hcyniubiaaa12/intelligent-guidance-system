@@ -1118,23 +1118,98 @@
   .p-composer__send { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 }
 
+@media (max-width: 767px) {
+  .patient-root {
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+  }
+  .patient-root button,
+  .patient-root a {
+    touch-action: manipulation;
+  }
+  .p-topbar {
+    padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
+  }
+  .p-topbar__title {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .p-topbar__logout {
+    min-height: 40px;
+    white-space: nowrap;
+  }
+  .p-user {
+    max-width: 84%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .p-ai__text,
+  .p-card__note,
+  .p-cite {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .p-composer__input {
+    padding: 12px 14px 6px;
+    font-size: 16px;
+    line-height: 1.55;
+  }
+  .p-tagbox__in {
+    font-size: 16px;
+  }
+  .p-overlay {
+    overscroll-behavior: contain;
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+  .p-overlay__box {
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  .p-overlay__body,
+  .p-sel__panel,
+  .p-dp__panel {
+    overscroll-behavior: contain;
+  }
+  .p-overlay__foot {
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  .p-steps {
+    white-space: nowrap;
+  }
+  .p-steps__item--btn {
+    min-height: 36px;
+  }
+}
+
 @media (max-width: 480px) {
-  .p-composer__input { min-height: 52px; font-size: 14.5px; }
-  .p-composer__bar { flex-wrap: wrap; gap: 6px 10px; }
-  .p-composer__send { margin-left: auto; }
-  .p-composer__hint { flex-basis: 100%; order: 3; text-align: left; }
-  .p-composer__hint--guest { justify-content: flex-start; min-height: 44px; }
+  .p-thread { gap: 18px; padding: 16px 14px 14px; }
+  .p-ai { gap: 10px; }
+  .p-ai__ava { width: 30px; height: 30px; }
+  .p-user { padding: 10px 14px; font-size: 14.5px; }
+  .p-ai__text { font-size: 14.5px; }
+  .p-composer__ctx { padding: 8px 12px 6px; gap: 5px; }
+  .p-composer__input { min-height: 48px; font-size: 16px; }
+  .p-composer__bar { flex-wrap: nowrap; align-items: center; gap: 10px; padding: 4px 10px 10px 14px; }
+  .p-composer__hint { text-align: left; font-size: 11.5px; line-height: 1.45; }
+  .p-composer__hint--guest { justify-content: flex-start; min-height: 44px; padding: 0 6px; margin: 0; }
   .p-topbar { gap: 6px; }
+  .p-topbar__title { font-size: 16.5px; }
   .p-topbar__ops { gap: 6px; }
-  .p-topbar__nick { max-width: 78px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .p-topbar__nick { max-width: 96px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .p-topbar__logout { padding: 0 10px; }
   .p-steps { padding: 8px 10px; font-size: 11.5px; }
   .p-steps__item { gap: 4px; padding: 3px 6px; }
   .p-steps__item--now { padding: 3px 9px 3px 4px; }
   .p-steps__link { width: 12px; margin: 0 3px; }
-  .p-card { padding: 18px; }
-  .p-card__dept { font-size: 23px; }
-  .p-bar__name { width: 86px; }
+  .p-card { padding: 18px 16px; border-radius: var(--r-lg); }
+  .p-card__head { gap: 10px; margin-bottom: 14px; }
+  .p-card__dept { font-size: 22px; }
+  .p-card__conf { padding: 6px 11px; font-size: 17px; }
+  .p-bars { padding: 12px; gap: 9px; }
+  .p-bar { gap: 8px; }
+  .p-bar__name { width: 82px; font-size: 12.5px; }
+  .p-bar__pct { width: 40px; font-size: 12px; }
 }
 
 /* ============================================================
@@ -1714,9 +1789,10 @@
 }
 
 @media (max-width: 720px) {
-  .p-hp__phd { padding: 14px 72px 12px 16px; flex-wrap: wrap; }
+  .p-hp__phd { padding: 14px 16px 12px; flex-wrap: wrap; }
   .p-hp__h { font-size: 18px; }
-  .p-hp__scroll { padding: 0 16px 20px; }
+  .p-hp__block { padding: 14px; }
+  .p-hp__scroll { padding: 0 14px max(20px, env(safe-area-inset-bottom)); overscroll-behavior: contain; }
 }
 
 /* ============================================================

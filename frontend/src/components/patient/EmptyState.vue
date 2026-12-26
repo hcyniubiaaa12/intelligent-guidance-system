@@ -901,14 +901,26 @@ function toggleDuration(d) {
 }
 
 @media (max-width: 760px) {
+  .p-studio__head {
+    margin-bottom: 14px;
+  }
   .p-studio__title {
-    font-size: 22px;
+    font-size: 21px;
   }
   .p-studio__lead {
     font-size: 13px;
   }
   .p-studio__left {
     padding: 20px 16px;
+  }
+  .p-studio__picked {
+    flex-wrap: wrap;
+  }
+  .p-studio__stage {
+    min-height: 274px;
+  }
+  .p-studio__figure {
+    height: 268px;
   }
   .p-studio__pin {
     min-height: 36px;
@@ -926,8 +938,8 @@ function toggleDuration(d) {
     min-height: 44px;
   }
   .p-studio__pillx {
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
   }
 }
 

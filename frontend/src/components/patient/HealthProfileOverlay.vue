@@ -1525,7 +1525,7 @@ async function saveThenClose() {
   .p-hp { flex-direction: column; }
   .p-hp__side {
     width: auto;
-    padding: 12px 12px 8px;
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
     border-right: 0;
     border-bottom: 1px solid var(--border-subtle);
     overflow: visible;
@@ -1542,6 +1542,7 @@ async function saveThenClose() {
   .p-hp__tab {
     flex: 1 1 0;
     min-width: 0;
+    min-height: 44px;
     padding: 8px;
     border-radius: var(--r-full);
     justify-content: center;
@@ -1551,7 +1552,7 @@ async function saveThenClose() {
   .p-hp__tabdesc { display: none; }
   .p-hp__navnote { display: none; }
   .p-hp__tabname { font-size: 12.5px; }
-  .p-hp__close { top: 10px; right: 10px; }
+  .p-hp__close { top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); }
 
   /* 设置行在窄屏改成上下：标签与说明一行，控件撑满下一行 */
   .p-hp__row {
@@ -1562,9 +1563,12 @@ async function saveThenClose() {
   .p-hp__seg, .p-hp__birth { flex: none; width: 100%; }
   /* 条目折成两行：药名 + 删除在第一行，时间控件单独一行 */
   .p-hp__entry { grid-template-columns: minmax(0, 1fr) 44px; }
+  .p-hp__ename { font-size: 16px; }
   .p-hp__etimes { grid-column: 1 / -1; grid-row: 2; }
+  .p-hp__mon { flex: 1 1 0; min-width: 0; }
   .p-hp__foot { padding: 12px 16px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   .p-hp__bar { flex-wrap: wrap; }
+  .p-hp__actions { width: 100%; justify-content: flex-end; }
   .p-hp__banner { flex-wrap: wrap; }
 }
 </style>

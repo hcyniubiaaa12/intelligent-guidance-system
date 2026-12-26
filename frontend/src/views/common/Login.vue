@@ -1057,6 +1057,87 @@ async function submit() {
   }
 }
 
+@media (max-width: 767px) {
+  .p-login {
+    overscroll-behavior-y: contain;
+  }
+  .p-login__shell {
+    padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  .p-login__topbar {
+    gap: 10px;
+  }
+  .p-login__brand {
+    min-width: 0;
+    gap: 10px;
+  }
+  .p-login__brand-logo {
+    width: 36px;
+    height: 36px;
+  }
+  .p-login__brand-name {
+    font-size: 15px;
+  }
+  .p-login__ghost-link {
+    min-height: 40px;
+    padding: 0 13px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .p-login__stage {
+    gap: 18px;
+    padding: 14px 0 4px;
+    align-content: start;
+  }
+  .p-login__editorial {
+    max-width: 100%;
+  }
+  .p-login__hero {
+    margin-top: 10px;
+    font-size: 26px;
+    line-height: 1.28;
+  }
+  .p-login__desc {
+    margin-top: 8px;
+    font-size: 13px;
+    line-height: 1.65;
+  }
+  .p-login__chapters {
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .p-login__chapter {
+    min-height: 40px;
+    padding: 8px 11px 10px;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .p-login__card-wrap {
+    max-width: 100%;
+  }
+  .p-login__card {
+    padding: 24px 20px 18px;
+  }
+  .p-login__card-accent {
+    left: 20px;
+    right: 20px;
+  }
+  .p-login__title {
+    font-size: 20px;
+  }
+  .p-login__input {
+    font-size: 16px;
+  }
+  .p-login__input--pw {
+    padding-right: 48px;
+  }
+  .p-login__eye {
+    right: 0;
+    width: 44px;
+    height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .p-login__hud-anchor::after,
   .p-login__chapter-bar,

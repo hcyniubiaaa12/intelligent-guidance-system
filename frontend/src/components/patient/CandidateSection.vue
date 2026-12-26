@@ -450,4 +450,9 @@ async function reject(item) {
   color: var(--ink-3);
 }
 .p-cand__act--danger { color: var(--alert); }
+
+@media (max-width: 720px) {
+  .p-cand__card { padding: 14px; }
+  .p-cand__input { font-size: 16px; }
+}
 </style>

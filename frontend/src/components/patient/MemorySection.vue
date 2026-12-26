@@ -800,4 +800,16 @@ function formatTime(raw) {
   cursor: default;
   text-decoration: none;
 }
+
+@media (max-width: 720px) {
+  .p-mem__row { flex-wrap: wrap; }
+  .p-mem__acts {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+    justify-content: flex-end;
+    margin-top: 4px;
+  }
+  .p-mem__input { font-size: 16px; }
+}
 </style>

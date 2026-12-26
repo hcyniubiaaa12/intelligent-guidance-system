@@ -418,11 +418,11 @@ onBeforeUnmount(() => {
 .p-map__reason.is-off { visibility: hidden; }
 @keyframes p-map-pulse { 0% { background: var(--surface); } 16% { background: var(--leaf-soft); } 100% { background: var(--surface); } }
 @container (max-width: 700px) {
-  .p-map__bd { flex-direction: column; overflow-y: auto; }
+  .p-map__bd { flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
   .p-map__fig { flex: 0 0 auto; padding: 12px 16px; overflow: visible; }
   .p-map__canvas { overflow: visible; }
   .p-map__tabs { display: flex; align-self: center; padding: 3px; border-radius: var(--r-full); background: var(--rail); }
-  .p-map__tabs button { min-width: 92px; min-height: 40px; border: 0; border-radius: var(--r-full); background: none; color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer; }
+  .p-map__tabs button { min-width: 92px; min-height: 44px; border: 0; border-radius: var(--r-full); background: none; color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer; }
   .p-map__tabs button.is-on { background: var(--leaf); color: var(--on-accent); }
   .p-map__canvas { display: block; min-height: 0; padding: 12px; }
   .p-map__face { animation: p-map-face .18s ease; }
@@ -432,7 +432,7 @@ onBeforeUnmount(() => {
   .p-map__mobilehead + .p-map__lb { display: none; }
   .p-map__chip { min-height: 44px; }
   .p-map__sectionbody { margin-top: 10px; }
-  .p-map__x { width: 40px; height: 40px; }
+  .p-map__x { width: 44px; height: 44px; }
   .p-map__clear { min-height: 44px; }
   .p-map__ft { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
   .p-map__acts { display: grid; grid-template-columns: 1fr; gap: 8px; }
@@ -443,8 +443,8 @@ onBeforeUnmount(() => {
 }
 @keyframes p-map-face { from { opacity: 0; } to { opacity: 1; } }
 @media (max-width: 600px) {
-  .p-overlay { padding: 8px; }
-  .p-overlay.p-overlay--tall .p-map__box { height: calc(100vh - 16px); height: calc(100dvh - 16px); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); }
+  .p-overlay { padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+  .p-overlay.p-overlay--tall .p-map__box { height: 100%; max-height: 100%; }
   .p-map__box .p-overlay__head { padding: 12px 16px; }
   .p-map__box .p-overlay__title { font-size: 17px; }
   .p-map__figurehead { align-items: flex-start; gap: 8px; font-size: 13px; }

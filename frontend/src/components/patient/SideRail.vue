@@ -737,7 +737,8 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
 .p-i__d { transition: opacity .16s ease; }
 .p-irow:hover .p-i__d { opacity: 0; }
 @media (hover: none) {
-  .p-irow__act { opacity: 1; }
+  .p-irow .p-i { padding-right: 68px; }
+  .p-irow__act { opacity: 1; min-height: 34px; padding: 0 12px; }
   .p-irow .p-i__d { opacity: 0; }
 }
 .p-irow.is-arch .p-i__x { color: var(--ink-2); }
@@ -853,6 +854,7 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
     position: fixed;
     inset: 0;
     z-index: 30;
+    overscroll-behavior: contain;
     background: var(--mask);
     opacity: 0;
     visibility: hidden;
@@ -869,9 +871,30 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   .p-chat__sidebox {
     width: 84%;
     max-width: 320px;
+    padding-top: env(safe-area-inset-top);
+    padding-left: env(safe-area-inset-left);
+    padding-bottom: env(safe-area-inset-bottom);
     background: var(--rail);
     border-radius: 0 var(--r-xl) var(--r-xl) 0;
     box-shadow: var(--sh-overlay);
+  }
+  .p-chat__list {
+    overscroll-behavior: contain;
+  }
+  .p-chat__searchin {
+    height: 44px;
+    padding: 0 40px 0 34px;
+    font-size: 16px;
+  }
+  .p-chat__searchic {
+    left: 13px;
+  }
+  .p-chat__searchclr {
+    width: 38px;
+    height: 38px;
+  }
+  .p-i {
+    min-height: 46px;
   }
 }
 </style>

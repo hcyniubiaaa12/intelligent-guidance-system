@@ -279,5 +279,15 @@ onBeforeUnmount(() => clearTimeout(timer))
   .p-conc__copy {
     justify-content: center;
   }
+  .p-conc__citetoggle {
+    min-height: 44px;
+  }
+  .p-conc__visit {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .p-conc__visit .p-btn-outline {
+    width: 100%;
+  }
 }
 </style>

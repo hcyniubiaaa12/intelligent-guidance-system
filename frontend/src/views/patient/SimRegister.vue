@@ -787,7 +787,44 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 }
 .p-reg__tip { margin-bottom: 14px; }
 
+@media (max-width: 767px) {
+  .p-reg__topbar {
+    padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
+  }
+  .p-reg__headleft {
+    gap: 8px;
+  }
+  .p-reg__back {
+    padding: 0 12px;
+  }
+  .p-reg__body {
+    padding: 16px 14px 24px;
+    overscroll-behavior: contain;
+  }
+  .p-reg__searchin {
+    height: 44px;
+    padding: 0 42px 0 38px;
+    font-size: 16px;
+  }
+  .p-reg__searchclr {
+    width: 36px;
+    height: 36px;
+  }
+  .p-reg__morebtn {
+    min-height: 44px;
+    width: 100%;
+    justify-content: center;
+  }
+  .p-reg__steps {
+    padding: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+}
+
 @media (max-width: 600px) {
+  .p-reg__badges {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
   .p-reg__dock {
     flex-direction: column;
     align-items: stretch;
@@ -797,8 +834,23 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   .p-reg__dockbtn {
     width: 100%;
   }
+  .p-reg__passhead {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .p-reg__passcopy {
+    min-height: 40px;
+    padding: 0 14px;
+  }
   .p-reg__passgrid {
     grid-template-columns: 1fr;
+  }
+  .p-reg__actions {
+    flex-direction: column;
+  }
+  .p-reg__actbtn {
+    flex: none;
+    width: 100%;
   }
 }
 </style>
