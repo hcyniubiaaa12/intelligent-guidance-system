@@ -137,11 +137,11 @@ const patientAndLoginVueFiles = [
   join(FRONTEND_DIR, 'src/views/common/Login.vue')
 ]
 const patientCodeFiles = [
-  ...patientVueFiles,
+  ...patientAndLoginVueFiles,
   ...walk(join(FRONTEND_DIR, 'src/utils'), ['.js']).filter((f) =>
     ['agentBooking.js', 'agentCheckpoint.js', 'agentStatus.js', 'bodyMap.js',
       'candidateMerge.js', 'chatBody.js', 'conclusion.js', 'datePicker.js',
-      'loginScene3d.js', 'recentVisits.js', 'registerState.js', 'scrollbar.js'].some((n) => f.endsWith(n))
+      'loginForm.js', 'recentVisits.js', 'registerState.js', 'scrollbar.js'].some((n) => f.endsWith(n))
   )
 ]
 
@@ -170,7 +170,7 @@ check('零硬编码色值与令牌定义完整：患者端组件 <style> 不写�
   const rawColorHits = []
   const undefVarHits = []
 
-  for (const file of patientVueFiles) {
+  for (const file of patientAndLoginVueFiles) {
     const src = readFileSync(file, 'utf8')
     const style = stripCssComments(extractSections(src, 'style'))
     if (!style) continue
@@ -218,7 +218,7 @@ check('共享类禁止二处定义外观：患者端组件不得重写 patient.c
   const visualPropRe = /(?:^|;|\s)(background(?:-color|-image)?|border(?:-radius|-color|-width|-style)?|box-shadow|color|font-(?:size|weight|family))\s*:/i
   const hits = []
 
-  for (const file of patientVueFiles) {
+  for (const file of patientAndLoginVueFiles) {
     const style = extractSections(readFileSync(file, 'utf8'), 'style')
     if (!style) continue
     for (const block of extractRuleBlocks(style)) {

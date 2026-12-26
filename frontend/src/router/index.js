@@ -1,8 +1,10 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '../stores/user'
+import { loginDestination } from '../utils/loginForm'
 
 const routes = [
-  { path: '/login', name: 'login', component: () => import('../views/common/Login.vue') },
+  // 旧链接、受保护页面和登录过期统一回到导诊首页，以弹窗完成登录。
+  { path: '/login', name: 'login', component: () => import('../views/patient/Chat.vue'), props: { loginOnOpen: true } },
   { path: '/preview', name: 'preview', component: () => import('../components/patient/BodyMapPreview.vue'), meta: { public: true } },
   // —— 患者端（手写 CSS，手机与桌面）——
   // 公开路由：游客可看接诊卡（不发任何 /api 请求，靠前端不请求实现，后端鉴权不放宽）
@@ -87,7 +89,8 @@ const router = createRouter({
 // 路由守卫：未登录跳登录；admin 路由校验 ROLE_ADMIN
 router.beforeEach((to) => {
   const user = useUserStore()
-  if (to.path !== '/login' && !to.meta.public && user.isGuest) {
+  if (to.name === 'login' && !user.isGuest) return loginDestination(user.role, to.query.redirect)
+  if (to.name !== 'login' && !to.meta.public && user.isGuest) {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
   if (to.meta.requiresAdmin && !user.isAdmin) {

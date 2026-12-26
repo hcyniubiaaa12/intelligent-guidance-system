@@ -63,6 +63,7 @@ const props = defineProps({
   /** `{ year, month, day }`，字符串，空串 = 未填 */
   modelValue: { type: Object, default: () => ({ year: '', month: '', day: '' }) },
   labelId: { type: String, default: '' },
+  submitted: Boolean,
   disabled: { type: Boolean, default: false }
 })
 const emit = defineEmits(['update:modelValue'])
@@ -77,7 +78,7 @@ const parts = computed(() => ({
 
 const validation = computed(() => parseBirthParts(parts.value))
 const error = computed(() => validation.value.error)
-const showError = computed(() => touched.value && !!error.value)
+const showError = computed(() => (props.submitted || touched.value) && !!error.value)
 
 function onInput(field, event) {
   const max = field === 'year' ? 4 : 2

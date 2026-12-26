@@ -44,6 +44,7 @@
   --leaf-line: #A1D6D6;
   --leaf-glow: rgba(6, 134, 138, .12);
 
+  --brand-emblem: #00989A;
   --icon-accent: #009397;
   --control-line: #BFD5E4;
   --composer-line: #B3D7EA;
@@ -55,6 +56,17 @@
   --hover-lift: translateY(-1px);
   --hover-nudge: translateX(3px);
   --studio-width: clamp(880px, 68vw, 1080px);
+
+  /* 导诊登录弹窗。图片下缘保留文字对比度，背景页面仍可辨认。 */
+  --login-mask: rgba(28, 69, 104, .39);
+  --login-shadow: 0 28px 80px -20px rgba(8, 39, 73, .42), 0 8px 24px -8px rgba(8, 39, 73, .12);
+  --login-sky: linear-gradient(160deg, #C3E9FF, #E1F6F9 57%, #54BCC5);
+  --login-shade: linear-gradient(0deg, rgba(0, 70, 82, .94), rgba(0, 86, 99, .79) 11%, rgba(0, 85, 100, .28) 22%, transparent 32%);
+  --login-shade-small: linear-gradient(0deg, rgba(5, 62, 82, .43), transparent 28%);
+  --login-glass: rgba(8, 52, 68, .53);
+  --login-shadow-text: 0 1px 4px rgba(4, 42, 53, .45);
+  --login-button: linear-gradient(108deg, #067D80, #078080 60%, #06777D);
+  --login-highlight: linear-gradient(110deg, transparent 28%, rgba(255, 255, 255, .19) 52%, transparent 76%);
 
   /* ---------- 5. 语义辅色：微暖琥珀与冷暖平衡急症红 ---------- */
   --apricot: #B87324;

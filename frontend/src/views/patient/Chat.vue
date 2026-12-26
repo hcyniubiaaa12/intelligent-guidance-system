@@ -357,6 +357,7 @@
         </div>
       </div>
 
+      <LoginDialog v-if="loginOpen" :has-draft="!!chat.guestDraft" @close="dismissLogin" @authenticated="finishLogin" />
       <HealthProfileOverlay :open="profileOpen" @update:open="closeProfile" />
       <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onInlinePartsChange" />
     </div>
@@ -364,10 +365,11 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '../../stores/user'
 import { useChatStore } from '../../stores/chat'
+import { loginDestination } from '../../utils/loginForm'
 import { logout as apiLogout } from '../../api/auth'
 import { pauseTurn, getRestriction } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
@@ -403,6 +405,9 @@ import CopyButton from '../../components/patient/CopyButton.vue'
 import guideAvatar from '../../assets/patient/guide-avatar.png'
 import '../../styles/patient.css'
 
+const LoginDialog = defineAsyncComponent(() => import('../common/Login.vue'))
+const props = defineProps({ loginOnOpen: Boolean })
+const loginOpen = ref(props.loginOnOpen)
 const router = useRouter()
 const user = useUserStore()
 const chat = useChatStore()
@@ -1484,12 +1489,33 @@ async function onLogout() {
 }
 
 function goLogin() {
-  if (user.isGuest) {
-    const { locations, sentence, feelings, duration } = parts.value
-    chat.saveGuestDraft({ draft: draft.value, parts: locations, partStage: partStage.value, sentence, feelings, duration })
+  if (!user.isGuest || loginOpen.value) return
+  const { locations, sentence, feelings, duration } = parts.value
+  chat.saveGuestDraft({ draft: draft.value, parts: locations, partStage: partStage.value, sentence, feelings, duration })
+  if (sideOpen.value) closeSide()
+  loginOpen.value = true
+}
+
+function dismissLogin() {
+  chat.clearGuestDraft()
+  loginOpen.value = false
+  if (props.loginOnOpen) router.replace('/')
+}
+
+async function finishLogin(account) {
+  const redirect = props.loginOnOpen ? router.currentRoute.value.query.redirect : null
+  user.setLogin(account)
+  chat.clearGuestDraft()
+  if (props.loginOnOpen || user.isAdmin) {
+    await router.replace(loginDestination(account.role, redirect))
+    return
   }
-  sideOpen.value = false
-  router.push({ path: '/login', query: { redirect: '/' } })
+
+  // 首页原地登录保留患者的选项、文字和滚动位置。只补取游客态跳过的个人信息。
+  loginOpen.value = false
+  await nextTick()
+  rail.value?.reload()
+  refreshRestriction()
 }
 
 function hhmm(at) {
