@@ -13,17 +13,17 @@
     <!-- 桌面端收起态：64px 精简垂直停靠轨（展开 / 新咨询 / 健康档案 / 登录） -->
     <div class="p-chat__rail">
       <button class="p-chat__railbrand" title="智能导诊（点击展开）" aria-label="智能导诊" @click="toggleSide">
-        <img :src="guideAvatar" alt="" width="36" height="36" />
+        <GuideMark width="31" height="31" />
       </button>
       <span class="p-chat__railsep" aria-hidden="true" />
-      <button class="p-chat__iconbtn" title="展开侧栏" aria-label="展开侧栏" @click="toggleSide">
+      <button ref="expandButton" class="p-chat__iconbtn" title="展开侧栏" aria-label="展开侧栏" @click="toggleSide">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3" />
           <path d="M5.8 2.5v11" stroke="currentColor" stroke-width="1.3" />
           <path d="M9.2 6.2 11 8l-1.8 1.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
-      <button class="p-chat__railnew" title="新的咨询" aria-label="新的咨询" @click="startNew">
+      <button class="p-chat__railnew" title="新的咨询" aria-label="新的咨询" @click="emit('new')">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
         </svg>
@@ -61,9 +61,9 @@
     <div class="p-chat__sidebox">
       <!-- 侧栏品牌抬头 + 折叠按钮 -->
       <div class="p-chat__hd">
-        <img class="p-chat__logo" :src="guideAvatar" alt="" width="36" height="36" />
+        <GuideMark class="p-chat__logo" width="31" height="31" />
         <span class="p-chat__brand">智能导诊</span>
-        <button class="p-chat__iconbtn p-chat__foldbtn" title="收起侧栏" aria-label="收起侧栏" @click="toggleSide">
+        <button ref="foldButton" class="p-chat__iconbtn p-chat__foldbtn" title="收起侧栏" aria-label="收起侧栏" @click="toggleSide">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3" />
             <path d="M5.8 2.5v11" stroke="currentColor" stroke-width="1.3" />
@@ -75,148 +75,136 @@
             <path d="M3.5 3.5 12.5 12.5M12.5 3.5 3.5 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
           </svg>
         </button>
-      </div>
-
-      <!-- 主操作：发起新的咨询 -->
-      <button class="p-chat__new" @click="startNew">
-        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-        </svg>
-        <span>新的咨询</span>
-      </button>
-
-      <!-- 我的就诊标题 + 视图切换 + 即时搜索过滤（仅已登录态显示） -->
-      <div v-if="!isGuest" class="p-chat__sidehd">
-        <div class="p-eyebrow p-chat__lb">
-          就诊记录<b v-if="!loadError && !loading"> · {{ countText }}</b>
-        </div>
-        <div class="p-switch p-chat__tabs" role="group" aria-label="就诊记录筛选" :class="{ 'is-second': tab === 'booked' }">
-          <button :aria-pressed="tab === 'all'" @click="tab = 'all'">全部对话</button>
-          <button :aria-pressed="tab === 'booked'" @click="tab = 'booked'">挂号历史</button>
-        </div>
-        <div v-if="total >= 5 || archivedDays.length > 0" class="p-chat__search">
-          <svg class="p-chat__searchic" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.4" />
-            <path d="m11 11 3.2 3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+        <!-- 横屏时与品牌同排，给列表留出空间。 -->
+        <button class="p-chat__new" @click="emit('new')">
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
           </svg>
-          <input
-            v-model="searchQuery"
-            type="text"
-            class="p-chat__searchin"
-            placeholder="搜索咨询内容…"
-            aria-label="搜索咨询内容"
-          />
-          <button
-            v-if="searchQuery"
-            type="button"
-            class="p-chat__searchclr"
-            aria-label="清空搜索"
-            @click="searchQuery = ''"
-          >×</button>
-        </div>
+          <span>新的咨询</span>
+        </button>
       </div>
 
-      <div class="p-chat__list">
-        <!-- 游客态互斥空态 -->
-        <div v-if="isGuest" class="p-chat__guest-history">
-          <h2>
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 4v5h5M3 9a9.3 9.3 0 1 1 .4 7M12 7v5l3 2"/>
-            </svg>
-            就诊记录
-          </h2>
-          <p>登录后可查看咨询和挂号记录。</p>
-        </div>
-        <template v-else>
-          <p v-if="loading && !days.length && !archivedDays.length" role="status" class="p-chat__nores">正在加载就诊记录…</p>
-          <div v-if="loadError" role="alert" class="p-chat__rail-error">
-            就诊记录加载失败
-            <button class="p-fold" @click="loadSessions">重新加载</button>
+      <div class="p-chat__railbody">
+        <!-- 我的就诊标题 + 视图切换 + 即时搜索过滤（仅已登录态显示） -->
+        <div v-if="!isGuest" class="p-chat__sidehd">
+          <div class="p-chat__lb">
+            <h2>就诊记录</h2>
+            <span v-if="!loadError && !loading">{{ countText }}</span>
           </div>
-          <p v-if="archiveError" role="alert" class="p-chat__rail-error">{{ archiveError }}</p>
-          <template v-for="day in shownDays" :key="day.date">
-            <div class="p-day">
-              <span>{{ shortDate(day.date) }}</span>
-              <span class="n">{{ day.sessions.length }} 次{{ isCollapsed(day) ? ' · 已折叠' : '' }}</span>
+          <div class="p-switch p-chat__tabs" role="group" aria-label="就诊记录筛选" :class="{ 'is-second': tab === 'booked' }">
+            <button :aria-pressed="tab === 'all'" @click="tab = 'all'">全部对话</button>
+            <button :aria-pressed="tab === 'booked'" @click="tab = 'booked'">挂号历史</button>
+          </div>
+          <div v-if="total >= 5 || archivedDays.length || searchQuery" class="p-chat__search">
+            <svg class="p-chat__searchic" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.4" />
+              <path d="m11 11 3.2 3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+            <input
+              v-model="searchQuery"
+              type="text" enterkeyhint="search" autocomplete="off"
+              @keydown.enter="!$event.isComposing && $event.target.blur()"
+              class="p-chat__searchin"
+              placeholder="搜索咨询内容…"
+              aria-label="搜索咨询内容"
+            />
+            <button
+              v-if="searchQuery"
+              type="button"
+              class="p-chat__searchclr"
+              aria-label="清空搜索"
+              @click="searchQuery = ''"
+            >×</button>
+          </div>
+        </div>
+
+        <div class="p-chat__list">
+          <!-- 游客态互斥空态 -->
+          <div v-if="isGuest" class="p-chat__guest-history">
+            <h2>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 4v5h5M3 9a9.3 9.3 0 1 1 .4 7M12 7v5l3 2"/>
+              </svg>
+              就诊记录
+            </h2>
+            <p>登录后可查看咨询和挂号记录。</p>
+          </div>
+          <template v-else>
+            <p v-if="loading && !days.length && !archivedDays.length" role="status" class="p-chat__nores">正在加载就诊记录…</p>
+            <div v-if="loadError" role="alert" class="p-chat__rail-error">
+              就诊记录加载失败
+              <button class="p-fold" @click="loadSessions">重新加载</button>
             </div>
-            <div v-for="s in visibleSessions(day)" :key="s.id" class="p-irow">
-              <button
-                class="p-i"
-                :class="{ on: s.id === activeSessionId, dim: !s.hasResult }"
-                @click="openSession(s.id)"
-              >
-                <span class="p-i__x">{{ s.firstComplaint || '（无内容）' }}</span>
-                <span class="p-i__q">{{ s.questionCount }} 问</span>
-                <span class="p-i__d">{{ hhmm(s.startedAt) }}</span>
+            <p v-if="archiveError" role="alert" class="p-chat__rail-error">{{ archiveError }}</p>
+            <template v-for="day in shownDays" :key="day.date">
+              <div class="p-day">
+                <span>{{ formatSessionDate(day.date) }}</span>
+                <span v-if="shownDays.length > 1 || isCollapsed(day)" class="n">{{ day.sessions.length }} 次{{ isCollapsed(day) ? ' · 已折叠' : '' }}</span>
+              </div>
+              <SessionRow v-for="s in visibleSessions(day)" :key="s.id"
+                :session="s" :active="s.id === activeSessionId" :disabled="archiving"
+                @select="emit('select', $event)" @archive="setArchived" />
+              <button v-if="isCollapsed(day)" class="p-fold" @click="expandDay(day.date)">
+                展开该天全部 {{ day.sessions.length }} 次
               </button>
-              <button class="p-irow__act" :disabled="archiving" title="归档后可以随时取回" @click="setArchived(s, true)">归档</button>
-            </div>
-            <button v-if="isCollapsed(day)" class="p-fold" @click="expandDay(day.date)">
-              展开该天全部 {{ day.sessions.length }} 次
-            </button>
-            <button v-else-if="expanded.has(day.date)" class="p-fold" @click="collapseDay(day.date)">
-              收起该天
-            </button>
-          </template>
+              <button v-else-if="!searchQuery.trim() && day.sessions.length > FOLD_OVER && expanded.has(day.date)" class="p-fold" @click="collapseDay(day.date)">
+                收起该天
+              </button>
+            </template>
 
-          <p v-if="!loading && !loadError && !shownDays.length" class="p-chat__nores">
-            {{ searchQuery.trim() ? '没有匹配的就诊记录' : (archivedTotal ? '都收进归档了' : tab === 'booked' ? '还没有挂过号' : '还没有就诊记录') }}
-          </p>
+            <p v-if="!loading && !loadError && !shownDays.length && !(searchQuery.trim() && archivedTotal)" class="p-chat__nores">
+              {{ searchQuery.trim() ? '没有匹配的就诊记录' : (archivedTotal ? '都收进归档了' : tab === 'booked' ? '还没有挂过号' : '还没有就诊记录') }}
+            </p>
 
-          <!-- 归档收纳区 -->
-          <template v-if="archivedDaysShown.length">
-            <button class="p-fold" @click="archOpen = !archOpen">
-              {{ archOpen ? '收起归档' : `已归档 · ${archivedTotal} 次` }}
-            </button>
-            <template v-if="archOpen || searchQuery.trim()">
-              <template v-for="day in archivedDaysShown" :key="day.date">
-                <div class="p-day">
-                  <span>{{ shortDate(day.date) }}</span>
-                  <span class="n">{{ day.sessions.length }} 次</span>
-                </div>
-                <div v-for="s in day.sessions" :key="s.id" class="p-irow is-arch">
-                  <button
-                    class="p-i"
-                    :class="{ on: s.id === activeSessionId, dim: !s.hasResult }"
-                    @click="openSession(s.id)"
-                  >
-                    <span class="p-i__x">{{ s.firstComplaint || '（无内容）' }}</span>
-                    <span class="p-i__q">{{ s.questionCount }} 问</span>
-                    <span class="p-i__d">{{ hhmm(s.startedAt) }}</span>
-                  </button>
-                  <button class="p-irow__act" :disabled="archiving" title="取回主区" @click="setArchived(s, false)">取回</button>
-                </div>
+            <!-- 归档收纳区 -->
+            <template v-if="archivedDaysShown.length">
+              <p v-if="searchQuery.trim()" class="p-day">已归档 · {{ archivedTotal }} 次</p>
+              <button v-else class="p-fold" :aria-expanded="archOpen" @click="archOpen = !archOpen">
+                {{ archOpen ? '收起归档' : `已归档 · ${archivedTotal} 次` }}
+              </button>
+              <template v-if="archOpen || searchQuery.trim()">
+                <template v-for="day in archivedDaysShown" :key="day.date">
+                  <div class="p-day">
+                    <span>{{ formatSessionDate(day.date) }}</span>
+                    <span v-if="archivedDaysShown.length > 1" class="n">{{ day.sessions.length }} 次</span>
+                  </div>
+                  <SessionRow v-for="s in day.sessions" :key="s.id" archived
+                    :session="s" :active="s.id === activeSessionId" :disabled="archiving"
+                    @select="emit('select', $event)" @archive="setArchived" />
+                </template>
               </template>
             </template>
           </template>
-        </template>
-      </div>
+        </div>
 
-      <button v-if="isGuest" class="p-chat__user is-guest" @click="emit('login')">
-        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-          <circle cx="12" cy="8" r="4.25" /><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/>
-        </svg>
-        登录或注册
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m9 6 6 6-6 6" />
-        </svg>
-      </button>
-      <div v-else class="p-chat__user">
-        <span class="p-chat__uava" aria-hidden="true">{{ initial }}</span>
-        <span class="p-chat__uinfo">
-          <button class="p-chat__unick" title="看我的挂号历史" @click="emit('open-booked')">{{ name }}</button>
-          <button class="p-chat__uprof" title="填写健康档案（选填）" @click="emit('open-profile')">健康档案</button>
-        </span>
-        <button class="p-chat__uout" title="退出登录" @click="emit('logout')">退出</button>
+        <button v-if="isGuest" class="p-chat__user is-guest" @click="emit('login')">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="8" r="4.25" /><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/>
+          </svg>
+          登录或注册
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+        </button>
+        <div v-else class="p-chat__user">
+          <span class="p-chat__uava" aria-hidden="true">{{ initial }}</span>
+          <span class="p-chat__uinfo">
+            <button class="p-chat__unick" title="看我的挂号历史" @click="emit('open-booked')">{{ name }}</button>
+            <button class="p-chat__uprof" title="填写健康档案（选填）" @click="emit('open-profile')">健康档案</button>
+          </span>
+          <button class="p-chat__uout" aria-label="退出登录" title="退出登录" @click="emit('logout')">退出</button>
+        </div>
       </div>
     </div>
   </aside>
 </template>
 
 <script setup>
-import guideAvatar from '../../assets/patient/guide-avatar.png'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import GuideMark from './GuideMark.vue'
+import SessionRow from './SessionRow.vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
 import { trapDialogTab } from '../../utils/dialogFocus'
+import { countSessions, filterSessionDays, formatSessionDate } from '../../utils/sessionHistory'
 import { listSessions, archiveSession } from '../../api/records'
 
 /**
@@ -236,6 +224,8 @@ const FOLD_OVER = 10
 const FOLD_SHOW = 2
 const SIDE_HIDDEN_KEY = 'p-chat-side-hidden'
 const closeButton = ref(null)
+const foldButton = ref(null)
+const expandButton = ref(null)
 const loading = ref(false)
 const loadError = ref(false)
 const archiving = ref(false)
@@ -256,27 +246,14 @@ const sideHidden = ref(savedSide === null ? window.matchMedia('(max-width: 1023p
 const isDesktop = ref(window.matchMedia('(min-width: 768px)').matches)
 
 const name = computed(() => props.nickname || '我的就诊')
-const initial = computed(() => (props.nickname || '我').slice(0, 1))
-const countText = computed(() => (tab.value === 'all' ? `${total.value} 次` : `${booked.value} 次挂号`))
-
-const shownDays = computed(() => filterSessions(days.value))
-const archivedDaysShown = computed(() => filterSessions(archivedDays.value))
-const archivedTotal = computed(() => archivedDaysShown.value.reduce((sum, d) => sum + d.sessions.length, 0))
-
-function filterSessions(list) {
-  const q = searchQuery.value.trim().toLowerCase()
-  if (tab.value === 'all' && !q) return list
-  return list
-    .map((d) => ({
-      ...d,
-      sessions: d.sessions.filter((s) => {
-        if (tab.value === 'booked' && !s.booked) return false
-        if (q && !(s.firstComplaint || '').toLowerCase().includes(q)) return false
-        return true
-      })
-    }))
-    .filter((d) => d.sessions.length > 0)
-}
+const initial = computed(() => Array.from(props.nickname?.trim() || '我')[0])
+const shownDays = computed(() => filterSessionDays(days.value, tab.value, searchQuery.value))
+const archivedDaysShown = computed(() => filterSessionDays(archivedDays.value, tab.value, searchQuery.value))
+const archivedTotal = computed(() => countSessions(archivedDaysShown.value))
+const countText = computed(() => {
+  if (searchQuery.value.trim()) return `找到 ${countSessions(shownDays.value) + archivedTotal.value} 次`
+  return tab.value === 'all' ? `共 ${total.value} 次` : `${booked.value} 次挂号`
+})
 
 watch(() => props.isGuest, (g) => {
   if (!g) return
@@ -337,18 +314,19 @@ watch(() => props.mobileOpen, async open => {
   closeButton.value?.focus({ preventScroll: true })
 })
 
+// 归档、清空搜索或折叠日期会移除当前按钮。焦点不能留在抽屉之外的 body 上。
+onUpdated(() => {
+  if (props.mobileOpen && document.activeElement === document.body) {
+    closeButton.value?.focus({ preventScroll: true })
+  }
+})
 
-function openSession(id) {
-  emit('select', id)
-}
-
-function startNew() {
-  emit('new')
-}
-
-function toggleSide() {
+async function toggleSide() {
   sideHidden.value = !sideHidden.value
   localStorage.setItem(SIDE_HIDDEN_KEY, sideHidden.value ? '1' : '0')
+  await nextTick()
+  const toggle = sideHidden.value ? expandButton.value : foldButton.value
+  toggle?.focus({ preventScroll: true })
 }
 
 function isCollapsed(day) {
@@ -370,14 +348,6 @@ function collapseDay(date) {
   expanded.value = next
 }
 
-function hhmm(at) {
-  return at ? String(at).slice(11, 16) : ''
-}
-
-function shortDate(date) {
-  return String(date).slice(5)
-}
-
 let desktopMQ = null
 const onDesktopChange = (e) => { isDesktop.value = e.matches }
 
@@ -395,17 +365,25 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
 /* ---------- 就诊记录与可收起侧栏 ---------- */
 .p-chat__side { display: none; }
 .p-chat__sidebox {
+  container: rail / size;
   height: 100%;
   display: flex;
   flex-direction: column;
   background: transparent;
 }
+.p-chat__railbody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
 .p-chat__hd {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 22px 16px 22px 20px;
+  flex-wrap: wrap;
+  gap: 22px 9px;
+  padding: 22px 16px 24px;
 }
 .p-chat__brand {
   font-size: 19px;
@@ -418,7 +396,7 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   align-items: center;
   justify-content: center;
   gap: 7px;
-  margin: 4px 16px 24px;
+  width: 100%;
   min-height: 46px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
@@ -460,13 +438,19 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
 .p-chat__rail-error { padding: 12px; font-size: 14px; text-align: center; color: var(--alert); }
 
 .p-chat__sidehd {
-  padding: 6px 14px 10px;
+  flex: none;
+  padding: 0 14px 8px;
 }
-.p-chat__lb b {
-  color: var(--leaf-deep);
-  font-weight: 700;
+.p-chat__lb {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.p-chat__lb h2 { color: var(--ink); font-size: 15px; font-weight: 650; }
 .p-chat__tabs { margin-top: 10px; }
 .p-chat__tabs button { font-size: 13px; }
 
@@ -486,6 +470,7 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
 .p-chat__searchin {
   width: 100%;
   height: 34px;
+  scroll-margin-top: 5px;
   padding: 0 28px 0 30px;
   border: 1px solid var(--line);
   border-radius: var(--r-full);
@@ -522,7 +507,13 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   color: var(--ink);
 }
 
-.p-chat__list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px; }
+.p-chat__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 10px 8px;
+}
 .p-chat__nores {
   padding: 44px 12px;
   font-size: 12px;
@@ -550,10 +541,9 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: 10px;
-  background: var(--apricot-soft);
-  border: 1px solid var(--apricot-line);
-  color: var(--apricot-deep);
+  border-radius: var(--r-full);
+  background: var(--leaf-soft);
+  color: var(--leaf-deep);
   font-size: 13px;
   font-weight: 700;
 }
@@ -581,12 +571,7 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   text-overflow: ellipsis;
   transition: color .18s ease;
 }
-@media (hover: none) {
-  .p-chat__unick,
-  .p-chat__uprof,
-  .p-chat__uout { min-height: 44px; min-width: 44px; }
-  .p-chat__user { padding-block: 4px; }
-}
+
 .p-chat__unick {
   font-size: 13px;
   font-weight: 700;
@@ -634,72 +619,16 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 12px 10px 4px;
+  padding: 10px 4px 5px;
   font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: .04em;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--ink-3);
 }
 .p-day .n { font-variant-numeric: tabular-nums; }
-.p-i {
-  position: relative;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
-  background: none;
-  cursor: pointer;
-  text-align: left;
-  transition: background .16s ease, box-shadow .16s ease, border-color .16s ease;
-}
-.p-i:hover { background: var(--hover-rail); }
-.p-i.on {
-  background: var(--surface);
-  border-color: var(--border-subtle);
-  box-shadow: var(--sh-rest);
-}
-.p-i.on::before {
-  content: '';
-  position: absolute;
-  left: 4px;
-  top: 9px;
-  bottom: 9px;
-  width: 3px;
-  border-radius: var(--r-full);
-  background: var(--leaf);
-}
-.p-i__x {
-  flex: 1;
-  min-width: 0;
-  padding-left: 4px;
-  font-size: 12.5px;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.p-i.dim .p-i__x { color: var(--ink-2); }
-.p-i.on .p-i__x { color: var(--leaf-deep); font-weight: 700; }
-.p-i__q,
-.p-i__d {
-  flex: none;
-  font-family: var(--sans);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
-}
-.p-i__q {
-  padding: 1px 7px;
-  border-radius: var(--r-full);
-  background: var(--rail-pill);
-}
 .p-fold {
   width: 100%;
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 12px;
   border: none;
   border-radius: var(--r-sm);
@@ -711,37 +640,6 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   color: var(--leaf-deep);
 }
 .p-fold:hover { text-decoration: underline; }
-
-.p-irow { position: relative; }
-.p-irow__act {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  padding: 4px 10px;
-  border: 1px solid var(--leaf-line);
-  border-radius: var(--r-full);
-  background: var(--leaf-soft);
-  cursor: pointer;
-  font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--leaf-deep);
-  opacity: 0;
-  transition: opacity .16s ease;
-}
-.p-irow:hover .p-irow__act,
-.p-irow__act:focus-visible { opacity: 1; }
-.p-i__d { transition: opacity .16s ease; }
-.p-irow:hover .p-i__d { opacity: 0; }
-@media (hover: none) {
-  .p-irow .p-i { padding-right: 65px; min-height: 48px; }
-  .p-irow__act { opacity: 1; min-height: 44px; padding: 0 12px; right: 4px; }
-  .p-irow .p-i__d { display: none; }
-  .p-fold { min-height: 44px; }
-  .p-chat__uout { min-width: 44px; }
-}
-.p-irow.is-arch .p-i__x { color: var(--ink-2); }
 
 /* ---------- 桌面 64px 精简垂直停靠轨 ---------- */
 .p-chat__iconbtn {
@@ -773,6 +671,7 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
     flex: none;
     overflow: hidden;
     width: 244px;
+    padding-bottom: env(safe-area-inset-bottom);
     border-right: 1px solid var(--line);
     transition: width .24s var(--ease-out);
   }
@@ -790,6 +689,8 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
     gap: 10px;
     height: 100%;
     padding: 18px 0 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .p-chat__railbrand {
     flex: none;
@@ -854,7 +755,8 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   .p-chat__side {
     display: block;
     position: fixed;
-    inset: 0;
+    inset: var(--vv-offset) 0 auto;
+    height: var(--vv-height);
     z-index: 30;
     overscroll-behavior: contain;
     background: var(--mask);
@@ -871,47 +773,83 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
     -webkit-backdrop-filter: blur(4px);
   }
   .p-chat__sidebox {
-    width: 84%;
-    max-width: 320px;
-    padding-top: env(safe-area-inset-top);
-    padding-left: env(safe-area-inset-left);
-    padding-bottom: env(safe-area-inset-bottom);
-    background: var(--rail);
+    width: min(calc(100% - 44px), 344px);
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: linear-gradient(158deg, var(--stage), var(--rail) 74%);
     border-radius: 0 var(--r-xl) var(--r-xl) 0;
     box-shadow: var(--sh-overlay);
     transform: translateX(-100%);
     transition: transform .28s var(--ease-out);
   }
   .p-chat__side.is-open .p-chat__sidebox { transform: none; }
-  .p-chat__list {
-    overscroll-behavior: contain;
+  .p-chat__hd { padding: 14px 16px 24px; row-gap: 14px; }
+  .p-chat__closebtn { margin-right: -8px; }
+  .p-chat__new {
+    border-color: transparent;
+    background: var(--leaf-grad);
+    color: var(--on-accent);
+    box-shadow: var(--sh-primary);
   }
-  .p-chat__searchin {
-    height: 44px;
-    padding: 0 40px 0 34px;
-    font-size: 16px;
+  .p-chat__new:hover { background: var(--leaf-grad-hover); }
+  .p-chat__sidehd { padding-inline: 16px; }
+  .p-chat__lb h2 { font-size: 16px; }
+  .p-chat__tabs {
+    border-radius: var(--r-sm);
+    box-shadow: none;
+    background: var(--bg-subtle);
   }
-  .p-chat__searchic {
-    left: 13px;
+  .p-chat__tabs::before {
+    background: var(--surface);
+    border-radius: 10px;
+    box-shadow: var(--sh-rest);
   }
-  .p-chat__searchclr {
-    width: 38px;
-    height: 38px;
-  }
-  .p-i {
-    min-height: 46px;
-  }
+  .p-chat__tabs button { font-size: 14px; }
+  .p-chat__tabs button[aria-pressed="true"] { color: var(--leaf-deep); font-weight: 650; }
+  .p-chat__list { padding-inline: 16px; }
+  .p-chat__guest-history { padding-inline: 4px; }
+  .p-chat__user.is-guest { min-height: 64px; padding: 10px 2px; }
 }
-@media (max-height: 575px) {
-  .p-chat__hd { padding-block: 6px; }
-  .p-chat__new { margin-block: 0 6px; }
-  .p-chat__sidehd { padding-block: 0 4px; }
-  .p-chat__tabs, .p-chat__search { margin-top: 4px; }
-  .p-chat__user, .p-chat__user.is-guest { padding-block: 4px; min-height: 48px; margin-block: 4px; }
-  .p-chat__uava { display: none; }
-  .p-chat__uinfo { flex-direction: row; align-items: center; gap: 12px; }
-  .p-chat__uprof { flex: none; margin-left: auto; }
-  .p-chat__sidebox { overflow-y: auto; }
-  .p-chat__list { flex-shrink: 0; min-height: 90px; }
+@media (hover: none), (max-width: 767px) {
+  .p-chat__foldbtn, .p-chat__iconbtn, .p-chat__railnew, .p-chat__railbrand { min-width: 44px; min-height: 44px; }
+  .p-chat__searchin { height: 44px; padding: 0 44px 0 34px; font-size: 16px; }
+  .p-chat__searchic { left: 13px; }
+  .p-chat__searchclr { width: 44px; height: 44px; right: 0; font-size: 20px; }
+  .p-chat__unick, .p-chat__uprof, .p-chat__uout { min-height: 44px; min-width: 44px; }
+  .p-chat__user {
+    padding: 7px 4px 7px 11px;
+    gap: 9px;
+    margin: 8px 16px 12px;
+  }
+  .p-chat__uinfo { flex-direction: row; align-items: center; gap: 6px; }
+  .p-chat__unick { text-align: left; font-size: 14px; }
+  .p-chat__uprof { margin-left: auto; flex: none; color: var(--leaf-deep); }
+  .p-chat__uout { font-size: 13px; }
+}
+@container rail (max-width: 264px) {
+  .p-chat__user { margin-inline: 10px; gap: 6px; }
+  .p-chat__uava { width: 28px; height: 28px; }
+}
+@container rail (max-height: 580px) {
+  .p-chat__hd { padding-block: 8px 14px; row-gap: 8px; }
+  .p-chat__sidehd { padding-bottom: 2px; }
+  .p-chat__tabs, .p-chat__search { margin-top: 6px; }
+  .p-chat__user, .p-chat__user.is-guest { margin-block: 4px; padding-block: 2px; min-height: 48px; }
+}
+@container rail (max-height: 450px) {
+  .p-chat__hd { padding: 4px 12px; gap: 6px; }
+  .p-chat__brand { font-size: 16px; }
+  .p-chat__logo { width: 26px; height: 26px; }
+  .p-chat__new { margin-left: auto; width: auto; min-height: 44px; padding: 0 9px; font-size: 13px; gap: 4px; }
+  .p-chat__closebtn, .p-chat__foldbtn { order: 1; margin-left: 0; }
+  .p-chat__lb { display: none; }
+  .p-day { padding-block: 4px 2px; }
+}
+@container rail (max-height: 450px) and (max-width: 284px) {
+  .p-chat__logo { display: none; }
+}
+@container rail (max-height: 300px) {
+  /* 横屏键盘只留一两行时，搜索、记录和账号共用一个滚动区。 */
+  .p-chat__railbody { overflow-y: auto; overscroll-behavior: contain; }
+  .p-chat__list { flex: 1 0 auto; overflow: visible; }
 }
 </style>

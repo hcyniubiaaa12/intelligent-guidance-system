@@ -426,11 +426,18 @@ let mobileMQ = null
 let vvRaf = 0
 
 // 部分手机键盘只缩小 visualViewport。缩放时保留浏览器原生的平移和放大行为。
+function syncSideOffset() {
+  const vv = window.visualViewport
+  const offset = vv && vv.scale <= 1.01 ? Math.round(vv.offsetTop) : 0
+  chatRootEl.value?.style.setProperty('--vv-offset', offset + 'px')
+}
+
 function syncMobileViewport() {
   const root = chatRootEl.value
   const vv = window.visualViewport
   if (!root) return
   if (!mobileMQ?.matches) sideOpen.value = false
+  syncSideOffset()
   if (!vv || vv.scale > 1.01) {
     root.style.removeProperty('--vv-height')
     return
@@ -438,8 +445,13 @@ function syncMobileViewport() {
   root.style.setProperty('--vv-height', Math.round(vv.height) + 'px')
   cancelAnimationFrame(vvRaf)
   vvRaf = requestAnimationFrame(() => {
-    if (profileOpen.value || mapOpen.value) {
-      const focused = document.activeElement
+    const focused = document.activeElement
+    // 横屏键盘下只滚动侧栏的中段，把搜索框和首条结果放在一起。
+    if (focused?.matches('#patient-side input')) {
+      focused.scrollIntoView({ block: 'start' })
+      return
+    }
+    if (sideOpen.value || profileOpen.value || mapOpen.value) {
       if (focused?.matches('input,textarea') && focused.closest('[role="dialog"]')) {
         focused.scrollIntoView({ block: 'nearest' })
       }
@@ -1550,6 +1562,7 @@ onMounted(() => {
   syncMobileViewport()
   mobileMQ.addEventListener?.('change', syncMobileViewport)
   window.visualViewport?.addEventListener('resize', syncMobileViewport)
+  window.visualViewport?.addEventListener('scroll', syncSideOffset)
 })
 
 onBeforeUnmount(() => {
@@ -1564,6 +1577,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', onWindowFocus)
   mobileMQ?.removeEventListener?.('change', syncMobileViewport)
   window.visualViewport?.removeEventListener('resize', syncMobileViewport)
+  window.visualViewport?.removeEventListener('scroll', syncSideOffset)
 })
 </script>
 
@@ -1573,7 +1587,6 @@ onBeforeUnmount(() => {
    ============================================================ */
 
 .patient-root.p-chat {
-  --vv-height: 100vh;
   min-height: 0;
   height: 100vh;
   height: var(--vv-height);
@@ -1910,6 +1923,8 @@ onBeforeUnmount(() => {
 }
 
 @media (min-width: 768px) {
+  /* 手机旋转后也可能进入双栏布局，左右两端都要避开屏幕开孔。 */
+  .p-chat__body { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
   .p-chat__stage { overflow: hidden; }
   .p-chat .p-chat__topbar { display: none; }
   .p-chat .p-thread,

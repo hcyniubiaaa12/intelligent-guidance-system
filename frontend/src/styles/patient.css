@@ -12,7 +12,9 @@
   --stage-mobile-aura: radial-gradient(ellipse 95% 42% at 50% 59%, rgba(149, 224, 239, .22), transparent 90%);
   --stage-fade: linear-gradient(180deg, rgba(252, 254, 255, 0) 0%, rgba(252, 254, 255, .92) 40%, #FCFEFF 100%);
   --rail: #ECF7FC;
-  --rail-pill: rgba(24, 32, 38, .055);
+  /* 对话和侧栏共用可见视口；软键盘打开时由 Chat.vue 同步。 */
+  --vv-height: 100vh;
+  --vv-offset: 0px;
   --surface: #FFFFFF;
   --surface-soft: #F1F7FA;
   --surface-hover: #E6F3F7;

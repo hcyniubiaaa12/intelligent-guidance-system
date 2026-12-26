@@ -141,7 +141,7 @@ const patientCodeFiles = [
   ...walk(join(FRONTEND_DIR, 'src/utils'), ['.js']).filter((f) =>
     ['agentBooking.js', 'agentCheckpoint.js', 'agentStatus.js', 'bodyMap.js',
       'candidateMerge.js', 'chatBody.js', 'conclusion.js', 'datePicker.js',
-      'loginForm.js', 'recentVisits.js', 'registerState.js', 'scrollbar.js'].some((n) => f.endsWith(n))
+      'loginForm.js', 'recentVisits.js', 'registerState.js', 'scrollbar.js', 'sessionHistory.js'].some((n) => f.endsWith(n))
   )
 ]
 
@@ -468,6 +468,8 @@ check('容器查询与移动防裁切：@container 挂父包裹层、移动空�
   const sideRule = findRulesForSelector(railMobileBlocks, '.p-chat__side')[0]
   const sideOpenRule = findRulesForSelector(railMobileBlocks, '.p-chat__side.is-open')[0]
   assert.ok(sideRule && /visibility\s*:\s*hidden\b/i.test(sideRule.body), 'SideRail.vue 手机抽屉关闭态 .p-chat__side 必须声明 visibility: hidden')
+  assert.match(sideRule.body, /height\s*:\s*var\(--vv-height\)/, '手机抽屉须跟随对话页的可见高度，避免软键盘遮挡')
+  assert.match(sideRule.body, /var\(--vv-offset\)/, '手机抽屉须跟随可见视口偏移，避免标题被裁切')
   assert.ok(sideOpenRule && /visibility\s*:\s*visible\b/i.test(sideOpenRule.body), 'SideRail.vue 手机抽屉展开态 .p-chat__side.is-open 必须声明 visibility: visible')
 })
 
