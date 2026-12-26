@@ -56,6 +56,11 @@ export function cardText(card) {
     })
   }
   lines.push(`导诊结论：${card.dept}（参考置信度 ${confText(card.confidence)}）`)
+  if (card.booked && card.actualDept) {
+    const location = card.actualDeptLocation ? ' · ' + card.actualDeptLocation : ''
+    lines.push(`挂号科室：${card.actualDept}${location}`)
+    lines.push('本次登记仅用于系统内演示，不能作为医院就诊凭证。')
+  }
   if (card.top3?.length) {
     lines.push('候选科室：' + rankedTop3(card).map((c, k) => `${k + 1}. ${c.name}${c.pct == null ? '' : ' ' + c.pct + '%'}`).join('，'))
   }

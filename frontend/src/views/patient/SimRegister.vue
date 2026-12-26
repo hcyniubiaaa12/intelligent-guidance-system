@@ -492,8 +492,23 @@ onBeforeUnmount(() => {
 @media (max-height: 500px) {
   .p-reg__topbar { padding-top: env(safe-area-inset-top); }
   .p-reg__steps { padding-block: 0; }
+  .p-reg__body { padding-top: 8px; }
+  .p-reg__guide h2, .p-reg__banner h2 { font-size: 20px; }
+  .p-reg__guide p, .p-reg__banner p { margin-top: 4px; font-size: 13px; }
+  .p-reg__section { margin-top: 10px; }
+  .p-reg__label { margin-bottom: 6px; }
   .p-reg__dock { flex-direction: row; gap: 8px; padding-block: 8px max(8px, env(safe-area-inset-bottom)); }
   .p-reg__dockbtn { min-width: 128px; width: auto; }
   .p-reg__dockloc { display: none; }
+}
+@media (min-width: 560px) and (max-height: 500px) {
+  .p-reg__topbar { display: flex; gap: 20px; }
+  .p-reg__steps {
+    align-self: flex-end;
+    min-height: 44px;
+    margin-top: -44px;
+    padding-right: max(18px, env(safe-area-inset-right), (100% - 680px) / 2);
+    pointer-events: none;
+  }
 }
 </style>

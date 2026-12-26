@@ -351,7 +351,7 @@
                 </div>
               </div>
             </nav>
-            <span class="p-chat__locktxt">{{ lockText }}</span>
+            <span class="p-chat__locktxt" role="status">{{ lockText }}</span>
             <button class="p-chat__lockbtn" @click="startNew">开始新的咨询</button>
           </div>
         </div>
@@ -615,8 +615,11 @@ const replay = ref(null)
 const activeQ = ref(null)
 const qRefs = ref({})
 
-const lockText = computed(() =>
-  replay.value?.justBooked ? '已保存挂号记录' : '历史记录 · 只读')
+const lockText = computed(() => {
+  if (!replay.value?.justBooked) return '历史记录 · 只读'
+  const dept = replay.value.session?.actualDept
+  return dept ? `已挂号 · ${dept}` : '已保存挂号记录'
+})
 
 const isReplay = computed(() => !!replay.value)
 const isEmpty = computed(() => !replay.value && chat.entries.length === 0)
@@ -749,7 +752,8 @@ async function openSession(id, mode = 'select') {
     if (seq !== openSeq) return
     if (live) scrollToBottom(true)
     else {
-      if (threadEl.value) threadEl.value.scrollTop = 0
+      if (mode === 'booked') showBookedDept()
+      else if (threadEl.value) threadEl.value.scrollTop = 0
       watchMarks()
     }
   } catch (e) {
@@ -935,11 +939,23 @@ function onStepClick(n) {
       goRegister(shown.value[lastCardIndex.value])
       return
     }
-    if (isBooked.value) {
-      const bookings = threadEl.value?.querySelectorAll('.p-booking, .p-card')
-      bookings?.[bookings.length - 1]?.scrollIntoView({ behavior, block: 'start' })
-    }
+    if (isBooked.value) showBookedDept(behavior)
   }
+}
+
+// 挂号后返回时定位到实际登记的科室。若原卡有提醒，先从提醒读起，底栏保留实际科室。
+function showBookedDept(behavior = 'auto') {
+  const el = threadEl.value
+  if (!el) return
+  const bookings = el.querySelectorAll('.p-booking, .p-conc__visit')
+  const target = bookings[bookings.length - 1]
+  if (!target) {
+    revealLatest(el)
+    return
+  }
+  const card = target.closest('.p-card')
+  const start = card?.querySelector('.p-card__alerts') ? card : target
+  start.scrollIntoView({ behavior, block: start === target && card ? 'center' : 'start' })
 }
 
 const followingBottom = ref(true)
@@ -1686,6 +1702,9 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--border-subtle);
 }
 .p-chat__locktxt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
   font-family: var(--sans);
   font-size: 12.5px;
   font-weight: 500;

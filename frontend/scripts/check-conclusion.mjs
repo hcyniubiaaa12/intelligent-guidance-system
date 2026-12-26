@@ -55,4 +55,13 @@ check('cardText：复制纯文本包含硬警报、相关提示、候选科室�
   assert.equal(text.includes('导诊建议，不能替代医生诊断'), true)
 })
 
+check('cardText：实际挂号科室与导诊建议分开，未挂号时不推定结果', () => {
+  const card = { dept: '消化内科', actualDept: '全科医学科', actualDeptLocation: '门诊楼三层' }
+  assert.doesNotMatch(cardText(card), /挂号科室|门诊楼三层/)
+  const text = cardText({ ...card, booked: true })
+  assert.match(text, /导诊结论：消化内科/)
+  assert.match(text, /挂号科室：全科医学科 · 门诊楼三层/)
+  assert.match(text, /不能作为医院就诊凭证/)
+})
+
 console.log(`\n✓ 导诊结论纯规则 ${count} 组断言全部通过`)

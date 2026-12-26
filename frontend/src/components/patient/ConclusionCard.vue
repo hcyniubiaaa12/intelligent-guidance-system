@@ -54,15 +54,14 @@
     <!-- 5. 已挂号状态条 -->
     <div v-if="card.booked" class="p-conc__visit">
       <div class="p-conc__visitmain">
-        <span class="p-conc__visittxt">
-          就诊　{{ card.actualDept }}<template v-if="card.actualDeptLocation"> · {{ card.actualDeptLocation }}</template>
-        </span>
+        <span class="p-conc__visittxt">挂号科室　{{ card.actualDept }}</span>
         <span
           class="p-source-pill"
           :class="card.modifiable ? 'p-source-pill--agent' : 'p-source-pill--locked'"
         >
           {{ bookedBadgeText }}
         </span>
+        <span v-if="card.actualDeptLocation" class="p-conc__visitloc">门诊位置　{{ card.actualDeptLocation }}</span>
       </div>
       <button
         v-if="card.modifiable"
@@ -146,7 +145,7 @@ async function toggleCites(event) {
 
 const bookedBadgeText = computed(() => {
   if (card.value.modifiable) return '已代挂 · 可改 1 次'
-  if (card.value.registerSource === 'agent_modified') return '代挂·已改 · 已锁定'
+  if (card.value.registerSource === 'agent_modified') return '已改科 · 已锁定'
   return '已挂号 · 已锁定'
 })
 </script>
@@ -183,8 +182,8 @@ const bookedBadgeText = computed(() => {
   gap: 12px;
   margin-top: 16px;
   padding: 12px 16px;
-  background: var(--surface-soft);
-  border: 1px solid var(--border-subtle);
+  background: var(--leaf-wash);
+  border: 1px solid var(--leaf-line);
   border-radius: var(--r-md);
   font-family: var(--sans);
   font-size: 13px;
@@ -192,15 +191,17 @@ const bookedBadgeText = computed(() => {
 }
 
 .p-conc__visitmain {
+  flex: 1 1 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 10px;
 }
+.p-conc__visitloc { flex-basis: 100%; }
 
 .p-conc__visittxt {
   font-weight: 600;
-  color: var(--ink);
+  color: var(--leaf-deep);
 }
 
 .p-conc__dock {
