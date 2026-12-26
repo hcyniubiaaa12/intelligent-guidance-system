@@ -496,7 +496,10 @@ function toggleDuration(d) {
   .p-studio__starter:hover svg { transform: scale(1.1) rotate(-4deg); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .p-studio .p-studio__starter:active, .p-studio__chip:active { transform: scale(.97); }
+  .p-studio .p-studio__starter:active { transform: scale(.97); }
+}
+@media (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .p-studio__chip:active { transform: scale(.97); }
 }
 
 /* 选择与输入使用同一份状态，不重复显示声明句。 */
@@ -692,6 +695,10 @@ function toggleDuration(d) {
   to { opacity: 1; transform: scale(1); }
 }
 
+/* 收起人体图后把余量分给问题间距，让发送按钮保持在同一高度。 */
+@media (max-width: 767px) {
+  .p-studio__wrap:has(.has-picks:not(.is-expanded)) { display: grid; flex-grow: 1; }
+}
 @container (max-width: 700px) {
   .p-studio { grid-template-columns: 1fr; gap: clamp(12px, 2.6dvh, 24px); padding: 0; }
   .p-studio__title { font-size: 26px; }
@@ -714,19 +721,32 @@ function toggleDuration(d) {
   .p-studio__stage::after { width: min(54%, 210px); }
   .p-studio__pin { width: calc(50% - var(--pin-shift) + 57px); }
   .p-studio__pinpill { font-size: 14px; min-height: 44px; min-width: 46px; }
-  .p-studio__followup { margin-top: 16px; gap: 20px; }
+  .p-studio__followup { flex-grow: 1; align-content: space-between; margin-top: 16px; gap: 20px; }
   .p-studio__chip, .p-studio__pill, .p-studio__edit button, .p-studio__tools button { min-height: 44px; }
   .p-studio__tools { padding-block: 3px; border-bottom: 1px solid var(--line); }
   .p-studio__tools .p-studio__expand { display: inline-flex; color: var(--ink); }
   .p-studio__expand svg:last-child { transition: transform .22s var(--ease-out); }
   .is-expanded .p-studio__expand svg:last-child { transform: rotate(180deg); }
   .has-picks:not(.is-expanded) .p-studio__canvas { display: none; }
+  .has-picks:not(.is-expanded) { align-items: stretch; }
+  .has-picks:not(.is-expanded) .p-studio__left { display: flex; flex-direction: column; }
+  @container chat-stage (min-height: 760px) {
+    .p-studio__followup { margin-top: 22px; }
+    .p-studio__followup .p-studio__sechead { font-size: 17px; margin-bottom: 14px; }
+    .p-studio__followup .p-studio__chip {
+      min-width: 68px;
+      min-height: 48px;
+      font-size: 15px;
+      padding-inline: 16px;
+    }
+    .p-studio__tools { padding-block: 6px; }
+  }
 }
 @container (max-width: 344px) {
   .p-studio__starters { gap: 6px; }
   .p-studio__starter { font-size: 13px; gap: 4px; }
   .p-studio__starter svg { width: 18px; }
-  .p-studio__chip { padding-inline: 9px; font-size: 13px; }
+  .p-studio__followup .p-studio__chip { padding-inline: 9px; font-size: 13px; }
   .p-studio__lead { font-size: 13px; }
   .p-studio__pin { width: calc(50% - var(--pin-shift) + 50px); }
   .p-studio__followup { gap: 14px; }

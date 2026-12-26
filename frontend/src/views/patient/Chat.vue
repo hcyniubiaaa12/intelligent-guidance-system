@@ -1677,8 +1677,9 @@ onBeforeUnmount(() => {
   padding-inline: 4px;
 }
 @media (max-width: 767px) {
-  .p-chat__stage.is-intake { background: var(--stage); }
+  .p-chat__stage.is-intake { background: var(--stage-mobile-aura), var(--stage); }
   .p-chat__main.is-empty .p-chat__thread {
+    flex-grow: 1;
     margin-top: 0;
     padding-top: clamp(10px, 2.4dvh, 27px);
   }
@@ -1686,6 +1687,13 @@ onBeforeUnmount(() => {
     position: static;
     padding: clamp(12px, 2.6dvh, 26px) max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
     margin-bottom: 0;
+  }
+  @container chat-stage (min-height: 760px) {
+    .p-composer__box--ready .p-composer__input { min-height: 72px; }
+  }
+  @container chat-stage (max-height: 675px) {
+    .p-chat__main.is-empty .p-chat__thread { padding-top: 8px; }
+    .p-chat__main.is-empty .p-composer { padding-block: 10px max(8px, env(safe-area-inset-bottom)); }
   }
 }
 
