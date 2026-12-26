@@ -487,13 +487,17 @@ function toggleDuration(d) {
     background: radial-gradient(106px circle at var(--spot-x) var(--spot-y), var(--leaf-soft), transparent), var(--surface);
     border-color: var(--leaf);
     box-shadow: var(--sh-control);
-    transform: translateY(-2px);
   }
-  .p-studio__starter:hover svg { transform: scale(1.1) rotate(-4deg); }
   .p-studio__chip:hover { background: var(--surface-soft); border-color: var(--leaf-line); }
   .p-studio__edit button:hover, .p-studio__tools button:hover { color: var(--leaf-deep); }
 }
-.p-studio .p-studio__starter:active, .p-studio__chip:active { transform: scale(.97); }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .p-studio__starter:hover { transform: translateY(-2px); }
+  .p-studio__starter:hover svg { transform: scale(1.1) rotate(-4deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .p-studio .p-studio__starter:active, .p-studio__chip:active { transform: scale(.97); }
+}
 
 /* 选择与输入使用同一份状态，不重复显示声明句。 */
 .p-studio__followup {
@@ -667,7 +671,6 @@ function toggleDuration(d) {
 .p-studio__pin.is-hov:not(.is-on) .p-studio__pindot {
   background: var(--pin-dot-on);
   box-shadow: var(--pin-dot-ring-on);
-  transform: scale(1.2);
 }
 .p-studio__pin.is-on .p-studio__pinpill {
   background: var(--body-sel-soft);
@@ -679,7 +682,10 @@ function toggleDuration(d) {
 .p-studio__pin.is-on .p-studio__pindot {
   background: var(--body-sel);
   box-shadow: var(--pin-dot-sel-ring);
-  transform: scale(1.1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .p-studio__pin.is-hov:not(.is-on) .p-studio__pindot { transform: scale(1.2); }
+  .p-studio__pin.is-on .p-studio__pindot { transform: scale(1.1); }
 }
 @keyframes p-pick {
   from { opacity: 0; transform: scale(.92); }

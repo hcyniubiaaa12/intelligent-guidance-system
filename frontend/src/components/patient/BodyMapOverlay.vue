@@ -374,7 +374,7 @@ onBeforeUnmount(() => {
 .p-map__hintbox svg { flex: none; color: var(--leaf); }
 .p-map__chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .p-map__chip { min-height: 36px; padding: 4px 14px; border: 1px solid var(--leaf-line); border-radius: var(--r-full); background: var(--surface); font-family: var(--sans); font-size: 13px; color: var(--ink-2); cursor: pointer; transition: border-color .18s ease, color .18s ease, background .18s ease, transform .18s var(--ease-out); }
-.p-map__chip:hover, .p-map__chip:focus-visible { border-color: var(--leaf); color: var(--leaf-deep); background: var(--leaf-soft); transform: translateY(-1px); }
+.p-map__chip:hover, .p-map__chip:focus-visible { border-color: var(--leaf); color: var(--leaf-deep); background: var(--leaf-soft); transform: var(--hover-lift); }
 .p-map__chip.is-on { background: var(--leaf-grad); border-color: transparent; color: var(--on-accent); font-weight: 600; box-shadow: var(--sh-chip-on); }
 /* 「当前生效的那一颗」——它同时也是"已选"，所以标记必须是**追加**的，不能只靠反色：
    ✓ 前缀把"系统实际记下的就是这个词"与"另外还选了别的"分开。 */
@@ -401,7 +401,7 @@ onBeforeUnmount(() => {
 .p-map__acts { flex: none; }
 .p-map__acts > .p-map__prime { margin-left: auto; }
 .p-map__prime { display: inline-flex; justify-content: center; align-items: center; gap: 16px; min-height: 44px; padding: 8px 28px; border: 0; border-radius: var(--r-sm); background: var(--leaf-grad); color: var(--on-accent); font-family: var(--sans); font-size: 13.5px; font-weight: 600; cursor: pointer; box-shadow: var(--sh-primary); transition: background .18s ease, transform .18s var(--ease-out); }
-.p-map__prime:not(:disabled):hover { background: var(--leaf-grad-hover); transform: translateY(-1px); }
+.p-map__prime:not(:disabled):hover { background: var(--leaf-grad-hover); transform: var(--hover-lift); }
 .p-map__prime:disabled { background: var(--rail); color: var(--ink-3); box-shadow: none; cursor: not-allowed; }
 @keyframes p-map-pulse { 0% { background: var(--surface); } 16% { background: var(--leaf-soft); } 100% { background: var(--surface); } }
 @container (max-width: 700px) {

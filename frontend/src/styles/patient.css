@@ -51,6 +51,8 @@
   --diagram-shadow: radial-gradient(ellipse closest-side, rgba(82, 162, 195, .32), transparent);
   --sh-control: 0 6px 18px -8px rgba(14, 114, 139, .28);
   --spring: cubic-bezier(.2, 1.45, .35, 1);
+  --hover-lift: translateY(-1px);
+  --hover-nudge: translateX(3px);
   --studio-width: clamp(880px, 68vw, 1080px);
 
   /* ---------- 5. 语义辅色：微暖琥珀与冷暖平衡急症红 ---------- */
@@ -474,7 +476,7 @@
   background: var(--leaf);
   border-color: var(--leaf);
   color: var(--on-accent);
-  transform: translateY(-1px);
+  transform: var(--hover-lift);
 }
 .p-ai__resume-hint {
   font-size: 12px;
@@ -827,7 +829,7 @@
 }
 .p-btn:hover:not(:disabled) {
   background: var(--leaf-grad-hover);
-  transform: translateY(-1px);
+  transform: var(--hover-lift);
 }
 .p-btn--ghost {
   background: var(--surface);
@@ -838,7 +840,7 @@
 .p-btn--ghost:hover:not(:disabled) {
   background: var(--leaf-soft);
   border-color: var(--leaf);
-  transform: translateY(-1px);
+  transform: var(--hover-lift);
 }
 .p-btn:disabled {
   background: var(--bg-subtle);
@@ -866,7 +868,7 @@
 .p-btn-outline:hover {
   background: var(--leaf-soft);
   border-color: var(--leaf-deep);
-  transform: translateY(-1px);
+  transform: var(--hover-lift);
 }
 @media (hover: none) {
   .p-btn-outline { min-height: 44px; }
@@ -1185,11 +1187,13 @@
 }
 .p-composer__send:hover:not(:disabled) {
   background: var(--leaf-grad-hover);
-  transform: translateY(-1px);
+  transform: var(--hover-lift);
 }
 .p-composer__send svg { width: 20px; height: 20px; transition: transform .24s var(--spring); }
-.p-composer__send:hover:not(:disabled):not(.is-pause) svg { transform: translateY(-2px); }
-.p-composer__send:active:not(:disabled) { transform: scale(.94); }
+@media (prefers-reduced-motion: no-preference) {
+  .p-composer__send:hover:not(:disabled):not(.is-pause) svg { transform: translateY(-2px); }
+  .p-composer__send:active:not(:disabled) { transform: scale(.94); }
+}
 .p-composer__send:disabled {
   background: var(--send-muted);
   color: var(--on-accent);
@@ -1342,10 +1346,12 @@
 .p-dept:hover:not(:disabled):not(.p-dept--on) {
   border-color: var(--line-2);
   box-shadow: var(--sh-raised);
-  transform: translateY(-1px);
+  transform: var(--hover-lift);
 }
 .p-dept:disabled { cursor: progress; }
-.p-dept:not(:disabled):active { transform: scale(.992); }
+@media (prefers-reduced-motion: no-preference) {
+  .p-dept:not(:disabled):active { transform: scale(.992); }
+}
 .p-dept--on {
   border-color: var(--leaf);
   background: var(--leaf-soft);
@@ -2007,6 +2013,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* 关掉过渡后也不应在指针下瞬移，保留控件定位和选中标识。 */
+  .patient-root {
+    --hover-lift: none;
+    --hover-nudge: none;
+  }
   .patient-root *,
   .patient-root *::before,
   .patient-root *::after {

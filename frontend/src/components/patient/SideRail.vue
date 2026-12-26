@@ -436,9 +436,11 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   border-color: var(--leaf);
   background: var(--leaf-soft);
   color: var(--leaf-deep);
-  transform: translateY(-1px);
+  transform: var(--hover-lift);
 }
-.p-chat__new:active { transform: scale(.98); }
+@media (prefers-reduced-motion: no-preference) {
+  .p-chat__new:active { transform: scale(.98); }
+}
 .p-chat__guest-history {
   padding: 12px 10px;
   color: var(--ink-3);
@@ -625,7 +627,7 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   transition: transform .2s var(--ease-out);
 }
 .p-chat__user.is-guest:hover { color: var(--leaf-deep); }
-.p-chat__user.is-guest:hover svg:last-child { transform: translateX(3px); }
+.p-chat__user.is-guest:hover svg:last-child { transform: var(--hover-nudge); }
 
 /* ---------- 目录条目 ---------- */
 .p-day {
@@ -804,7 +806,7 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
     color: var(--on-accent);
     transition: transform .18s var(--ease-out);
   }
-  .p-chat__railbrand:hover { transform: translateY(-1px); }
+  .p-chat__railbrand:hover { transform: var(--hover-lift); }
   .p-chat__railsep {
     flex: none;
     width: 24px;
@@ -830,7 +832,7 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
     background: var(--leaf-soft);
     border-color: var(--leaf);
     color: var(--leaf-deep);
-    transform: translateY(-1px);
+    transform: var(--hover-lift);
   }
   .p-chat__railfoot {
     margin-top: auto;

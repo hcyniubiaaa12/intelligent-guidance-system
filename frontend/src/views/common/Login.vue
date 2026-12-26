@@ -463,7 +463,7 @@ async function submit() {
 .p-login__err { color: var(--alert); line-height: 1.6; font-size: 14px; }
 .p-login__submit { margin-top: 4px; min-height: 48px; font-size: 16px; }
 .p-login__submit svg { transition: transform .22s var(--ease-out); }
-.p-login__submit:hover svg { transform: translateX(4px); }
+.p-login__submit:hover svg { transform: var(--hover-nudge); }
 @media (max-width: 1024px), (max-height: 600px) {
   .p-login__stage {
     max-width: 470px;

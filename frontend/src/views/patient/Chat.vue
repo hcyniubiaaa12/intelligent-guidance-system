@@ -1728,7 +1728,7 @@ onBeforeUnmount(() => {
 }
 .p-chat__lockbtn:hover {
   background: var(--leaf-grad-hover);
-  transform: translateY(-1px);
+  transform: var(--hover-lift);
 }
 @media (hover: none) {
   .p-chat__lockbtn { min-height: 44px; }

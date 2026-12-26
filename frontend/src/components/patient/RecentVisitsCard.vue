@@ -131,7 +131,7 @@ const canOpen = (v) => Boolean(v.sessionId && v.sessionId !== props.currentSessi
 }
 .p-visits__row--link:hover .p-visits__go {
   color: var(--leaf-deep);
-  transform: translateX(3px);
+  transform: var(--hover-nudge);
 }
 .p-visits__dot {
   flex: none;
