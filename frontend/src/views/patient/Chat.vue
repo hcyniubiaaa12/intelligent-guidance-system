@@ -2,7 +2,7 @@
   <div ref="chatRootEl" class="patient-root p-chat">
     <!-- 只播报一轮结束的摘要，逐字流式文本会让读屏反复打断患者。 -->
     <div class="p-sr-only" aria-live="polite" aria-atomic="true">{{ turnAnnouncement }}</div>
-    <div class="p-chat__body">
+    <div class="p-chat__body" @pointerdown.capture="onOutsideMarks">
       <!-- ---------- 左：我的就诊（透明空间导航坞，桌面常驻 / 64px 精简轨 / 手机抽屉） ---------- -->
       <SideRail
         ref="rail"
@@ -59,10 +59,6 @@
               :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined"
             ><span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>{{ s.label }}</span>
           </template>
-          <span v-if="isReplay" class="p-chat__replaypill">
-            <span>历史回放</span>
-            <button type="button" class="p-chat__replaynew" @click="startNew">新咨询</button>
-          </span>
         </nav>
 
         <!-- 对话区：首屏选部位并补充描述，对话后为流式消息与底部输入 -->
@@ -190,7 +186,7 @@
                 />
 
                 <div v-else-if="m.type === 'error'" class="p-error">
-                  {{ m.message }}
+                  <span>{{ m.message }}</span>
                   <button class="p-error__retry" @click="retry(m)">重新发送</button>
                 </div>
               </template>
@@ -199,7 +195,7 @@
 
           <div v-if="openFailure" class="p-chat__openfail">
             <div class="p-error" role="alert">
-              {{ openFailure.message }}
+              <span>{{ openFailure.message }}</span>
               <button class="p-error__retry" @click="openSession(openFailure.id, openFailure.mode)">重新加载</button>
             </div>
           </div>
@@ -305,50 +301,61 @@
           </footer>
 
           <div v-else-if="!opening && isReplay" class="p-chat__lock">
+            <nav
+              v-if="marks.length"
+              class="p-chat__marks"
+              :class="{ 'is-open': marksOpen }"
+              aria-label="历史问题导航"
+              @keydown.esc.stop="closeMarks"
+              @focusout="onMarksFocusOut"
+            >
+              <button
+                ref="marksButton"
+                type="button"
+                class="p-chat__marksgrip"
+                aria-controls="patient-questions"
+                :aria-expanded="marksOpen"
+                aria-label="问题列表"
+                @click="toggleMarks"
+              >
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                  <path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5" />
+                </svg>
+                <span>问题</span>
+              </button>
+              <div id="patient-questions" class="p-chat__markspanel" :inert="!marksOpen">
+                <div class="p-chat__markshd">
+                  <span class="p-eyebrow">我的提问</span>
+                  <span class="p-chat__marksno">{{ activeQ ? `${activeQ} / ${marks.length}` : `${marks.length} 问` }}</span>
+                </div>
+                <div
+                  ref="marksEl"
+                  class="p-chat__markset"
+                  :class="{ 'is-scroll': marksScroll }"
+                  @wheel="onMarksWheel"
+                >
+                  <button
+                    v-for="q in marks"
+                    :key="q.no"
+                    :ref="(el) => setMarkRef(el, q.no)"
+                    class="p-mark"
+                    :class="{ on: q.no === activeQ }"
+                    :aria-current="q.no === activeQ ? 'true' : undefined"
+                    :title="`问题 ${q.no} · ${hhmm(q.at)}`"
+                    :aria-label="`跳到问题 ${q.no}：${q.content}`"
+                    @click="jump(q.no)"
+                  >
+                    <span class="p-mark__number">{{ q.no }}</span>
+                    <span class="p-mark__x">{{ q.content }}</span>
+                  </button>
+                </div>
+              </div>
+            </nav>
             <span class="p-chat__locktxt">{{ lockText }}</span>
             <button class="p-chat__lockbtn" @click="startNew">开始新的咨询</button>
           </div>
         </div>
       </div>
-
-      <!-- ---------- 右缘：问题导航（只在回放时） ---------- -->
-      <nav
-        v-if="isReplay && marks.length"
-        class="p-chat__marks"
-        :inert="sideOpen || profileOpen || mapOpen"
-        :class="{ 'is-open': marksOpen }"
-        aria-label="用户问题"
-        @mouseenter="marksOpen = true"
-        @mouseleave="marksOpen = false"
-      >
-        <button class="p-chat__marksgrip" aria-label="展开问题导航" @click="onGripClick" />
-        <div class="p-chat__markspanel">
-          <div class="p-chat__markshd">
-            <span class="p-eyebrow">用户问题</span>
-            <span class="p-chat__marksno">{{ activeQ ? `${activeQ} / ${marks.length}` : `${marks.length} 问` }}</span>
-          </div>
-          <div
-            ref="marksEl"
-            class="p-chat__markset"
-            :class="{ 'is-scroll': marksScroll }"
-            @wheel="onMarksWheel"
-          >
-            <button
-              v-for="q in marks"
-              :key="q.no"
-              :ref="(el) => setMarkRef(el, q.no)"
-              class="p-mark"
-              :class="{ on: q.no === activeQ }"
-              :title="`问题 ${q.no} · ${hhmm(q.at)}`"
-              :aria-label="`跳到问题 ${q.no}：${q.content}`"
-              @click="jump(q.no)"
-            >
-              <span class="p-mark__x">{{ q.content }}</span>
-              <span class="p-mark__bar" />
-            </button>
-          </div>
-        </div>
-      </nav>
 
       <HealthProfileOverlay :open="profileOpen" @update:open="closeProfile" />
       <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onInlinePartsChange" />
@@ -602,7 +609,7 @@ const activeQ = ref(null)
 const qRefs = ref({})
 
 const lockText = computed(() =>
-  replay.value?.justBooked ? '本次挂号已结束 · 记录在左侧，随时可回看' : '历史记录 · 只读')
+  replay.value?.justBooked ? '已保存挂号记录' : '历史记录 · 只读')
 
 const isReplay = computed(() => !!replay.value)
 const isEmpty = computed(() => !replay.value && chat.entries.length === 0)
@@ -756,6 +763,10 @@ function startNew() {
   turnAbort?.abort()
   replay.value = null
   activeQ.value = null
+  marksOpen.value = false
+  marksRO?.disconnect()
+  qRefs.value = {}
+  markRefs.value = {}
   sideOpen.value = false
   chat.reset()
   followingBottom.value = true
@@ -799,6 +810,7 @@ function closeProfile() {
 
 // ---------------------------------------------------------------- 书签
 
+const marksButton = ref(null)
 const marksEl = ref(null)
 const markRefs = ref({})
 const marksScroll = ref(false)
@@ -812,8 +824,23 @@ function setMarkRef(el, no) {
   if (el && no) markRefs.value[no] = el
 }
 
-function onGripClick() {
-  if (window.matchMedia?.('(hover: none)').matches) marksOpen.value = !marksOpen.value
+function toggleMarks() {
+  marksOpen.value = !marksOpen.value
+  marksButton.value?.focus({ preventScroll: true })
+  if (marksOpen.value && activeQ.value) nextTick(() => revealMark(activeQ.value))
+}
+
+function closeMarks() {
+  marksOpen.value = false
+  marksButton.value?.focus({ preventScroll: true })
+}
+
+function onOutsideMarks(event) {
+  if (marksOpen.value && !event.target.closest('.p-chat__marks')) marksOpen.value = false
+}
+
+function onMarksFocusOut(event) {
+  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) marksOpen.value = false
 }
 
 function syncMarksScroll() {
@@ -854,7 +881,7 @@ function revealMark(no) {
 
 function jump(no) {
   activeQ.value = no
-  revealMark(no)
+  closeMarks()
   const el = qRefs.value[no]
   if (!el) return
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -1533,33 +1560,6 @@ onBeforeUnmount(() => {
   padding-bottom: 24px;
 }
 
-.p-chat__replaypill {
-  margin-left: 14px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 4px 2px 10px;
-  border-radius: var(--r-full);
-  background: var(--surface-soft);
-  border: 1px solid var(--line);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ink-2);
-}
-.p-chat__replaynew {
-  padding: 2px 9px;
-  border: 0;
-  border-radius: var(--r-full);
-  background: var(--leaf);
-  color: var(--on-accent);
-  font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background .15s ease;
-}
-.p-chat__replaynew:hover { background: var(--leaf-deep); }
-
 .p-composer { position: relative; }
 .p-composer__newreply {
   position: absolute;
@@ -1671,9 +1671,8 @@ onBeforeUnmount(() => {
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 12px 16px max(12px, env(safe-area-inset-bottom));
   background: var(--surface-glass-strong);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -1687,6 +1686,7 @@ onBeforeUnmount(() => {
 }
 .p-chat__lockbtn {
   flex: none;
+  margin-left: auto;
   min-height: 40px;
   padding: 0 18px;
   border: 0;
@@ -1729,63 +1729,56 @@ onBeforeUnmount(() => {
   background: var(--leaf);
 }
 
-/* ---------- 右缘：问题导航悬浮面板 ---------- */
+/* 回放的问题列表固定在底部工具栏，避免覆盖消息、顶栏和操作按钮。 */
 .p-chat__marks {
-  position: absolute;
-  right: 16px;
-  top: 0;
-  bottom: 0;
-  width: 22px;
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  position: relative;
+  flex: none;
 }
 .p-chat__marksgrip {
-  width: 100%;
-  height: 100%;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: none;
-  background: none;
-  padding: 0;
-  cursor: pointer;
-}
-.p-chat__marksgrip::before {
-  content: '';
-  width: 3px;
-  height: 48px;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 14px;
+  color: var(--leaf-deep);
+  border: 1px solid var(--line-2);
   border-radius: var(--r-full);
-  background: var(--leaf-line);
-  transition: background .18s ease, height .18s ease;
+  background: var(--surface);
+  cursor: pointer;
+  transition: background .18s ease;
 }
-.p-chat__marks:hover .p-chat__marksgrip::before { background: var(--leaf); height: 64px; }
-.p-chat__marks.is-open .p-chat__marksgrip::before { background: var(--leaf); }
-
+.p-chat__marksgrip:hover, .p-chat__marksgrip[aria-expanded="true"] {
+  background: var(--leaf-soft);
+  border-color: var(--leaf-line);
+}
 .p-chat__markspanel {
   position: absolute;
-  right: 100%;
-  top: 50%;
-  width: 230px;
-  max-height: min(56vh, 330px);
+  left: 0;
+  bottom: calc(100% + 10px);
+  width: min(292px, calc(100vw - 32px));
+  max-height: min(58vh, 360px);
+  max-height: min(58cqh, 360px);
   display: flex;
   flex-direction: column;
-  background: var(--surface-glass-strong);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: var(--surface);
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
   box-shadow: var(--sh-overlay);
-  transform: translate(12px, -50%);
+  transform: translateY(6px);
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity .18s ease, transform .18s var(--ease-out);
+  transition: opacity .18s ease, transform .18s var(--ease-out), visibility 0s .18s;
 }
 .p-chat__marks.is-open .p-chat__markspanel {
+  visibility: visible;
   opacity: 1;
   pointer-events: auto;
-  transform: translate(0, -50%);
+  transform: none;
+  transition-delay: 0s;
 }
 .p-chat__markshd {
   flex: none;
@@ -1819,6 +1812,7 @@ onBeforeUnmount(() => {
 }
 .p-mark {
   width: 100%;
+  min-height: 44px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1833,26 +1827,26 @@ onBeforeUnmount(() => {
 .p-mark__x {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 1.5;
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.p-mark__bar {
+.p-mark__number {
   flex: none;
-  width: 12px;
-  height: 2px;
-  border-radius: var(--r-full);
-  background: var(--ink-3);
-  transition: width .18s ease, height .18s ease, background .18s ease;
+  min-width: 20px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
 }
-.p-mark.on .p-mark__x { color: var(--leaf-deep); font-weight: 600; }
-.p-mark.on .p-mark__bar {
-  width: 20px;
-  height: 4px;
-  background: var(--leaf);
+.p-mark.on { background: var(--leaf-soft); }
+.p-mark.on .p-mark__x, .p-mark.on .p-mark__number { color: var(--leaf-deep); font-weight: 600; }
+
+@media (max-width: 359px) {
+  .p-chat__marksgrip { padding: 0; }
+  .p-chat__marksgrip span { display: none; }
 }
 
 @media (min-width: 768px) {
@@ -1875,10 +1869,6 @@ onBeforeUnmount(() => {
 @media (max-width: 767px) {
   .p-chat__thread { overscroll-behavior: contain; }
   .p-q__col { max-width: 90%; }
-  .p-chat__marks { width: 34px; right: 4px; }
-  .p-chat__markspanel { width: 186px; }
-  .p-mark { min-height: 44px; }
-  .p-chat__replaypill { display: none; }
   .p-chat .p-chat__topbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -1902,8 +1892,7 @@ onBeforeUnmount(() => {
   .p-chat__login { justify-self: end; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .p-chat__menubtn:hover, .p-chat__login:hover { background: var(--hover-soft); }
   .p-chat__lock {
-    flex-wrap: wrap;
-    gap: 8px 12px;
+    gap: 8px;
     padding: 12px 14px max(12px, env(safe-area-inset-bottom));
   }
 }

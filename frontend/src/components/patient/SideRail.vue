@@ -582,7 +582,7 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
 @media (hover: none) {
   .p-chat__unick,
   .p-chat__uprof,
-  .p-chat__uout { min-height: 44px; }
+  .p-chat__uout { min-height: 44px; min-width: 44px; }
   .p-chat__user { padding-block: 4px; }
 }
 .p-chat__unick {
@@ -906,8 +906,9 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
   .p-chat__sidehd { padding-block: 0 4px; }
   .p-chat__tabs, .p-chat__search { margin-top: 4px; }
   .p-chat__user, .p-chat__user.is-guest { padding-block: 4px; min-height: 48px; margin-block: 4px; }
+  .p-chat__uava { display: none; }
   .p-chat__uinfo { flex-direction: row; align-items: center; gap: 12px; }
-  .p-chat__uprof { flex: none; }
+  .p-chat__uprof { flex: none; margin-left: auto; }
   .p-chat__sidebox { overflow-y: auto; }
   .p-chat__list { flex-shrink: 0; min-height: 90px; }
 }

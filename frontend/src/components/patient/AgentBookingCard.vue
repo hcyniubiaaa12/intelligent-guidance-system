@@ -13,7 +13,7 @@
         class="p-source-pill"
         :class="item.modifiable ? 'p-source-pill--agent' : 'p-source-pill--locked'"
       >
-        {{ item.modifiable ? '已代挂' : '代挂·已改' }}
+        {{ item.modifiable ? '助手代挂' : '已改科' }}
       </span>
     </header>
 
@@ -32,16 +32,17 @@
           {{ text }}
         </p>
       </div>
+      <p class="p-booking__disclaimer">本次登记仅用于系统内演示，不能作为医院就诊凭证。</p>
     </div>
 
     <footer class="p-booking__foot">
       <template v-if="item.modifiable">
-        <span class="p-booking__note">由导诊助手代挂 · 可自行修改 1 次科室</span>
+        <span class="p-booking__note">您还可以修改一次科室</span>
         <button type="button" class="p-btn-outline p-booking__modify" @click="emit('modify', item)">
           修改科室
         </button>
       </template>
-      <span v-else class="p-booking__locked">已修改科室并锁定 · 不可再次修改</span>
+      <span v-else class="p-booking__locked">已修改过一次科室，无法再次修改。</span>
     </footer>
   </section>
 </template>
@@ -150,6 +151,8 @@ const item = computed(() => normalizeBookingCard(props.booking))
   line-height: 1.65;
   color: var(--ink-2);
 }
+.p-booking__disclaimer { margin: 12px 0 0; }
+.p-booking__disclaimer,
 .p-booking__locked {
   font-size: 12px;
   line-height: 1.65;
