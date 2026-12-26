@@ -12,28 +12,26 @@
         :is-guest="user.isGuest"
         @select="openSession"
         @new="startNew"
-        @close-mobile="sideOpen = false"
-        @open-booked="openBooked"
+        @close-mobile="closeSide"
+        @open-booked="rail?.showBooked()"
         @open-profile="openProfile"
         @logout="onLogout"
         @archive-change="onArchiveChange"
         @login="goLogin"
       />
 
-      <!-- ---------- 中：悬浮空间瓷白对话舞台 ---------- -->
-      <div class="p-chat__stage">
+      <!-- ---------- 中：接诊与对话 ---------- -->
+      <div class="p-chat__stage" :class="{ 'is-intake': isEmpty }" :inert="sideOpen || profileOpen || mapOpen">
         <!-- 手机端顶栏 -->
         <header class="p-topbar p-chat__topbar">
-          <button class="p-chat__menubtn" @click="sideOpen = true">会话</button>
+          <button ref="menuEl" class="p-chat__menubtn" aria-label="打开会话列表" aria-controls="patient-side" :aria-expanded="sideOpen" @click="sideOpen = true">
+            <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M3 5.5h18M3 12h18M3 18.5h18" />
+            </svg>
+          </button>
           <div class="p-topbar__title">智能导诊</div>
-          <div v-if="user.isGuest" class="p-topbar__ops">
-            <span class="p-topbar__who">未登录</span>
-            <button class="p-topbar__logout p-topbar__logout--guest" title="登录后可查看就诊记录" @click="goLogin">去登录</button>
-          </div>
-          <div v-else class="p-topbar__ops">
-            <button class="p-topbar__nick" title="看我的挂号历史" @click="openBooked">{{ user.nickname || '我的就诊' }}</button>
-            <button class="p-topbar__logout" @click="onLogout">退出</button>
-          </div>
+          <button v-if="user.isGuest" class="p-chat__login" @click="goLogin">登录</button>
+          <button v-else class="p-chat__login" title="看我的挂号历史" @click="openBooked">{{ user.nickname || '我的就诊' }}</button>
         </header>
 
         <!-- 可交互就诊进度胶囊（支持步进后快速跳转定位） -->
@@ -66,12 +64,11 @@
           </span>
         </nav>
 
-        <!-- 对话区：空状态为 Bento 工作台 + 悬浮输入卡，对话后为流式消息与底部输入 -->
+        <!-- 对话区：首屏选部位并补充描述，对话后为流式消息与底部输入 -->
         <div class="p-chat__main" :class="{ 'is-empty': isEmpty }">
           <main ref="threadEl" class="p-thread p-chat__thread" @scroll.passive="onThreadScroll">
             <EmptyState
               v-if="isEmpty && !opening && !openFailure"
-              :stage="partStage"
               :parts="parts"
               @change="onInlinePartsChange"
               @clear="rechooseParts"
@@ -210,7 +207,7 @@
             </div>
           </div>
 
-          <!-- 零阻断全能悬浮输入卡：任何时候都可直接输入描述或搭配人体图部位标签发送 -->
+          <!-- 游客可先编辑，选择部位后解锁输入和发送。 -->
           <footer v-else-if="!opening && !isReplay" class="p-composer">
             <button v-if="hasNewReply && !followingBottom" type="button" class="p-composer__newreply" @click="scrollToBottom(true)">↓ 有新回复</button>
 
@@ -258,6 +255,8 @@
                 v-model="draft"
                 class="p-composer__input"
                 rows="1"
+                aria-label="描述不适"
+                enterkeyhint="send"
                 :disabled="awaitingParts"
                 :placeholder="composerPlaceholder"
                 @input="autoGrow"
@@ -265,7 +264,7 @@
               />
 
               <div class="p-composer__bar">
-                <span v-if="!user.isGuest" class="p-composer__hint">导诊建议，不能替代医生诊断</span>
+                <span v-if="!user.isGuest" class="p-composer__hint">{{ isEmpty ? (awaitingParts ? '' : '发送前可以修改描述') : '导诊建议仅供参考，不能替代医生诊断' }}</span>
                 <button
                   v-else
                   ref="loginHintEl"
@@ -274,7 +273,7 @@
                   :class="{ 'is-nudged': loginNudged }"
                   @click="goLogin"
                 >
-                  登录后我才能给您导诊 · <span class="p-composer__hintlink">去登录</span>
+                  登录后可发送<span class="p-composer__hintlink">去登录</span>
                 </button>
 
                 <button
@@ -304,6 +303,7 @@
                 </button>
               </div>
             </div>
+            <p v-if="isEmpty && !mute" class="p-composer__disclaimer">导诊建议仅供参考，不能替代医生诊断</p>
           </footer>
 
           <div v-else-if="!opening && isReplay" class="p-chat__lock">
@@ -409,31 +409,36 @@ const chatRootEl = ref(null)
 const threadEl = ref(null)
 const inputEl = ref(null)
 const rail = ref(null)
+const menuEl = ref(null)
 const sideOpen = ref(false)
 const profileOpen = ref(false)
 let mobileMQ = null
-let lastVisualHeight = 0
 let vvRaf = 0
 
+// 部分手机键盘只缩小 visualViewport。缩放时保留浏览器原生的平移和放大行为。
 function syncMobileViewport() {
   const root = chatRootEl.value
   const vv = window.visualViewport
   if (!root) return
-  if (!mobileMQ?.matches || !vv) {
+  if (!mobileMQ?.matches || !vv || vv.scale > 1.01) {
     root.style.removeProperty('--vv-height')
-    lastVisualHeight = 0
+    if (!mobileMQ?.matches) sideOpen.value = false
     return
   }
-  const h = Math.round(vv.height)
-  root.style.setProperty('--vv-height', `${h}px`)
-  const shrunk = lastVisualHeight > 0 && h < lastVisualHeight - 80
-  lastVisualHeight = h
-  if (shrunk && !isEmpty.value && followingBottom.value) {
-    cancelAnimationFrame(vvRaf)
-    vvRaf = requestAnimationFrame(() => {
-      if (threadEl.value) threadEl.value.scrollTop = threadEl.value.scrollHeight
-    })
-  }
+  root.style.setProperty('--vv-height', Math.round(vv.height) + 'px')
+  cancelAnimationFrame(vvRaf)
+  vvRaf = requestAnimationFrame(() => {
+    if (isEmpty.value && document.activeElement === inputEl.value) {
+      inputEl.value?.closest('.p-composer__box')?.scrollIntoView({ block: 'nearest' })
+    } else if (!isEmpty.value && followingBottom.value && threadEl.value) {
+      threadEl.value.scrollTop = threadEl.value.scrollHeight
+    }
+  })
+}
+
+function closeSide() {
+  sideOpen.value = false
+  nextTick(() => menuEl.value?.focus({ preventScroll: true }))
 }
 
 const loginHintEl = ref(null)
@@ -526,8 +531,8 @@ const awaitingParts = computed(() => isEmpty.value && parts.value.locations.leng
 
 const composerPlaceholder = computed(() => {
   if (chat.activeCheckpoint) return '输入「继续」接着回答，或补充新情况…'
-  if (awaitingParts.value) return '请先在上方人体图或常见症状中选择不适部位…'
-  if (isEmpty.value) return '补充疼痛性质、诱因或伴随症状，按 Enter 发送…'
+  if (awaitingParts.value) return '选好部位后，在这里补充不适的感受…'
+  if (isEmpty.value) return '可以补充什么时候开始、有什么感受…'
   return '还有什么想补充的，慢慢说…'
 })
 
@@ -556,10 +561,7 @@ function rechooseParts() {
   partStage.value = 'awaiting'
   partsSubmitted.value = false
   draft.value = nextDraft
-  nextTick(() => {
-    autoGrow()
-    inputEl.value?.focus()
-  })
+  nextTick(autoGrow)
 }
 
 function autoGrow() {
@@ -759,7 +761,11 @@ function startNew() {
   partStage.value = 'awaiting'
   partsSubmitted.value = false
   draft.value = ''
-  nextTick(() => inputEl.value?.focus())
+  nextTick(() => {
+    autoGrow()
+    threadEl.value?.parentElement?.scrollTo(0, 0)
+    threadEl.value?.querySelector('h1')?.focus({ preventScroll: true })
+  })
 }
 
 function onArchiveChange({ session, archived }) {
@@ -769,7 +775,7 @@ function onArchiveChange({ session, archived }) {
 
 function openBooked() {
   rail.value?.showBooked()
-  sideOpen.value = true
+  sideOpen.value = Boolean(mobileMQ?.matches)
 }
 
 function openProfile() {
@@ -1481,8 +1487,17 @@ onBeforeUnmount(() => {
    对话页 —— 空间悬浮瓷白舞台布局（全部颜色走 .patient-root 令牌）
    ============================================================ */
 
-.p-chat { height: 100vh; height: 100dvh; background: var(--bg); }
+.patient-root.p-chat {
+  --vv-height: 100vh;
+  min-height: 0;
+  height: 100vh;
+  height: var(--vv-height);
+  background: var(--rail);
+}
 
+@supports (height: 100dvh) {
+  .patient-root.p-chat { --vv-height: 100dvh; }
+}
 .p-chat__body { position: relative; display: flex; height: 100%; }
 .p-chat__stage {
   position: relative;
@@ -1491,6 +1506,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   background: var(--stage);
+}
+.p-chat__stage.is-intake {
+  background: var(--stage-aura), var(--stage);
 }
 .p-chat__main {
   flex: 1;
@@ -1571,15 +1589,15 @@ onBeforeUnmount(() => {
 }
 .p-ai__dot {
   flex: none;
-  width: 7px;
-  height: 7px;
+  width: 10px;
+  height: 10px;
   border-radius: var(--r-full);
-  background: var(--leaf);
-  animation: p-wait-pulse 1.4s ease-in-out infinite;
+  background: radial-gradient(circle at 30% 24%, var(--leaf-line), var(--leaf) 54%, var(--leaf-deep));
+  animation: p-wait-pulse 1.65s ease-in-out infinite;
 }
 @keyframes p-wait-pulse {
-  0%, 100% { opacity: .35; transform: scale(.85); }
-  50% { opacity: 1; transform: scale(1); }
+  0%, 100% { transform: scale(.85); box-shadow: 0 0 0 0 var(--leaf-glow); }
+  50% { transform: scale(1); box-shadow: 0 0 0 5px var(--leaf-glow); }
 }
 @media (prefers-reduced-motion: reduce) {
   .p-ai__dot { animation: none; opacity: .7; }
@@ -1596,45 +1614,46 @@ onBeforeUnmount(() => {
   border: 3px solid transparent;
 }
 
-/* 空状态：Bento 导诊工作台 + 悬浮全能输入卡一起居中 */
+/* 空态整页一处滚动，进入对话后只有消息列表滚动。 */
 .p-chat__main.is-empty {
   overflow-y: auto;
-  background: var(--stage-aura), var(--stage);
+  overscroll-behavior: contain;
 }
 .p-chat__main.is-empty .p-chat__thread {
   flex: 0 0 auto;
-  overflow-y: visible;
+  overflow: visible;
   margin-top: auto;
-  padding-bottom: 0;
+  padding-block: 12px 0;
 }
 .p-chat__main.is-empty .p-composer {
-  border-top: none;
   background: none;
-  padding-top: 16px;
+  padding-top: clamp(20px, 4dvh, 44px);
+  padding-bottom: 24px;
   margin-bottom: auto;
-}
-@media (max-width: 767px) {
-  .p-chat__main.is-empty .p-chat__thread {
-    margin-top: 0;
-    padding-bottom: 8px;
-  }
-  .p-chat__main.is-empty .p-composer {
-    position: static;
-    background: none;
-    padding-top: 8px;
-    padding-bottom: max(16px, env(safe-area-inset-bottom));
-    margin-bottom: 0;
-  }
 }
 .p-chat__main.is-empty .p-composer__box {
   width: 100%;
-  max-width: 740px;
+  max-width: var(--studio-width);
   margin: 0 auto;
 }
 .p-chat__main.is-empty .p-composer__hint {
+  flex: 0 1 auto;
   text-align: left;
   justify-content: flex-start;
-  margin-left: 0;
+  margin: 0;
+  padding-inline: 4px;
+}
+@media (max-width: 767px) {
+  .p-chat__stage.is-intake { background: var(--stage); }
+  .p-chat__main.is-empty .p-chat__thread {
+    margin-top: 0;
+    padding-top: clamp(10px, 2.4dvh, 27px);
+  }
+  .p-chat__main.is-empty .p-composer {
+    position: static;
+    padding: clamp(12px, 2.6dvh, 26px) max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    margin-bottom: 0;
+  }
 }
 
 /* ---------- 回放只读条 ---------- */
@@ -1826,62 +1845,61 @@ onBeforeUnmount(() => {
   background: var(--leaf);
 }
 
-/* ---------- 桌面 ≥768px：悬浮圆角瓷白舞台岛 ---------- */
 @media (min-width: 768px) {
-  .p-chat__body { max-width: none; margin: 0; border: none; }
-  .p-chat__stage {
-    margin: 10px 10px 10px 0;
-    border-radius: var(--r-xl);
-    box-shadow: var(--sh-stage);
-    overflow: hidden;
-  }
+  .p-chat__stage { overflow: hidden; }
   .p-chat .p-chat__topbar { display: none; }
-  .p-chat__main { width: 100%; max-width: none; margin: 0; }
   .p-chat .p-thread,
-  .p-chat .p-steps,
   .p-chat .p-composer,
   .p-chat .p-chat__lock,
   .p-chat .p-chat__openfail {
     width: 100%;
     max-width: none;
-    margin: 0;
-    border-left: none;
-    border-right: none;
-    padding-left: max(28px, calc((100% - 760px) / 2));
-    padding-right: max(28px, calc((100% - 760px) / 2));
+    padding-inline: max(28px, calc((100% - 780px) / 2));
   }
-  .p-chat__menubtn { display: none; }
+  .p-chat .is-empty .p-thread,
+  .p-chat .is-empty .p-composer {
+    padding-inline: max(28px, calc((100% - var(--studio-width)) / 2));
+  }
 }
 
 @media (max-width: 767px) {
-  .p-chat { --vv-height: 100dvh; height: var(--vv-height); }
-  .p-chat__body { overflow-x: clip; }
   .p-chat__thread { overscroll-behavior: contain; }
-  .p-q__col { max-width: 84%; }
+  .p-q__col { max-width: 90%; }
   .p-chat__marks { width: 34px; right: 4px; }
   .p-chat__markspanel { width: 186px; }
   .p-mark { min-height: 44px; }
   .p-chat__replaypill { display: none; }
-  .p-chat__menubtn {
+  .p-chat .p-chat__topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     flex: none;
-    margin-right: 4px;
-    min-height: 40px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-full);
-    background: var(--surface);
-    padding: 0 12px;
-    cursor: pointer;
-    font-family: var(--sans);
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--ink-2);
-    transition: border-color .18s ease, color .18s ease;
+    padding: max(3px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 3px max(12px, env(safe-area-inset-left));
+    border-bottom: 0;
+    background: transparent;
   }
-  .p-chat__menubtn:hover { border-color: var(--leaf); color: var(--leaf-deep); }
-  .p-chat__lock { flex-wrap: wrap; gap: 8px 12px; padding: 12px 14px max(12px, env(safe-area-inset-bottom)); }
-  .p-chat .p-topbar__title { flex: 1; }
+  .p-chat__menubtn, .p-chat__login {
+    min-width: 44px;
+    min-height: 44px;
+    border: 0;
+    background: none;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--leaf);
+  }
+  .p-chat__menubtn { display: grid; place-items: center; justify-self: start; margin-left: -6px; color: var(--ink); }
+  .p-chat__login { justify-self: end; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .p-chat__menubtn:hover, .p-chat__login:hover { background: var(--hover-soft); }
+  .p-chat__lock {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+  }
 }
-@media (hover: none) and (max-width: 767px) {
-  .p-chat__menubtn { min-height: 44px; }
+@media (max-height: 500px) {
+  .p-chat .p-steps { padding-block: 3px; min-height: 34px; }
+  .p-chat .p-composer { padding-block: 4px max(4px, env(safe-area-inset-bottom)); }
+  .p-chat .p-composer__input { max-height: min(90px, 22dvh); }
 }
 </style>

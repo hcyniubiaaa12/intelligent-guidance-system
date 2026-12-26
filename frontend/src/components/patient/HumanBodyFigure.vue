@@ -2,12 +2,12 @@
   <svg ref="figureEl" class="p-body" viewBox="0 0 200 420" role="group" :aria-label="`${faceName}人体图`">
     <defs>
       <linearGradient :id="`${uid}-porcelain`">
-        <stop stop-color="#6da6bf" />
+        <stop stop-color="#84B6CA" />
         <stop offset=".045" stop-color="#a3d2e4" />
         <stop offset=".17" stop-color="#d4edf7" />
         <stop offset=".43" stop-color="#b8deed" />
-        <stop offset=".75" stop-color="#97c9dc" />
-        <stop offset=".95" stop-color="#699db4" />
+        <stop offset=".75" stop-color="#ACD7EA" />
+        <stop offset=".95" stop-color="#88BCD1" />
         <stop offset="1" stop-color="#9ed2e7" />
       </linearGradient>
       <linearGradient :id="`${uid}-glassLimb`">
@@ -15,33 +15,34 @@
         <stop offset=".11" stop-color="#d0ebf6" />
         <stop offset=".25" stop-color="#d5eff9" />
         <stop offset=".57" stop-color="#a6d0e2" />
-        <stop offset=".9" stop-color="#7aacbf" />
-        <stop offset="1" stop-color="#608ea8" />
+        <stop offset=".9" stop-color="#9DCCDF" />
+        <stop offset="1" stop-color="#7DB5CC" />
       </linearGradient>
       <linearGradient :id="`${uid}-glassArm`" x1="0" x2=".94" y1=".43" y2=".74">
         <stop stop-color="#7eb1c7" />
         <stop offset=".18" stop-color="#d1ecf9" />
         <stop offset=".32" stop-color="#e0f5ff" />
         <stop offset=".54" stop-color="#abd4e4" />
-        <stop offset=".92" stop-color="#80b0c5" />
-        <stop offset="1" stop-color="#628ea4" />
+        <stop offset=".92" stop-color="#9DCCDF" />
+        <stop offset="1" stop-color="#88BDD4" />
       </linearGradient>
       <linearGradient :id="`${uid}-glassCalf`" x1=".1" x2=".83" y1=".44" y2=".368">
         <stop stop-color="#85b6cc" />
         <stop offset=".3" stop-color="#daeff9" />
         <stop offset=".7" stop-color="#9bc6d8" />
-        <stop offset="1" stop-color="#699bb3" />
+        <stop offset="1" stop-color="#8FBDD4" />
       </linearGradient>
       <radialGradient :id="`${uid}-sphere`" cx=".32" cy=".26" r=".76">
         <stop stop-color="#f0fcff" />
-        <stop offset=".54" stop-color="#b5dbea" />
-        <stop offset=".88" stop-color="#78a8bf" />
+        <stop offset=".54" stop-color="#BFE5F8" />
+        <stop offset=".88" stop-color="#96C6DC" />
         <stop offset="1" stop-color="#95c6d9" />
       </radialGradient>
-      <linearGradient :id="`${uid}-wedge`" x1="0" x2=".18" y1="0" y2="1">
-        <stop stop-color="#f1fbff" stop-opacity=".96" />
-        <stop offset="1" stop-color="#badeec" stop-opacity="0" />
-      </linearGradient>
+      <radialGradient :id="`${uid}-glow`">
+        <stop stop-color="#FBFEFF" stop-opacity=".94"/>
+        <stop offset=".52" stop-color="#F1FBFF" stop-opacity=".42"/>
+        <stop offset="1" stop-color="#EEFBFF" stop-opacity="0"/>
+      </radialGradient>
       <linearGradient :id="`${uid}-shade`" x1="0" x2=".12" y1="0" y2="1">
         <stop stop-color="#527e98" stop-opacity=".63" />
         <stop offset="1" stop-color="#557c96" stop-opacity="0" />
@@ -57,10 +58,11 @@
           d="M60 73Q47 74 43 91Q40 99 40 109C38 121 34 133 32 144C25 157 24 162 23 174Q20 196 15 211L10 221L5 230Q4 232 7 232L13 226L10 245Q10 249 13 247L16 236L15 250Q16 253 18 250L20 237L20 248Q22 251 23 247L24 236L25 242Q27 245 28 239L28 217C28 211 31 205 34 198Q46 174 47 157C48 150 56 140 59 128L67 98Q70 81 60 73Z"
           :fill="`url(#${uid}-glassArm)`"
         />
-        <path d="M61 78Q46 81 44 107C52 101 59 99 61 78M45 111C39 120 39 135 35 142C43 147 50 122 51 110Z" :fill="`url(#${uid}-wedge)`" stroke="none" />
-        <path d="M32 146Q45 149 43 159C38 178 34 191 25 199C30 181 39 157 32 146" :fill="`url(#${uid}-shade)`" stroke="none" opacity=".55" />
-        <path d="M25 176Q28 149 35 153Q35 165 25 201" stroke="none" :fill="`url(#${uid}-wedge)`" opacity=".7" />
-        <path d="M15 213Q20 218 27 216M33 146Q39 149 47 147" fill="none" stroke="#effbff" opacity=".68" />
+        <g stroke="none" :fill="`url(#${uid}-glow)`">
+          <ellipse cx="52" cy="89" rx="9" ry="17" transform="rotate(27 52 89)" />
+          <ellipse cx="33" cy="171" rx="6" ry="28" transform="rotate(14 33 171)" />
+          <ellipse cx="20" cy="224" rx="6" ry="12" />
+        </g>
       </g>
 
       <g :id="`${uid}-legSide`">
@@ -68,70 +70,57 @@
           d="M59 183C53 211 60 237 65 265Q67 277 65 294C63 300 57 319 60 335L66 376Q67 382 64 389Q64 394 58 398L54 406Q53 411 65 411L78 410C81 409 80 403 81 401Q85 398 81 389C81 385 80 380 80 373C80 359 89 333 87 317Q85 297 90 280Q96 261 98 224L100 211L100 190Z"
           :fill="`url(#${uid}-glassLimb)`"
         />
-        <path d="M61 212C63 202 74 197 87 222Q99 241 89 276C84 284 76 276 72 256Z" :fill="`url(#${uid}-wedge)`" stroke="none" />
-        <path d="M68 290Q76 282 88 287C85 302 86 308 87 315Q89 328 85 346Q81 366 79 381Q73 390 66 381C69 364 55 337 62 309Z" :fill="`url(#${uid}-glassCalf)`" opacity=".83" stroke="none" />
-        <path d="M74 301Q62 319 68 354L74 379L77 309Z" stroke="none" :fill="`url(#${uid}-wedge)`" />
-        <path d="M67 289Q78 278 87 285M66 383Q72 390 80 384" fill="none" stroke="#f1fbff" opacity=".62" />
-        <path d="M63 402Q70 392 69 383Q78 386 78 395L75 404Z" stroke="none" :fill="`url(#${uid}-wedge)`" />
+        <g stroke="none">
+          <path d="M68 290Q76 282 88 287C85 302 86 308 87 315Q89 328 85 346Q81 366 79 381Q73 390 66 381C69 364 55 337 62 309Z" :fill="`url(#${uid}-glassCalf)`" opacity=".34" />
+          <g :fill="`url(#${uid}-glow)`">
+            <ellipse cx="71" cy="227" rx="13" ry="46" transform="rotate(-4 71 227)" />
+            <ellipse cx="74" cy="282" rx="9" ry="12" />
+            <ellipse cx="69" cy="335" rx="7" ry="42" />
+            <ellipse cx="66" cy="400" rx="9" ry="13" />
+          </g>
+        </g>
       </g>
 
-      <g :id="`${uid}-chestSide`">
-        <path d="M59 88Q64 77 83 82L98 86L97 111Q90 119 67 108Q59 107 59 88" :fill="`url(#${uid}-wedge)`" />
-        <path d="M65 112Q81 121 98 113L96 137Q79 130 65 112M68 162Q76 184 92 200Q77 194 64 182Z" :fill="`url(#${uid}-shade)`" opacity=".55" />
-        <path d="M64 85Q76 77 96 84M70 174L88 190" fill="none" stroke="#f3fdff" stroke-width="1.8" opacity=".64" />
-        <path d="M80 58Q88 64 95 80Q86 72 80 58" fill="#739cb1" opacity=".62" />
-        <path d="M75 125Q85 120 97 122L98 155L89 178L80 159Z" :fill="`url(#${uid}-wedge)`" opacity=".43" />
-        <path d="M81 123Q87 110 97 127L97 141Q89 140 81 143ZM74 64L94 78L58 82Z" :fill="`url(#${uid}-wedge)`" opacity=".45" />
+      <g :id="`${uid}-chestSide`" :fill="`url(#${uid}-glow)`">
+        <ellipse cx="81" cy="96" rx="27" ry="23" />
+        <ellipse cx="73" cy="77" rx="16" ry="4.4" transform="rotate(-15 73 77)" />
+        <ellipse cx="88" cy="139" rx="12" ry="41" opacity=".54"/>
+        <ellipse cx="73" cy="177" rx="8" ry="22" transform="rotate(17 73 177)" opacity=".55" />
+      </g>
+      <g :id="`${uid}-backSide`" :fill="`url(#${uid}-glow)`">
+        <ellipse cx="78" cy="92" rx="22" ry="30" transform="rotate(-26 78 92)" />
+        <ellipse cx="87" cy="145" rx="11" ry="43" opacity=".54" />
+        <ellipse cx="80" cy="188" rx="19" ry="18" opacity=".46" />
+        <ellipse cx="74" cy="328" rx="9" ry="26" />
       </g>
 
-      <g :id="`${uid}-backSide`">
-        <path d="M58 83Q70 71 94 89L96 146Q78 141 66 112Z" :fill="`url(#${uid}-wedge)`" />
-        <path d="M64 87L84 94Q80 114 70 120M67 147Q83 127 91 100L95 168L68 180Z" :fill="`url(#${uid}-shade)`" opacity=".57" />
-        <path d="M69 82L92 91Q96 109 77 118M92 146L79 174" fill="none" stroke="#e8f6fc" stroke-width="1.5" />
-        <path d="M61 181Q92 170 99 201Q97 222 63 214" :fill="`url(#${uid}-sphere)`" opacity=".56" />
-        <path d="M67 286Q72 296 87 287L82 299Q75 300 67 286" :fill="`url(#${uid}-shade)`" opacity=".72" />
-        <path d="M66 314Q68 299 83 308L80 348L74 362Z" :fill="`url(#${uid}-wedge)`" />
-      </g>
-
-      <g :id="`${uid}-faceSide`">
-        <path d="M84 25Q89 20 98 26Q91 33 86 27Z" opacity=".56" :fill="`url(#${uid}-shade)`" />
-        <path d="M85 23Q92 19 98 24M92 36L97 35" stroke="#ffffff" stroke-width="1.2" opacity=".75" fill="none" />
-        <path d="M94 41Q89 40 86 30L96 31Z" :fill="`url(#${uid}-wedge)`" opacity=".53" />
-      </g>
-
-      <g :id="`${uid}-model`" stroke="#6494ad" stroke-width=".95" stroke-linejoin="round">
+      <g :id="`${uid}-model`" stroke="#8EBDD0" stroke-width=".75" stroke-linejoin="round">
         <use :href="`#${uid}-legSide`" />
         <use :href="`#${uid}-legSide`" transform="translate(200 0) scale(-1 1)" />
         <use :href="`#${uid}-armSide`" />
         <use :href="`#${uid}-armSide`" transform="translate(200 0) scale(-1 1)" />
         <path
-          d="M88 42C89 51 88 59 83 62L58 73C47 78 52 92 60 106C62 122 69 130 69 148Q69 159 61 177L58 191C72 195 82 202 93 211L100 215L107 211C118 202 128 195 142 191L139 177Q131 159 131 148C131 130 138 122 140 106C148 92 153 78 142 73L117 62C112 59 111 51 112 42Z"
+          d="M88 42C89 54 87 60 80 63Q74 66 58 73C47 78 56 92 60 106C62 122 69 130 69 148Q69 159 61 177L58 191C72 195 82 202 93 211Q100 217 107 211C118 202 128 195 142 191L139 177Q131 159 131 148C131 130 138 122 140 106C144 92 153 78 142 73Q126 66 120 63C113 60 111 54 112 42Z"
           :fill="`url(#${uid}-porcelain)`"
         />
-        <path d="M87 47Q101 65 113 47L111 63Q101 68 99 79L87 63Z" stroke="none" :fill="`url(#${uid}-shade)`" />
+        <path d="M87 45Q101 53 113 45L111 62Q101 76 89 62Z" opacity=".45" stroke="none" :fill="`url(#${uid}-shade)`" />
         <g v-if="face === 'front'" stroke="none">
           <use :href="`#${uid}-chestSide`" />
           <use :href="`#${uid}-chestSide`" transform="translate(200 0) scale(-1 1)" />
-          <ellipse cx="100" cy="159" rx="1.6" ry="2.2" fill="#729bb1" />
-          <path d="M100 85L100 153" stroke="#e7f5fb" opacity=".52" />
+          <ellipse cx="100" cy="159" rx="1.4" ry="1.9" fill="#729bb1" opacity=".42" />
         </g>
         <g v-else stroke="none">
           <use :href="`#${uid}-backSide`" />
           <use :href="`#${uid}-backSide`" transform="translate(200 0) scale(-1 1)" />
-          <path d="M100 52Q98 93 100 179" stroke="#608da5" stroke-width="5" opacity=".32" />
-          <path d="M100 61V176" stroke="#e6f6ff" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="2 5" />
+          <path d="M100 52Q98 93 100 179" stroke="#608da5" stroke-width="4" opacity=".14" />
+          <path d="M100 61V176" stroke="#e6f6ff" stroke-width="2.5" opacity=".65" stroke-linecap="round" stroke-dasharray="2 4" />
         </g>
         <path
-          d="M81 27C77 13 86 4 100 4S123 13 119 27Q125 23 119 36L116 38Q114 46 105 52Q100 55 95 52Q86 46 84 38L81 36Q75 23 81 27Z"
+          d="M82 26C80 12 87 4 100 4S120 12 118 26Q123 23 119 34Q118 37 116 37C114 45 107 54 100 54S86 45 84 37Q82 37 81 34Q77 23 82 26Z"
           :fill="`url(#${uid}-sphere)`"
         />
-        <g v-if="face === 'front'" stroke="none">
-          <use :href="`#${uid}-faceSide`" />
-          <use :href="`#${uid}-faceSide`" transform="translate(200 0) scale(-1 1)" />
-          <path d="M100 24L104 36L97 36L99 24" fill="#f3fdff" opacity=".75" />
-          <path d="M95 41Q100 43 105 41" fill="none" stroke="#7c9eb0" stroke-width="1.1" />
-        </g>
-        <path v-else d="M82 31Q80 9 100 7Q124 8 118 34Q114 46 100 49Q87 47 82 31" stroke="none" :fill="`url(#${uid}-sphere)`" />
+        <ellipse v-if="face === 'front'" cx="99" cy="16" rx="14" ry="11" stroke="none" :fill="`url(#${uid}-glow)`" />
+        <ellipse v-else cx="100" cy="36" rx="12" ry="12" stroke="none" :fill="`url(#${uid}-shade)`" opacity=".24"/>
       </g>
 
       <filter :id="`${uid}-warm-sel`" color-interpolation-filters="sRGB">
@@ -151,8 +140,7 @@
 
     <!-- 脚下冰瓷底座光环 -->
     <g class="p-body__pedestal" aria-hidden="true">
-      <ellipse cx="100" cy="409" rx="60" ry="7" fill="#8cb4c5" opacity=".23" />
-      <ellipse cx="100" cy="408" rx="49" ry="5.8" stroke="#effdff" stroke-width="1.7" fill="none" />
+      <ellipse cx="100" cy="409" rx="53" ry="6" fill="#8cb4c5" opacity=".16" />
     </g>
 
     <!-- 3D 磨砂冰瓷人体雕塑 + 冷暖对比热区光效 -->
@@ -206,7 +194,7 @@
         role="button"
         :tabindex="enabled(area.id) && tabKey === area.key ? 0 : -1"
         :aria-label="`${faceName} ${area.label}`"
-        :aria-pressed="selected(area.id)"
+        :aria-pressed="selected(area.id) && matchesSide(area)"
         :aria-disabled="!enabled(area.id)"
         @click="choose(area)"
         @keydown="onAreaKey($event, area)"
