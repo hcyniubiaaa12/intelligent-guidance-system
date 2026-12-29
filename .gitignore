@@ -57,3 +57,6 @@ Thumbs.db
 .gitattributes
 # 实现工单用的临时 worktree（本地过程文件，不入库）
 .worktrees/
+
+# /teach 学习工作区（本地课程、笔记与参考卡，不入库）
+teach/
