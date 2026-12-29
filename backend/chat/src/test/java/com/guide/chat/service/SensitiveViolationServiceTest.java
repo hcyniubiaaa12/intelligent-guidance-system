@@ -21,7 +21,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -136,6 +138,23 @@ class SensitiveViolationServiceTest {
         verify(violationStore).mute(eq(USER), eq(SensitiveWordType.BANNED), eq(30), eq(60), eq(30),
                 any(), any());
         verify(violationStore, never()).warn(any(), any(), anyInt(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("临近整秒触发一分钟禁言，实时截止和入库截止相同，回查不会多一秒")
+    void muteDeadlineMatchesSecondPrecisionStorage() {
+        LocalDateTime trigger = LocalDateTime.of(2026, 12, 29, 23, 59, 59, 750_000_000);
+        LocalDateTime storedStart = LocalDateTime.of(2026, 12, 29, 23, 59, 59);
+        LocalDateTime expectedEnd = LocalDateTime.of(2026, 12, 30, 0, 0, 59);
+        when(sysConfigService.getInt(eq(SysConfigService.KEY_SENSITIVE_MUTE_MINUTES), anyInt())).thenReturn(1);
+
+        try (var clock = mockStatic(LocalDateTime.class, CALLS_REAL_METHODS)) {
+            clock.when(LocalDateTime::now).thenReturn(trigger);
+            var outcome = service.apply(USER, rule(), new SensitiveHitCounter.Counts(29, 0), 1, 0);
+
+            assertEquals(expectedEnd, outcome.muteUntil());
+            verify(violationStore).mute(USER, SensitiveWordType.BANNED, 30, 60, 30, expectedEnd, storedStart);
+        }
     }
 
     @Test
