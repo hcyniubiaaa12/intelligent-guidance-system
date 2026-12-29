@@ -1,6 +1,6 @@
 <template>
   <div class="p-studio__wrap">
-    <section class="p-studio" :class="{ 'has-picks': hasPicks, 'is-expanded': expanded }" aria-label="描述不适">
+    <section class="p-studio" :class="{ 'has-picks': hasPicks, 'is-expanded': expanded }" aria-label="选择部位与补充情况">
       <div class="p-studio__left">
         <header :key="hasPicks" class="p-studio__head">
           <p class="p-studio__author">导诊助手</p>
@@ -97,7 +97,7 @@
         </div>
       </div>
 
-      <div :id="figureId" class="p-studio__canvas">
+      <div ref="figureEl" :id="figureId" v-if="expanded" class="p-studio__canvas">
         <div class="p-studio__faces p-switch" :class="{ 'is-second': face === 'back' }" role="tablist" aria-label="人体图正反面">
           <button
             v-for="f in FACES" :key="f.id" type="button" role="tab" class="p-studio__facebtn"
@@ -107,7 +107,7 @@
         </div>
         <div class="p-studio__stage">
           <div class="p-studio__figure">
-            <HumanBodyFigure
+            <HumanBodyFigure interactive @orientation="switchFace"
               :face="face" :active="actRegion" :selected="isRegionSelected"
               :enabled="() => true" :side-of="regionSide" :preview="isRegionPreview"
               :show-sides="false" @select="onFigureSelect" @point="onFigurePoint"
@@ -118,7 +118,7 @@
                 :key="pin.id"
                 class="p-studio__pin"
                 :class="[`is-${pin.side}`, { 'is-on': isRegionSelected(pin.id), 'is-hov': isPinHovered(pin) }]"
-                :style="{ '--pin-top': pin.top, '--pin-shift': `${(pin.dx / 200) * 100}%` }"
+                :style="{ '--pin-top': pin.top, '--pin-shift': `${pin.dx}%` }"
               >
                 <button
                   type="button"
@@ -186,6 +186,20 @@ const face = ref('front')
 const figureId = useId()
 const titleEl = ref(null)
 const expanded = ref(false)
+const figureEl = ref(null)
+
+// 窄屏时人体图排在选项下方。只滚动消息区，保留输入框与顶部工具的位置。
+watch(expanded, async open => {
+  if (!open) return
+  await nextTick()
+  const figure = figureEl.value
+  const thread = figure?.closest('.p-chat__thread')
+  if (!thread) return
+  const area = thread.getBoundingClientRect()
+  const rect = figure.getBoundingClientRect()
+  const offset = Math.min(rect.top - area.top - 8, rect.bottom - area.bottom + 12)
+  if (offset > 0) thread.scrollBy({ top: offset, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+})
 const actRegion = ref(null)
 const pointedLabel = ref(null)
 const previewRegion = ref(null)
@@ -213,15 +227,14 @@ const suggestedFeelings = computed(() => {
 })
 const calloutPins = computed(() => {
   const back = face.value === 'back'
-  // 右侧三枚标注始终相隔至少 46px，避免短屏缩放后点中相邻部位。
-  const chest = '24.5%'
+  // 锚点取自人体网格投影，左右交错保证短屏点击距离。
   const specs = [
-    { id: 'head', side: 'east', top: `min(6.4%, ${chest} - 46px)`, dx: 13 },
-    { id: 'neck', side: 'west', top: '13.8%', dx: 9 },
-    { id: back ? 'back' : 'chest', side: 'east', top: chest, dx: 19 },
-    { id: 'arm', side: 'west', top: '36%', dx: 60 },
-    { id: back ? 'waist' : 'abd', side: 'east', top: `max(39%, ${chest} + 46px)`, dx: 16 },
-    { id: 'leg', side: 'west', top: '77%', dx: 27 }
+    { id:'head',side:'east',top:'10%',dx:4.4 },
+    { id:'neck',side:'west',top:'18%',dx:1.5 },
+    { id:back?'back':'chest',side:'east',top:'27%',dx:8 },
+    { id:'arm',side:'west',top:'35%',dx:18 },
+    { id:back?'waist':'abd',side:'east',top:'42%',dx:6 },
+    { id:'leg',side:'west',top:'71%',dx:8.1 }
   ]
   return specs.map(s => ({ ...s, label: regionById(s.id).label }))
 })
@@ -425,6 +438,7 @@ function toggleDuration(d) {
 
 <style scoped>
 .p-studio__wrap {
+  container-name: studio;
   container-type: inline-size;
   width: 100%;
   max-width: var(--studio-width);
@@ -439,7 +453,7 @@ function toggleDuration(d) {
   padding-inline: 0;
 }
 .p-studio:not(.is-expanded) .p-studio__canvas { display: none; }
-@container (min-width: 701px) {
+@container studio (min-width: 701px) {
   .p-studio.is-expanded { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .p-studio.is-expanded .p-studio__starters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -611,53 +625,43 @@ function toggleDuration(d) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 11px;
+  background: var(--navy);
+  border-radius: 24px;
+  padding: 14px 4px;
   user-select: none;
   animation: p-arrive .4s var(--ease-out);
 }
-.p-studio__faces { width: 164px; }
+.p-studio__faces { width: 158px; background: transparent; border-color: color-mix(in srgb,var(--ivory) 52%,transparent); }
+.p-studio__faces::before { background: var(--ivory); }
+.p-studio__faces button { color: var(--ivory); }
+.p-studio__faces button[aria-selected='true'] { color: var(--navy); }
 .p-studio__stage {
-  position: relative;
-  isolation: isolate;
-  width: 100%;
-  display: grid;
-  place-items: center;
-}
-.p-studio__stage::before, .p-studio__stage::after {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  border-radius: 50%;
-}
-.p-studio__stage::before {
-  width: min(104%, 54dvh);
-  aspect-ratio: 1;
-  background: var(--diagram-rings), var(--diagram-halo);
-}
-.p-studio__stage::after {
-  width: 58%;
-  height: 7%;
-  bottom: -1%;
-  background: var(--diagram-shadow);
+  position:relative;
+  width:100%;
+  display:grid;
+  place-items:center;
+  container-type:inline-size;
 }
 .p-studio__figure {
   position: relative;
-  height: clamp(298px, min(53dvh, 50cqi), 534px);
-  aspect-ratio: 200 / 420;
+  height: min(105cqi, clamp(232px, calc(100cqh - 80px), 470px));
+  aspect-ratio: 532/738;
 }
 .p-studio__pins {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  transition: opacity .14s;
 }
+.p-studio__figure:has(.turning) .p-studio__pins { opacity: 0; }
 .p-studio__pin {
-  --pin-top: 0%;
-  --pin-shift: 0%;
+  --pin-top:0%;
+  --pin-shift:0%;
   position: absolute;
   top: var(--pin-top);
   transform: translateY(-50%);
-  width: calc(50% - var(--pin-shift) + clamp(82px, 10cqi, 108px));
+  width: calc(48cqi - var(--pin-shift));
   min-height: 40px;
   display: flex;
   align-items: center;
@@ -666,63 +670,35 @@ function toggleDuration(d) {
 .p-studio__pin.is-west { right: calc(50% + var(--pin-shift)); }
 .p-studio__pin.is-east { left: calc(50% + var(--pin-shift)); flex-direction: row-reverse; }
 .p-studio__pinpill {
-  flex: none;
-  min-width: 54px;
-  min-height: 40px;
-  padding: 0 7px;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
-  background: transparent;
-  font-size: 15px;
-  font-weight: 550;
-  line-height: 1;
-  color: var(--ink);
-  white-space: nowrap;
-  cursor: pointer;
-  pointer-events: auto;
-  transition: background .18s, color .18s, border-color .18s;
+  flex:none;
+  min-width:50px;
+  min-height:36px;
+  padding:0 12px;
+  border:1px solid color-mix(in srgb, var(--ivory) 38%, transparent);
+  border-radius:var(--r-full);
+  background:var(--navy);
+  font-size:14px;
+  line-height:1;
+  color:var(--ivory);
+  white-space:nowrap;
+  cursor:pointer;
+  pointer-events:auto;
+  transition: background .22s, color .22s;
 }
 .p-studio__pinline {
-  flex: 1;
-  height: 1px;
-  background: var(--pin-line);
-  transition: background .18s;
+  flex:1;
+  height:1px;
+  background:color-mix(in srgb,var(--ivory) 45%,transparent);
 }
 .p-studio__pindot {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: var(--r-full);
-  border: 1.5px solid var(--surface);
-  background: var(--pin-dot);
-  box-shadow: var(--pin-dot-ring);
-  transition: background .18s, box-shadow .18s, transform .25s var(--spring);
+  flex:none;
+  width:8px;
+  height:8px;
+  border:2px solid var(--navy);
+  background:var(--ivory);
 }
-.p-studio__pin.is-hov:not(.is-on) .p-studio__pinpill {
-  background: var(--leaf-soft);
-  color: var(--leaf-deep);
-  border-color: var(--leaf-line);
-}
-.p-studio__pin.is-hov:not(.is-on) .p-studio__pinline { background: var(--pin-line-on); }
-.p-studio__pin.is-hov:not(.is-on) .p-studio__pindot {
-  background: var(--pin-dot-on);
-  box-shadow: var(--pin-dot-ring-on);
-}
-.p-studio__pin.is-on .p-studio__pinpill {
-  background: var(--body-sel-soft);
-  border-color: var(--body-sel-line);
-  color: var(--body-sel-deep);
-  font-weight: 650;
-}
-.p-studio__pin.is-on .p-studio__pinline { background: var(--pin-line-sel); }
-.p-studio__pin.is-on .p-studio__pindot {
-  background: var(--body-sel);
-  box-shadow: var(--pin-dot-sel-ring);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .p-studio__pin.is-hov:not(.is-on) .p-studio__pindot { transform: scale(1.2); }
-  .p-studio__pin.is-on .p-studio__pindot { transform: scale(1.1); }
-}
+.p-studio__pin:is(.is-on,.is-hov) .p-studio__pinpill { background:var(--ivory);color:var(--navy); }
+.p-studio__pin.is-on .p-studio__pindot { background:var(--gold); }
 @keyframes p-pick {
   from { opacity: 0; transform: scale(.92); }
   to { opacity: 1; transform: scale(1); }
@@ -732,7 +708,7 @@ function toggleDuration(d) {
 @media (max-width: 767px) {
   .p-studio__wrap:has(.has-picks:not(.is-expanded)) { display: grid; flex-grow: 1; }
 }
-@container (max-width: 700px) {
+@container studio (max-width: 700px) {
   .p-studio { grid-template-columns: 1fr; gap: clamp(12px, 2.6dvh, 24px); padding: 0; }
   .p-studio__title { font-size: clamp(16px, 4.5cqi, 21px); }
   .p-studio__lead { font-size: 14px; margin-top: 4px; }
@@ -749,11 +725,9 @@ function toggleDuration(d) {
   }
   .p-studio__starter svg { width: 22px; }
   .p-studio__canvas { gap: 11px; }
-  .p-studio__figure { height: clamp(240px, calc(100dvh - 553px), 372px); }
-  .p-studio__stage::before { width: min(98%, 360px, max(240px, 100dvh - 542px)); }
-  .p-studio__stage::after { width: min(54%, 210px); }
-  .p-studio__pin { width: calc(50% - var(--pin-shift) + 57px); }
-  .p-studio__pinpill { font-size: 14px; min-height: 44px; min-width: 46px; }
+  .p-studio__figure { height: min(105cqi, clamp(245px, calc(100cqh - 95px), 375px)); }
+
+  .p-studio__pinpill { font-size: 13px; padding: 0 9px; min-width: 46px; }
   .p-studio__followup { flex-grow: 1; align-content: space-between; margin-top: 16px; gap: 20px; }
   .p-studio__chip, .p-studio__pill, .p-studio__edit button, .p-studio__tools button { min-height: 44px; }
   .p-studio__tools { padding-block: 3px; border-bottom: 1px solid var(--line); }
@@ -774,18 +748,18 @@ function toggleDuration(d) {
     .p-studio__tools { padding-block: 6px; }
   }
 }
-@container (max-width: 344px) {
+@container studio (max-width: 344px) {
   .p-studio__starters { gap: 6px; }
   .p-studio__starter { font-size: 13px; gap: 4px; }
   .p-studio__starter svg { width: 18px; }
   .p-studio__followup .p-studio__chip { padding-inline: 9px; font-size: 13px; }
   .p-studio__lead { font-size: 13px; }
-  .p-studio__pin { width: calc(50% - var(--pin-shift) + 50px); }
+
   .p-studio__followup { gap: 14px; }
 }
-@container (max-width: 279px) {
+@container studio (max-width: 279px) {
   .p-studio__starters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .p-studio__figure { height: 240px; }
+
 }
 @media (max-height: 675px) {
   .p-studio__guide { margin-top: 12px; }
@@ -793,7 +767,19 @@ function toggleDuration(d) {
   .p-studio__followup .p-studio__sechead { margin-bottom: 6px; }
 }
 
+@container intake (min-width: 701px) and (max-height: 470px) {
+  .p-studio.is-expanded .p-studio__guide { margin-top: 18px; }
+  .p-studio.is-expanded .p-studio__followup { gap: 13px; margin-top: 13px; }
+  .p-studio.is-expanded .p-studio__starter { min-height: clamp(45px, 13cqh, 64px); }
+}
 @container chat-stage (max-height: 700px) {
+  .p-studio.is-expanded .p-studio__guide { margin-top: 12px; }
+  .p-studio.is-expanded .p-studio__sechead { margin-bottom: 8px; }
+  .p-studio.is-expanded .p-studio__starters { gap: 9px; }
+  .p-studio.is-expanded .p-studio__starter { min-height: 45px; }
+  .p-studio.is-expanded .p-studio__lead { display: none; }
+  .p-studio.is-expanded .p-studio__reveal { margin-top: 4px; }
+  .p-studio.is-expanded .p-studio__title { font-size: 20px; }
   .has-picks .p-studio__lead { display: none; }
   .p-studio__followup { gap: 13px; margin-top: 12px; }
   .p-studio__followup .p-studio__sechead { margin-bottom: 7px; font-size: 15px; }
@@ -811,7 +797,7 @@ function toggleDuration(d) {
 }
 
 @media (pointer: coarse) {
-  .p-studio__chip, .p-studio__pill, .p-studio__edit button, .p-studio__tools button, .p-studio__pinpill {
+  .p-studio__chip, .p-studio__pill, .p-studio__edit button, .p-studio__tools button {
     min-height: 44px;
     min-width: 44px;
     justify-content: center;
@@ -819,7 +805,7 @@ function toggleDuration(d) {
   .p-studio__chip { min-width: 60px; }
 }
 @media (max-height: 500px) {
-  @container (min-width: 520px) {
+  @container studio (min-width: 520px) {
     .p-studio:not(.has-picks).is-expanded {
       grid-template-columns: minmax(0, 1.08fr) minmax(236px, 1fr);
       gap: 12px;
@@ -832,9 +818,7 @@ function toggleDuration(d) {
     .p-studio__starter { min-height: 46px; justify-content: center; gap: 7px; padding: 0 6px; font-size: 14px; }
     .p-studio__starter svg { width: 21px; }
     .p-studio__canvas { gap: 11px; }
-    .p-studio__figure { height: clamp(240px, 100dvh - 120px, 340px); }
-    .p-studio__stage::before { width: min(98%, 100dvh - 108px); }
-    .p-studio__pin { width: calc(50% - var(--pin-shift) + 55px); }
+
     .p-studio__pinpill { min-width: 46px; font-size: 14px; }
   }
 }

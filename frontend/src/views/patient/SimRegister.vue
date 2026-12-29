@@ -3,8 +3,11 @@
     <div class="consult-layout">
       <header class="p-reg__topbar site-ui">
         <TitleReveal :rows="[done ? '挂号凭条' : mode === 'modify' ? '修改科室' : '确认就诊科室']"/>
+        <button v-if="!loading && !error && !!(done || depts.length)" type="button"
+          class="p-reg__map line-link" :disabled="submitting" aria-haspopup="dialog" @click="openGuide">
+          3D 位置 <Icon name="ArrowUpRight" size="17"/>
+        </button>
       </header>
-      <ConsultSteps registration :allow-map="!loading && !error && !!(done || depts.length)" :disabled="submitting" @map="openGuide">
         <nav class="p-steps p-reg__steps" aria-label="就诊进度">
         <template v-for="(s, i) in GUIDE_STEPS" :key="s.n">
           <span v-if="i" class="p-steps__link p-steps__link--done" aria-hidden="true" />
@@ -15,7 +18,6 @@
           </span>
         </template>
         </nav>
-      </ConsultSteps>
 
       <div role="region" aria-label="挂号信息" ref="bodyEl" class="p-reg__body" :aria-busy="loading">
         <p v-if="loading" class="p-empty" role="status">
@@ -157,7 +159,7 @@ import {
 } from '../../utils/registerState'
 import { GUIDE_STEPS, stepState } from '../../utils/guideStage'
 import TitleReveal from '../../components/patient/visit/TitleReveal.vue'
-import ConsultSteps from '../../components/patient/visit/ConsultSteps.vue'
+import { Icon } from '../../components/patient/visit/Icon'
 
 const HospitalGuide = defineAsyncComponent(() => import('../../components/patient/HospitalGuide.vue'))
 const guide = ref(null)
@@ -376,7 +378,12 @@ onBeforeUnmount(() => {
   padding-bottom: clamp(12px, 2vh, 24px);
   border-bottom: 1px solid var(--line);
 }
-.p-reg__topbar .display { font-size: clamp(28px, 3vw, 60px); letter-spacing: .07em; }
+.p-reg__topbar .display { font-size: clamp(23px, 3vw, 46px); letter-spacing: .07em; }
+.p-reg__map { white-space: nowrap; min-height: 44px; }
+.p-reg__steps { grid-area: progress; justify-content: center; width: 100%; padding-inline: 0; }
+@media (min-width: 961px) {
+  .p-reg__steps { min-height: 56px; }
+}
 
 
 .p-reg__body .p-dept { background: var(--ivory); box-shadow: none; border-color: var(--line); }
@@ -515,13 +522,8 @@ onBeforeUnmount(() => {
   .p-reg__dockbtn { min-width: 128px; width: auto; }
   .p-reg__dockloc { display: none; }
 }
-@media (min-width: 540px) and (max-width: 960px) and (max-height: 500px) {
-  .p-reg .consult-layout {
-    grid-template-columns: minmax(0, 1fr) minmax(330px, 68%);
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    grid-template-areas: 'heading progress' 'dialogue dialogue' 'actions actions';
-  }
-  .p-reg__topbar { border-bottom: 1px solid var(--line); }
-  .p-reg__topbar .display { font-size: 18px; }
+@media (max-height: 500px) {
+  .p-reg__topbar { padding-bottom: 0; }
+  .p-reg__steps { min-height: 32px; padding: 0; }
 }
 </style>

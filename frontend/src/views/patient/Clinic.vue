@@ -1,4 +1,5 @@
 <script setup>
+import { vReveal } from '../../components/patient/visit/scrollMotion'
 import { Icon } from '../../components/patient/visit/Icon'
 import { useVisit } from '../../components/patient/visit/portal'
 import { ref, onMounted } from 'vue'
@@ -162,7 +163,7 @@ function alter(i, delta) {
     </div>
     <section class="paper section-block" id="visit-spaces" tabindex="-1" aria-labelledby="space-title">
       <div class="wrap">
-        <div class="section-head">
+        <div v-reveal class="section-head">
           <p class="kicker">院内空间</p>
           <h2 id="space-title">从门诊大厅，<strong>到科室门口</strong></h2>
           <p>先认一认沿途的服务台、电梯和候诊区。进入 3D 导览后，可以自己走，也可以跟随指引前往科室。</p>
@@ -173,9 +174,9 @@ function alter(i, delta) {
         </button>
       </div>
     </section>
-    <section class="faq" aria-labelledby="question-title">
+    <section class="faq" id="visit-faq" tabindex="-1" aria-labelledby="question-title">
       <div class="wrap faq-grid">
-        <div class="section-head">
+        <div v-reveal class="section-head">
           <p class="kicker">就诊须知</p>
           <h2 id="question-title">您可能<strong>想了解</strong></h2>
           <a class="line-link" href="/departments" @click.prevent="go('departments')"

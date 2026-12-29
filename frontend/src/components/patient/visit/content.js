@@ -4,7 +4,6 @@ export const pages = [
   ['guide', '就诊指南', 'Your visit'],
   ['departments', '科室导航', 'Departments'],
   ['clinic', '走进医院', 'The clinic'],
-  ['records', '就诊记录', 'My visits'],
   ['chat', '预约挂号', 'Book a visit']
 ]
 export const visitCards = [

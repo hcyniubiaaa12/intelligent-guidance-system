@@ -10,14 +10,15 @@ import {
   WebGLRenderer,
   DoubleSide
 } from 'three'
-import { fullBody, createProjection } from './projection'
+import { fullBody, createProjection, restingAngle } from './projection'
 
 // Orthographic scale, vertical centre, and selection mask for each view.
 const views = {
-  head: [6.1, 6.6, 1],
-  neck: [8.3, 5.18, 2],
-  chest: [8.65, 4.12, 3],
-  belly: [8.8, 2.15, 4],
+  head: [10.85, 3.78, 1],
+  neck: [10.5, 4.02, 2],
+  torso: [11.6, 3.04, 9],
+  chest: [10.5, 3.84, 3],
+  belly: [10, 2.15, 4],
   arm: [11.9, 2.16, 5],
   leg: [12.7, -3.67, 6],
   back: [10.7, 2.51, 7],
@@ -71,15 +72,15 @@ function porcelain() {
       'float band(float y,float lo,float hi){return smoothstep(lo-.34,lo+.11,y)*(1.-smoothstep(hi-.11,hi+.34,y));}',
       'void main(){',
       'vec3 N=normalize(n)*(gl_FrontFacing?1.:-1.);',
-      'float L=dot(N,normalize(vec3(-.59,.88,.71)));',
+      'float L=dot(N,normalize(vec3(-.26,.94,.49)));',
       'float rim=pow(max(0.,1.0-abs(N.z)),2.2);',
       'float soft=smoothstep(-.79,.97,L);',
-      'vec3 cold=vec3(.58,.67,.79);vec3 pearl=vec3(1.,.976,.94);',
-      'vec3 col=mix(cold,pearl,soft*.92+.07)+vec3(.085,.081,.066)*pow(max(0.,dot(N,normalize(vec3(-.48,.59,1.55)))),12.);',
-      'col+=rim*vec3(.095,.135,.17)+max(0.,N.x)*vec3(.044,.033,.024);',
-      'col-=ao*.82;',
-      'col-=.115*exp(-(p.y-5.94)*(p.y-5.94)*5.5225)*exp(-p.x*p.x*2.1)*smoothstep(.02,.45,p.z);',
-      'col*=.92+.08*smoothstep(-8.75,-7.45,p.y);',
+      'vec3 cold=vec3(.662,.64,.631);vec3 pearl=vec3(.963,.953,.949);',
+      'vec3 col=mix(cold,pearl,soft*.92+.07)+vec3(.015,.015,.015)*pow(max(0.,dot(N,normalize(vec3(-.48,.59,1.55)))),12.);',
+      'col+=rim*vec3(.085,.085,.084)+max(0.,N.x)*vec3(.018,.017,.016);',
+      'col-=ao*.57;',
+      'col-=.054*exp(-(p.y-5.94)*(p.y-5.94)*5.5225)*exp(-p.x*p.x*2.1)*smoothstep(.02,.45,p.z);',
+      'col*=.97+.03*smoothstep(-8.75,-7.45,p.y);',
       'float arm=band(a,.64,1.21);float trunk=(1.-arm)*smoothstep(-.7,1.36,p.y);',
       'float hit=0.;',
       'if(target==1.) hit=smoothstep(6.03,6.5,p.y);',
@@ -90,15 +91,16 @@ function porcelain() {
       'if(target==6.) hit=(1.-arm)*(1.-smoothstep(-.58,.38,p.y));',
       'if(target==7.) hit=(1.-arm)*(1.-smoothstep(.85,1.18,length((p.xy-vec2(0.,2.58))/vec2(1.55,2.53))));',
       'if(target==8.) hit=1.;',
-      'vec3 shadow=vec3(.082,.196,.369)+vec3(.071,.13,.18)*soft+rim*vec3(.36,.44,.49);',
-      'vec3 litZone=mix(shadow,col*vec3(1.06,1.012,.963),hit);',
+      'if(target==9.) hit=trunk*band(p.y,.3,5.25);',
+      'vec3 shadow=vec3(.12,.205,.344)+vec3(.128,.141,.168)*soft+rim*vec3(.29,.34,.41);',
+      'vec3 litZone=mix(shadow,col*vec3(1.01,1.,.99),hit);',
       'gl_FragColor=vec4(mix(col,litZone,mixFocus),1.);',
       '}'
     ].join('\n')
   })
 }
 
-export function createFigure(canvas, root, buffer, { select, side, fail }) {
+export function createFigure(canvas, root, buffer, { select, side, fail, picker = false, back = false }) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const context = canvas.getContext('webgl2', { alpha: true, antialias: true })
   if (!context) throw new Error('WebGL unavailable')
@@ -113,17 +115,18 @@ export function createFigure(canvas, root, buffer, { select, side, fail }) {
   scene.add(model)
   const ray = new Raycaster(),
     mouse = new Vector2()
-  const project = createProjection(root)
+  const project = createProjection(root, picker)
+  const input = picker ? root : canvas
   let width = 1,
     height = 1,
     frame = 0,
     stopped = false,
     view = '',
-    flipped = false,
+    flipped = back,
     drag = null,
     hover = ''
-  const state = { ...fullBody, angle: reduced.matches ? 0 : -0.29, fader: 0 }
-  const dest = { ...state, angle: 0 }
+  const state = { ...fullBody, angle: restingAngle(back), fader: 0 }
+  const dest = { ...state }
   let last = 0
   const tick = (now) => {
     frame = 0
@@ -148,6 +151,7 @@ export function createFigure(canvas, root, buffer, { select, side, fail }) {
     camera.updateProjectionMatrix()
     model.rotation.y = state.angle
     renderer.render(scene, camera)
+    if (picker) root.classList.toggle('turning', !!drag?.moved || Math.abs(state.angle - dest.angle) > 0.005)
     if (busy) invalidate()
   }
   function invalidate() {
@@ -167,8 +171,9 @@ export function createFigure(canvas, root, buffer, { select, side, fail }) {
     invalidate()
   }
   function face(back) {
+    if (drag) return
     flipped = back
-    const angle = back ? Math.PI : 0
+    const angle = restingAngle(back)
     dest.angle = angle + Math.round((state.angle - angle) / (2 * Math.PI)) * Math.PI * 2
     side(back)
     invalidate()
@@ -176,6 +181,7 @@ export function createFigure(canvas, root, buffer, { select, side, fail }) {
   function focus(id) {
     view = id || ''
     if (id) face(id === 'back')
+    else face(flipped)
     const [span, y] = views[id || 'all']
     Object.assign(dest, { span, y })
     hover = ''
@@ -199,19 +205,25 @@ export function createFigure(canvas, root, buffer, { select, side, fail }) {
   function start(e) {
     if (!e.isPrimary || e.button !== 0) return
     drag = { at: e.clientX, y: e.clientY, initial: state.angle, moved: false }
-    canvas.setPointerCapture(e.pointerId)
+    if (!picker) canvas.setPointerCapture(e.pointerId)
   }
   function move(e) {
     if (!e.isPrimary) return
     if (drag) {
-      if (Math.hypot(e.clientX - drag.at, e.clientY - drag.y) > 5) drag.moved = true
+      if (!drag.moved && Math.hypot(e.clientX - drag.at, e.clientY - drag.y) > 5) {
+        drag.moved = true
+        if (picker) input.setPointerCapture(e.pointerId)
+      }
       if (drag.moved) {
         state.angle = dest.angle = drag.initial + ((e.clientX - drag.at) * Math.PI * 2) / Math.max(380, width)
         const back = Math.cos(state.angle) < 0
-        if (flipped !== back) side((flipped = back))
+        if (flipped !== back) {
+          flipped = back
+          if (!picker) side(back)
+        }
         shade('')
       }
-    } else if (!view && e.pointerType !== 'touch') {
+    } else if (!picker && !view && e.pointerType !== 'touch') {
       const key = pick(e)
       if (hover === key) return
       hover = key
@@ -227,8 +239,10 @@ export function createFigure(canvas, root, buffer, { select, side, fail }) {
       face(view ? view === 'back' : flipped)
       return
     }
-    const key = pick(e)
-    if (key) select(key)
+    if (!picker) {
+      const key = pick(e)
+      if (key) select(key)
+    }
   }
   const listeners = {
     pointerdown: start,
@@ -240,10 +254,10 @@ export function createFigure(canvas, root, buffer, { select, side, fail }) {
         hover = ''
         shade('')
       }
-    },
-    webglcontextlost: fail
+    }
   }
-  for (const [type, f] of Object.entries(listeners)) canvas.addEventListener(type, f)
+  canvas.addEventListener('webglcontextlost', fail)
+  for (const [type, f] of Object.entries(listeners)) input.addEventListener(type, f)
   const obs = new ResizeObserver(resize)
   obs.observe(canvas)
   resize()
@@ -255,7 +269,8 @@ export function createFigure(canvas, root, buffer, { select, side, fail }) {
       stopped = true
       cancelAnimationFrame(frame)
       obs.disconnect()
-      for (const [type, f] of Object.entries(listeners)) canvas.removeEventListener(type, f)
+      canvas.removeEventListener('webglcontextlost', fail)
+      for (const [type, f] of Object.entries(listeners)) input.removeEventListener(type, f)
       mat.dispose()
       geo.dispose()
       renderer.dispose()

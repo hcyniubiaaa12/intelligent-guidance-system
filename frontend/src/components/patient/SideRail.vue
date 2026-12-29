@@ -121,6 +121,7 @@
           </template>
         </div>
 
+        <RouterLink v-if="!standalone" class="p-chat__records" to="/records">查看全部记录 →</RouterLink>
         <button v-if="!standalone && isGuest" class="p-chat__user is-guest" @click="emit('login')">
           <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
             <circle cx="12" cy="8" r="4.25" /><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/>
@@ -283,6 +284,16 @@ defineExpose({ reload: loadSessions, showBooked: () => { tab.value = 'booked' } 
 
 <style scoped>
 /* ---------- 就诊记录与会话抽屉 ---------- */
+.p-chat__records {
+  display: block;
+  flex: none;
+  color: var(--ink);
+  padding: 10px 16px;
+  text-align: center;
+  font-size: 14px;
+  text-decoration: none;
+}
+.p-chat__records:hover { text-decoration: underline; }
 .p-chat__side { display: none; }
 .p-chat__sidebox {
   container: rail / size;

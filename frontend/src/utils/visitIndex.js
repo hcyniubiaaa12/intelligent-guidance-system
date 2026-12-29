@@ -11,7 +11,32 @@ export const parts = [
   { id: 'leg', name: '腿部', words: ['腿'] },
   { id: 'back', name: '腰背', words: ['腰', '背'] }
 ]
-export const bodyName = (id) => parts.find((part) => part.id === id)?.name
+// “躯干”只是放大的入口，必须再点胸部或腹部才有部位声明。
+export const detailParts = [
+  { id: 'eye', name: '眼部', parent: 'head', words: ['眼'] },
+  { id: 'nose', name: '鼻部', parent: 'head', words: ['鼻'] },
+  { id: 'ear', name: '耳部', parent: 'head', words: ['耳'] },
+  { id: 'throat', name: '咽喉', parent: 'head', words: ['咽', '喉'] },
+  { id: 'nape', name: '颈部', parent: 'neck', words: ['颈'] },
+  { id: 'shoulder', name: '肩部', parent: 'neck', words: ['肩'] },
+  { id: 'hand', name: '手部', parent: 'arm', words: ['手'] },
+  { id: 'knee', name: '膝盖', parent: 'leg', words: ['膝'] },
+  { id: 'foot', name: '脚部', parent: 'leg', words: ['脚'] },
+  { id: 'upper', name: '上腹', parent: 'belly', words: ['上腹'] },
+  { id: 'lower', name: '下腹', parent: 'belly', words: ['下腹'] },
+  { id: 'waist', name: '腰部', parent: 'back', words: ['腰'] },
+  { id: 'dorsal', name: '背部', parent: 'back', words: ['背'] }
+]
+const regionList = [...parts, ...detailParts]
+const regionOf = (id) => regionList.find((p) => p.id === id)
+export const bodyName = (id) => (id === 'torso' ? '躯干' : regionOf(id)?.name)
+export const focusOf = (id) => regionOf(id)?.parent || id
+export function detailOf(id) {
+  const group = focusOf(id)
+  if (group === 'torso') return parts.filter((p) => ['chest', 'belly', 'back'].includes(p.id))
+  if (group === 'chest') return []
+  return detailParts.filter((p) => p.parent === group)
+}
 
 // 首页示例用于查找相关科室，不生成导诊结论或挂号记录。
 export const symptoms = {
@@ -27,9 +52,30 @@ export const symptoms = {
 export const indexNames = Object.keys(symptoms)
 export const indexDepts = ['消化内科', '神经内科', '呼吸内科', '风湿免疫科', '骨科', '皮肤科', '耳鼻喉科']
 
+// 从科室反查时，只沿用用户刚刚点过、且与该科室相关的症状。
+export function selectSymptom(sample) {
+  if (!indexNames.includes(sample)) return null
+  return { sample, department: symptoms[sample].names[0], source: 'symptom' }
+}
+export function selectDepartment(department, selection) {
+  if (!indexDepts.includes(department)) return null
+  const sample = selection?.sample
+  const related = indexNames.includes(sample) && symptoms[sample].names.includes(department)
+  return { sample: related ? sample : '', department, source: 'department' }
+}
+export function indexLinks(selection) {
+  if (!selection) return []
+  const { sample, department, source } = selection
+  if (source === 'symptom') return symptoms[sample].names.map((name) => [sample, name])
+  if (sample) return [[sample, department]]
+  return indexNames
+    .filter((name) => symptoms[name].names.includes(department))
+    .map((name) => [name, department])
+}
+
 export function visitDraft({ area = '', sample = '', department = '' } = {}) {
   const item = Object.hasOwn(symptoms, sample) ? symptoms[sample] : null
-  const part = parts.find((b) => b.id === area)
+  const part = regionOf(area)
   const locations = [...(item?.words || part?.words || [])]
   const sentence = item ? sample : buildGuidedSentence(locations)
   return { locations, sentence, sample: item ? sample : '', department }

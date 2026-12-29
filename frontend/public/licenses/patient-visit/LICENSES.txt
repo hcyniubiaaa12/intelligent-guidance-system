@@ -1,4 +1,4 @@
-figure.bin, figure-front.webp and figure-back.webp
+figure.bin, figure-areas.json, figure-front.webp and figure-back.webp
 Adapted from the MakeHuman Community hm08 base mesh, with head, hands, eyes,
 opaque clothing shell and rig weights. Posed for this clothed, porcelain body guide.
 CC0 1.0 Universal. https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md

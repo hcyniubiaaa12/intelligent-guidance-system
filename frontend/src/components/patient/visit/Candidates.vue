@@ -1,262 +1,192 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed } from 'vue'
 import { Icon } from './Icon'
 import { useVisit } from './portal'
-import { addressOf } from '../../../utils/visitIndex'
-const { department } = useVisit()
-const position = (name) => addressOf(department(name))
+import { addressOf, symptoms } from '../../../utils/visitIndex'
 
-const props = defineProps({ symptom: String, related: Array, chosen: String, selection: Object })
-const emit = defineEmits(['choose', 'map', 'book'])
-const closed = ref(false)
-watch(
-  () => props.selection,
-  () => (closed.value = false)
-)
-function toggle(name) {
-  if (name === props.chosen && !closed.value) closed.value = true
-  else emit('choose', name)
-}
-function locate() {
-  emit('map', props.chosen, props.related)
-}
-// 只有患者点选的症状可以带入对话。初次展示的连线示例不代表患者主诉。
-function register(includeDepartment) {
-  emit('book', includeDepartment ? props.chosen : '', props.selection?.sample || '')
-}
+const props = defineProps({ selection: Object, compact: Boolean })
+const emit = defineEmits(['clear', 'choose'])
+const { department, map, book } = useVisit()
+const name = computed(() => props.selection?.department)
+const others = computed(() => symptoms[props.selection?.sample]?.names || [])
+const location = computed(() => addressOf(department(name.value)))
+const group = computed(() => (name.value?.endsWith('内科') || name.value === '风湿免疫科' ? '内科' : '专科'))
 </script>
 <template>
-  <div class="choices">
-    <span class="sr" role="status"
-      >{{ symptom }}，对应{{ related.join('、') }}。已选{{ chosen }}，{{ position(chosen) }}。</span
-    >
-    <div class="choice-list" :key="symptom">
-      <p class="kicker">{{ selection?.sample ? '所选症状' : '症状示例' }}</p>
-      <h2>{{ symptom }}</h2>
-      <div v-for="(name, i) in related" :key="name" class="branch">
+  <div class="choices" :class="{ compact }" aria-live="polite" aria-atomic="true">
+    <div v-if="!selection" class="choice-content">
+      <p class="kicker">您的选择</p>
+      <p class="instruction">点选症状或科室，<br />在这里查看位置和路线。</p>
+    </div>
+    <div v-else class="choice-content" :key="name">
+      <p v-if="!compact" class="kicker">{{ group }}</p>
+      <h3 :aria-label="name">
+        <span>{{ name.slice(0, -2) }}</span
+        ><strong>{{ name.slice(-2) }}</strong>
+      </h3>
+      <p class="position">{{ location }}</p>
+      <div class="choice-cta">
+        <button class="line-link light" @click="map(name, others)">
+          查看 3D 路线 <Icon name="MoveRight" size="17" />
+        </button>
+        <button class="line-link light" @click="book(name, selection.sample)">
+          预约挂号 <Icon name="MoveRight" size="17" />
+        </button>
+      </div>
+      <template v-if="compact">
         <button
-          class="branch-label"
-          :aria-controls="'candidate-' + i"
-          :aria-label="'查看' + name + '位置'"
-          :aria-expanded="!closed && chosen === name"
-          @click="toggle(name)"
+          v-for="item of others.filter((d) => d !== name)"
+          :key="item"
+          class="alternative"
+          :aria-label="'查看' + item + '位置'"
+          @click="emit('choose', item)"
         >
-          {{ name }}<Icon name="ChevronDown" size="18" />
+          {{ item }}<Icon name="ChevronDown" size="16" />
         </button>
-        <div
-          class="place"
-          :id="'candidate-' + i"
-          :inert="closed || chosen !== name"
-          :class="{ open: !closed && chosen === name }"
-        >
-          <div>
-            <p><Icon name="MapPin" size="19" />{{ position(name) }}</p>
-            <div class="where">
-              <button class="line-link light" @click="locate">
-                查看 3D 路线 <Icon name="ArrowUpRight" size="17" />
-              </button>
-              <button class="line-link light" @click="register(true)">
-                预约挂号 <Icon name="MoveRight" size="18" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+      </template>
+      <button class="line-link light clear" @click="emit('clear')">清除选择</button>
     </div>
-    <div class="compact-choice" :key="chosen">
-      <h2>{{ chosen }}</h2>
-      <p><Icon name="MapPin" size="16" />{{ position(chosen) }}</p>
-      <div class="where">
-        <button class="route-button" @click="locate">
-          查看 3D 路线 <Icon name="ArrowUpRight" size="17" />
-        </button>
-        <button class="line-link light" @click="register(true)">
-          预约挂号 <Icon name="MoveRight" size="18" />
-        </button>
-      </div>
-    </div>
-    <button class="resume" @click="register(false)">
-      补充症状，继续对话 <Icon name="MoveRight" size="18" />
-    </button>
-    <p class="notice">关联科室仅供参考，以导诊结果为准。</p>
   </div>
 </template>
 <style scoped>
 .choices {
-  position: sticky;
-  top: calc(var(--mast) + 21px);
+  max-width: 330px;
+  overflow-wrap: anywhere;
 }
-.choice-list,
-.compact-choice {
-  animation: visit-arrive 0.44s var(--ease);
+.choice-content {
+  animation: choice-in 0.52s var(--ease) both;
 }
-.compact-choice {
-  display: none;
+@keyframes choice-in {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+    transform: translateY(7px);
+  }
 }
-.choice-list .kicker {
+.kicker {
   color: var(--moon);
-  line-height: 1.6;
-  font-size: clamp(13px, 1.05vw, 20px);
+  font-size: 14px;
+  font-weight: 460;
+  letter-spacing: 0.18em;
 }
-h2 {
-  font-weight: 530;
-  margin: 17px 0 28px;
-  font-size: clamp(29px, 2.4vw, 54px);
-  line-height: 1.36;
+.instruction,
+.position {
+  font-size: 17px;
+  letter-spacing: 0.04em;
+  color: var(--mist);
+  font-weight: 330;
+  line-height: 1.85;
+}
+.instruction {
+  margin-top: 14px;
+}
+h3 {
+  font-size: clamp(26px, 2.1vw, 30px);
+  letter-spacing: 0.125em;
+  margin: 20px 0;
+  line-height: 1.26;
+  font-weight: 330;
+}
+h3 strong {
+  font-weight: 570;
+}
+.choice-cta {
+  display: flex;
+  gap: 5px 23px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 16px 0 22px;
+}
+.line-link {
+  font-size: 14px;
+  font-weight: 440;
   letter-spacing: 0.12em;
 }
-.branch {
-  border-top: 1px solid color-mix(in srgb, var(--white) 21%, transparent);
+.line-link.light:after {
+  background: color-mix(in srgb, var(--ivory) 58%, transparent);
 }
-.branch:last-child {
-  border-bottom: 1px solid color-mix(in srgb, var(--white) 21%, transparent);
+.clear {
+  font-weight: 350;
+  letter-spacing: 0.14em;
 }
-.branch-label {
-  width: 100%;
+.compact {
+  position: relative;
+  top: auto;
+  margin: 0 0 16px 7px;
+  max-width: none;
+  padding: 15px 0 0 20px;
+}
+.compact::before {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  top: -5px;
+  bottom: 19px;
+  background: var(--wire);
+  content: '';
+}
+.compact::after {
+  position: absolute;
+  content: '';
+  width: 5px;
+  height: 5px;
+  top: -7px;
+  left: -2px;
+  background: var(--wire);
+}
+.compact h3,
+.alternative {
+  position: relative;
   display: flex;
   align-items: center;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  margin: 0;
+  line-height: 1.63;
+  font-weight: 510;
+}
+.compact h3:before,
+.compact .alternative:before,
+.compact .clear:before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  height: 1px;
+  width: 14px;
+  left: -20px;
+  background: var(--wire);
+}
+.compact h3:after,
+.compact .alternative:after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 2px);
+  height: 5px;
+  width: 5px;
+  left: -10px;
+  background: var(--wire);
+}
+.alternative {
   justify-content: space-between;
-  gap: 20px;
-  text-align: left;
-  min-height: clamp(56px, 4.35vw, 84px);
-  font-size: clamp(17px, 1.32vw, 27px);
-  font-weight: 470;
-  letter-spacing: 0.08em;
+  width: 100%;
+  min-height: 44px;
+  border-top: 1px solid color-mix(in srgb, var(--navy) 16%, transparent);
 }
-.branch-label svg {
-  color: var(--gold);
-  transition: transform 0.45s var(--ease);
+.compact .position {
+  font-size: 14px;
+  color: var(--muted);
+  margin-top: 8px;
 }
-.branch-label[aria-expanded='true'] svg {
-  transform: rotate(180deg);
+.compact .line-link {
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  min-height: 38px;
 }
-.branch-label:hover,
-.resume:hover {
-  color: var(--gold);
+.compact .line-link:after {
+  background: var(--wire);
 }
-.place {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.4s var(--ease);
-}
-.place > div {
-  min-height: 0;
-  overflow: hidden;
-  visibility: hidden;
-}
-.place.open {
-  grid-template-rows: 1fr;
-}
-.place.open > div {
-  visibility: visible;
-}
-.place p,
-.compact-choice p,
-.resume,
-.where,
-.route-button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.place p {
-  font-size: clamp(15px, 1.19vw, 23px);
-  font-weight: 330;
-  color: var(--cloud);
-  letter-spacing: 0.075em;
-  margin: 2px 0 17px;
-}
-.place p svg,
-.compact-choice p svg {
-  color: var(--gold);
-}
-.where {
-  gap: 10px clamp(15px, 1.8vw, 36px);
-  padding: 4px 4px 22px;
-  flex-wrap: wrap;
-  margin-left: -3px;
-}
-.where .line-link {
-  font-size: clamp(13px, 1vw, 20px);
-  font-weight: 480;
-  letter-spacing: 0.062em;
-}
-.resume {
-  margin-top: clamp(26px, 2.5vw, 46px);
-  letter-spacing: 0.1em;
-  color: var(--cloud);
-  font-size: clamp(14px, 1.13vw, 22px);
-  min-height: 42px;
-}
-.notice {
-  text-wrap: balance;
-  margin-top: 15px;
-  color: var(--leaf-line);
-  font-size: clamp(13px, 0.93vw, 19px);
-  font-weight: 320;
-  line-height: 1.85;
-  letter-spacing: 0.032em;
-}
-@media (max-width: 940px) {
-  .where {
-    column-gap: 13px;
-  }
-  .where .line-link {
-    gap: 3px;
-    letter-spacing: 0.02em;
-  }
-}
-@media (max-width: 760px) {
-  .choices {
-    position: static;
-  }
-  .choice-list,
-  .notice {
-    display: none;
-  }
-  .compact-choice {
-    display: grid;
-    align-items: center;
-    gap: 18px 4px;
-    grid-template-columns: auto auto;
-  }
-  .compact-choice h2 {
-    font-size: clamp(18px, 5.7vw, 31px);
-    letter-spacing: 0.04em;
-    line-height: 1.35;
-    margin: 0;
-  }
-  .compact-choice p {
-    justify-content: flex-end;
-    font-size: clamp(12px, 3.4vw, 16px);
-    gap: 5px;
-    letter-spacing: 0.009em;
-  }
-  .where {
-    margin: 0;
-    grid-column: 1/-1;
-    gap: 16px 5vw;
-    padding: 0;
-  }
-  .route-button {
-    min-height: 45px;
-    flex: 1;
-    justify-content: center;
-    letter-spacing: 0.07em;
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--navy);
-    border-radius: 44px;
-    background: var(--ivory);
-  }
-  .where .line-link {
-    font-size: 14px;
-    letter-spacing: 0.07em;
-  }
-  .resume {
-    margin-top: 9px;
-    font-size: 14px;
-    letter-spacing: 0.065em;
-  }
+.compact .choice-cta {
+  margin: 4px 0 12px;
+  gap: 4px 16px;
 }
 </style>

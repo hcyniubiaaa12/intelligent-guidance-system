@@ -25,6 +25,7 @@
         <section class="consult-title site-ui" aria-label="导诊工具">
           <div class="p-chat__topbar">
             <TitleReveal :rows="['导诊对话']"/>
+            <span class="p-chat__progress sr" role="status">{{ progressLabel }}</span>
             <div class="consult-controls">
               <button ref="menuEl" class="p-chat__menubtn" aria-label="打开会话列表"
                 aria-controls="patient-side" :aria-expanded="sideOpen" @click="sideOpen = true">
@@ -45,33 +46,6 @@
           </p>
           <p v-else-if="isEmpty" class="consult-note">请勿填写身份证号、电话等个人信息。</p>
         </section>
-
-        <ConsultSteps @map="visit.openTour">
-          <nav class="p-steps p-steps--top" aria-label="就诊进度">
-            <template v-for="(s, i) in steps" :key="s.n">
-              <span
-                v-if="i"
-                class="p-steps__link"
-                :class="{ 'p-steps__link--done': stepState(s.n - 1, stepOpts) === 'done' }"
-                aria-hidden="true"
-              />
-              <button
-                v-if="isStepClickable(s.n)"
-                type="button"
-                class="p-steps__item p-steps__item--btn"
-                :class="{ 'p-steps__item--now': stepState(s.n, stepOpts) === 'now', 'p-steps__item--done': stepState(s.n, stepOpts) === 'done' }"
-                :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined"
-                @click="onStepClick(s.n)"
-              ><span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>{{ s.label }}</button>
-              <span
-                v-else
-                class="p-steps__item"
-                :class="{ 'p-steps__item--now': stepState(s.n, stepOpts) === 'now', 'p-steps__item--done': stepState(s.n, stepOpts) === 'done' }"
-                :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined"
-              ><span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>{{ s.label }}</span>
-            </template>
-          </nav>
-        </ConsultSteps>
 
         <!-- 对话区：首屏选部位并补充描述，对话后为流式消息与底部输入 -->
         <div class="p-chat__main" :class="{ 'is-empty': isEmpty }">
@@ -347,13 +321,12 @@ import { loginDestination } from '../../utils/loginForm'
 import { useVisit } from '../../components/patient/visit/portal'
 import TitleReveal from '../../components/patient/visit/TitleReveal.vue'
 import { Icon } from '../../components/patient/visit/Icon'
-import ConsultSteps from '../../components/patient/visit/ConsultSteps.vue'
 import { pauseTurn, getRestriction, listDepts } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { visitSentence } from '../../utils/visitIndex'
 import { replaceDeclaredSentence } from '../../utils/bodyMap'
-import { guideStep, stepState, GUIDE_STEPS } from '../../utils/guideStage'
+import { guideStep, GUIDE_STEPS } from '../../utils/guideStage'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import { formatCountdown, MUTE_TICK_MS, normalizeRestriction } from '../../utils/muteState'
 import {
@@ -940,34 +913,12 @@ const isBooked = computed(() =>
     shown.value.some((e) => e.type === 'booking' || (e.type === 'card' && e.card?.booked))
   )
 )
-const stepOpts = computed(() => ({
-  current: guideStep({ hasConclusion: hasConclusion.value, isBooked: isBooked.value }),
-  complete: isBooked.value
-}))
-const steps = GUIDE_STEPS
-
-function isStepClickable(n) {
-  if (n === 2) return hasConclusion.value
-  if (n === 3) return (hasConclusion.value && !isReplay.value && !isBooked.value) || isBooked.value
-  return false
-}
-
-function onStepClick(n) {
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  const behavior = reduced ? 'auto' : 'smooth'
-  if (n === 2 && hasConclusion.value) {
-    const cards = threadEl.value?.querySelectorAll('.p-card')
-    cards?.[cards.length - 1]?.scrollIntoView({ behavior, block: 'start' })
-    return
-  }
-  if (n === 3) {
-    if (hasConclusion.value && !isReplay.value && !isBooked.value) {
-      goRegister(shown.value[lastCardIndex.value])
-      return
-    }
-    if (isBooked.value) showBookedDept(behavior)
-  }
-}
+// 对话采用单栏。读屏用户仍能听到就诊进度变化。
+const progressLabel = computed(() => {
+  if (isBooked.value) return '已挂号'
+  const current = guideStep({ hasConclusion: hasConclusion.value })
+  return GUIDE_STEPS.find(step => step.n === current)?.label
+})
 
 // 挂号后返回时定位到实际登记的科室。若原卡有提醒，先从提醒读起，底栏保留实际科室。
 function showBookedDept(behavior = 'auto') {
@@ -1496,7 +1447,8 @@ function goModifyRegister(bookingOrCardEntry) {
 function activateBooking() {
   if (opening.value || loginOpen.value || chat.streaming) return
   if (isReplay.value) return startNew()
-  if (hasConclusion.value) return onStepClick(3)
+  if (isBooked.value) return showBookedDept()
+  if (hasConclusion.value) return goRegister(shown.value[lastCardIndex.value])
   if (awaitingParts.value) {
     threadEl.value?.querySelector('.p-studio__starter')?.focus()
   } else inputEl.value?.focus()
@@ -1647,12 +1599,8 @@ onBeforeUnmount(() => {
 .p-chat__topbar { justify-content: space-between; gap: 10px; }
 @media (min-width: 961px) {
   .p-chat__stage:not(.is-intake) .p-chat__topbar { padding-bottom: 12px; }
-  @container chat-stage (max-height: 690px) {
-    .consult-note { margin: 4px 0 11px; }
-    .p-chat__main .p-chat__thread { padding-block: 14px; }
-  }
 }
-.p-chat__topbar .display { font-size: clamp(31px, 3.1vw, 65px); flex: none; }
+.p-chat__topbar .display { font-size: clamp(31px, 2.95vw, 48px); flex: none; }
 .consult-controls { gap: clamp(13px, 1.4vw, 28px); }
 .consult-controls > * {
   gap: 5px;
@@ -1687,6 +1635,7 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.p-chat__main.is-empty .p-chat__thread { container: intake / size; }
 .p-chat__main .p-composer {
   padding: 14px 0 0;
   position: relative;
@@ -1699,6 +1648,10 @@ onBeforeUnmount(() => {
   border-color: color-mix(in srgb, var(--navy) 38%, transparent);
 }
 @media (min-width: 961px) {
+  @container chat-stage (max-height: 690px) {
+    .consult-note { margin: 4px 0 11px; }
+    .p-chat__main .p-chat__thread { padding-block: 14px; }
+  }
   @container chat-stage (min-height: 560px) {
     .p-chat__main.is-empty .p-composer__input { padding: 18px 16px 16px 22px; min-height: 82px; font-size: 17px; }
     .p-chat__main.is-empty .p-composer__bar { padding: 10px 16px 18px 0; }
@@ -1710,7 +1663,7 @@ onBeforeUnmount(() => {
 .p-chat__main .p-chat__lock { padding-inline: 0; }
 .p-chat__main .p-ai__text { font-weight: 390; line-height: 1.9; }
 @media (max-width: 960px) {
-  .consult-title { border-bottom: none; }
+  .consult-title { padding-bottom: 6px; }
   .consult-note { display: none; }
   .consult-choice { margin: 1px 0; }
   .p-chat__main .p-chat__thread { padding: 17px 0; }
@@ -1986,8 +1939,7 @@ onBeforeUnmount(() => {
   .p-chat__main .p-composer__bar { padding-block: 5px; }
 }
 @container chat-stage (max-height: 345px) {
-  .consult-title:has(+ .consult-steps + .p-chat__main .p-composer__input:focus),
-  .consult-steps:has(+ .p-chat__main .p-composer__input:focus) { display: none; }
+  .consult-title:has(+ .p-chat__main .p-composer__input:focus) { display: none; }
 }
 @container chat-stage (max-height: 270px) {
   .p-chat__main .p-chat__thread { padding-block: 4px; }
@@ -1997,7 +1949,6 @@ onBeforeUnmount(() => {
 
 /* 横屏和虚拟键盘都可能让实际可用高度变小。主区按真实高度收紧。 */
 @container chat-stage (max-height: 500px) {
-  .p-chat .p-steps { padding-block: 0; min-height: 44px; }
   .p-chat .p-composer { padding-block: 4px max(4px, env(safe-area-inset-bottom)); }
   .p-chat .p-composer__input { max-height: min(90px, 18cqh); }
   .p-chat .p-composer__ctx { padding-block: 4px; flex-wrap: nowrap; overflow-x: auto; }

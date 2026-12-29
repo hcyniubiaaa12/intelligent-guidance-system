@@ -23,10 +23,10 @@
   --white: #ffffff;
   --sky: #73b5e9;
   --ease: cubic-bezier(.19,.76,.24,1);
-  --mast: clamp(80px, 10.65svh, 108px);
-  --strip: clamp(113px, 16.3svh, 166px);
-  --hero-margin: clamp(32px,4.71vw,126px);
-  --paper-margin: clamp(50px,6.92vw,152px);
+  --mast: clamp(72px, 10.44svh, 96px);
+  --strip: clamp(94px, 14.35svh, 132px);
+  --hero-margin: clamp(26px,5vw,64px);
+  --paper-margin: clamp(50px,5vw,64px);
 
   /* ---------- 1. 底色与浮层 ---------- */
   --bg: var(--paper);

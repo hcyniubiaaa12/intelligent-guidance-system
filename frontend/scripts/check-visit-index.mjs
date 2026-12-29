@@ -3,6 +3,12 @@ import { stateFromLocations, replaceDeclaredSentence } from '../src/utils/bodyMa
 import { previewDepartments, mapDepartments, matchCandidates } from '../src/utils/hospitalLocation.js'
 import {
   parts,
+  detailParts,
+  detailOf,
+  focusOf,
+  selectSymptom,
+  selectDepartment,
+  indexLinks,
   symptoms,
   indexDepts,
   visitDraft,
@@ -23,7 +29,16 @@ assert.deepEqual(visitDraft(), { locations: [], sentence: '', sample: '', depart
 assert.equal(visitDraft({ department: '骨科' }).sentence, '')
 assert.deepEqual(visitDraft({ sample: '咳嗽', area: 'head' }).locations, [])
 assert.deepEqual(visitDraft({ sample: 'constructor' }), visitDraft())
-for (const { id, name, words } of parts) {
+assert.deepEqual(visitDraft({ area: 'torso' }), visitDraft())
+assert.deepEqual(
+  detailOf('torso').map((p) => p.id),
+  ['chest', 'belly', 'back']
+)
+for (const part of detailParts) {
+  assert.equal(focusOf(part.id), part.parent)
+  assert.ok(detailOf(part.id).includes(part))
+}
+for (const { id, name, words } of [...parts, ...detailParts]) {
   const draft = visitDraft({ area: id })
   assert.equal(bodyName(id), name)
   assert.deepEqual(draft.locations, words)
@@ -32,10 +47,18 @@ for (const { id, name, words } of parts) {
   assert.equal(draft.department, '')
 }
 for (const [sample, item] of Object.entries(symptoms)) {
+  const symptom = selectSymptom(sample)
+  assert.deepEqual(
+    indexLinks(symptom),
+    item.names.map((name) => [sample, name])
+  )
   const draft = visitDraft({ sample, department: item.names[0] })
   assert.equal(draft.sentence, sample)
   assert.deepEqual(stateFromLocations(draft.locations).picked, item.words)
   for (const department of item.names) {
+    const pair = selectDepartment(department, symptom)
+    assert.equal(pair.sample, sample)
+    assert.deepEqual(indexLinks(pair), [[sample, department]])
     assert.ok(names.has(department))
     const row = findDepartment(guest, department)
     assert.ok(row?.preview, department)
@@ -49,6 +72,21 @@ for (const [sample, item] of Object.entries(symptoms)) {
     assert.equal(matchCandidates(guide.candidates, guest)[guide.initial].id, row.id)
   }
 }
+for (const name of names) {
+  const reverse = selectDepartment(name)
+  assert.equal(reverse.sample, '')
+  assert.equal(visitDraft(reverse).sentence, '')
+  assert.deepEqual(
+    indexLinks(reverse),
+    Object.entries(symptoms)
+      .filter(([, item]) => item.names.includes(name))
+      .map(([s]) => [s, name])
+  )
+}
+assert.deepEqual(indexLinks(null), [])
+assert.equal(selectSymptom('constructor'), null)
+assert.equal(selectDepartment('其他'), null)
+assert.equal(selectDepartment('风湿免疫科', selectSymptom('咳嗽')).sample, '')
 const change = { locations: ['左膝'], feelings: ['上下楼疼'], duration: '今天开始', sentence: '左膝不舒服。' }
 const sentence = visitSentence('膝盖疼', change)
 assert.equal(sentence, '左膝盖疼，上下楼疼，今天开始。')

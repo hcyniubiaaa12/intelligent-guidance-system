@@ -1,5 +1,5 @@
 <script setup>
-import { ref, nextTick, onBeforeUnmount } from 'vue'
+import { ref, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { number } from './content.js'
 import approach from '../../../assets/patient/visit/cardsCare.webp'
 import rooms from '../../../assets/patient/visit/spacesCare.webp'
@@ -7,7 +7,32 @@ import rooms from '../../../assets/patient/visit/spacesCare.webp'
 const props = defineProps({ items: { type: Array, required: true }, interiors: Boolean, title: String })
 const selected = ref(props.interiors ? 0 : 2)
 const buttons = ref([])
-let intent
+const group = ref(null)
+const seen = ref(false)
+const playing = ref(false)
+const autoplay = matchMedia('(min-width: 821px) and (prefers-reduced-motion: no-preference)')
+let observer,
+  visible = false,
+  intent
+function playback() {
+  playing.value = visible && autoplay.matches && !document.hidden
+}
+onMounted(() => {
+  observer = new IntersectionObserver(
+    ([entry]) => {
+      visible = entry.isIntersecting
+      if (visible) seen.value = true
+      playback()
+    },
+    { threshold: 0.16 }
+  )
+  observer.observe(group.value)
+  autoplay.addEventListener('change', playback)
+  document.addEventListener('visibilitychange', playback)
+})
+function advance() {
+  if (playing.value) selected.value = (selected.value + 1) % props.items.length
+}
 function leave() {
   clearTimeout(intent)
 }
@@ -48,11 +73,16 @@ function step(i, dir) {
   buttons.value[target]?.focus({ preventScroll: true })
   open(target)
 }
-onBeforeUnmount(leave)
+onBeforeUnmount(() => {
+  leave()
+  observer?.disconnect()
+  autoplay.removeEventListener('change', playback)
+  document.removeEventListener('visibilitychange', playback)
+})
 </script>
 
 <template>
-  <div class="stories" role="group" :aria-label="title" :class="{ gallery: interiors }">
+  <div ref="group" class="stories" role="group" :aria-label="title" :class="{ gallery: interiors, seen }">
     <button
       v-for="(item, i) of items"
       :key="item.title"
@@ -100,6 +130,12 @@ onBeforeUnmount(leave)
         <i aria-hidden="true"></i>
         <strong>{{ item.note }}</strong>
       </span>
+      <span
+        v-if="playing && selected === i"
+        class="progress-line"
+        aria-hidden="true"
+        @animationend.self="advance"
+      ></span>
       <span class="sr" :id="(interiors ? 'space-' : 'step-') + i">{{
         selected === i ? item.detail + ' ' + item.note : item.short
       }}</span>
@@ -110,11 +146,12 @@ onBeforeUnmount(leave)
 <style scoped>
 .stories {
   display: flex;
-  gap: clamp(14px, 1.47vw, 25px);
+  gap: clamp(14px, 1.52vw, 20px);
   margin: 31px 0 27px;
-  --height: clamp(435px, 37.1vw, 606px);
-  --gap: clamp(7px, 0.59vw, 11px);
-  --corner: clamp(21px, 1.78vw, 31px);
+  --height: clamp(435px, 40vw, 500px);
+  --gap: 8px;
+  --corner: 24px;
+  --pan: 0.7s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .story {
   position: relative;
@@ -127,7 +164,7 @@ onBeforeUnmount(leave)
   background: var(--ivory);
   color: var(--navy);
   text-align: left;
-  transition: flex-grow 0.75s var(--ease);
+  transition: flex-grow var(--pan);
 }
 .story[aria-expanded='true'] {
   flex-grow: 2.63;
@@ -144,8 +181,8 @@ onBeforeUnmount(leave)
   width: calc(100% - 2 * var(--gap));
   border-radius: calc(var(--corner) - var(--gap) + 1px);
   transition:
-    height 0.73s var(--ease),
-    width 0.73s var(--ease);
+    height var(--pan),
+    width var(--pan);
   container-type: size;
 }
 .photo-frame img {
@@ -175,8 +212,8 @@ onBeforeUnmount(leave)
   background: var(--ivory);
   color: var(--navy);
   z-index: 2;
-  font-size: clamp(13px, 1vw, 16px);
-  width: clamp(38px, 3vw, 50px);
+  font-size: 14px;
+  width: 40px;
   aspect-ratio: 1;
 }
 .brief,
@@ -196,7 +233,7 @@ onBeforeUnmount(leave)
 .brief b,
 .story-detail b {
   display: block;
-  font-size: clamp(17px, 1.28vw, 24px);
+  font-size: 17px;
   font-weight: 430;
   letter-spacing: 0.095em;
 }
@@ -205,7 +242,7 @@ onBeforeUnmount(leave)
   text-wrap: balance;
   margin-top: 9px;
   color: var(--muted);
-  font-size: clamp(14px, 1.06vw, 20px);
+  font-size: 15px;
   font-weight: 350;
   line-height: 1.73;
   letter-spacing: 0.01em;
@@ -223,7 +260,8 @@ onBeforeUnmount(leave)
   right: 4.5%;
   color: var(--ivory);
   opacity: 0;
-  transform: translateX(24px);
+  transform: translateX(14px);
+  filter: blur(7px);
   transition:
     opacity 0.12s,
     transform 0.2s var(--ease);
@@ -231,19 +269,21 @@ onBeforeUnmount(leave)
 .story[aria-expanded='true'] .story-detail {
   opacity: 1;
   transform: none;
+  filter: none;
   transition:
-    opacity 0.35s ease 0.32s,
-    transform 0.56s var(--ease) 0.24s;
+    opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.26s,
+    filter 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.26s,
+    transform 0.71s var(--ease) 0.24s;
 }
 .story-detail b {
-  font-size: clamp(23px, 1.95vw, 36px);
+  font-size: 26px;
   font-weight: 340;
   margin-bottom: 18px;
 }
 .story-detail span {
   display: block;
   text-wrap: pretty;
-  font-size: clamp(15px, 1.17vw, 21px);
+  font-size: 16px;
   font-weight: 330;
   line-height: 1.75;
   letter-spacing: 0.018em;
@@ -258,7 +298,7 @@ onBeforeUnmount(leave)
 }
 .story-detail strong {
   font-weight: 440;
-  font-size: clamp(15px, 1.18vw, 22px);
+  font-size: 16px;
   line-height: 1.62;
   display: block;
 }
@@ -268,7 +308,7 @@ onBeforeUnmount(leave)
   background: var(--navy);
   z-index: -1;
   transform: translateY(75.2%);
-  transition: transform 0.79s var(--ease);
+  transition: transform var(--pan);
 }
 .story[aria-expanded='true'] .swells {
   transform: translateY(-18%);
@@ -279,7 +319,7 @@ onBeforeUnmount(leave)
   bottom: calc(100% - 3px);
   transform-origin: bottom;
   width: 170%;
-  height: clamp(45px, 4vw, 80px);
+  height: clamp(40px, 4vw, 62px);
   left: -15%;
   fill: var(--navy);
   animation: tide 11s ease-in-out infinite alternate;
@@ -303,6 +343,46 @@ onBeforeUnmount(leave)
   }
   to {
     transform: translateX(-28%) scaleY(1.15);
+  }
+}
+.progress-line {
+  display: block;
+  position: absolute;
+  left: 52.2%;
+  right: 4.5%;
+  bottom: 22px;
+  height: 1px;
+  background: var(--ivory);
+  transform-origin: left;
+  animation: fill-line 5s linear both;
+}
+.stories:is(:hover, :focus-within) .progress-line {
+  animation-play-state: paused;
+}
+@keyframes fill-line {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stories.seen .story {
+    animation: story-arrive 0.8s var(--ease) backwards;
+  }
+  .stories.seen .story:nth-child(2) {
+    animation-delay: 0.095s;
+  }
+  .stories.seen .story:nth-child(3) {
+    animation-delay: 0.19s;
+  }
+}
+@keyframes story-arrive {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(19px);
   }
 }
 @media (min-width: 821px) and (max-width: 1040px) {

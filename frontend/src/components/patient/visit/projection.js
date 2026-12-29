@@ -1,63 +1,56 @@
-// 正反面静态图和 WebGL 人体图使用同一组相机参数和标注，避免加载或降级时错位。
-export const fullBody = { span: 18.45, y: -0.12, angle: 0 }
+// 与 figure.bin 相同的模型坐标。静态帧和 WebGL 共用投影，避免初始化时标注跳位。
+export const fullBody = { span: 18.45, y: -0.12, angle: 0.205 }
+export const restingAngle = (back) => (back ? Math.PI : fullBody.angle)
 const joints = {
-  head: [0.58, 7.41, 0.62],
-  neck: [0.8, 5.64, 0.48],
-  chest: [1.02, 4.03, 0.74],
-  belly: [0.52, 1.96, 1.0],
-  arm: [3.14, 0.33, 0.19],
-  leg: [1.18, -3.57, 0.16],
-  back: [0.85, 2.07, -0.8]
+  head: [0.67, 7.64, 0.82],
+  neck: [0.52, 5.77, 0.53],
+  torso: [1.16, 3.21, 0.57],
+  arm: [3.2, 1.49, 0.03],
+  leg: [1.24, -3.51, 0.19],
+  back: [0.79, 3.21, -0.74],
+  chest: [1.14, 4.22, 0.91],
+  belly: [0.85, 1.86, 0.92],
+  eye: [0.46, 7.49, 1.09],
+  ear: [-0.8, 7.2, 0.11],
+  nose: [0.16, 7.17, 1.38],
+  throat: [-0.35, 5.97, 0.72],
+  nape: [0.43, 5.86, 0.62],
+  shoulder: [1.52, 5.36, 0.24],
+  hand: [3.84, -0.52, 0.29],
+  knee: [1.18, -3.92, 0.47],
+  foot: [1.25, -8.12, 0.52],
+  upper: [0.64, 2.64, 0.84],
+  lower: [-0.69, 1.42, 0.87],
+  waist: [1, 1.82, -0.77],
+  dorsal: [1.18, 4, -0.64]
 }
-
-const compactJoints = {
-  ...joints,
-  arm: [2.49, 2.65, 0.17],
-  belly: [0.52, 1.58, 1.0],
-  back: [0.8, 1.63, -0.7],
-  chest: [1, 4.23, 0.78]
-}
-
-export function createProjection(root) {
-  const anchors = Array.from(root.querySelectorAll('[data-joint]')).map((el) => ({
-    el,
-    key: el.dataset.joint
-  }))
-
+export function createProjection(root, picker = false) {
+  const anchors = Array.from(root.querySelectorAll('[data-joint]'), (el) => ({ el, key: el.dataset.joint }))
   return (width, height, state = fullBody, view = '') => {
     const ratio = width / height
-    const span = Math.max(state.span, (view ? 8.6 : 13.3) / ratio)
-    const compact = width < 490 || height < 512
-    const mid = view || compact ? 0.5 : 0.432
-    root.parentElement.style.setProperty('--mid', mid * 100 + '%')
-    root.style.setProperty('--footprint', Math.max(0, height * (0.5 - 9.225 / span)) + 'px')
-
+    const compact = width < 540
+    const mid = picker || compact ? 0.5 : 0.437
+    // 手部靠近外缘。竖屏平板放大后仍须给引线和标签预留横向空间。
+    const minWidth = view === 'arm' ? 11.85 : view ? 9.8 : 13.3
+    const span = Math.max(state.span, minWidth / ratio)
+    root.style.setProperty('--mid', mid * 100 + '%')
+    if (picker) return { span, mid }
     const c = Math.cos(state.angle),
       sn = Math.sin(state.angle)
-    if (!view)
-      for (const { el, key } of anchors) {
-        const [x, y, z] = (compact ? compactJoints : joints)[key]
-        const x0 = ((x * Math.abs(c) + z * sn) * height) / span + mid * width
-        const y0 = height * (0.5 - (y - state.y) / span)
-        const left = compact && ['neck', 'arm'].includes(key)
-        // Labels stay in the viewport as the 3D body turns. Narrow screens alternate sides.
-        const delta = left ? (-(x * Math.abs(c)) * 2 * height) / span : 0
-        const bodyX = x0 + delta
-        const margin = width < 490 ? 64 : 96
-        const end = compact
-          ? left
-            ? Math.max(margin, bodyX - 54)
-            : Math.min(width - margin, Math.max(width * 0.73, bodyX + 40))
-          : Math.min(
-              width - 97,
-              mid * width + ((key === 'arm' ? 5.95 : key === 'leg' ? 4.43 : 4.1) * height) / span
-            )
-        el.style.setProperty('--pin', Math.round(bodyX) + 'px')
-        el.style.setProperty('--row', Math.round(y0) + 'px')
-        el.style.setProperty('--reach', Math.max(5, Math.abs(end - bodyX)) + 'px')
-        el.classList.toggle('pin-left', left)
-      }
-
+    const scale = height / span
+    for (const { el, key } of anchors) {
+      const [x, y, z] = joints[key]
+      const sx = (x * Math.abs(c) + z * sn) * scale + mid * width
+      const sy = height * (0.5 - (y - state.y) / span)
+      const left = x < 0
+      const reach = Math.max(6, Math.min(view ? 48 : 34, (left ? sx : width - sx) - (compact ? 69 : 86)))
+      const offset = key === 'eye' ? -18 : key === 'nose' ? 18 : 0
+      el.classList.toggle('pin-left', left)
+      el.style.setProperty('--lift', offset + 'px')
+      el.style.setProperty('--pin', Math.round(sx) + 'px')
+      el.style.setProperty('--row', Math.round(sy + offset) + 'px')
+      el.style.setProperty('--reach', Math.round(reach) + 'px')
+    }
     return { mid, span }
   }
 }

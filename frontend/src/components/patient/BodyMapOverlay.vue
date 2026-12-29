@@ -344,9 +344,9 @@ onBeforeUnmount(() => {
 .p-map__pointer.is-on { color: var(--leaf-deep); }
 .p-map__count { font-size: 12px; font-weight: 600; color: var(--leaf-deep); background: var(--leaf-soft); padding: 2px 10px; border-radius: var(--r-full); border: 1px solid var(--leaf-line); }
 /* 选择前后图高保持稳定，适配窄屏时只显示一个方向。 */
-.p-map__canvas { flex: none; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; background-image: var(--canvas-grid), var(--canvas-bg); background-size: 20px 20px, auto; border-radius: var(--r-md); border: 1px solid var(--line); }
+.p-map__canvas { flex: none; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; background: var(--navy); border-radius: var(--r-md); border: 1px solid var(--line); }
 .p-map__face { display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 0; gap: 8px; }
-.p-map__face .p-body { flex: none; width: auto; max-width: 100%; height: clamp(216px, calc(100dvh - 472px), 418px); aspect-ratio: 200 / 420; margin: auto; }
+.p-map__face .p-body { flex: none; width: auto; max-width: 100%; height: clamp(245px, calc(100dvh - 427px), 450px); aspect-ratio: 532 / 738; margin: auto; }
 .p-map__fig > :not(.p-map__canvas) { flex-shrink: 0; }
 .p-map__canvas { overflow: hidden; }
 .p-map__box .p-overlay__title:focus { outline: none; }
@@ -355,9 +355,9 @@ onBeforeUnmount(() => {
 .p-map__face figcaption.is-on { background: var(--leaf); border-color: var(--leaf-deep); color: var(--on-accent); box-shadow: 0 2px 8px var(--leaf-glow); }
 .p-map__legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px 20px; color: var(--ink-2); font-size: 12px; }
 .p-map__legend span { display: inline-flex; align-items: center; gap: 8px; }
-.p-map__legend i { width: 10px; height: 10px; border-radius: var(--r-full); background: var(--body-skin); border: 1.5px solid var(--body-gap); }
+.p-map__legend i { width: 10px; height: 10px; border-radius: var(--r-full); background: var(--ivory); border: 1.5px solid var(--body-gap); }
 .p-map__legend i.is-selected { background: var(--body-sel); border-color: var(--body-sel); }
-.p-map__legend i.is-active { background: none; border: 2px solid var(--body-sel-deep); }
+.p-map__legend i.is-active { background: var(--body-sel); border: 2px solid var(--gold); }
 .p-map__legend i.is-disabled { border-radius: 2px; background: repeating-linear-gradient(135deg, var(--body-skin) 0 3px, var(--line-2) 3px 4px); }
 .p-map__global { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
 .p-map__global .p-map__hint { width: 100%; margin: 0; }

@@ -95,7 +95,7 @@ const router = createRouter({
 
 // 路由守卫：未登录跳登录；admin 路由校验 ROLE_ADMIN
 router.beforeEach((to) => {
-  if (to.name === 'home' && ['#chat', '#clinic', '#departments', '#records'].includes(to.hash)) {
+  if (to.name === 'home' && ['#chat', '#departments', '#records'].includes(to.hash)) {
     return { name: to.hash.slice(1), replace: true }
   }
   const user = useUserStore()

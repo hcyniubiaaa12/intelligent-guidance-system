@@ -494,12 +494,18 @@ check('结论卡信息层级：警报与档案独立前置，去挂号先于参�
   assert.match(footHtml, /v-if="citesOpen"[\s\S]*card\.cites/, 'ConclusionCard.vue .p-conc__foot 须用 v-if="citesOpen" 折叠 card.cites')
 })
 
-check('单进度指示防双条：步进条统一来自 guideStage，结论卡禁止重复呈现步骤条', () => {
+check('导诊单栏：对话播报当前进度，确认页渲染唯一步骤条，二者共用 guideStage', () => {
   for (const relPath of ['src/views/patient/Chat.vue', 'src/views/patient/SimRegister.vue']) {
     const src = readFileSync(join(FRONTEND_DIR, relPath), 'utf8')
     assert.match(src, /from\s+['"][^'"]*guideStage['"]/, `${relPath} 必须引入 utils/guideStage`)
     assert.match(src, /\bGUIDE_STEPS\b/, `${relPath} 必须使用 GUIDE_STEPS`)
-    assert.match(src, /class="p-steps\b/, `${relPath} 必须渲染 .p-steps 步进条`)
+    assert.doesNotMatch(src, /<ConsultSteps\b|consult-campus/, '导诊与挂号不可重复添加侧栏')
+    if (relPath.endsWith('/Chat.vue')) {
+      assert.match(src, /p-chat__progress[^>]*role="status"/, '对话页须以无障碍状态播报进度')
+      assert.doesNotMatch(src, /class="p-steps\b/, '对话页不放步骤条')
+    } else {
+      assert.match(src, /class="p-steps\b/, '确认挂号页保留步骤条')
+    }
   }
   const card = readFileSync(join(FRONTEND_DIR, 'src/components/patient/ConclusionCard.vue'), 'utf8')
   assert.equal(/\bp-band\b|\bp-steps\b|\bGUIDE_STEPS\b/.test(card), false, 'ConclusionCard.vue 禁止复现步骤条或 p-band')

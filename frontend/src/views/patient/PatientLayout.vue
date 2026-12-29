@@ -5,6 +5,7 @@ import { useUserStore } from '../../stores/user'
 import { loginDestination } from '../../utils/loginForm'
 import { provideVisit } from '../../components/patient/visit/portal'
 import { Icon } from '../../components/patient/visit/Icon'
+import { vReveal } from '../../components/patient/visit/scrollMotion'
 import { pages } from '../../components/patient/visit/content'
 import '../../styles/patient.css'
 import '../../styles/visit.css'
@@ -26,21 +27,21 @@ const page = computed(() => (route.name === 'login' ? 'chat' : route.name))
 const publicPage = computed(() => ['home', 'clinic', 'departments'].includes(page.value))
 const header = ref(null),
   main = ref(null)
-const homeSections = ['symptoms', 'guide']
+const homeSections = ['symptoms', 'guide', 'clinic']
 const activeNav = ref(page.value)
 const reduced = matchMedia('(prefers-reduced-motion:reduce)')
 const smooth = () => (reduced.matches ? 'instant' : 'smooth')
 const reading = ref(false)
-const desktop = matchMedia('(min-width:821px)')
+const autoHide = () => !reduced.matches && ['clinic', 'home'].includes(page.value)
 let lastY = 0
 function revealNearTop(e) {
   if (e.pointerType === 'mouse' && e.clientY < 14) reading.value = false
 }
 function section() {
   const y = Math.max(0, scrollY)
-  if (!desktop.matches || y < 100 || y < lastY - 3) reading.value = false
-  else if (y > lastY + 3 && ['clinic', 'home'].includes(page.value)) reading.value = true
-  lastY = y
+  if (!autoHide() || y < 100 || y < lastY - 3) reading.value = false
+  else if (y > lastY + 3) reading.value = true
+  if (Math.abs(y - lastY) > 3 || y === 0) lastY = y
   if (page.value === 'home') {
     activeNav.value = homeSections.reduce((active, id) => {
       const section = document.getElementById('visit-' + id)
@@ -52,17 +53,21 @@ function section() {
 function href(id) {
   if (id === 'home') return '/'
   if (homeSections.includes(id)) return '/#' + id
-  if (id === 'spaces') return '/clinic#spaces'
+  if (id === 'hospitalDetails') return '/clinic'
+  if (id === 'spaces' || id === 'faq') return '/clinic#' + id
   return '/' + id
 }
 function go(name) {
   menu.value?.close()
   if (name === 'chat') {
     if (content.value?.activateBooking) return content.value.activateBooking()
-    if (activeNav.value === 'symptoms' && state.selection) {
-      return book(state.selection.department, state.selection.sample)
+    // 点击顶部入口时浏览器可能先将隐藏的顶栏滚回视口。
+    // 使用患者最后一次明确的选择，避免把滚动位置当作部位声明。
+    if (page.value === 'home' && state.selection) {
+      const { department, sample, source } = state.selection
+      return book(source === 'department' ? department : '', sample)
     }
-    return book('', '', activeNav.value === 'home' ? state.area : '')
+    return book('', '', page.value === 'home' && state.area !== 'torso' ? state.area : '')
   }
   const path = href(name)
   if (route.fullPath === path) enter(route.hash)
@@ -73,20 +78,19 @@ async function enter(hash, instant = false) {
   if (!main.value || hash !== route.hash) return
   const name = hash.slice(1)
   const block =
-    homeSections.includes(name) || name === 'spaces' ? document.getElementById('visit-' + name) : null
-  reading.value = !!block && desktop.matches
+    homeSections.includes(name) || name === 'spaces' || name === 'faq'
+      ? document.getElementById('visit-' + name)
+      : null
   if (block || (!instant && !loginOpen.value)) (block || main.value).focus({ preventScroll: true })
   // 直达页面锚点时，先让标题字形和前面的区块完成排版。
   if (block && instant) {
     await document.fonts.ready
     if (!block.isConnected || route.hash !== hash) return
   }
-  const top = block
-    ? Math.max(
-        0,
-        scrollY + block.getBoundingClientRect().top - (desktop.matches ? 0 : header.value.offsetHeight)
-      )
-    : 0
+  const anchor = block ? scrollY + block.getBoundingClientRect().top : 0
+  // 下滑时收起导航。向上返回或关闭动态效果时，为可见顶栏留出高度。
+  reading.value = !!block && autoHide() && anchor > scrollY + 3
+  const top = Math.max(0, anchor - (reading.value ? 0 : header.value.offsetHeight))
   scrollTo({ top, behavior: instant ? 'instant' : smooth() })
   section()
 }
@@ -138,7 +142,8 @@ watch(
     menu.value?.close()
     profileOpen.value = loginOpen.value = false
     if (!route.matched.some((record) => record.name === 'patient')) return
-    const label = pages.find((p) => p[0] === page.value)?.[1] || '确认挂号'
+    const label =
+      page.value === 'records' ? '就诊记录' : pages.find((p) => p[0] === page.value)?.[1] || '确认挂号'
     document.title = (route.name === 'login' ? '登录' : label) + ' · 智能导诊'
     if (isTour(hash) && route.name !== 'login') {
       state.hospital = { demo: user.isGuest || hash === '#hospital-demo' }
@@ -198,32 +203,41 @@ onBeforeUnmount(() => {
       </div>
     </header>
     <dialog class="site-menu site-ui" ref="menu" aria-label="就诊菜单" @click.self="menu.close()">
-      <section>
-        <div class="menu-label">
-          <span class="kicker">就诊服务</span
-          ><button class="round" aria-label="关闭菜单" autofocus @click="menu.close()">
-            <Icon name="X" size="25" />
-          </button>
-        </div>
-        <nav aria-label="全部页面">
+      <div class="wide menu-label">
+        <a class="identity" href="/" @click.prevent="go('home')" aria-label="返回首页">
+          <b>智能<span>导诊</span></b
+          ><small>CARE GUIDE</small>
+        </a>
+        <button class="close-menu" aria-label="关闭菜单" autofocus @click="menu.close()">
+          关闭 <Icon name="X" size="20" />
+        </button>
+      </div>
+      <section class="wrap menu-groups">
+        <nav aria-label="全部页面" class="menu-pages">
           <a
-            v-for="[id, label, en] in pages"
+            v-for="[id, label] in pages"
             :key="id"
             :href="href(id)"
             @click.prevent="go(id)"
             :aria-current="activeNav === id ? 'page' : null"
+            >{{ label }}</a
           >
-            {{ label }}<small>{{ en }}</small
-            ><Icon name="ArrowUpRight" />
-          </a>
         </nav>
-        <div class="visit-actions">
-          <button class="line-link" @click="menuAction('map')">3D 医院导览 <Icon name="ArrowRight" /></button>
+        <nav aria-label="院内导览" class="menu-group">
+          <p class="kicker">院内导览</p>
+          <button @click="menuAction('map')">3D 医院导览 <Icon name="ArrowUpRight" size="17" /></button>
+          <RouterLink to="/departments?building=outpatient" @click="menu.close()">门诊楼科室</RouterLink>
+          <RouterLink to="/departments?building=emergency" @click="menu.close()">急诊楼科室</RouterLink>
+          <a href="/clinic#spaces" @click.prevent="go('spaces')">院内空间</a>
+        </nav>
+        <div class="menu-group">
+          <p class="kicker">就诊服务</p>
+          <a href="/clinic#faq" @click.prevent="go('faq')">常见问题</a>
           <template v-if="page !== 'chat'">
-            <button v-if="user.isGuest" class="line-link" @click="menuAction('login')">登录 / 注册</button>
+            <button v-if="user.isGuest" @click="menuAction('login')">登录 / 注册</button>
             <template v-else>
-              <button class="line-link" @click="menuAction('profile')">健康档案</button>
-              <button class="line-link" @click="menuAction('logout')">退出登录</button>
+              <button @click="menuAction('profile')">健康档案</button>
+              <button @click="menuAction('logout')">退出登录</button>
             </template>
           </template>
         </div>
@@ -237,22 +251,31 @@ onBeforeUnmount(() => {
     </main>
     <footer v-if="publicPage" class="foot site-ui">
       <div class="wrap">
-        <div class="foot-primary">
+        <div v-if="page !== 'home'" class="foot-primary">
           <div>
             <p class="kicker">预约挂号</p>
             <h2>还有疑问？<strong>从对话开始</strong></h2>
           </div>
           <a class="book-now" href="/chat" @click.prevent="go('chat')"><span>预约挂号</span></a>
         </div>
-        <div class="foot-links">
+        <nav class="foot-links" aria-label="页尾导航" v-reveal>
           <a href="/#symptoms" @click.prevent="go('symptoms')">症状索引</a>
           <a href="/departments" @click.prevent="go('departments')">科室导航</a>
-          <a href="/clinic" @click.prevent="go('clinic')">走进医院</a>
+          <a href="/#clinic" @click.prevent="go('clinic')">走进医院</a>
           <button @click="openTour">3D 医院导览</button>
-          <a href="/records" @click.prevent="go('records')">就诊记录</a>
-          <button class="back-top" @click="go(page)">回到顶部 <Icon name="ArrowUp" size="16" /></button>
+          <a href="/clinic#spaces" @click.prevent="go('spaces')">院内空间</a>
+          <a href="/clinic#faq" @click.prevent="go('faq')">常见问题</a>
+        </nav>
+        <div class="foot-base">
+          <a class="identity" href="/" @click.prevent="go('home')" aria-label="返回首页">
+            <b>智能<span>导诊</span></b
+            ><small>CARE GUIDE</small>
+          </a>
+          <p class="fine">图片由 AI 生成，院区及路线均为示意。系统仅记录导诊和挂号选择，不分配医院号源。</p>
+          <button class="back-top" @click="go(page === 'clinic' ? 'hospitalDetails' : page)">
+            <span><Icon name="ArrowUp" size="16" /></span> 回到顶部
+          </button>
         </div>
-        <p class="fine">图片由 AI 生成，院区及路线均为示意。系统仅记录导诊和挂号选择，不分配医院号源。</p>
       </div>
     </footer>
     <HospitalGuide
@@ -266,15 +289,3 @@ onBeforeUnmount(() => {
     <HealthProfileOverlay v-if="profileOpen" :open="profileOpen" @update:open="profileOpen = false" />
   </div>
 </template>
-<style scoped>
-.visit-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 24px;
-}
-.visit-actions .line-link {
-  font-size: 14px;
-  letter-spacing: 0.04em;
-}
-</style>

@@ -1,264 +1,287 @@
 <script setup>
-import { ref, computed, watch, onMounted, nextTick, onBeforeUnmount } from 'vue'
-import { indexNames, indexDepts, symptoms } from '../../../utils/visitIndex'
-import { Icon } from './Icon'
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick, toRef, useId } from 'vue'
+import {
+  indexNames,
+  indexDepts,
+  indexLinks,
+  selectSymptom,
+  selectDepartment
+} from '../../../utils/visitIndex'
 import Candidates from './Candidates.vue'
+import { Icon } from './Icon'
 import { useVisit } from './portal'
-const visit = useVisit()
-const emit = defineEmits(['inspect'])
+
+const { state, go } = useVisit()
 const groupStarts = { 头痛: '头部与颈肩', 咳嗽: '胸腹部', 皮肤发痒: '皮肤与腰腿' }
-const internal = indexDepts.filter((name) => name.endsWith('内科') || name === '风湿免疫科')
-const specialty = indexDepts.filter((name) => !internal.includes(name))
-const departmentNames = [...internal, ...specialty]
-const symptom = ref(visit.state.selection?.sample || '咳嗽')
-const related = computed(() => symptoms[symptom.value].names)
-const chosen = ref(
-  related.value.includes(visit.state.selection?.department)
-    ? visit.state.selection.department
-    : related.value[0]
-)
-const grid = ref()
-const lines = ref([])
-function remember(sample = visit.state.selection?.sample || '') {
-  visit.state.selection = { sample, department: chosen.value }
-  if (matchMedia('(max-width:760px)').matches) nextTick(revealChoice)
+const deptStarts = { 消化内科: '内科', 骨科: '其他专科' }
+const selection = toRef(state, 'selection')
+const pairs = computed(() => indexLinks(selection.value))
+const mobile = matchMedia('(max-width:820px)')
+const compact = ref(mobile.matches)
+const grid = ref(null)
+const paths = ref([])
+const marker = 'endpoint-' + useId()
+let observer, trigger
+
+function choose(name, event) {
+  if (event) trigger = event.currentTarget
+  state.area = ''
+  selection.value = selectDepartment(name, selection.value)
 }
-// Bring the destination into view on short phones, keeping both ends of the line visible.
-function revealChoice() {
-  const root = grid.value?.closest('.visit-index')
-  if (!root) return
-  const bottom = root.querySelector('.index-right').getBoundingClientRect().bottom
-  const first = Math.min(
-    ...Array.from(
-      grid.value.querySelectorAll('.sym-active,.is-related'),
-      (el) => el.getBoundingClientRect().top
-    )
-  )
-  const room = first - (document.querySelector('.mast')?.offsetHeight || 0) - 10
-  const amount = Math.min(room, bottom - innerHeight)
-  if (amount > 1)
+function change(name, event) {
+  trigger = event.currentTarget
+  state.area = ''
+  selection.value = selection.value?.sample === name ? null : selectSymptom(name)
+  if (compact.value && selection.value) nextTick(reveal)
+}
+function clear() {
+  selection.value = null
+  if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+}
+function reveal() {
+  const button = grid.value?.querySelector('.sym-active')
+  const detail = grid.value?.querySelector('.choices')
+  if (!button || !detail) return
+  const top = button.getBoundingClientRect().top - (document.querySelector('.mast')?.offsetHeight || 0) - 12
+  const bottom = detail.getBoundingClientRect().bottom - innerHeight + 14
+  const amount = top < 0 ? top : Math.min(top, Math.max(0, bottom))
+  if (Math.abs(amount) > 1)
     scrollBy({
       top: amount,
-      behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth'
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
     })
 }
-function change(s) {
-  symptom.value = s
-  chosen.value = related.value[0]
-  remember(s)
-}
 function draw() {
-  if (!grid.value) return
-  const bounds = grid.value.getBoundingClientRect()
-  const a = grid.value.querySelector('.sym-active span')?.getBoundingClientRect()
-  if (!a) return
-  lines.value = [...grid.value.querySelectorAll('.is-related i')].map((el) => {
-    const b = el.getBoundingClientRect()
-    const x = Math.round(a.right - bounds.left + 8),
+  if (!grid.value || compact.value || !pairs.value.length) {
+    paths.value = []
+    return
+  }
+  const root = grid.value
+  const bounds = root.getBoundingClientRect()
+  paths.value = pairs.value.map(([name, dept]) => {
+    const a = root.querySelector('[data-symptom="' + name + '"] span').getBoundingClientRect()
+    const b = root.querySelector('[data-dept="' + dept + '"] span').getBoundingClientRect()
+    const x = Math.round(a.right - bounds.left + 12),
       y = Math.round(a.top + a.height / 2 - bounds.top)
-    const x2 = Math.round(b.left - bounds.left - 5),
+    const x2 = Math.round(b.left - bounds.left - 13),
       y2 = Math.round(b.top + b.height / 2 - bounds.top)
-    const k = Math.round((x2 - x) * 0.53)
-    return 'M' + x + ',' + y + ' C' + (x + k) + ',' + y + ' ' + (x2 - k) + ',' + y2 + ' ' + x2 + ',' + y2
+    const mid = Math.round((x + x2) / 2)
+    return 'M' + x + ' ' + y + ' C' + mid + ' ' + y + ' ' + mid + ' ' + y2 + ' ' + x2 + ' ' + y2
   })
 }
-function choose(d) {
-  // A directory lookup must leave the patient's symptom and suggestion intact.
-  if (!related.value.includes(d)) return emit('inspect', d)
-  chosen.value = d
-  remember()
+function resize() {
+  compact.value = mobile.matches
 }
-let observer
 onMounted(() => {
+  mobile.addEventListener('change', resize)
   observer = new ResizeObserver(draw)
   observer.observe(grid.value)
   document.fonts.ready.then(draw)
 })
-onBeforeUnmount(() => observer?.disconnect())
-watch(symptom, () => nextTick(draw))
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  mobile.removeEventListener('change', resize)
+})
+watch([pairs, compact], draw, { flush: 'post' })
 </script>
-
 <template>
-  <section id="visit-symptoms" class="sym-index visit-index" tabindex="-1" aria-labelledby="sym-title">
+  <section id="visit-symptoms" class="visit-index" tabindex="-1" aria-labelledby="sym-title">
     <div class="index-left">
-      <div class="eyebrow">症状索引</div>
+      <div class="kicker">症状索引</div>
       <h2 id="sym-title">从症状 <strong>找科室</strong></h2>
-      <p>点选常见症状，沿连线查看相关科室。<span>仅供参考。</span></p>
+      <p class="index-intro">点选常见症状，查看相关科室和位置。<br />科室关联仅供参考。</p>
       <div class="match-grid" ref="grid">
         <div class="matrix-col">
-          <h3>常见症状</h3>
+          <h3 class="sr">常见症状</h3>
+          <Candidates
+            v-if="compact && selection && !selection.sample"
+            :selection="selection"
+            compact
+            @clear="clear"
+          />
           <template v-for="name in indexNames" :key="name">
             <h4 v-if="groupStarts[name]">{{ groupStarts[name] }}</h4>
             <button
-              :aria-pressed="symptom === name"
-              :class="{ 'sym-active': symptom === name }"
-              @click="change(name)"
+              :class="{ 'sym-active': selection?.sample === name, linked: pairs.some(([s]) => s === name) }"
+              :data-symptom="name"
+              :aria-pressed="selection?.sample === name"
+              :aria-expanded="compact ? selection?.sample === name : undefined"
+              @click="change(name, $event)"
             >
-              <span>{{ name }}</span
-              ><i></i>
+              <span>{{ name }}</span>
             </button>
+            <Candidates
+              v-if="compact && selection?.sample === name"
+              compact
+              :selection="selection"
+              @choose="choose"
+              @clear="clear"
+            />
           </template>
         </div>
-        <div class="matrix-col">
+        <div class="matrix-col dept-col" v-if="!compact">
           <h3>候选科室</h3>
-          <template v-for="name in departmentNames" :key="name">
-            <h4 v-if="name === internal[0]">内科</h4>
-            <h4 v-if="name === specialty[0]">其他专科</h4>
+          <template v-for="name in indexDepts" :key="name">
+            <h4 v-if="deptStarts[name]">{{ deptStarts[name] }}</h4>
             <button
-              :aria-pressed="name === chosen"
-              :class="{ 'is-related': related.includes(name), 'is-current': name === chosen }"
-              @click="choose(name)"
+              :data-dept="name"
+              :class="{ linked: pairs.some(([, d]) => d === name) }"
+              :aria-pressed="selection?.department === name"
+              @click="choose(name, $event)"
             >
-              <i></i>{{ name }}
+              <span>{{ name }}</span>
             </button>
           </template>
-          <button class="find-all" @click="$router.push('/departments')">
-            全部科室<Icon name="ArrowUpRight" size="16" />
-          </button>
         </div>
-        <svg aria-hidden="true" class="relation" width="100%" height="100%" :key="symptom">
+        <svg v-if="!compact" aria-hidden="true" class="relation" width="100%" height="100%">
+          <defs>
+            <marker
+              :id="marker"
+              markerWidth="5"
+              markerHeight="5"
+              refX="2.5"
+              refY="2.5"
+              markerUnits="userSpaceOnUse"
+            >
+              <rect width="5" height="5" fill="currentColor" />
+            </marker>
+          </defs>
           <path
-            v-for="d in lines"
+            v-for="(d, i) in paths"
             :key="d"
             :d="d"
+            pathLength="1"
             fill="none"
             stroke="currentColor"
             stroke-width="1"
-            pathLength="1"
+            :marker-start="'url(#' + marker + ')'"
+            :marker-end="'url(#' + marker + ')'"
+            :style="{ animationDelay: i * 95 + 'ms' }"
           />
         </svg>
       </div>
+      <a class="line-link" href="/departments" @click.prevent="go('departments')"
+        >全部科室 <Icon name="ArrowUpRight" size="16"
+      /></a>
     </div>
-    <div class="index-right">
-      <Candidates
-        v-bind="{ symptom, related, chosen }"
-        :selection="visit.state.selection"
-        @choose="choose"
-        @map="visit.map"
-        @book="visit.book"
-      />
-    </div>
+    <aside class="index-right" v-if="!compact" aria-label="科室位置">
+      <Candidates :selection="selection" @clear="clear" />
+    </aside>
   </section>
 </template>
-
 <style scoped>
-.sym-index {
+.visit-index {
+  --index-width: min(calc(100% - 2 * var(--paper-margin)), 1152px);
+  --index-space: clamp(78px, 8.32vw, 112px);
+  --gutter: clamp(28px, 3.2vw, 44px);
   display: grid;
-  grid-template-columns: 62% 38%;
+  grid-template-columns: minmax(0, 1fr) var(--index-width) minmax(0, 1fr);
+  background: var(--navy);
   color: var(--navy);
-  background: var(--ivory);
-  border-top: 1px solid color-mix(in srgb, var(--gold) 27%, transparent);
 }
 .index-left,
 .index-right {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: clamp(65px, 9vh, 135px) 6.1vw;
+  padding-block: var(--index-space);
+  grid-row: 1;
+  grid-column: 2;
 }
-.index-left .eyebrow {
-  color: var(--bronze);
+.visit-index:before {
+  content: '';
+  grid-row: 1;
+  grid-column: 1;
+  background: var(--ivory);
+}
+.index-left {
+  width: 69.1%;
+  background: var(--ivory);
+  padding-right: var(--gutter);
+}
+.index-right {
+  margin-left: 69.1%;
+  padding-left: var(--gutter);
+  color: var(--ivory);
+  min-width: 0;
+}
+.index-right > .choices {
+  position: sticky;
+  top: var(--index-space);
+}
+.index-left .kicker,
+.matrix-col h3,
+.matrix-col h4 {
+  color: var(--muted);
+  font-weight: 470;
+  letter-spacing: 0.19em;
+  font-size: 14px;
+  line-height: 1.5;
 }
 #sym-title {
-  font-size: clamp(38px, 4.15vw, 80px);
-  letter-spacing: 0.12em;
-  line-height: 1.25;
-  margin: 19px 0 14px;
-  font-weight: 270;
+  font-size: clamp(37px, 3.7vw, 50px);
+  letter-spacing: 0.125em;
+  line-height: 1.22;
+  margin: 23px 0 22px;
+  font-weight: 260;
 }
 #sym-title strong {
-  font-weight: 620;
+  font-weight: 580;
 }
-.index-left p {
-  font-size: clamp(15px, 1.36vw, 23px);
-  font-weight: 390;
+.index-intro {
+  font-size: clamp(17px, 1.48vw, 20px);
+  font-weight: 310;
+  line-height: 1.68;
+  letter-spacing: 0.03em;
   color: var(--ink-2);
-  letter-spacing: 0.08em;
 }
-.index-left p span {
-  font-size: 0.78em;
-  display: inline-block;
-  letter-spacing: 0.04em;
-}
-
 .match-grid {
   display: grid;
-  grid-template-columns: 45% 37%;
-  justify-content: space-between;
+  grid-template-columns: 56% 44%;
   position: relative;
-  margin-top: clamp(28px, 4.7vh, 65px);
+  margin: clamp(33px, 3.7vw, 48px) 0 28px;
 }
 .matrix-col {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  align-items: start;
 }
-.matrix-col h3 {
-  font-size: clamp(16px, 1.36vw, 23px);
-  letter-spacing: 0.18em;
-  color: var(--bronze);
-  padding-bottom: 16px;
-  margin-bottom: 9px;
-  border-bottom: 1px solid var(--sand);
+.matrix-col h4 {
+  color: var(--wire);
+  margin: 29px 0 8px;
+}
+.matrix-col h3.sr + h4 {
+  margin-top: 0;
+}
+.matrix-col > button {
+  font-size: 17px;
+  letter-spacing: 0.035em;
+  font-weight: 320;
+  line-height: 1.6;
+  min-height: 37px;
+  justify-self: start;
+  color: var(--muted);
+  transition:
+    color 0.24s,
+    font-weight 0.28s;
+}
+.dept-col > button {
+  min-height: 34px;
+  font-size: 16px;
+}
+.matrix-col > button:is(.linked, :hover, :focus-visible) {
+  color: var(--navy);
   font-weight: 530;
 }
-.matrix-col button {
-  display: flex;
-  align-items: center;
-  text-align: left;
-  gap: clamp(10px, 1.12vw, 23px);
-  font-weight: 400;
-  letter-spacing: 0.055em;
-  min-height: clamp(43px, 5.71vh, 68px);
-  font-size: clamp(16px, 1.48vw, 24px);
-  transition:
-    color 0.18s,
-    transform 0.18s;
-  color: var(--ink-2);
-}
-.matrix-col button i {
-  width: 10px;
-  height: 10px;
-  flex: none;
-  border: 1.25px solid var(--wire);
-  display: inline-block;
-}
-.matrix-col:first-child i {
-  border: 0;
-  border-radius: 50%;
-}
-.matrix-col button:is(.sym-active, .is-related) {
-  font-weight: 620;
-  color: var(--navy);
-}
-.matrix-col button:is(.sym-active, .is-related) i {
-  background: var(--focus-gold);
-  border-color: transparent;
-}
-.matrix-col button.is-current i {
-  outline: 1px solid var(--focus-gold);
-  outline-offset: 3px;
-}
-.matrix-col button:hover {
-  color: var(--copper);
-}
-.matrix-col button.find-all {
-  font-size: clamp(13px, 1.03vw, 17px);
-  letter-spacing: 0.09em;
-  gap: 6px;
-  color: var(--copper);
-}
 .relation {
-  pointer-events: none;
   position: absolute;
   inset: 0;
-  color: var(--focus-gold);
+  pointer-events: none;
+  overflow: visible;
+  color: var(--wire);
 }
 .relation path {
   stroke-dasharray: 1;
-  animation: connect 0.72s var(--ease);
+  animation: draw-curve 0.9s cubic-bezier(0.22, 1, 0.28, 1) both;
 }
-@keyframes connect {
+@keyframes draw-curve {
   from {
     stroke-dashoffset: 1;
   }
@@ -266,192 +289,56 @@ watch(symptom, () => nextTick(draw))
     stroke-dashoffset: 0;
   }
 }
-.index-right {
-  background: var(--navy);
-  color: var(--ivory);
-  padding-inline: 4.5vw;
-}
-@media (max-width: 760px) {
-  .sym-index {
-    grid-template-columns: 100%;
-    min-height: 0;
+@media (max-width: 1100px) {
+  .index-left {
+    width: 65%;
   }
-  .index-left .eyebrow {
-    font-size: 11px;
+  .index-right {
+    margin-left: 65%;
+  }
+}
+@media (max-width: 820px) {
+  .visit-index {
+    display: block;
+    padding: 48px var(--paper-margin) 54px;
+    background: var(--ivory);
+  }
+  .index-left {
+    width: 100%;
+    padding: 0;
+  }
+  .index-left .kicker,
+  .matrix-col h4 {
+    font-size: 13px;
+    letter-spacing: 0.15em;
   }
   #sym-title {
-    font-size: clamp(28px, 7.8vw, 42px);
-    margin: 12px 0;
+    font-size: clamp(26px, 6.6vw, 36px);
+    margin: 18px 0;
+    letter-spacing: 0.09em;
   }
-  .index-left p {
-    font-size: 14px;
-    letter-spacing: 0.015em;
+  .index-intro {
+    font-size: 15px;
+    line-height: 1.78;
   }
-  .index-left p span {
-    font-size: 12px;
+  .index-intro br {
+    display: none;
   }
   .match-grid {
-    grid-template-columns: 43% 41%;
-    margin-top: 20px;
-  }
-  .matrix-col h3 {
-    font-size: 14px;
-    padding-bottom: 10px;
-    letter-spacing: 0.11em;
-  }
-  .matrix-col button {
-    font-size: clamp(14px, 3.7vw, 17px);
-    min-height: 41px;
-    gap: 10px;
-    letter-spacing: 0.03em;
-  }
-  .matrix-col button i {
-    width: 7px;
-    height: 7px;
-  }
-}
-.visit-index {
-  grid-template-columns: 65.35% 34.65%;
-  min-height: min(100svh, 109vw);
-  --inset: clamp(63px, 8vw, 138px);
-  border: 0;
-}
-.visit-index .index-left,
-.visit-index .index-right {
-  justify-content: flex-start;
-  padding-block: var(--inset);
-}
-.visit-index .index-left {
-  padding-inline: max(9.43vw, calc(50vw - 790px)) 4.9vw;
-}
-.visit-index .index-right {
-  padding-inline: 3.05vw max(6.25vw, calc(50vw - 790px));
-}
-.visit-index .eyebrow {
-  font-size: clamp(13px, 1.05vw, 21px);
-  line-height: 1.6;
-  letter-spacing: 0.2em;
-  font-weight: 440;
-  color: var(--ink-3);
-}
-.visit-index .relation {
-  color: var(--wire);
-}
-.visit-index .matrix-col button {
-  gap: 8px;
-  line-height: 1.5;
-  letter-spacing: 0.08em;
-}
-.visit-index .matrix-col button i {
-  width: 6px;
-  height: 6px;
-  border: none;
-}
-.visit-index .matrix-col:first-child i {
-  transform: translateX(-3px);
-}
-.visit-index .matrix-col button:not(.is-current, .is-related, .sym-active, .find-all) {
-  color: var(--ink-3);
-  font-weight: 340;
-}
-.visit-index .matrix-col button:not(.is-current, .is-related, .sym-active):hover {
-  color: var(--copper);
-}
-.visit-index .matrix-col button:is(.sym-active, .is-related) i {
-  border-radius: 0;
-  background: var(--wire);
-}
-.visit-index .matrix-col button.is-current i {
-  outline: none;
-}
-.visit-index .matrix-col button.is-current {
-  color: var(--navy);
-}
-.visit-index .matrix-col button.is-related:not(.is-current) {
-  font-weight: 500;
-}
-.visit-index .matrix-col h4 {
-  display: none;
-}
-@media (min-width: 761px) {
-  .visit-index #sym-title {
-    font-size: clamp(37px, 3.5vw, 71px);
-    margin: 19px 0 22px;
-  }
-  .visit-index .index-left p {
-    font-weight: 330;
-    line-height: 1.72;
-    letter-spacing: 0.042em;
-  }
-  .visit-index .index-left p span {
-    margin-left: 3px;
-  }
-  .visit-index .match-grid {
-    margin-top: clamp(32px, 3.55vw, 67px);
-    grid-template-columns: 46% 42.5%;
-  }
-  .visit-index .matrix-col h3,
-  .visit-index .matrix-col h4 {
-    margin: 0;
-    font-size: clamp(13px, 1.05vw, 20px);
-    font-weight: 430;
-    color: var(--ink-2);
-    letter-spacing: 0.18em;
-    padding: 0;
-    border: 0;
-  }
-  .visit-index .matrix-col h4 {
     display: block;
-    font-size: clamp(13px, 1vw, 18px);
-    color: var(--bronze);
-    margin: clamp(20px, 1.85vw, 40px) 0 7px;
+    margin: 31px 0 24px;
   }
-  .visit-index .matrix-col button {
-    font-size: clamp(16px, 1.26vw, 25px);
-    min-height: clamp(37px, 2.65vw, 51px);
+  .matrix-col {
+    align-items: stretch;
   }
-  .visit-index .matrix-col:nth-child(2) button:not(.find-all) {
-    margin-left: -14px;
-  }
-  .visit-index .matrix-col button.find-all {
-    font-size: clamp(13px, 1.06vw, 20px);
-    margin-top: clamp(17px, 1.58vw, 31px);
-  }
-}
-@media (min-width: 761px) and (max-width: 1100px) {
-  .visit-index .index-left {
-    padding-inline: 6vw 4vw;
-  }
-  .visit-index .index-right {
-    padding-inline: 3vw;
-  }
-  .visit-index .index-left p {
-    letter-spacing: 0.02em;
-  }
-}
-@media (max-width: 760px) {
-  .visit-index {
-    grid-template-columns: 100%;
-    min-height: 0;
-  }
-  .visit-index .index-left {
-    padding: 32px 6vw 22px;
-  }
-  .visit-index .index-right {
-    padding: 24px 6vw 25px;
-  }
-  .visit-index .matrix-col button {
-    min-height: 43px;
-    letter-spacing: 0.023em;
-  }
-  .visit-index .matrix-col:nth-child(2) button:not(.find-all) {
-    margin-left: -14px;
-  }
-  .visit-index .match-grid {
-    grid-template-columns: 45% 38%;
-  }
-  .visit-index .index-left p span {
-    margin-left: 2px;
+  .matrix-col > button {
+    width: 100%;
+    text-align: left;
+    border-top: 1px solid color-mix(in srgb, var(--navy) 15%, transparent);
+    min-height: 48px;
+    font-size: 16px;
+    font-weight: 350;
+    color: var(--ink-2);
   }
 }
 </style>

@@ -1,48 +1,52 @@
 <script setup>
+import { vReveal } from '../../components/patient/visit/scrollMotion'
 import { Icon } from '../../components/patient/visit/Icon'
 import { useVisit } from '../../components/patient/visit/portal'
 import { computed, ref, nextTick, onMounted, toRef } from 'vue'
-import { bodyName, addressOf } from '../../utils/visitIndex'
+import { bodyName, detailOf } from '../../utils/visitIndex'
+import VisitJourney from '../../components/patient/visit/VisitJourney.vue'
+import ClinicIntro from '../../components/patient/visit/ClinicIntro.vue'
 import BodyMap from '../../components/patient/visit/BodyMap.vue'
 import SymptomIndex from '../../components/patient/visit/SymptomIndex.vue'
 import PhotoPanels from '../../components/patient/visit/PhotoPanels.vue'
 import TitleReveal from '../../components/patient/visit/TitleReveal.vue'
 import { visitCards } from '../../components/patient/visit/content'
 
-const { state, load, book, map, department, go } = useVisit()
+const { state, load, book, go } = useVisit()
 const area = toRef(state, 'area')
 const stillFigure = ref(false)
 const chosen = computed(() => bodyName(area.value))
-function pick(id) {
+const landing = ref(null)
+async function pick(id) {
+  const overviewChanged = !!area.value !== !!id
+  if (id) state.selection = null
   area.value = id
+  if (overviewChanged && matchMedia('(max-width:820px)').matches) {
+    await nextTick()
+    const el = landing.value
+    if (el && scrollY > 0)
+      scrollTo({
+        top: 0,
+        behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth'
+      })
+  }
 }
 onMounted(load)
-const detail = ref(null),
-  preview = ref(null)
-async function inspect(item) {
-  preview.value = item
-  await nextTick()
-  detail.value.showModal()
-}
-function openPreview(action) {
-  detail.value.close()
-  if (action === 'map') map(preview.value)
-  else book(preview.value)
-}
+const details = computed(() => detailOf(area.value))
 </script>
 <template>
-  <section class="landing wide" aria-label="人体导览" :class="{ zoomed: area }">
+  <section ref="landing" class="landing wide" aria-label="人体导览" :class="{ zoomed: area }">
     <div class="landing-main">
       <div v-if="!area" class="intro-copy">
         <TitleReveal :rows="['您今天', '哪里不舒服？']" />
         <p v-if="stillFigure" class="lead">
-          点选人体图旁的部位标签，<br class="desktop-break" />切换正面或背面查看。
+          点选部位标签，切换正面或背面，<br class="desktop-break" />查看您想了解的部位。
         </p>
         <p v-else class="lead">
           在人体图上点选不舒服的部位，<br class="desktop-break" />左右拖动可以查看背面。
         </p>
         <div class="under-links">
-          <a class="line-link light" href="/chat" @click.prevent="book('', '', area)"
+          <a class="line-link light" href="/chat" @click.prevent="go('chat')"
             >预约挂号 <Icon name="MoveRight" size="19"
           /></a>
           <a class="line-link light" href="/departments" @click.prevent="go('departments')"
@@ -50,15 +54,27 @@ function openPreview(action) {
           /></a>
         </div>
       </div>
-      <div v-else class="intro-copy focus-copy" :key="area" aria-live="polite">
-        <button class="part-back" @click="pick('')"><Icon name="ArrowLeft" size="19" /> 全部部位</button>
-        <TitleReveal :rows="[chosen]" />
+      <div v-else class="intro-copy focus-copy" aria-live="polite">
+        <button class="part-back" @click="pick('')">
+          <span><Icon name="ArrowLeft" size="17" /></span> 全部部位
+        </button>
+        <TitleReveal :key="area" :rows="[chosen]" />
         <p class="lead">
-          已选中{{ chosen }}。进入预约挂号后，<br class="desktop-break" />可以在对话中补充具体情况。
+          {{ area === 'torso' ? '选择一个具体部位。' : '在预约挂号对话中，您可以补充具体情况。' }}
         </p>
-        <a class="line-link light" href="/chat" @click.prevent="book('', '', area)"
-          >预约挂号 <Icon name="MoveRight" size="20"
-        /></a>
+        <div class="detail-parts" v-if="details.length" role="group" aria-label="细分部位">
+          <button
+            v-for="part in details"
+            :key="part.id"
+            :aria-pressed="part.id === area"
+            @click="pick(part.id)"
+          >
+            {{ part.name }} <Icon name="ArrowRight" size="16" />
+          </button>
+        </div>
+        <a v-if="area !== 'torso'" class="line-link light" href="/chat" @click.prevent="book('', '', area)">
+          预约挂号 <Icon name="MoveRight" size="19" />
+        </a>
       </div>
       <div class="model-box">
         <div v-if="!area" class="draw-hint" aria-hidden="true">
@@ -85,10 +101,10 @@ function openPreview(action) {
       </a>
     </div>
   </section>
-  <SymptomIndex @inspect="inspect" />
+  <SymptomIndex />
   <section class="paper section-block" id="visit-guide" tabindex="-1" aria-labelledby="guide-title">
     <div class="wrap">
-      <div class="section-head">
+      <div v-reveal class="section-head">
         <p class="kicker">我们的导诊方式</p>
         <h2 id="guide-title">选好科室，<strong>找到诊室</strong></h2>
         <p>
@@ -97,117 +113,107 @@ function openPreview(action) {
         </p>
       </div>
       <PhotoPanels title="就诊指南" :items="visitCards" />
-      <a class="line-link" href="/clinic" @click.prevent="go('clinic')"
+      <a class="line-link" href="/#clinic" @click.prevent="go('clinic')"
         >走进医院 <Icon name="MoveRight" size="18"
       /></a>
     </div>
   </section>
-  <dialog ref="detail" class="dept-preview" aria-labelledby="dept-preview-title" @click.self="detail.close()">
-    <section v-if="preview">
-      <div class="menu-label">
-        <span class="kicker">科室信息</span>
-        <button class="round" aria-label="关闭科室信息" autofocus @click="detail.close()">
-          <Icon name="X" size="22" />
-        </button>
-      </div>
-      <h2 id="dept-preview-title">{{ preview }}</h2>
-      <p><Icon name="MapPin" size="21" />{{ addressOf(department(preview)) }}</p>
-      <div class="preview-links">
-        <button class="line-link" @click="openPreview('map')">
-          查看 3D 路线 <Icon name="ArrowUpRight" size="18" />
-        </button>
-        <button class="line-link" @click="openPreview('book')">
-          预约挂号 <Icon name="MoveRight" size="18" />
-        </button>
-      </div>
-    </section>
-  </dialog>
+  <ClinicIntro />
+  <VisitJourney />
 </template>
 <style scoped>
-.dept-preview {
-  background: var(--ivory);
-  color: var(--navy);
-  width: min(92%, 460px);
-  border: 0;
-  border-radius: 24px;
-  padding: 0;
-}
-.dept-preview::backdrop {
-  background: color-mix(in srgb, var(--night) 58%, transparent);
-  backdrop-filter: blur(4px);
-}
-.dept-preview section {
-  padding: clamp(21px, 4.6vw, 40px);
-}
-.dept-preview h2 {
-  font-size: 30px;
-  font-weight: 450;
-  letter-spacing: 0.06em;
-  margin: 14px 0;
-}
-.dept-preview p,
-.preview-links {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  letter-spacing: 0.07em;
-}
-.preview-links {
-  margin-top: 36px;
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-.preview-links button {
-  font-size: 14px;
-}
-
 .landing {
+  min-height: calc(100svh - var(--mast));
   display: flex;
   flex-direction: column;
-  min-height: calc(100svh - var(--mast));
 }
 .landing-main {
   display: grid;
-  grid-template-columns: 45% 55%;
+  grid-template-columns: 50% 50%;
+  min-height: max(505px, calc(100svh - var(--mast) - var(--strip)));
   flex: 1;
   align-items: stretch;
-  min-height: max(493px, calc(100svh - var(--mast) - var(--strip)));
-  padding: 0 0 20px;
 }
 .intro-copy {
   align-self: center;
-  padding: 12px 0 6.7vh 0.2vw;
+  padding: 15px 0 6svh;
+  min-width: 0;
+  max-width: 610px;
 }
 .landing .display {
-  font-size: clamp(43px, min(5.14vw, 9.05svh), 99px);
-  line-height: 1.29;
+  font-size: clamp(44px, min(4.65vw, 7.4svh), 60px);
+  line-height: 1.24;
+  letter-spacing: 0.13em;
 }
 .lead {
   max-width: 28em;
-  margin: clamp(24px, 4svh, 47px) 0 clamp(32px, 5.6svh, 65px);
+  margin: clamp(20px, 3.2svh, 32px) 0 clamp(28px, 4svh, 42px);
   color: var(--mist);
-  font-size: clamp(17px, min(1.64vw, 2.75vh), 27px);
-  font-weight: 310;
-  line-height: 1.94;
-  letter-spacing: 0.045em;
+  font-weight: 320;
+  font-size: clamp(17px, min(1.53vw, 2.54svh), 22px);
+  line-height: 1.78;
+  letter-spacing: 0.04em;
   animation: visit-arrive 0.7s 0.27s both;
 }
 .under-links {
   display: flex;
-  gap: clamp(27px, 3.3vw, 65px);
-  animation: visit-arrive 0.67s 0.4s both;
+  gap: clamp(24px, 2.5vw, 48px);
+  animation: visit-arrive 0.7s 0.42s both;
 }
 .line-link.light {
-  font-size: clamp(15px, 1.18vw, 21px);
+  font-size: 15px;
+}
+.focus-copy {
+  padding-bottom: 3svh;
+  max-width: min(600px, 38vw);
+}
+.focus-copy .display {
+  font-size: clamp(38px, 3.35vw, 50px);
+}
+.focus-copy .lead {
+  font-size: 17px;
+  margin: 12px 0 19px;
 }
 .part-back {
   display: inline-flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
-  color: var(--gold);
-  margin-bottom: 30px;
-  font-size: 16px;
+  margin-bottom: 18px;
   min-height: 42px;
+  font-size: 14px;
+  letter-spacing: 0.13em;
+}
+.part-back span {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  background: color-mix(in srgb, var(--ivory) 10%, transparent);
+  border-radius: 50%;
+  transition: transform 0.23s;
+}
+.part-back:hover span {
+  transform: translateX(-4px);
+}
+.detail-parts {
+  display: grid;
+  margin: 0 0 23px;
+}
+.detail-parts button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: clamp(41px, 6svh, 55px);
+  font-size: 16px;
+  letter-spacing: 0.13em;
+  border-bottom: 1px solid color-mix(in srgb, var(--ivory) 22%, transparent);
+  transition:
+    color 0.26s,
+    padding-inline 0.26s;
+}
+.detail-parts button:is(:hover, [aria-pressed='true']) {
+  color: var(--gold);
+  padding-inline: 6px;
 }
 .model-box {
   display: grid;
@@ -218,13 +224,13 @@ function openPreview(action) {
 }
 .draw-hint {
   position: absolute;
-  left: 11%;
-  top: 10%;
+  left: 10%;
+  top: 11%;
   display: flex;
   align-items: flex-start;
   color: color-mix(in srgb, var(--ivory) 80%, transparent);
   gap: 5px;
-  font-size: clamp(14px, 1.18vw, 21px);
+  font-size: clamp(14px, 1.04vw, 18px);
   letter-spacing: 0.07em;
   font-style: italic;
   font-weight: 320;
@@ -246,29 +252,9 @@ function openPreview(action) {
     stroke-dashoffset: 0;
   }
 }
-.model-box:deep(.site-pin) {
-  font-size: clamp(13px, 1vw, 18px);
-}
-.model-box:deep(.site-pin span) {
-  background: color-mix(in srgb, var(--ink) 84%, transparent);
-  border-color: color-mix(in srgb, var(--paper) 41%, transparent);
-  letter-spacing: 0.14em;
-}
-.model-box:deep(.site-pin:hover span),
-.model-box:deep(.site-pin:focus-visible span) {
-  background: var(--ivory);
-  color: var(--navy);
-}
-.model-box:deep(.feet-light) {
-  opacity: 0.65;
-}
-.model-box:deep(.closeup .feet-light) {
-  opacity: 0;
-}
-.model-box:deep(.drag-tip) {
-  left: calc(100% + 19px);
-}
 .next-strip {
+  width: min(100%, 1152px);
+  margin-inline: auto;
   border-top: 1px solid color-mix(in srgb, var(--ivory) 23%, transparent);
   min-height: var(--strip);
   display: flex;
@@ -278,7 +264,7 @@ function openPreview(action) {
 .next-strip a {
   display: grid;
   justify-items: center;
-  gap: 9px;
+  gap: 5px;
   font-size: 13px;
   letter-spacing: 0.08em;
   font-weight: 320;
@@ -300,40 +286,32 @@ function openPreview(action) {
 .next-strip a:hover svg {
   transform: translateY(5px);
 }
-@media (min-width: 1101px) {
+
+@media (max-width: 1230px) {
+  .draw-hint {
+    left: 2%;
+  }
   .landing-main {
-    grid-template-columns: 50% 50%;
-  }
-  .intro-copy {
-    padding: 0 0 10svh;
-  }
-  .landing .display {
-    font-size: clamp(48px, min(4.87vw, 8.5svh), 99px);
+    grid-template-columns: 44% 56%;
   }
 }
-@media (min-width: 821px) and (max-width: 1100px) {
+@media (min-width: 821px) and (max-width: 1000px) {
   .draw-hint {
     display: none;
   }
   .landing .display {
-    font-size: 4.98vw;
+    font-size: 4.86vw;
   }
-  .intro-copy {
-    padding-bottom: 2vh;
+  .lead {
+    font-size: 16px;
   }
 }
 @media (min-width: 821px) and (max-height: 790px) {
-  .draw-hint {
-    display: none;
-  }
-  .landing-main {
-    padding-bottom: 10px;
-  }
-  .next-strip a {
-    gap: 5px;
-  }
   .next-strip svg {
-    height: 34px;
+    height: 30px;
+  }
+  .intro-copy {
+    padding: 5px 0 14px;
   }
 }
 @media (max-width: 820px) {
@@ -341,85 +319,131 @@ function openPreview(action) {
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding: clamp(14px, 2.2svh, 29px) 0 10px;
+    padding: clamp(16px, 2.36svh, 25px) 0 0;
   }
   .intro-copy {
     width: 100%;
     padding: 0;
-    text-align: left;
-    min-height: 0;
+    max-width: none;
   }
   .landing .display {
-    font-size: clamp(31px, 8.1vw, 48px);
+    font-size: clamp(31px, 8.12vw, 48px);
     line-height: 1.26;
-    letter-spacing: 0.055em;
+    letter-spacing: 0.08em;
   }
-  .lead {
-    font-size: clamp(14px, 3.68vw, 18px);
-    margin: 14px 0;
-    line-height: 1.78;
-    letter-spacing: 0.012em;
-    max-width: none;
+  .lead,
+  .focus-copy .lead {
+    font-size: clamp(14px, 3.87vw, 17px);
+    margin: 15px 0 18px;
+    line-height: 1.81;
+    letter-spacing: 0.016em;
   }
   .under-links {
     display: none;
   }
-  .desktop-break {
-    display: initial;
-  }
   .model-box {
-    min-height: 387px;
-    flex: 1 0 46svh;
-    margin: 0 -2.8vw;
-  }
-  .model-box:deep(.drag-tip) {
-    font-size: 12px;
-  }
-  .model-box:deep(.site-pin span) {
-    letter-spacing: 0.035em;
-  }
-  .next-strip a {
-    gap: 5px;
-    padding: 11px 20px 8px;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    column-gap: 12px;
-    font-size: 12px;
-  }
-  .next-strip strong {
-    font-size: 13px;
-    letter-spacing: 0.11em;
-  }
-  .next-strip svg {
-    width: 12px;
-    height: 29px;
+    min-height: 375px;
+    flex: 1 0 43svh;
   }
   .draw-hint {
-    display: none;
-  }
-  .part-back {
-    margin: 0 0 8px;
+    top: 2px;
+    left: 57%;
     font-size: 14px;
   }
-  .focus-copy .lead {
-    margin: 12px 0;
+  .draw-hint svg {
+    height: 32px;
+    width: 39px;
+    transform: scaleX(-1) rotate(-20deg);
+    order: -1;
   }
-  .zoomed .model-box {
-    flex: 1 0 42svh;
-    min-height: 308px;
+  .part-back {
+    margin-bottom: 6px;
+    font-size: 13px;
+    gap: 8px;
+  }
+  .part-back span {
+    height: 30px;
+    width: 30px;
+  }
+  .focus-copy .lead {
+    margin: 10px 0;
+  }
+  .detail-parts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 22px;
+    margin-bottom: 9px;
+  }
+  .detail-parts button {
+    font-size: 14px;
+    min-height: 36px;
+  }
+  .detail-parts button:is(:hover, [aria-pressed='true']) {
+    padding-inline: 0;
+  }
+  .detail-parts svg {
+    display: none;
   }
   .line-link.light {
     font-size: 14px;
   }
+  .zoomed .model-box {
+    order: -1;
+    min-height: 308px;
+    flex-basis: 40svh;
+  }
+  .focus-copy {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-top: 1px solid color-mix(in srgb, var(--ivory) 22%, transparent);
+    padding-top: 10px;
+  }
+  .focus-copy .part-back {
+    grid-area: 1/2;
+    margin: 0;
+  }
+  .focus-copy .display {
+    font-size: 24px;
+    grid-area: 1/1;
+  }
+  .focus-copy .lead,
+  .focus-copy .detail-parts {
+    grid-column: 1/-1;
+  }
+  .focus-copy .detail-parts {
+    order: 1;
+  }
   .focus-copy .line-link {
-    margin-bottom: 12px;
+    grid-column: 1/-1;
+    order: 2;
+  }
+  .focus-copy .lead {
+    margin-block: 4px 8px;
+  }
+  .focus-copy .line-link {
+    margin-bottom: 10px;
+  }
+  .next-strip a {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
+    align-items: center;
+    font-size: 12px;
+    padding-inline: 2px;
+    letter-spacing: 0.025em;
+  }
+  .next-strip strong {
+    font-size: 13px;
+    letter-spacing: 0.1em;
+  }
+  .next-strip svg {
+    height: 26px;
+    width: 14px;
   }
 }
-@media (min-width: 490px) and (max-width: 820px) {
-  .intro-copy {
-    text-align: center;
-  }
+@media (min-width: 540px) and (max-width: 820px) {
   .desktop-break {
     display: none;
   }
@@ -427,19 +451,47 @@ function openPreview(action) {
     display: inline;
   }
   .landing .display {
-    font-size: clamp(34px, 7.3vw, 52px);
+    font-size: clamp(34px, 6.3vw, 48px);
   }
-  .landing-main {
-    padding-top: 4svh;
-  }
-  .lead {
-    font-size: clamp(14px, 2.8vw, 18px);
-    margin: 17px auto 24px;
+  .draw-hint {
+    left: 190px;
   }
 }
-@media (max-width: 369px) {
+@media (max-width: 365px) {
+  .draw-hint {
+    left: auto;
+    right: 0;
+  }
+}
+@media (max-width: 540px) and (max-height: 680px) {
+  .landing-main {
+    padding-top: 8px;
+  }
+  .landing .display {
+    font-size: clamp(25px, 4.58svh, 31px);
+    line-height: 1.18;
+  }
+  .lead {
+    font-size: 13px;
+    line-height: 1.58;
+    margin: 9px 0;
+  }
   .model-box {
-    min-height: 370px;
+    min-height: 290px;
+    flex-basis: 39svh;
+  }
+  .focus-copy .lead {
+    margin-block: 3px;
+    font-size: 13px;
+  }
+  .focus-copy .line-link {
+    margin-bottom: 2px;
+  }
+  .zoomed .model-box {
+    min-height: 265px;
+  }
+  .next-strip a {
+    padding-block: 6px;
   }
 }
 </style>
