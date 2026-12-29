@@ -134,9 +134,10 @@
         </div>
 
         <footer v-else-if="!opening && !isReplay" class="p-composer" :class="{ 'center-start first-act': isEmpty }">
-          <div v-if="isEmpty" class="opening">
+          <div v-if="isEmpty" class="opening" aria-live="polite">
             <ConsultMark />
             <h1 v-if="hasBody">{{ parts.specific || parts.locations.join('、') }}<strong>有什么感觉？</strong></h1>
+            <h1 v-else-if="needsLocation && draft.trim()">请先<strong>选择不适部位</strong></h1>
             <h1 v-else-if="sample">还想<strong>补充些什么？</strong></h1>
             <h1 v-else>您好，<strong>今天哪里不舒服？</strong></h1>
           </div>
@@ -196,7 +197,8 @@
 
             <div class="p-composer__bar write-bottom">
               <template v-if="isEmpty">
-                <button class="writer-tool" @click="mapOpen = true" aria-haspopup="dialog">
+                <button class="writer-tool" :class="{ highlighted: needsLocation && draft.trim() }"
+                  @click="mapOpen = true" aria-haspopup="dialog">
                   <Icon name="PersonStanding" size="19" />点选人体图
                 </button>
                 <DurationPicker v-model="parts.duration" />
@@ -218,10 +220,10 @@
               <button
                 v-else
                 class="p-composer__send send"
-                :class="{ ready: draft.trim() }"
-                :disabled="chat.streaming || !draft.trim()"
+                :class="{ ready: canSend }"
+                :disabled="!canSend"
                 aria-label="发送"
-                title="发送"
+                :title="needsLocation ? '请先选择不适部位' : '发送'"
                 @click="send()"
               >
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -239,7 +241,7 @@
             <button v-if="!hasBody" class="batch" @click="batch = !batch">
               <Icon name="RefreshCw" size="15" />换一批
             </button>
-            <button v-else class="batch" @click="mapOpen = true"><Icon name="Pencil" size="15" />换部位</button>
+            <button v-else class="batch" aria-haspopup="dialog" @click="mapOpen = true"><Icon name="Pencil" size="15" />换部位</button>
           </div>
         </footer>
 
@@ -316,7 +318,7 @@ import { pauseTurn, getRestriction, listDepts } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { suggestedFeelingsFor } from '../../utils/bodyMap'
-import { changeChoice, emptyParts, messageWithDuration, quickSymptoms, selectQuick } from '../../utils/consultDraft'
+import { changeChoice, editedParts, emptyParts, messageWithDuration, quickSymptoms, selectQuick } from '../../utils/consultDraft'
 import { guideStep, GUIDE_STEPS } from '../../utils/guideStage'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import { formatCountdown, MUTE_TICK_MS, normalizeRestriction } from '../../utils/muteState'
@@ -508,7 +510,7 @@ const options = computed(() => hasBody.value
   : quickSymptoms.slice(batch.value ? 4 : 0, batch.value ? 8 : 4))
 const composerPlaceholder = computed(() => {
   if (chat.activeCheckpoint) return '输入「继续」或补充新情况…'
-  return isEmpty.value ? '说说哪里不舒服，例如「最近两天饭后胃胀」' : '继续补充您的情况…'
+  return isEmpty.value ? '请选择不适部位，再补充您的症状…' : '继续补充您的情况…'
 })
 
 function putChoice(next) {
@@ -529,12 +531,12 @@ function choose(name) {
   onInlinePartsChange({ ...parts.value, feelings })
 }
 function onEdit(event) {
-  const text = event.target.value
-  const prefix = parts.value.sentence.replace(/[。，]$/, '')
-  if (isEmpty.value && prefix && !text.startsWith(prefix)) {
-    // 手动删改已选部位后，不再带入旧的结构化声明。
-    parts.value = { ...emptyParts(), duration: text.trim() ? parts.value.duration : '' }
-    sample.value = ''
+  if (isEmpty.value) {
+    const next = editedParts(event.target.value, parts.value)
+    if (next !== parts.value) {
+      parts.value = next
+      sample.value = ''
+    }
   }
   autoGrow()
 }
@@ -600,6 +602,9 @@ const lockText = computed(() => {
 
 const isReplay = computed(() => !!replay.value)
 const isEmpty = computed(() => !replay.value && chat.entries.length === 0)
+// 带有明确部位的快捷症状也算选定。自由文本、时长和关注科室不能替代部位。
+const needsLocation = computed(() => isEmpty.value && !parts.value.locations.length)
+const canSend = computed(() => !chat.streaming && !needsLocation.value && !!draft.value.trim())
 const starting = computed(() => isEmpty.value && !opening.value && !openFailure.value)
 const shown = computed(() => (replay.value ? replay.value.entries : chat.entries))
 const marks = computed(() => replay.value?.questions || [])
@@ -990,6 +995,10 @@ function send(text) {
   const content = messageWithDuration(typeof text === 'string' ? text : draft.value,
     isEmpty.value ? parts.value.duration : '')
   if (!content || user.isGuest || chat.streaming || opening.value || isReplay.value || mute.value) return
+  if (needsLocation.value) {
+    mapOpen.value = true
+    return
+  }
   mapOpen.value = false
   draft.value = ''
   nextTick(autoGrow)
@@ -1860,9 +1869,12 @@ onBeforeUnmount(() => {
   }
   .quick-list .batch { font-size: 13px; }
   .write .send { min-width: 39px; min-height: 39px; }
-  .char-count { position: absolute; right: 16px; bottom: 56px; }
-  .char-count + .send { margin-left: auto; }
-  .write:has(.char-count) textarea { margin-bottom: 22px; }
+}
+@media (max-width: 439px) {
+  .first-act .char-count { position: absolute; right: 16px; bottom: 54px; }
+  .first-act .char-count + .send { margin-left: auto; }
+  .first-act .write:has(.char-count) textarea { margin-bottom: 24px; }
+  .write.compact .write-bottom:has(.char-count) { flex-direction: column; align-items: flex-end; gap: 4px; }
 }
 @media (max-width: 374px) {
   .desk-foot { font-size: 11px; letter-spacing: 0; }
@@ -2144,6 +2156,7 @@ onBeforeUnmount(() => {
   .first-act .write { padding-block: 10px; }
   .first-act .write textarea { min-height: 34px; }
   .first-act .write-bottom { margin-top: 4px; }
+  .quick-list { max-width: none; }
 }
 @media (min-height: 280px) {
   @container chat-stage (min-width: 440px) and (max-height: 320px) {

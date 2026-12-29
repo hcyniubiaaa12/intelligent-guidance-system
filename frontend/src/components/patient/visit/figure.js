@@ -10,7 +10,10 @@ import {
   WebGLRenderer,
   DoubleSide
 } from 'three'
-import { fullBody, createProjection, createZoom, framing, hitRegion, maskFor, regions, refineRegion, restingAngle } from './projection'
+import {
+  createProjection, createZoom, framing, fullBody, hitRegion, maskFor,
+  projectedRegions, refineRegion, regions, restingAngle, viewAngle
+} from './projection'
 import { focusOf } from '../../../utils/visitIndex.js'
 
 function loadMesh(buffer) {
@@ -49,96 +52,113 @@ function loadMesh(buffer) {
   )
   return geometry
 }
+// 近景已选部位和正在预览的部位各自投影。两者可以同时出现，只有选中区带描边。
+const neutral = { centers: [[0, 0, 0]], radius: [1, 1, 1] }
+function patchFor(id) {
+  const { centers, radius } = regions[id] || neutral
+  return { first: centers[0], second: centers[1] || centers[0], radius }
+}
+
 function porcelain() {
+  const shared = `
+    struct Patch { vec3 first; vec3 second; vec3 radius; };
+    uniform Patch selected, preview;
+    varying vec3 n, p;
+    varying float a, ao;
+    varying vec3 selectedA, selectedB, previewA, previewB;
+  `
   return new ShaderMaterial({
     side: DoubleSide,
     uniforms: {
       target: { value: 0 },
       mixFocus: { value: 0 },
-      region: { value: [0, 0, 0] },
-      secondRegion: { value: [0, 0, 0] },
-      radius: { value: [1, 1, 1] },
-      neckline: { value: 0 },
-      emphasis: { value: 0 }
+      selected: { value: patchFor('') },
+      preview: { value: patchFor('') },
+      accent: { value: 0 },
+      hoverTarget: { value: 0 },
+      hoverMix: { value: 0 },
+      neckline: { value: 0 }
     },
-    vertexShader: [
-      'attribute float piece; attribute float recess;',
-      'varying vec3 n; varying vec3 p; varying float a; varying float ao;',
-      'uniform vec3 region; uniform vec3 secondRegion;',
-      'varying vec3 offsetA; varying vec3 offsetB;',
-      'void main(){',
-      '  n=normalMatrix*normal; p=position; a=piece; ao=recess;',
-      '  offsetA=mat3(modelViewMatrix)*(position-region);',
-      '  offsetB=mat3(modelViewMatrix)*(position-secondRegion);',
-      '  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);',
-      '}'
-    ].join('\n'),
-    fragmentShader: [
-      'varying vec3 n; varying vec3 p; varying float a; varying float ao;',
-      'uniform float target;uniform float mixFocus;uniform float emphasis;uniform float neckline;',
-      'varying vec3 offsetA; varying vec3 offsetB; uniform vec3 radius;',
-      'float band(float y,float lo,float hi){return smoothstep(lo-.34,lo+.11,y)*(1.-smoothstep(hi-.11,hi+.34,y));}',
-      'void main(){',
-      'vec3 N=normalize(n)*(gl_FrontFacing?1.:-1.);',
-      'float L=dot(N,normalize(vec3(-.26,.94,.49)));',
-      'float rim=pow(max(0.,1.0-abs(N.z)),2.2);',
-      'float soft=smoothstep(-.79,.97,L);',
-      'vec3 cold=vec3(.662,.64,.631);vec3 pearl=vec3(.963,.953,.949);',
-      'vec3 col=mix(cold,pearl,soft*.92+.07)+vec3(.015,.015,.015)*pow(max(0.,dot(N,normalize(vec3(-.48,.59,1.55)))),12.);',
-      'col+=rim*vec3(.085,.085,.084)+max(0.,N.x)*vec3(.018,.017,.016);',
-      'col-=ao*.57;',
-      'col-=.054*exp(-(p.y-5.94)*(p.y-5.94)*5.5225)*exp(-p.x*p.x*2.1)*smoothstep(.02,.45,p.z);',
-      'col*=.97+.03*smoothstep(-8.75,-7.45,p.y);',
-      // 原网格的脚尖是连续的光滑表面。沿双脚各自的朝向补入趾缝的浅色接触阴影。
-      'if(p.y < -8.1 && p.z > 1.02) {',
-      '  float x=abs(p.x)-.21*(p.z-1.32);',
-      '  vec4 gap=abs(vec4(x)-vec4(1.421,1.601,1.758,1.898));',
-      '  float depth=p.z+.21*(abs(p.x)-1.52);',
-      '  vec4 fade=smoothstep(vec4(1.36,1.32,1.27,1.22),vec4(1.66,1.65,1.61,1.55),vec4(depth));',
-      '  float seam=dot(fade,exp(-gap*gap*1650.));',
-      '  col-=seam*.17*smoothstep(-8.66,-8.49,p.y);',
-      '}',
-      'float arm=band(a,.64,1.21);float trunk=(1.-arm)*smoothstep(-.7,1.36,p.y);',
-      'float hit=0.;',
-      'if(target==1.) hit=smoothstep(5.99,6.42,p.y+neckline);',
-      'if(target==2.) hit=band(p.y,4.92,6.12)*(1.-smoothstep(1.25,2.42,abs(p.x)));',
-      'if(target==3.) hit=trunk*(1.-smoothstep(.82,1.16,length((p.xy-vec2(0.,4.03))/vec2(1.65,1.16))));',
-      'if(target==4.) hit=trunk*(1.-smoothstep(.87,1.21,length((p.xy-vec2(0.,1.98))/vec2(1.34,1.33))));',
-      'if(target==5.) hit=arm;',
-      'if(target==6.) hit=(1.-arm)*(1.-smoothstep(-.58,.38,p.y));',
-      'if(target==7.) hit=(1.-arm)*(1.-smoothstep(.85,1.18,length((p.xy-vec2(0.,2.58))/vec2(1.55,2.53))));',
-      'if(target==8.) hit=1.;',
-      'if(target==9.) hit=trunk*band(p.y,.3,5.25);',
-      'if(target==10.) hit=1.-smoothstep(-7.45,-6.83,p.y);',
-      'vec3 shadow=vec3(.058,.155,.3)+vec3(.051,.060,.084)*soft+rim*vec3(.24,.27,.33);',
-      'float coverage=1.;',
-      'if(target==1.) coverage=smoothstep(5.52,6.3,p.y+neckline);',
-      'if(target==10.) coverage=1.-smoothstep(-7.36,-6.43,p.y);',
-      'float alpha=mix(1.,coverage,mixFocus);',
-      'vec3 litZone=mix(shadow,col*vec3(1.01,1.,.99),hit);',
-      // 轮廓宽度只从连续的画面坐标求导。深度单独遮挡，避免截断边缘出现虚线。
-      'float da=length(offsetA.xy/radius.xy), db=length(offsetB.xy/radius.xy);',
-      'float d=min(da,db);',
-      'float depth=abs(da<=db ? offsetA.z : offsetB.z)/radius.z;',
-      'float visible=1.-smoothstep(.9,1.,depth);',
-      'float zone=(1.-smoothstep(.90,1.04,d))*visible;',
-      'float edge=clamp(fwidth(d),.004,.115);',
-      'float outline=(1.-smoothstep(.47*edge,1.58*edge,abs(d-1.)))*visible;',
-      'vec3 accent=mix(col,col*vec3(1.045,.886,.795),.91);',
-      'litZone=mix(litZone,accent,zone*emphasis);',
-      'litZone=mix(litZone,vec3(.53,.384,.325),outline*.76*emphasis);',
-      'gl_FragColor=vec4(mix(col,litZone,mixFocus)*alpha,alpha);',
-      '}'
-    ].join('\n')
+    vertexShader: shared + `
+      attribute float piece, recess;
+      void main() {
+        n = normalMatrix * normal;
+        p = position;
+        a = piece;
+        ao = recess;
+        mat3 rot = mat3(modelViewMatrix);
+        selectedA = rot * (p - selected.first);
+        selectedB = rot * (p - selected.second);
+        previewA = rot * (p - preview.first);
+        previewB = rot * (p - preview.second);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }
+    `,
+    fragmentShader: shared + `
+      uniform float target, mixFocus, accent, hoverTarget, hoverMix, neckline;
+      float band(float y, float lo, float hi) {
+        return smoothstep(lo-.34, lo+.11, y) * (1.-smoothstep(hi-.11, hi+.34, y));
+      }
+
+      // 全身图悬停与近景共用轮廓，避免选区在镜头推进时改变。
+      float area(float key) {
+        float arm = band(a, .64, 1.21);
+        float front = smoothstep(-.42,.34,p.z);
+        float trunk = (1.-arm) * smoothstep(-.7, 1.36, p.y) * front;
+        if (key == 1.) return smoothstep(6.00, 6.39, p.y + neckline);
+        if (key == 2.) return 1.-smoothstep(.73,1.13,length((p.xy-vec2(0.,5.47))/vec2(2.25,.99)));
+        if (key == 3.) return trunk * (1.-smoothstep(.82,1.16,length((p.xy-vec2(0.,4.03))/vec2(1.65,1.16))));
+        if (key == 4.) return trunk * (1.-smoothstep(.87,1.21,length((p.xy-vec2(0.,1.98))/vec2(1.34,1.33))));
+        if (key == 5.) return arm;
+        if (key == 6.) return (1.-arm) * band(p.y,-7.32,-.22-.42*abs(p.x));
+        if (key == 7.) return (1.-arm) * (1.-front) * (1.-smoothstep(.85,1.18,length((p.xy-vec2(0.,2.58))/vec2(1.55,2.53))));
+        if (key == 9.) return (1.-arm) * (1.-smoothstep(.86,1.11,length((p.xy-vec2(0.,2.94))/vec2(1.63,2.32))));
+        if (key == 10.) return 1.-smoothstep(-7.45,-6.83,p.y);
+        return 0.;
+      }
+
+      // 只用连续的屏幕距离计算描边宽度，再按深度剔除背面的标记。
+      vec2 zone(vec3 one, vec3 two, vec3 radius) {
+        float da = length(one.xy / radius.xy), db = length(two.xy / radius.xy);
+        float d = min(da, db);
+        float depth = abs(da <= db ? one.z : two.z) / radius.z;
+        float pixel = clamp(fwidth(d), .004, .115);
+        float line = 1.-smoothstep(.55*pixel, 2.1*pixel, abs(d-1.));
+        return vec2(1.-smoothstep(.62,.99,d), line) * (1.-smoothstep(.87,1.,depth));
+      }
+
+      void main() {
+        vec3 N = normalize(n) * (gl_FrontFacing ? 1. : -1.);
+        float L = dot(N,normalize(vec3(-.3,.88,.67)));
+        float rim = pow(max(0.,1.-abs(N.z)),2.2);
+        float soft = smoothstep(-.79,.97,L);
+        vec3 col = mix(vec3(.608,.591,.580),vec3(.93,.916,.904),soft*.92+.07);
+        col += .012 * pow(max(0.,dot(N,normalize(vec3(-.48,.59,1.55)))),12.);
+        col += rim*.084 + max(0.,N.x)*.012;
+        col -= ao*.78;
+        col -= .054*exp(-(p.y-5.94)*(p.y-5.94)*5.5225)*exp(-p.x*p.x*2.1)*smoothstep(.02,.45,p.z);
+        col *= .97+.03*smoothstep(-8.75,-7.45,p.y);
+
+        vec3 shadow = vec3(.055,.161,.333) + vec3(.019,.022,.028)*soft + rim*vec3(.39,.36,.32);
+        vec3 body = mix(col, mix(shadow,col,area(target)), mixFocus);
+        vec2 chosen = zone(selectedA,selectedB,selected.radius) * accent * mixFocus;
+        float hover = hoverTarget > 0. ? area(hoverTarget) : zone(previewA,previewB,preview.radius).x;
+        vec3 peach = col * vec3(1.012,.921,.865);
+        body = mix(body,peach,max(chosen.x,hover*hoverMix));
+        body = mix(body,vec3(.534,.396,.35),chosen.y*.81);
+        gl_FragColor = vec4(body,1.);
+      }
+    `
   })
 }
 
-export function createFigure(canvas, root, buffer, { select, side, fail, picker = false, back = false }) {
+export function createFigure(canvas, root, buffer, { select, point, side, fail, picker = false, back = false }) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const compact = matchMedia('(max-width: 820px)')
   const context = canvas.getContext('webgl2', { alpha: true, antialias: true })
   if (!context) throw new Error('WebGL unavailable')
   const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: true })
-  renderer.setPixelRatio(Math.min(2.25, devicePixelRatio || 1))
+  renderer.setPixelRatio(Math.min(2.25, Math.max(picker ? 1 : 1.5, devicePixelRatio || 1)))
   const scene = new Scene(),
     camera = new OrthographicCamera(-10, 10, 10, -10, 0.5, 94)
   camera.position.set(0, 0, 36)
@@ -152,16 +172,29 @@ export function createFigure(canvas, root, buffer, { select, side, fail, picker 
   const input = picker ? root : canvas
   let width = 1,
     height = 1,
+    renderHeight = 1,
     frame = 0,
     stopped = false,
     view = '',
     active = '',
     flipped = back,
     drag = null,
-    hover = ''
-  const state = { ...fullBody, angle: restingAngle(back), fader: 0, neckline: 0 }
+    pendingPick = '',
+    hover = '',
+    onScreen = true,
+    idleTimer = 0,
+    idleTime = 0,
+    idleSince = 0,
+    manual = false
+  const poseAngle = () => {
+    if (picker) return restingAngle(flipped)
+    if (flipped) return Math.PI
+    return viewAngle(view === 'back' ? '' : active, false, compact.matches)
+  }
+  const idleAngle = () => poseAngle() + (compact.matches ? 0.14 : 0.265) * (Math.cos(idleTime * Math.PI / 14000) - 1)
+  const dest = { angle: poseAngle(), fader: 0, neckline: 0, hoverMix: 0 }
+  const state = { ...fullBody, ...dest }
   const zoom = createZoom(state)
-  const dest = { angle: state.angle, fader: 0, neckline: 0 }
   let last = 0
   const tick = (now) => {
     frame = 0
@@ -178,62 +211,95 @@ export function createFigure(canvas, root, buffer, { select, side, fail, picker 
     }
     mat.uniforms.mixFocus.value = state.fader * (view ? zoom.focus : 1)
     mat.uniforms.neckline.value = state.neckline
+    mat.uniforms.hoverMix.value = state.hoverMix
+    // 只有首页全身静置时才轻微摆动。指向、拖动、切换页面和减少动态效果时都停止。
+    const idle = !busy && !reduced.matches && !picker && !view && !drag && !manual && !flipped && !dest.hoverMix
+    if (idle) {
+      // 只累计可见且未被指向的时间。恢复时从暂停的角度继续，不让目标从指针下移走。
+      if (idleSince) idleTime += Math.min(160, now - idleSince)
+      turnTo(idleAngle())
+      state.angle = dest.angle
+    }
+    idleSince = idle ? now : 0
     const ratio = width / height
     const { mid, span, center } = project(width, height, state, view)
     camera.left = -mid * ratio * span
     camera.right = (1 - mid) * ratio * span
     camera.top = center + span / 2
-    camera.bottom = center - span / 2
+    camera.bottom = camera.top - span * renderHeight / height
     camera.updateProjectionMatrix()
     model.rotation.set(state.pitch, state.angle, 0)
     renderer.render(scene, camera)
-    if (picker) root.classList.toggle('turning', !!drag?.moved || Math.abs(state.angle - dest.angle) > 0.005)
+    root.classList.toggle('turning', !!drag?.moved || Math.abs(state.angle - dest.angle) > (picker ? 0.005 : 0.45))
+    if (!picker) root.classList.toggle('profile', !view && Math.abs(Math.cos(state.angle)) < 0.52)
     if (busy) invalidate()
+    else if (idle) idleTimer = setTimeout(invalidate, 64)
   }
   function invalidate() {
-    if (!frame && !stopped) frame = requestAnimationFrame(tick)
+    clearTimeout(idleTimer)
+    if (!frame && !stopped && onScreen) frame = requestAnimationFrame(tick)
   }
   function frameTarget() {
-    return framing(active, width / height, { compact: matchMedia('(max-width: 820px)').matches })
+    return framing(active, width / height, { compact: compact.matches, picker })
   }
   function resize() {
-    if (!canvas.clientWidth || !canvas.clientHeight) return
+    if (!canvas.clientWidth || !root.clientHeight) return
     width = canvas.clientWidth
-    height = canvas.clientHeight
-    renderer.setSize(width, height, false)
+    height = root.clientHeight
+    renderHeight = canvas.clientHeight
+    renderer.setSize(width, renderHeight, false)
     zoom.resize(frameTarget())
+    if (!manual && !drag) turnTo(!view && !flipped && !picker ? idleAngle() : poseAngle())
     invalidate()
   }
-  function shade(id) {
-    const key = view || id
-    if (key) mat.uniforms.target.value = maskFor(key)
-    const detail = !regions[active] && id && view === focusOf(id) ? id : active
-    const patch = regions[detail]
-    dest.neckline = detail === 'throat' ? 0.64 : 0
-    if (patch) {
-      mat.uniforms.region.value = patch.centers[0]
-      mat.uniforms.secondRegion.value = patch.centers[1] || patch.centers[0]
-      mat.uniforms.radius.value = patch.radius
+  function turnTo(angle) {
+    const circle = Math.PI * 2
+    dest.angle = angle + Math.round((state.angle - angle) / circle) * circle
+  }
+  function shade(id = '') {
+    const group = focusOf(id)
+    const related = !view || group === view || (view === 'torso' && ['chest', 'belly'].includes(id)) ||
+      (view === 'leg' && id === 'foot')
+    const show = id && related && id !== active && id !== view
+    if (show) {
+      const u = mat.uniforms
+      u.hoverTarget.value = regions[id] ? 0 : maskFor(id)
+      u.preview.value = patchFor(id)
     }
-    mat.uniforms.emphasis.value = patch ? (detail === active ? 1 : 0.58) : 0
-    dest.fader = view ? 1 : key ? 0.5 : 0
+    dest.hoverMix = show ? 1 : 0
+    dest.neckline = active === 'throat' || id === 'throat' ? 0.64 : 0
+    // 标签可引导全身图转向正面，直接指向模型时保持命中点稳定。
+    if (!view && !manual && !flipped && !drag && !hover && !picker) {
+      turnTo(['head', 'neck', 'leg', 'foot'].includes(id) ? 0 : idleAngle())
+    }
     invalidate()
   }
-  function face(back) {
-    if (drag) return
+  function face(back, reset = false) {
+    if (drag || (back === flipped && !reset)) return
     flipped = back
-    const angle = restingAngle(back)
-    dest.angle = angle + Math.round((state.angle - angle) / (2 * Math.PI)) * Math.PI * 2
-    side(back)
+    manual = false
+    idleTime = 0
+    turnTo(poseAngle())
     invalidate()
+  }
+  function pointAt(id) {
+    if (hover === id) return
+    hover = id
+    canvas.classList.toggle('pointing', !!id)
+    point(id)
   }
   function focus(id) {
     active = id || ''
     view = focusOf(active)
-    if (view) face(view === 'back')
-    else face(flipped)
+    face(view ? view === 'back' : flipped, true)
     zoom.move(frameTarget(), reduced.matches)
-    hover = ''
+    pointAt('')
+    const u = mat.uniforms
+    if (view) u.target.value = maskFor(view)
+    u.selected.value = patchFor(active)
+    u.accent.value = regions[active] ? 1 : 0
+    dest.fader = view ? 1 : 0
+    state.hoverMix = 0
     shade('')
   }
   function pick(e) {
@@ -250,18 +316,21 @@ export function createFigure(canvas, root, buffer, { select, side, fail, picker 
       }
     }
     if (!hit) return ''
-    const exact = hitRegion(view, hit.point.x, hit.point.y, state)
+    const exact = hitRegion(view, hit.point.x, hit.point.y, state, hit.point.z)
     if (exact) return exact
     const p = model.worldToLocal(hit.point)
     const a = geo.attributes.piece.getX(hit.face.a)
-    if (view === 'head' && p.y > 5.6) return refineRegion(view, p.x, p.y, p.z)
+    if (view === 'head' && p.y > 5.6) {
+      const detail = refineRegion(view, p.x, p.y, p.z)
+      return projectedRegions(detail, state).length ? detail : ''
+    }
     if (view === 'foot' && p.y < -6.85) return refineRegion(view, p.x, p.y, p.z)
     if (a > 0.53 && a < 1.4) return view === 'arm' ? refineRegion(view, p.x, p.y) : 'arm'
     if (view === 'neck' && p.y > 4.8 && p.y < 6.32) return refineRegion(view, p.x, p.y)
     if (p.y < -7.35) return 'foot'
     if (view === 'leg' && p.y < 0.34) return refineRegion(view, p.x, p.y)
-    if (view === 'belly' && p.y > 0.3 && p.y <= 3.08) return refineRegion(view, p.x, p.y)
-    if (view === 'back' && p.y > 0.3 && p.y < 4.99) return refineRegion(view, p.x, p.y)
+    if (view === 'belly' && !flipped && p.y > 0.3 && p.y <= 3.08) return refineRegion(view, p.x, p.y)
+    if (view === 'back' && flipped && p.y > 0.3 && p.y < 4.99) return refineRegion(view, p.x, p.y)
     if (p.y > 6.22) return 'head'
     if (p.y > 4.99) return 'neck'
     if (p.y < 0.34) return 'leg'
@@ -270,7 +339,8 @@ export function createFigure(canvas, root, buffer, { select, side, fail, picker 
   }
   function start(e) {
     if (!e.isPrimary || e.button !== 0) return
-    drag = { at: e.clientX, y: e.clientY, initial: state.angle, moved: false }
+    pendingPick = ''
+    drag = { at: e.clientX, y: e.clientY, initial: model.rotation.y, moved: false, x: e.clientX, time: e.timeStamp, speed: 0 }
     if (!picker) canvas.setPointerCapture(e.pointerId)
   }
   function move(e) {
@@ -278,55 +348,74 @@ export function createFigure(canvas, root, buffer, { select, side, fail, picker 
     if (drag) {
       if (!drag.moved && Math.hypot(e.clientX - drag.at, e.clientY - drag.y) > 5) {
         drag.moved = true
+        pointAt('')
         if (picker) input.setPointerCapture(e.pointerId)
       }
       if (drag.moved) {
-        state.angle = dest.angle = drag.initial + ((e.clientX - drag.at) * Math.PI * 2) / Math.max(380, width)
+        const rate = Math.PI * 2 / Math.max(380, width)
+        state.angle = dest.angle = drag.initial + (e.clientX - drag.at) * rate
+        drag.speed = (e.clientX - drag.x) * rate / Math.max(12, e.timeStamp - drag.time)
+        drag.time = e.timeStamp
+        drag.x = e.clientX
         const back = Math.cos(state.angle) < 0
         if (flipped !== back) {
           flipped = back
           if (!picker) side(back)
         }
-        shade('')
+        invalidate()
       }
     } else if (!picker && e.pointerType !== 'touch') {
-      const key = pick(e)
-      if (hover === key) return
-      hover = key
-      canvas.classList.toggle('pointing', !!key)
-      shade(key)
+      pointAt(pick(e))
     }
   }
   function end(e) {
     if (!drag || !e.isPrimary) return
-    const wasDrag = drag.moved
+    const gesture = drag
     drag = null
-    if (e.type === 'pointercancel' || wasDrag) {
-      face(view ? view === 'back' : flipped)
+    if (e.type === 'pointercancel' || gesture.moved) {
+      if (picker || e.type === 'pointercancel') {
+        face(view ? view === 'back' : flipped, true)
+      } else {
+        // 松手后保留查看角度，短促滑动略有惯性。对话选区则须贴回正反面的静态轮廓。
+        manual = true
+        if (!reduced.matches && e.timeStamp - gesture.time < 80)
+          dest.angle += Math.max(-0.56, Math.min(0.56, gesture.speed * 82))
+        flipped = Math.cos(dest.angle) < 0
+        invalidate()
+      }
+      side(flipped)
       return
     }
     if (!picker) {
-      const key = pick(e)
-      if (key) select(key)
+      // 在原画面拾取，等 click 再切换布局。若在 pointerup 就放大，触屏合成的
+      // click 可能落在刚移到指下的细分按钮上，一次点按就选了两级。
+      pendingPick = pick(e)
+      invalidate()
     }
+  }
+  function click() {
+    if (!pendingPick) return
+    select(pendingPick)
+    pendingPick = ''
   }
   const listeners = {
     pointerdown: start,
     pointermove: move,
     pointerup: end,
     pointercancel: end,
-    pointerleave: () => {
-      if (!drag) {
-        hover = ''
-        canvas.classList.remove('pointing')
-        shade('')
-      }
-    }
+    click,
+    pointerleave: () => { if (!drag) pointAt('') }
   }
   canvas.addEventListener('webglcontextlost', fail)
   for (const [type, f] of Object.entries(listeners)) input.addEventListener(type, f)
   const obs = new ResizeObserver(resize)
   obs.observe(canvas)
+  const visibility = new IntersectionObserver(([entry]) => {
+    onScreen = entry.isIntersecting
+    if (onScreen) invalidate()
+  })
+  visibility.observe(canvas)
+  reduced.addEventListener('change', invalidate)
   resize()
   return {
     focus,
@@ -335,7 +424,10 @@ export function createFigure(canvas, root, buffer, { select, side, fail, picker 
     dispose() {
       stopped = true
       cancelAnimationFrame(frame)
+      clearTimeout(idleTimer)
       obs.disconnect()
+      visibility.disconnect()
+      reduced.removeEventListener('change', invalidate)
       canvas.removeEventListener('webglcontextlost', fail)
       for (const [type, f] of Object.entries(listeners)) input.removeEventListener(type, f)
       mat.dispose()

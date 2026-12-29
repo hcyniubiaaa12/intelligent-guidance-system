@@ -62,4 +62,20 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
 @media (max-width: 600px) {
   .time-list { right: 0; left: auto; }
 }
+/* 横屏时列表上方是可滚动的对话区边界，分两行显示，避免第一项被裁掉。 */
+@container chat-stage (min-width: 380px) and (max-height: 480px) {
+  .time-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    inset: auto auto calc(100% + 6px) 50%;
+    transform: translateX(-50%);
+    width: 252px;
+    padding: 5px;
+  }
+  .time-list:has(> :nth-child(5)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 354px;
+  }
+  .time-list button { height: 40px; padding: 0 8px; gap: 4px; }
+}
 </style>

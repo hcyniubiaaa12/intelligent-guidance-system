@@ -1,10 +1,10 @@
 <template>
   <main class="patient-root body-map-preview">
-    <section class="body-map-preview__content">
+    <section class="body-map-preview__content" :inert="open">
       <h1>智能导诊</h1>
       <p>{{ result?.sentence || '请选择不适部位' }}</p>
-      <button type="button" class="p-btn" @click="open = true">选择不适部位</button>
-      <p class="body-map-preview__mini" aria-label="回执缩略图">
+      <button type="button" class="p-btn" aria-haspopup="dialog" @click="open = true">选择不适部位</button>
+      <p class="body-map-preview__mini" inert>
         <HumanBodyFigure
           :face="lockedFace"
           :selected="(id) => pickedRegions.includes(id)"

@@ -376,7 +376,6 @@ check('访客被保护路由拦截，登录过期清理会话，管理端和患�
   assert.match(router, /path: 'register'.*meta: \{ workspace: true \}/)
   assert.match(router, /accessRedirect\(to, useUserStore\(\)\)/)
   assert.doesNotMatch(chat, /<LoginDialog|loginOnOpen|登录并继续/)
-  assert.match(chat, /:disabled="chat\.streaming \|\| !draft\.trim\(\)"/)
   const authApi = readFileSync(join(FRONTEND_DIR, 'src/api/auth.js'), 'utf8')
   assert.match(authApi, /logout\s*\([\s\S]*skipAuthRedirect\s*:\s*true/, 'auth.js logout() 必须传入 skipAuthRedirect: true')
 
@@ -498,13 +497,18 @@ check('移动防裁切，输入框自然流且手机抽屉关闭时不可聚焦'
   assert.ok(sideOpenRule && /visibility\s*:\s*visible\b/i.test(sideOpenRule.body), 'SideRail.vue 手机抽屉展开态 .rail.is-open 必须声明 visibility: visible')
 })
 
-check('文字可直接发送，人体图可选且回显、对话期保留只读横幅、关闭按钮复位与无双焦点环', () => {
+check('首轮必须选择部位，人体图回显、对话期保留只读横幅、关闭按钮复位与无双焦点环', () => {
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
   const chatTpl = stripHtmlComments(extractSections(chat, 'template'))
   assert.match(chatTpl, /<BodyMapOverlay\b[^>]*:initial="parts"/, 'Chat.vue 必须向 BodyMapOverlay 传入 :initial="parts"')
-  assert.doesNotMatch(chatTpl, /awaitingParts/)
   const sendBody = chat.match(/function send\s*\([^)]*\)\s*\{([\s\S]*?)\n\}/)
   assert.ok(sendBody && /!content.*user\.isGuest.*chat\.streaming.*mute\.value/.test(sendBody[1]), '发送须拦截空主诉、游客、重复提交和禁言')
+  assert.match(chat, /needsLocation\s*=\s*computed\(\(\) => isEmpty\.value && !parts\.value\.locations\.length\)/, '首轮按实际选择判断，不能从文本猜测部位')
+  const canSend = chat.match(/const canSend\s*=\s*computed\(\(\) => ([^\n]+)/)?.[1] || ''
+  assert.ok(['!chat.streaming', '!needsLocation.value', 'draft.value.trim()'].every(test => canSend.includes(test)),
+    '发送按钮应拦截空主诉、首轮缺部位和重复提交')
+  assert.match(chatTpl, /<button\b[^>]*:disabled="!canSend"[^>]*@click="send\(\)"/, '未选部位时禁用发送按钮')
+  assert.match(sendBody[1].split("draft.value = ''")[0], /if \(needsLocation\.value\)\s*\{\s*mapOpen\.value = true\s*return\s*\}/, '回车发送前应先选部位，保留已有草稿')
   const choices = readFileSync(join(FRONTEND_DIR, 'src/utils/consultDraft.js'), 'utf8')
   assert.match(choices, /replaceDeclaredSentence\(/, '点选新部位前应移除原有声明，保留自由文本')
   const deliveredMatch = chat.match(/const markPartsDelivered\s*=\s*\(\)\s*=>\s*\{([\s\S]*?)\}/)

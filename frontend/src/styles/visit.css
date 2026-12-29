@@ -51,7 +51,7 @@ html:has(.patient-visit dialog[open]) {
   pointer-events: none;
   flex: none;
 }
-.patient-visit .site-ui :focus-visible {
+.patient-visit .site-ui:where(:not(.p-login)) :focus-visible {
   outline: 3px solid var(--focus-gold);
   outline-offset: 4px;
 }

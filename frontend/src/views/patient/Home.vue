@@ -16,6 +16,7 @@ const { state, load, book, go } = useVisit()
 const area = toRef(state, 'area')
 const stillFigure = ref(false)
 const bodyMap = ref(null)
+const preview = ref('')
 const group = computed(() => focusOf(area.value))
 const chosen = computed(() => bodyName(area.value))
 const landing = ref(null)
@@ -75,9 +76,10 @@ const details = computed(() => detailOf(area.value))
             v-for="part in details"
             :key="part.id"
             :aria-pressed="part.id === area"
-            @pointerenter="bodyMap?.shade(part.id)"
+            :class="{ preview: preview === part.id }"
+            @pointerenter="bodyMap?.shade(part.id, $event)"
             @pointerleave="bodyMap?.shade()"
-            @focus="bodyMap?.shade(part.id)"
+            @focus="bodyMap?.shade(part.id, $event)"
             @blur="bodyMap?.shade()"
             @click="pick(part.id)"
           >
@@ -100,7 +102,7 @@ const details = computed(() => detailOf(area.value))
             />
           </svg>
         </div>
-        <BodyMap ref="bodyMap" :active="area" @pick="pick" @static="stillFigure = true" />
+        <BodyMap ref="bodyMap" v-model:preview="preview" :active="area" @pick="pick" @static="stillFigure = true" />
       </div>
     </div>
     <div class="next-strip">
@@ -125,7 +127,7 @@ const details = computed(() => detailOf(area.value))
         </p>
       </div>
       <PhotoPanels title="就诊指南" :items="visitCards" />
-      <a class="line-link" href="/#clinic" @click.prevent="go('clinic')"
+      <a class="line-link" href="/clinic" @click.prevent="go('clinic')"
         >走进医院 <Icon name="MoveRight" size="18"
       /></a>
     </div>
@@ -230,14 +232,18 @@ const details = computed(() => detailOf(area.value))
   min-height: clamp(41px, 6svh, 55px);
   font-size: 16px;
   letter-spacing: 0.13em;
-  border-bottom: 1px solid color-mix(in srgb, var(--ivory) 22%, transparent);
+  color: color-mix(in srgb, var(--ivory) 85%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--ivory) 25%, transparent);
   transition:
     color 0.26s,
-    padding-inline 0.26s;
+    font-weight 0.16s var(--ease);
 }
-.detail-parts button:is(:hover, [aria-pressed='true']) {
-  color: var(--gold);
-  padding-inline: 6px;
+.detail-parts button:is(.preview, :focus-visible, [aria-pressed='true']) {
+  color: var(--ivory);
+  font-weight: 700;
+}
+.detail-parts svg {
+  color: var(--figure-line);
 }
 .model-box {
   display: grid;
@@ -248,13 +254,13 @@ const details = computed(() => detailOf(area.value))
 }
 .draw-hint {
   position: absolute;
-  left: 10%;
-  top: 11%;
+  left: 14%;
+  top: 9.5%;
   display: flex;
   align-items: flex-start;
-  color: color-mix(in srgb, var(--ivory) 80%, transparent);
+  color: color-mix(in srgb, var(--ivory) 85%, transparent);
   gap: 5px;
-  font-size: clamp(14px, 1.04vw, 18px);
+  font-size: clamp(15px, 1.25vw, 19px);
   letter-spacing: 0.07em;
   font-style: italic;
   font-weight: 320;
@@ -263,7 +269,9 @@ const details = computed(() => detailOf(area.value))
   animation: visit-arrive 0.72s 0.72s both;
 }
 .draw-hint svg {
-  color: var(--sand);
+  color: var(--figure-line);
+  width: 45px;
+  height: 40px;
   margin-top: 8px;
   stroke-dasharray: 87;
   animation: trace 1.25s var(--ease) 0.85s both;
@@ -321,7 +329,8 @@ const details = computed(() => detailOf(area.value))
 }
 @media (min-width: 821px) and (max-width: 1000px) {
   .draw-hint {
-    display: none;
+    left: 5%;
+    font-size: 13px;
   }
   .landing .display {
     font-size: 4.86vw;
@@ -389,21 +398,17 @@ const details = computed(() => detailOf(area.value))
     height: 30px;
     width: 30px;
   }
-  .focus-copy .lead {
-    margin: 10px 0;
-  }
   .detail-parts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 22px;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 2vw;
+    border-block: 1px solid color-mix(in srgb, var(--ivory) 22%, transparent);
     margin-bottom: 9px;
   }
   .detail-parts button {
     font-size: 14px;
-    min-height: 36px;
-  }
-  .detail-parts button:is(:hover, [aria-pressed='true']) {
-    padding-inline: 0;
+    min-height: 44px;
+    justify-content: center;
+    border: 0;
   }
   .detail-parts svg {
     display: none;
@@ -411,24 +416,27 @@ const details = computed(() => detailOf(area.value))
   .line-link.light {
     font-size: 14px;
   }
-  .zoomed .model-box {
-    order: -1;
-    min-height: 308px;
-    flex-basis: 40svh;
-  }
-  .focus-copy {
+  /* 近景保留上方的标题和方向切换，下方两排按钮分别选择大部位、细分部位。 */
+  .zoomed .landing-main {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    border-top: 1px solid color-mix(in srgb, var(--ivory) 22%, transparent);
-    padding-top: 10px;
+    grid-template-rows: auto auto minmax(265px, 1fr) auto auto;
+  }
+  .zoomed .model-box {
+    grid-area: 3/1/4/-1;
+    min-height: 0;
+  }
+  .focus-copy {
+    display: contents;
   }
   .focus-copy .part-trail {
     grid-area: 1/2;
+    align-self: center;
     margin: 0;
   }
   .focus-copy .display {
-    font-size: 24px;
+    font-size: clamp(25px, 7.6vw, 36px);
+    align-self: center;
     grid-area: 1/1;
   }
   .focus-copy .lead,
@@ -441,12 +449,10 @@ const details = computed(() => detailOf(area.value))
   .focus-copy .line-link {
     grid-column: 1/-1;
     order: 2;
+    margin: 8px 0 10px;
   }
   .focus-copy .lead {
-    margin-block: 4px 8px;
-  }
-  .focus-copy .line-link {
-    margin-bottom: 10px;
+    margin-block: 15px 10px;
   }
   .next-strip a {
     display: flex;
@@ -465,6 +471,27 @@ const details = computed(() => detailOf(area.value))
   .next-strip svg {
     height: 26px;
     width: 14px;
+  }
+}
+@media (max-width: 820px) and (min-height: 740px) {
+  .draw-hint {
+    top: calc(3svh - 4px);
+  }
+  .zoomed .landing-main {
+    padding-top: 4svh;
+    grid-template-rows: auto auto minmax(300px, 1fr) auto auto;
+  }
+  .focus-copy .display {
+    font-size: clamp(31px, 8.12vw, 44px);
+  }
+  .focus-copy .lead {
+    max-width: 15em;
+    min-height: 3.62em;
+    word-break: keep-all;
+    margin: 3svh 0 2.5svh;
+  }
+  .focus-copy .line-link {
+    margin: 14px 0 19px;
   }
 }
 @media (min-width: 540px) and (max-width: 820px) {
@@ -510,9 +537,6 @@ const details = computed(() => detailOf(area.value))
   }
   .focus-copy .line-link {
     margin-bottom: 2px;
-  }
-  .zoomed .model-box {
-    min-height: 265px;
   }
   .next-strip a {
     padding-block: 6px;

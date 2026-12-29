@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createPinia, setActivePinia } from 'pinia'
 import { useChatStore } from '../src/stores/chat.js'
 import { visitDraft } from '../src/utils/visitIndex.js'
-import { changeChoice, emptyParts, messageWithDuration, quickSymptoms, selectQuick } from '../src/utils/consultDraft.js'
+import { changeChoice, editedParts, emptyParts, messageWithDuration, quickSymptoms, selectQuick } from '../src/utils/consultDraft.js'
 
 const blank = emptyParts()
 assert.deepEqual(visitDraft({ department: '儿科' }), { locations: [], sentence: '', sample: '', department: '儿科' })
@@ -11,6 +11,9 @@ assert.equal(visitDraft({ area: 'upper' }).sentence, '上腹不舒服。')
 const toes = visitDraft({ area: 'toes' })
 assert.equal(toes.sentence, '脚趾不舒服。')
 assert.deepEqual(toes.locations, ['脚'])
+assert.equal(editedParts('左膝疼', blank), blank, '纯文本不能推断出已选择的部位')
+assert.equal(editedParts('脚趾刺痛', toes).specific, '脚趾')
+assert.deepEqual(editedParts('脚踝刺痛', toes).locations, [], '细分位置改变后不能沿用旧选择')
 const pain = changeChoice(toes.sentence, toes, { locations: ['脚'], feelings: ['疼'] })
 assert.equal(pain.text, '脚趾疼。')
 assert.equal(pain.parts.specific, '脚趾')
@@ -40,6 +43,18 @@ assert.deepEqual(another.parts.locations, ['膝'])
 const body = changeChoice(another.text, another.parts, { locations: ['左膝'], feelings: ['疼'], duration: '持续两三天' })
 assert.equal(body.text, '左膝疼。一直没好')
 assert.equal(body.parts.duration, '持续两三天')
+assert.equal(editedParts('左膝疼。还有点肿', body.parts), body.parts, '追加补充不取消选择')
+const edited = editedParts('左膝走路时很酸', body.parts)
+assert.deepEqual(edited.locations, ['左膝'])
+assert.deepEqual(edited.feelings, [], '手写感受取代原来的快捷感受')
+assert.equal(edited.duration, '持续两三天')
+assert.equal(changeChoice('左膝走路时很酸', edited, { locations: ['左膝'] }).text, '左膝走路时很酸', '原样确认不得重复拼句')
+assert.deepEqual(editedParts('右膝走路时很酸', edited).locations, [], '左右侧改变后须重新选择')
+assert.deepEqual(editedParts('', edited), blank, '清空主诉也清空时长和部位')
+const shoulders = selectQuick('', blank, '', '颈肩酸痛')
+assert.deepEqual(editedParts('颈肩发紧', shoulders.parts).locations, ['颈', '肩'])
+assert.deepEqual(editedParts('颈部发紧', shoulders.parts).locations, [], '多部位选择被改动后须重新确认')
+assert.deepEqual(editedParts('饭后胃痛', selectQuick('', blank, '', '饭后胃胀').parts).locations, ['胃'])
 assert.equal(changeChoice('左膝疼，晚上更明显', body.parts, { locations: ['左膝'], feelings: ['刺痛'] }).text, '左膝刺痛。晚上更明显')
 assert.equal(changeChoice(another.text, another.parts, { locations: ['左膝'] }, another.sample).text, '左膝盖疼。一直没好')
 assert.equal(changeChoice(another.text, another.parts, { locations: ['背'] }, another.sample).text, '背不舒服。一直没好')
