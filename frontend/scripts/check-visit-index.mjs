@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { createZoom, framing, refineRegion, hitRegion, projectedRegions } from '../src/components/patient/visit/projection.js'
+import {
+  createZoom, framing, refineRegion, hitRegion, projectedRegions, posterRegions, viewAngle, fullBody
+} from '../src/components/patient/visit/projection.js'
 import { stateFromLocations, replaceDeclaredSentence } from '../src/utils/bodyMap.js'
 import { previewDepartments, mapDepartments, matchCandidates } from '../src/utils/hospitalLocation.js'
 import {
@@ -28,6 +30,7 @@ for (const ratio of [0.52, 0.93, 1.42]) {
   const head = framing('head', ratio)
   const foot = framing('foot', ratio)
   assert.ok(pose.span > head.span && pose.span > foot.span)
+  assert.equal(framing('', ratio, { picker: true }).span, Math.max(18.45, 13.3 / ratio), '对话选区须贴合原双面轮廓')
   assert.equal(framing('foot', ratio, { poster: true }).pitch, 0)
   assert.ok(foot.pitch > 0)
   const zoom = createZoom(pose)
@@ -46,9 +49,32 @@ for (const ratio of [0.52, 0.93, 1.42]) {
 }
 assert.equal(refineRegion('head', 0.34, 7.48, 1), 'eye')
 assert.equal(refineRegion('head', -0.87, 7.17, 0.14), 'ear')
+assert.equal(refineRegion('head', 0, 7.47, -0.65), '', '后脑不能误选眼部')
+for (const { id } of detailOf('head')) {
+  assert.equal(projectedRegions(id, { ...fullBody, angle: Math.PI }).length, 0, id + ' 不应透到后脑')
+}
+for (const angle of [-Math.PI / 2, Math.PI / 2]) {
+  assert.equal(projectedRegions('ear', { ...fullBody, angle }).length, 1, '侧面只显示朝向视线的耳部')
+}
 assert.equal(refineRegion('foot', 1.38, -7.75, 0), 'ankle')
 assert.equal(refineRegion('foot', -1.56, -8.09, 0.77), 'instep')
 assert.equal(refineRegion('foot', 1.64, -8.46, 1.35), 'toes')
+
+// 取景会在点选前后改变。两侧的高亮中心都必须仍能点回同一选区。
+for (const { id, parent } of detailParts) {
+  for (const compact of [false, true]) {
+    for (const key of [parent, id]) {
+      const pose = { ...framing(key, compact ? 0.72 : 1.24, { compact }), angle: viewAngle(key, false, compact) }
+      const marks = projectedRegions(id, pose)
+      assert.ok(marks.length, id)
+      for (const { x, y } of marks) assert.equal(hitRegion(parent, x, y, pose), id)
+    }
+  }
+  const pose = { ...fullBody, angle: parent === 'back' ? Math.PI : fullBody.angle }
+  for (const { cx, cy } of posterRegions(id)) {
+    assert.equal(hitRegion(parent, (cx - 266) / 40, (369 - cy) / 40 + pose.y, pose), id)
+  }
+}
 
 // 独立取自 figure.bin 正面渲染帧的像素基准。头略向右侧转，眼睛不能以人体原点镜像。
 const faceCenter = [

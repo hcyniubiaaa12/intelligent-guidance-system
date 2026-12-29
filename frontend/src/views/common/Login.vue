@@ -330,7 +330,7 @@ async function submit() {
   letter-spacing: 0.2em;
   margin-bottom: 14px;
 }
-h1:focus { outline: none !important; }
+.p-login h1:focus { outline: none; }
 h1 {
   font-weight: 540;
   letter-spacing: 0.04em;
@@ -359,15 +359,20 @@ label {
   color: var(--muted);
   border: 1px solid var(--border-arch);
   border-radius: 12px;
+  transition: border-color .18s, box-shadow .18s;
 }
-.gate-field:focus-within {
+.gate-field:has(input:focus),
+.p-login .extra-input:focus,
+.p-login__extra :deep(.p-birth__in:focus) {
+  outline: none;
   border-color: var(--ink);
   box-shadow: 0 0 0 3px var(--leaf-wash);
 }
+.gate-field input:focus { outline: none; }
 .gate-field input {
   flex: 1;
   min-width: 0;
-  outline: none;
+  height: 100%;
   background: none;
   border: none;
   color: var(--navy);
@@ -378,8 +383,10 @@ label {
   place-items: center;
   height: 42px;
   width: 36px;
+  border-radius: 8px;
   margin-right: -8px;
 }
+.gate-field button:focus-visible { outline-offset: -2px; }
 .p-login__field + .p-login__field {
   margin-top: 19px;
 }
@@ -414,12 +421,6 @@ label {
 }
 .confirm-login:hover svg {
   transform: translateX(5px);
-}
-.gate-panel .confirm-login:focus {
-  outline: none;
-}
-.gate-panel .confirm-login:focus-visible {
-  outline: 3px solid var(--sand);
 }
 .gate-switch {
   margin-top: 19px;
@@ -482,7 +483,9 @@ label {
 .p-login__extra :deep(.p-birth__cell:first-child) { flex-grow: 1.4; }
 .p-login__extra :deep(.p-birth__in) { padding-inline: 3px; min-width: 0; }
 .p-login__err { color: var(--alert); margin-top: 8px; font-size: 13px; }
-.gate-field:has([aria-invalid="true"]) { border-color: var(--alert); }
+.gate-field:has(input[aria-invalid="true"]),
+.p-login .extra-input[aria-invalid="true"],
+.p-login__extra :deep(.p-birth__in[aria-invalid="true"]) { border-color: var(--alert); }
 .gate-panel button:disabled { opacity: .65; }
 @media (max-width: 380px) {
   .p-login__extra { grid-template-columns: minmax(0, 1fr); }

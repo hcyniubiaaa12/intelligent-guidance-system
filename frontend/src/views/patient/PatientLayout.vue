@@ -47,8 +47,8 @@ function section() {
 
 function href(id) {
   if (id === 'home') return '/'
-  if (homeSections.includes(id)) return '/#' + id
-  if (id === 'hospitalDetails') return '/clinic'
+  // 首页保留旧的 #clinic 院区简介锚点，导航始终打开独立的院区页。
+  if (id === 'symptoms' || id === 'guide') return '/#' + id
   if (id === 'spaces' || id === 'faq') return '/clinic#' + id
   return '/' + id
 }
@@ -246,7 +246,7 @@ onBeforeUnmount(() => {
         <nav class="foot-links" aria-label="页尾导航" v-reveal>
           <a href="/#symptoms" @click.prevent="go('symptoms')">症状索引</a>
           <a href="/departments" @click.prevent="go('departments')">科室导航</a>
-          <a href="/#clinic" @click.prevent="go('clinic')">走进医院</a>
+          <a href="/clinic" @click.prevent="go('clinic')">走进医院</a>
           <button @click="openTour">3D 医院导览</button>
           <a href="/clinic#spaces" @click.prevent="go('spaces')">院内空间</a>
           <a href="/clinic#faq" @click.prevent="go('faq')">常见问题</a>
@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
             ><small>CARE GUIDE</small>
           </a>
           <p class="fine">图片由 AI 生成，院区及路线均为示意。系统仅记录导诊和挂号选择，不分配医院号源。</p>
-          <button class="back-top" @click="go(page === 'clinic' ? 'hospitalDetails' : page)">
+          <button class="back-top" @click="go(page)">
             <span><Icon name="ArrowUp" size="16" /></span> 回到顶部
           </button>
         </div>

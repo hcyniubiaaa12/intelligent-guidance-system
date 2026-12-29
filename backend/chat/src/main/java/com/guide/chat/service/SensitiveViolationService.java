@@ -102,9 +102,11 @@ public class SensitiveViolationService {
 
         if (bannedTotal >= rule.bannedMuteCount()
                 && !userViolationService.mutedWithin(userId, SensitiveWordType.BANNED, rule.since())) {
-            LocalDateTime until = now.plusMinutes(rule.muteMinutes());
+            // 两张表的 DATETIME 只存整秒，先对齐起点，避免 MySQL 进位后回查比 muted 事件多一秒。
+            LocalDateTime mutedAt = now.withNano(0);
+            LocalDateTime until = mutedAt.plusMinutes(rule.muteMinutes());
             userViolationService.mute(userId, SensitiveWordType.BANNED, (int) bannedTotal,
-                    rule.windowMinutes(), rule.bannedMuteCount(), until, now);
+                    rule.windowMinutes(), rule.bannedMuteCount(), until, mutedAt);
             return new Outcome(true, until, null, (int) bannedTotal);
         }
         if (bannedTotal >= rule.bannedWarnCount()

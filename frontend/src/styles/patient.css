@@ -122,6 +122,8 @@
   --alert-line: #ECC6C2;
 
   /* ---------- 6. 解剖画布与通用交互令牌 ---------- */
+  --figure-line: #896d64;
+  --figure-warm: #e69e7c;
   --body-skin: #CEE2EC;
   --body-skin-hover: #B6D3DF;
   --body-gap: #F4F9FC;
@@ -149,8 +151,8 @@
   --pin-line: rgba(14, 134, 157, .69);
   --pin-line-on: #09868F;
   --pin-pill-bg: rgba(249, 253, 255, .84);
-  --body-sel: #435f85;
-  --body-sel-deep: #1e426e;
+  --body-sel: #d77d51;
+  --body-sel-deep: var(--body-sel-stroke);
   --body-sel-stroke: #B84D33;
   --body-sel-soft: #dae4f0;
   --body-sel-line: #F0C2B3;

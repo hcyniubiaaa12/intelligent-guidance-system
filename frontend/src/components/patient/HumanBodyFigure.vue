@@ -2,6 +2,7 @@
   <FigureStage
     picker
     :still="!interactive"
+    :still-src="surface"
     :face="face"
     class="p-body"
     @orientation="emit('orientation', $event)"
@@ -10,12 +11,12 @@
       <title :id="`${uid}-title`">{{ faceName }}人体图</title>
       <defs>
         <mask :id="`${uid}-surface`" style="mask-type: alpha">
-          <image :href="face === 'back' ? back : front" width="532" height="738" />
+          <image :href="surface" width="532" height="738" />
         </mask>
       </defs>
       <g v-if="showSides" aria-hidden="true" class="p-body__sides">
-        <text x="78" y="98">{{ face === 'front' ? '右' : '左' }}</text>
-        <text x="454" y="98">{{ face === 'front' ? '左' : '右' }}</text>
+        <text x="98" y="98">{{ face === 'front' ? '右' : '左' }}</text>
+        <text x="434" y="98">{{ face === 'front' ? '左' : '右' }}</text>
       </g>
       <g :mask="`url(#${uid}-surface)`">
         <g class="p-body__pieces">
@@ -54,8 +55,8 @@
         aria-hidden="true"
         class="p-body__badge"
       >
-        <circle r="11" />
-        <path d="m-5 0 3.5 3.6L5-4" />
+        <circle r="14" />
+        <path d="m-6 0 4 4.5L6-5" />
       </g>
     </svg>
   </FigureStage>
@@ -66,6 +67,9 @@ import FigureStage from './visit/FigureStage.vue'
 import meshAreas from '../../assets/patient/visit/figure-areas.json'
 import front from '../../assets/patient/visit/figure-front.webp'
 import back from '../../assets/patient/visit/figure-back.webp'
+import uprightAreas from '../../assets/patient/visit/figure-upright-areas.json'
+import uprightFront from '../../assets/patient/visit/figure-upright-front.webp'
+import uprightBack from '../../assets/patient/visit/figure-upright-back.webp'
 import { regionById } from '../../utils/bodyMap'
 
 const props = defineProps({
@@ -86,6 +90,10 @@ const focusedKey = ref(null)
 const touchedKey = ref(null)
 const rovingKey = ref(null)
 const faceName = computed(() => (props.face === 'front' ? '正面' : '背面'))
+const pose = computed(() => props.interactive
+  ? { front, back, areas: meshAreas }
+  : { front: uprightFront, back: uprightBack, areas: uprightAreas })
+const surface = computed(() => pose.value[props.face])
 
 const shapeRegion = (shape) => (['thigh', 'calf'].includes(shape) ? 'leg' : shape)
 const shapeName = (shape) => regionById(shapeRegion(shape))?.label || ''
@@ -98,7 +106,7 @@ function bodySide(face, part) {
 
 // 热区来自与海报同一帧的网格深度投影。左右以患者自身为准，不能根据屏幕左右直接落词。
 const areas = computed(() =>
-  meshAreas[props.face].map((area) => {
+  pose.value.areas[props.face].map((area) => {
     const [shape, part] = area.key.split(':')
     return {
       ...area,
@@ -198,6 +206,14 @@ function onAreaKey(e, area) {
   overflow: visible;
   transition: opacity 0.15s var(--ease-out);
 }
+/* 并排展示时裁去两侧透明留白。图和选区等比居中，避免在窄列里缩小可点范围。 */
+.p-body.still :deep(.body-poster),
+.p-body.still .p-body__regions {
+  width: 132%;
+  max-width: none;
+  left: 50%;
+  transform: translateX(-50%);
+}
 .turning .p-body__regions {
   opacity: 0;
   pointer-events: none;
@@ -223,7 +239,7 @@ function onAreaKey(e, area) {
   stroke: var(--gold);
 }
 .p-body__area.is-selected .p-body__hit {
-  fill: color-mix(in srgb, var(--body-sel) 65%, transparent);
+  fill: color-mix(in srgb, var(--body-sel) 78%, transparent);
   stroke: var(--body-sel-deep);
 }
 .p-body__area.is-selected.is-active .p-body__hit {
@@ -250,7 +266,7 @@ function onAreaKey(e, area) {
 }
 .p-body__badge path {
   stroke: var(--ivory);
-  stroke-width: 2.5;
+  stroke-width: 3;
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;

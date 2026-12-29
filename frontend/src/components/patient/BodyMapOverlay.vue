@@ -5,6 +5,7 @@
         ref="dialogEl"
         class="p-overlay__box p-map__box"
         role="dialog"
+        tabindex="-1"
         aria-modal="true"
         aria-labelledby="body-map-title"
         aria-describedby="body-map-sub"
@@ -13,7 +14,7 @@
         <header class="p-overlay__head">
           <div>
             <div id="body-map-title" ref="titleEl" class="p-overlay__title" tabindex="-1">选择不适部位</div>
-            <p id="body-map-sub" class="p-overlay__sub">可选择多处，也可以稍后补充感受。</p>
+            <p id="body-map-sub" class="p-overlay__sub">请至少选择一处，感受可以稍后补充。</p>
           </div>
           <button type="button" class="p-overlay__close" aria-label="关闭人体图" @click="close">×</button>
         </header>
@@ -75,9 +76,9 @@
               <div id="body-map-location" v-show="!isMobile || mobileOpen.location" class="p-map__sectionbody">
                 <div v-if="!activeRegion" class="p-map__hintbox">
                   <svg width="24" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="12" cy="4.6" rx="2.6" ry="2.9"/><path d="M8.2 8.6c1.1-.6 2.4-.9 3.8-.9s2.7.3 3.8.9c1 .5 1.5 1.5 1.5 2.6v4.2c0 .6-.5 1-1 1h-.6l-.5 5.6c-.1.6-.6 1-1.2 1h-4c-.6 0-1.1-.4-1.2-1l-.5-5.6h-.6c-.5 0-1-.4-1-1v-4.2c0-1.1.5-2.1 1.5-2.6z"/></svg>
-                  <span>{{ isMobile ? '先在上面的图上点一下' : '先在左边的图上点一下' }}</span>
+                  <span>请先在图上点选不适部位</span>
                 </div>
-                <div v-else-if="!subWords.length" class="p-map__hint">这个部位暂时不可选，您可以直接描述不适。</div>
+                <div v-else-if="!subWords.length" class="p-map__hint">这个部位暂时不可选，请选择其他不适部位。</div>
                 <div v-else class="p-map__chips"><button v-for="w in subWords" :key="w" type="button" class="p-map__chip" :class="{ 'is-on': state.picked.includes(w), 'is-current': recordedWords.includes(w) }" :aria-pressed="state.picked.includes(w)" @click="pick(w)">{{ w }}</button></div>
               </div>
             </section>
@@ -136,7 +137,8 @@ const FACES = [{ id: 'front', label: '正面' }, { id: 'back', label: '背面' }
 // 词表由人体图自己持有（`PARTS`）：**不调后端、没有加载态**——它跟术语表没有关系，
 // 也就没有"加载中 / 取不到 / 全被停用"这三种状态要照顾。
 const state = ref(emptyState())
-const duration = ref('')
+// 时长由对话输入区管理。打开人体图补选或重选部位时沿用草稿里的时长。
+const duration = computed(() => props.preset?.word ? '' : (props.initial?.duration || ''))
 const isMobile = ref(false)
 const locationPulse = ref(false)
 const pointedLabel = ref(null)
@@ -215,9 +217,10 @@ function activate(id, face = faceOfRegion(id), meta = {}) {
     locationPulse.value = true
     clearTimeout(pulseTimer)
     pulseTimer = setTimeout(() => { locationPulse.value = false }, 1200)
-    // 窄屏：细分词那一栏在图**下方**，点完常常根本不在视野里，患者会以为"点了没反应"。
-    // 桌面不滚——那一栏就在图右边、本来就在视野里，凭空滚一次反而像页面在跳。
-    if (isMobile.value) locationEl.value?.scrollIntoView({ block: 'nearest' })
+    // 只有需要进一步细分时才滚到选项，单一位置和取消操作应保留当前人体图视野。
+    if (isMobile.value && outcome.keep && subWords.value.length > 1) {
+      locationEl.value?.scrollIntoView({ block: 'nearest' })
+    }
   })
 }
 function pick(word) {
@@ -240,7 +243,6 @@ watch(() => state.value.picked, (picked) => {
   const patch = {}
   const remaining = relevantFeelings(picked, state.value.feelings)
   if (remaining.length !== state.value.feelings.length) patch.feelings = remaining
-  if (!picked.length) duration.value = ''
   if (Object.keys(sides).length !== Object.keys(state.value.sides).length) patch.sides = sides
   if (state.value.act && !pickedWordsOf(state.value.act, picked).length) patch.act = null
   if (Object.keys(patch).length) state.value = { ...state.value, ...patch }
@@ -289,11 +291,20 @@ function releaseScroll() {
   document.body.style.overflow = previousOverflow
   locked = false
 }
-// 入口可能随锁定回执一起卸载，回退到仍在页面里的选图按钮。
+// 删除已选项或切换横竖屏时，当前焦点所在的控件可能被卸载。
+watch([pickedItems, isMobile], async () => {
+  if (!dialogEl.value?.contains(document.activeElement)) return
+  await nextTick()
+  if (props.open && document.activeElement === document.body) {
+    titleEl.value?.focus({ preventScroll: true })
+  }
+})
 function returnFocus() {
   const opener = restoreFocus.value
+  // 确认新部位后，包含「换部位」的快捷选项会重新渲染。
   const target = opener?.isConnected && opener.getClientRects().length && opener !== document.body ? opener
-    : returnRoot?.querySelector('.p-studio__zoom, .body-map-preview__content .p-btn')
+    : returnRoot?.querySelector('.quick-list [aria-haspopup="dialog"]')
+      || returnRoot?.querySelector('.writer-tool[aria-haspopup="dialog"], .body-map-preview__content .p-btn')
   target?.focus({ preventScroll: true })
   restoreFocus.value = null
 }
@@ -307,7 +318,6 @@ watch(() => props.open, async open => {
     state.value = emptyState()
     mobileOpen.value = { location: true, side: false, feeling: false }
     const preset = props.preset
-    duration.value = preset?.word ? '' : (props.initial?.duration || '')
     if (preset?.word) state.value = { ...state.value, view: faceOfRegion(preset.region), act: preset.region || null, picked: [preset.word] }
     // 快捷词是一次性预选，优先于回显；否则把上次已提交的声明还原出来
     else if (props.initial) state.value = stateFromLocations(props.initial.locations, props.initial.feelings)
@@ -343,18 +353,17 @@ onBeforeUnmount(() => {
 .p-map__pointer.is-on { color: var(--leaf-deep); }
 .p-map__count { font-size: 12px; font-weight: 600; color: var(--leaf-deep); background: var(--leaf-soft); padding: 2px 10px; border-radius: var(--r-full); border: 1px solid var(--leaf-line); }
 /* 选择前后图高保持稳定，适配窄屏时只显示一个方向。 */
-.p-map__canvas { flex: none; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; background: var(--navy); border-radius: var(--r-md); border: 1px solid var(--line); }
+.p-map__canvas { flex: 1 0 280px; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 12px; padding: 16px; background: var(--navy); border-radius: var(--r-md); border: 1px solid var(--line); overflow: hidden; }
 .p-map__face { display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 0; gap: 8px; }
-.p-map__face .p-body { flex: none; width: auto; max-width: 100%; height: clamp(245px, calc(100dvh - 427px), 450px); aspect-ratio: 532 / 738; margin: auto; }
+.p-map__face .p-body { flex: 1; width: 100%; min-height: 0; }
 .p-map__fig > :not(.p-map__canvas) { flex-shrink: 0; }
-.p-map__canvas { overflow: hidden; }
-.p-map__box .p-overlay__title:focus { outline: none; }
+.p-map__box:focus, .p-map__box .p-overlay__title:focus { outline: none; }
 .p-map__pick .p-map__sec:last-child { border-bottom: 0; }
-.p-map__face figcaption { flex: none; padding: 4px 24px; border-radius: var(--r-full); background: var(--leaf-soft); border: 1.5px solid var(--leaf-line); color: var(--leaf-deep); font-size: 12px; font-weight: 600; transition: background .2s ease, color .2s ease; }
-.p-map__face figcaption.is-on { background: var(--leaf); border-color: var(--leaf-deep); color: var(--on-accent); box-shadow: 0 2px 8px var(--leaf-glow); }
+.p-map__face figcaption { flex: none; padding: 4px 24px; border-radius: var(--r-full); border: 1px solid var(--muted); color: var(--mist); font-size: 12px; font-weight: 600; transition: background .2s ease, color .2s ease; }
+.p-map__face figcaption.is-on { background: var(--consult-gold); border-color: var(--consult-gold); color: var(--navy); }
 .p-map__legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px 20px; color: var(--ink-2); font-size: 12px; }
 .p-map__legend span { display: inline-flex; align-items: center; gap: 8px; }
-.p-map__legend i { width: 10px; height: 10px; border-radius: var(--r-full); background: var(--ivory); border: 1.5px solid var(--body-gap); }
+.p-map__legend i { width: 10px; height: 10px; border-radius: var(--r-full); background: var(--ivory); border: 1px solid var(--leaf-line); }
 .p-map__legend i.is-selected { background: var(--body-sel); border-color: var(--body-sel); }
 .p-map__legend i.is-active { background: var(--body-sel); border: 2px solid var(--gold); }
 .p-map__legend i.is-disabled { border-radius: 2px; background: repeating-linear-gradient(135deg, var(--body-skin) 0 3px, var(--line-2) 3px 4px); }
@@ -384,7 +393,7 @@ onBeforeUnmount(() => {
 .p-map__ft { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 /* 「已选」收编进侧栏——原来这行在页脚里，点选后页脚一变高就把图挤矮（"点一下就缩一圈"的根源）。
    贴顶吸住：滚侧栏时"我选了哪些"也一直看得见，不必额外滚动去找。 */
-.p-map__pickedbox { position: sticky; top: 0; z-index: 1; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface-glass-strong); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.p-map__pickedbox { position: sticky; top: 0; z-index: 1; max-height: min(30dvh, 180px); overflow-y: auto; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface-glass-strong); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 .p-map__picked { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--leaf-deep); font-size: 12px; }
 .p-map__pill { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border: 1px solid var(--leaf-line); border-radius: var(--r-full); background: var(--leaf-soft); color: var(--leaf-deep); }
 .p-map__pill--side { background: var(--rail); color: var(--ink-2); border-color: var(--line-2); }
@@ -405,19 +414,20 @@ onBeforeUnmount(() => {
 @keyframes p-map-pulse { 0% { background: var(--surface); } 16% { background: var(--leaf-soft); } 100% { background: var(--surface); } }
 @container (max-width: 700px) {
   .p-map__bd { flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
-  .p-map__fig { flex: 0 0 auto; padding: 12px 16px; overflow: visible; }
-  .p-map__canvas { overflow: visible; }
+  .p-map__fig { flex: 0 0 auto; padding: 8px 16px; gap: 8px; overflow: visible; }
   .p-map__tabs { width: 168px; align-self: center; }
-  .p-map__face .p-body { height: clamp(232px, 35dvh, 344px); }
-  .p-map__canvas { display: block; min-height: 0; padding: 12px; }
+  .p-map__face .p-body { flex: none; height: clamp(232px, 33dvh, 344px); }
+  .p-map__canvas { flex: none; display: block; padding: 6px; }
   .p-map__face { animation: p-map-face .18s ease; }
   .p-map__face figcaption { display: none; }
   .p-map__pick { width: auto; min-height: 0; border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
   .p-map__mobilehead { display: flex; min-height: 44px; justify-content: space-between; align-items: center; width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink); text-align: left; cursor: pointer; }
   .p-map__mobilehead + .p-map__lb { display: none; }
   .p-map__chip { min-height: 44px; }
-  .p-map__sec { padding-block: 6px; }
-  .p-map__sectionbody { padding-block: 4px 8px; animation: p-arrive .21s var(--ease-out); }
+  .p-map__global { padding-top: 6px; }
+  .p-map__pickedbox, .p-map__sec { padding-block: 6px; }
+  .p-map__pickedbox .p-map__lb { margin-bottom: 4px; }
+  .p-map__sectionbody { padding-block: 2px 5px; animation: p-arrive .21s var(--ease-out); }
   .p-map__x { width: 44px; height: 44px; }
   .p-map__clear { min-height: 44px; }
   .p-map__ft { flex-direction: column; align-items: stretch; gap: 6px; }
@@ -425,19 +435,30 @@ onBeforeUnmount(() => {
   .p-map__preview b { height: 44px; overflow-y: auto; }
 }
 @keyframes p-map-face { from { opacity: 0; } to { opacity: 1; } }
-@media (max-width: 600px) {
+@media (max-width: 767px) {
   .p-overlay { padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
   .p-overlay.p-overlay--tall .p-map__box { height: 100%; max-height: 100%; }
   .p-map__box .p-overlay__head { padding: 8px 16px; }
   .p-map__box .p-overlay__sub, .p-map__figurehead { display: none; }
-  .p-map__fig { padding: 12px 16px; }
   .p-map__legend { gap: 8px 14px; }
   .p-map__box .p-overlay__title { font-size: 17px; }
-  .p-map__figurehead { align-items: flex-start; gap: 8px; font-size: 13px; }
-  .p-map__count { flex: none; }
   .p-map__ft { padding: 10px 16px max(12px, env(safe-area-inset-bottom)); gap: 6px; }
 }
-@media (max-height: 520px) and (min-width: 570px) {
+@media (max-height: 680px) {
+  .p-map__pickedbox { position: static; max-height: none; overflow: visible; }
+  .p-map__sec { scroll-margin-top: 0; }
+  .p-map__ft { flex-direction: row; align-items: center; padding-block: 8px max(8px, env(safe-area-inset-bottom)); }
+}
+@media (max-height: 680px) and (min-width: 601px) {
+  .p-map__box .p-overlay__head { padding-block: 8px; }
+  .p-map__fig { padding: 10px 16px; gap: 8px; }
+  .p-map__canvas { padding: 8px; }
+}
+@media (max-height: 680px) and (max-width: 459px) {
+  .p-map__preview { flex-direction: column; gap: 2px; min-width: 0; }
+  .p-map__prime { gap: 8px; padding-inline: 12px; }
+}
+@media (max-height: 520px) and (min-width: 460px) {
   .p-overlay.p-overlay--tall { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
   .p-overlay.p-overlay--tall .p-map__box { height: 100%; max-height: 100%; border-radius: 0; }
   .p-map__box .p-overlay__head { padding: 4px 16px; }
@@ -445,10 +466,15 @@ onBeforeUnmount(() => {
   .p-map__box { position: relative; }
   .p-map__tabs { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); }
   .p-map__bd { flex-direction: row; }
-  .p-map__fig { flex: 1; min-height: 0; overflow-y: auto; }
+  .p-map__fig { flex: 1; min-height: 0; padding: 6px 12px; overflow-y: auto; }
   .p-map__pick { width: min(300px, 46%); overflow-y: auto; border-left: 1px solid var(--line); border-top: 0; }
-  .p-map__face .p-body { height: clamp(190px, calc(100dvh - 164px), 310px); }
-  .p-map__ft { flex-direction: row; align-items: center; padding: 6px 16px max(6px, env(safe-area-inset-bottom)); }
+  .p-map__canvas { flex: 0 0 auto; padding: 4px; }
+  .p-map__face .p-body { flex: none; height: clamp(148px, calc(100dvh - 192px), 310px); }
+  .p-map__face:only-child .p-body { height: clamp(166px, calc(100dvh - 134px), 310px); }
+  .p-map__legend { gap: 6px 10px; }
+  .p-map__legend span { gap: 5px; }
+  .p-map__sec, .p-map__pickedbox { padding: 5px 12px; }
+  .p-map__ft { padding: 6px 16px max(6px, env(safe-area-inset-bottom)); }
   .p-map__preview b { height: 44px; }
   .p-map__prime { padding-inline: 16px; }
 }

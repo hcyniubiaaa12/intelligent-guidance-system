@@ -8,6 +8,26 @@ export function emptyParts() {
   return { locations: [], sentence: '', feelings: [], duration: '' }
 }
 
+// 只认可原先点选生成的部位前缀。改写感受可以保留部位，手写新部位不能替代点选。
+export function editedParts(text, previous) {
+  const prefix = previous.sentence.replace(/[。，]$/, '')
+  if (!prefix || text.startsWith(prefix)) return previous
+
+  // 细分位置按原文核对（脚趾和脚踝都提交为“脚”）。快捷症状可能带前缀或多个部位。
+  const cleared = emptyParts()
+  if (text.trim() && previous.duration) cleared.duration = previous.duration
+  const words = previous.specific ? [previous.specific] : previous.locations
+  let end = 0
+  for (const word of words) {
+    const index = prefix.indexOf(word, end)
+    if (index < 0) return cleared
+    end = index + word.length
+  }
+  const location = prefix.slice(0, end)
+  if (!location || !text.startsWith(location)) return cleared
+  return { ...previous, sentence: location, feelings: [], source: '' }
+}
+
 // 仅替换本人点选生成的前缀。不会用自由文本猜测部位或把科室示例塞进主诉。
 function updateDraft(draft, previous, parts, sample) {
   const { sentence } = parts
@@ -24,6 +44,11 @@ function updateDraft(draft, previous, parts, sample) {
 
 export function changeChoice(draft, previous, choice, sample = '') {
   const { locations = [], feelings = [], duration = previous.duration } = choice
+  // 仅重开人体图核对选择时，不用默认描述覆盖手写感受。
+  const unchanged = (a, b = []) => a.length === b.length && a.every((item, i) => item === b[i])
+  if (!sample && unchanged(locations, previous.locations) && unchanged(feelings, previous.feelings)) {
+    return { text: draft, sample, parts: { ...previous, duration } }
+  }
   const source = sample || previous.source || ''
   const specific = locations.length === 1 && locations[0] === previous.locations[0] ? previous.specific : ''
   const description = buildGuidedSentence(specific ? [specific] : locations, feelings)

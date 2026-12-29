@@ -55,7 +55,7 @@ useScrollMotion(root, (el, bounds, height, still) => {
           ><span>{{ label }}科室 <Icon name="ArrowUpRight" size="17" /></span>
         </RouterLink>
       </div>
-      <a class="line-link" href="/clinic" @click.prevent="go('hospitalDetails')"
+      <a class="line-link" href="/clinic" @click.prevent="go('clinic')"
         >院内空间与常见问题 <Icon name="MoveRight" size="18"
       /></a>
     </div>
