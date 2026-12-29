@@ -1,0 +1,50 @@
+3D models in this folder use EXT_meshopt_compression. They are decoded
+locally by the MeshoptDecoder included in Three.js.
+
+Hospital surface textures and sky panoramas
+
+Poly Haven, CC0 1.0 Universal
+https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The following assets were resized, color graded or tone mapped, and converted
+to WebP for local use. Suffix -normal denotes a tangent space OpenGL normal map.
+
+asphalt        https://polyhaven.com/a/asphalt_02
+paving         https://polyhaven.com/a/concrete_pavement_02
+bark           https://polyhaven.com/a/chinese_hackberry_bark
+grass          https://polyhaven.com/a/grass_bermuda_01
+stone          https://polyhaven.com/a/granite_tile
+limestone      https://polyhaven.com/a/marble_01
+render         https://polyhaven.com/a/concrete_wall_006
+timber         https://polyhaven.com/a/brown_planks_09
+day            https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+dusk           https://polyhaven.com/a/qwantani_dusk_2_puresky
+
+Tree and plant assets (CC0, Poly Haven)
+
+branch.webp and tree.webp are offline renders of selected branches and the
+crown of Tree Small 02. The plant.glb leaf mesh from Potted Plant 02 has been
+simplified, with a downsampled base color map and no pot or soil mesh.
+https://polyhaven.com/a/tree_small_02
+https://polyhaven.com/a/potted_plant_02
+
+Hospital staff and waiting area figures (CC0, Mint)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The meshes were simplified to 7,800 triangles each, placed on the ground
+at a human scale and packed with resized diffuse maps for the web.
+
+nurse.glb       https://mint.gg/free-3d-models/nurse-in-scrubs
+physician.glb   https://mint.gg/free-3d-models/male-doctor-character
+visitor.glb     https://mint.gg/free-3d-models/man-sitting-on-chair
+
+Vehicle base meshes (CC0, Mint)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Meshes simplified and scaled. The ambulance adds a custom light bar,
+markings, windows and paint over the van in Three.js.
+
+suv.glb         https://mint.gg/free-3d-models/white-suv
+sedan.glb       https://mint.gg/free-3d-models/beige-sedan-car
+ambulance.glb   https://mint.gg/free-3d-models/white-delivery-van

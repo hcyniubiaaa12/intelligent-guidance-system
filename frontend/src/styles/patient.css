@@ -59,6 +59,20 @@
   --hover-nudge: translateX(3px);
   --studio-width: clamp(880px, 68vw, 1080px);
 
+  /* 三维院区和第一人称漫游。 */
+  --building-sky: linear-gradient(145deg, #f3f9ff, #d3e7ff 50%, #edf6ff);
+  --route-start: #007363;
+  --walk-panel: rgba(9, 28, 48, .85);
+  --walk-control: rgba(17, 42, 65, .65);
+  --walk-border: rgba(230, 249, 255, .34);
+  --walk-wash: rgba(223, 248, 250, .14);
+  --walk-accent: #7df0da;
+  --walk-route: #078678;
+  --walk-note: #dbeaf4;
+  --walk-shadow: 0 6px 24px rgba(5, 20, 37, .21);
+  --building-dusk: radial-gradient(ellipse at 41% 63%, #ecc4aa 0%, #818db9 46%, #1e365f 100%);
+  --building-selected: linear-gradient(125deg, #e1f1ff, #c4e3ff);
+
   /* 导诊登录弹窗。图片下缘保留文字对比度，背景页面仍可辨认。 */
   --login-mask: rgba(28, 69, 104, .39);
   --login-shadow: 0 28px 80px -20px rgba(8, 39, 73, .42), 0 8px 24px -8px rgba(8, 39, 73, .12);
@@ -631,18 +645,52 @@
 
 .p-bars {
   margin: 0 0 18px;
-  padding: 14px 16px;
+  padding: 8px 12px;
   background: var(--surface-soft);
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-md);
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 2px;
 }
 .p-bar {
   display: flex;
   align-items: center;
   gap: 12px;
+  width: 100%;
+  padding: 6px 0;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.p-bar:hover { background: var(--leaf-wash); }
+.p-map-link {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--leaf-deep);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.p-map-link:hover, .p-bar:hover .p-map-link { text-decoration: underline; text-underline-offset: 3px; }
+.p-map-link svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
 }
 .p-bar__rank {
   flex: none;
@@ -667,13 +715,23 @@
   box-shadow: var(--sh-chip-on);
 }
 .p-bar__name {
-  width: 116px;
+  width: 140px;
   flex: none;
   font-size: 13px;
   color: var(--ink-2);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+.p-bar__name small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.p-bar:has(.p-bar__name small) { padding-block: 3px; }
 .p-bar__track {
   flex: 1;
   height: 10px;
@@ -1264,9 +1322,10 @@
   .p-card__head { gap: 10px; margin-bottom: 14px; }
   .p-card__dept { font-size: 22px; }
   .p-card__conf { padding: 6px 11px; font-size: 17px; }
-  .p-bars { padding: 12px; gap: 9px; }
+  .p-bars { padding: 6px 10px; }
+  .p-bar .p-map-link span { display: none; }
   .p-bar { gap: 8px; }
-  .p-bar__name { width: 82px; font-size: 12.5px; }
+  .p-bar__name { width: 102px; font-size: 13px; }
   .p-bar__pct { width: 40px; font-size: 12px; }
 }
 

@@ -18,7 +18,13 @@
     </header>
 
     <div class="p-booking__body">
-      <div class="p-booking__dept">{{ item.deptName }}</div>
+      <div class="p-booking__dept">
+        {{ item.deptName }}
+        <button type="button" class="p-map-link" aria-haspopup="dialog"
+          @click="emit('locate', { booked: true, candidates: [{ deptId: item.deptId, name: item.deptName }] })">
+          <LocationMark />查看 3D 位置
+        </button>
+      </div>
       <p v-if="item.location" class="p-booking__loc">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Z" />
@@ -49,12 +55,13 @@
 
 <script setup>
 import { computed } from 'vue'
+import LocationMark from './LocationMark.vue'
 import { normalizeBookingCard } from '../../utils/agentBooking'
 
 const props = defineProps({
   booking: { type: Object, required: true }
 })
-const emit = defineEmits(['modify'])
+const emit = defineEmits(['modify', 'locate'])
 
 const item = computed(() => normalizeBookingCard(props.booking))
 </script>
@@ -101,6 +108,10 @@ const item = computed(() => normalizeBookingCard(props.booking))
   padding-top: 14px;
 }
 .p-booking__dept {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   font-size: 21px;
   font-weight: 700;
   letter-spacing: -.01em;

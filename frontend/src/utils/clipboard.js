@@ -22,7 +22,8 @@ export async function copyToClipboard(text) {
       ta.style.position = 'fixed'
       ta.style.opacity = '0'
       ta.style.inset = '0 auto auto 0'
-      document.body.appendChild(ta)
+      const host = previous?.closest?.('dialog[open]') ?? document.body
+      host.appendChild(ta)
       ta.select()
       return document.execCommand('copy')
     } catch {

@@ -6,6 +6,10 @@
         返回对话
       </button>
       <h1>{{ done ? '挂号凭条' : mode === 'modify' ? '修改科室' : '挂号' }}</h1>
+      <button v-if="!loading && !error && (done || depts.length)" type="button"
+        class="p-map-link p-reg__map" aria-haspopup="dialog" :disabled="submitting" @click="openGuide">
+        <LocationMark />3D 位置
+      </button>
     </header>
 
     <nav class="p-steps p-reg__steps" aria-label="就诊进度">
@@ -140,11 +144,12 @@
         {{ submitState.label }}
       </button>
     </div>
+    <HospitalGuide v-if="guide" v-bind="guide" @close="guide = null" />
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listDepts, confirmRegister, modifyRegister, getRegisterStatus } from '../../api/chat'
 import { useChatStore } from '../../stores/chat'
@@ -157,7 +162,11 @@ import {
   registerSourceLabel
 } from '../../utils/registerState'
 import { GUIDE_STEPS, stepState } from '../../utils/guideStage'
+import LocationMark from '../../components/patient/LocationMark.vue'
 import '../../styles/patient.css'
+
+const HospitalGuide = defineAsyncComponent(() => import('../../components/patient/HospitalGuide.vue'))
+const guide = ref(null)
 
 const route = useRoute()
 const router = useRouter()
@@ -203,6 +212,20 @@ function recRank(deptId) {
 const recommendedDepts = computed(() =>
   recMeta.value.recOrder.map(id => depts.value.find(dept => dept.id === id)).filter(Boolean)
 )
+
+function openGuide() {
+  if (done.value) {
+    const { deptId, deptName } = booked.value
+    guide.value = { booked: true, recordId: recordId.value, candidates: deptName ? [{ deptId, name: deptName }] : [] }
+    return
+  }
+  const candidates = [...recommendedDepts.value]
+  if (selected.value && !candidates.some(d => d.id === selected.value.id)) candidates.push(selected.value)
+  // 导览仅作对照，切换目的地不改动挂号表单。
+  const initial = Math.max(0, candidates.findIndex(d => d.id === selected.value?.id))
+  guide.value = { candidates, initial, directory: depts.value }
+}
+
 const otherDepts = computed(() => depts.value.filter(d => !recRank(d.id)))
 const filteredOtherDepts = computed(() => {
   const q = keyword.value.trim().toLowerCase()
@@ -241,6 +264,7 @@ async function copyPass() {
 async function init() {
   const current = ++requestId
   statusData.value = null
+  guide.value = null
   booked.value = null
   justModified.value = false
   error.value = null
@@ -373,6 +397,7 @@ onBeforeUnmount(() => {
   grid-template-columns: 1fr auto 1fr;
   padding-top: max(12px, env(safe-area-inset-top));
 }
+.p-reg__map { justify-self: end; min-height: 44px; margin-left: auto; }
 .p-reg__topbar h1 { font-size: 18px; font-weight: 650; }
 .p-reg__back, .p-reg__morebtn, .p-reg__passcopy, .p-reg__searchclr {
   display: inline-flex;

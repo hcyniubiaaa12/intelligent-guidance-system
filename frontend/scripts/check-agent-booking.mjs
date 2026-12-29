@@ -102,6 +102,7 @@ check('applyBookingToEntries：不可变地同步更新匹配结论卡并保持�
   assert.notEqual(updated[2], targetCard, '匹配结论卡产出新对象，不直接变异原对象')
   assert.equal(targetCard.card.booked, false, '原条目未被原地变异')
   assert.equal(updated[2].card.booked, true)
+  assert.equal(updated[2].card.actualDeptId, 'd-neuro')
   assert.equal(updated[2].card.actualDept, '神经内科')
   assert.equal(updated[2].card.actualDeptLocation, '门诊楼 4 层 A 区')
   assert.equal(updated[2].card.registerSource, 'agent')

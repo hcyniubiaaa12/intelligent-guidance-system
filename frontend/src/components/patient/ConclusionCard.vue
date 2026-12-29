@@ -34,18 +34,30 @@
 
     <!-- 4. Top3 候选科室匹配条 -->
     <div v-if="card.top3 && card.top3.length" class="p-bars p-conc__bars">
-      <div
-        v-for="(c, k) in rankedTop3(card)"
+      <button
+        v-for="(c, k) in rankedCandidates"
         :key="c.deptId || c.name"
+        type="button"
         class="p-bar"
+        aria-haspopup="dialog"
+        :aria-label="`查看${c.name}的 3D 位置${locations[k] ? '，' + locations[k] : ''}${c.pct == null ? '' : '，匹配度 ' + c.pct + '%'}`"
+        @click="emit('locate', { candidates: rankedCandidates, initial: k, directory })"
         :class="{ 'p-bar--top': k === 0 }"
       >
         <span class="p-bar__rank">{{ k + 1 }}</span>
-        <span class="p-bar__name">{{ c.name }}</span>
+        <span class="p-bar__name">
+          {{ c.name }}
+          <small v-if="locations[k]" :title="locations[k]">{{ locations[k] }}</small>
+        </span>
         <span class="p-bar__track"><span class="p-bar__fill" :style="{ width: (c.pct ?? 0) + '%' }" /></span>
         <span class="p-bar__pct">{{ c.pct == null ? '—' : c.pct + '%' }}</span>
-      </div>
+        <span class="p-map-link"><LocationMark /><span>3D 位置</span></span>
+      </button>
     </div>
+    <button v-else-if="card.dept && !card.booked" class="p-map-link" type="button" aria-haspopup="dialog"
+      @click="emit('locate', { candidates: [{ deptId: card.deptId, name: card.dept }] })">
+      <LocationMark />查看 3D 位置
+    </button>
 
     <p v-if="isLow(card)" class="p-card__lowhint">
       信息有限，结果仅供参考，建议进一步咨询医生。
@@ -61,6 +73,10 @@
         >
           {{ bookedBadgeText }}
         </span>
+        <button v-if="card.actualDept" class="p-map-link" type="button" aria-haspopup="dialog"
+          @click="emit('locate', { booked: true, recordId: entry.recordId, candidates: [{ deptId: card.actualDeptId, name: card.actualDept }] })">
+          <LocationMark />挂号科室位置
+        </button>
         <span v-if="card.actualDeptLocation" class="p-conc__visitloc">门诊位置　{{ card.actualDeptLocation }}</span>
       </div>
       <button
@@ -119,6 +135,8 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
 import { cardText, confText, isLow, rankedTop3 } from '../../utils/conclusion'
+import { mapDepartments, matchCandidates } from '../../utils/hospitalLocation'
+import LocationMark from './LocationMark.vue'
 import CopyButton from './CopyButton.vue'
 
 /**
@@ -126,12 +144,17 @@ import CopyButton from './CopyButton.vue'
  */
 const props = defineProps({
   entry: { type: Object, required: true },
+  directory: { type: Array, default: null },
   replay: { type: Boolean, default: false },
   canRegister: { type: Boolean, default: false }
 })
-const emit = defineEmits(['register', 'modify'])
+const emit = defineEmits(['register', 'modify', 'locate'])
 
 const card = computed(() => props.entry.card)
+const rankedCandidates = computed(() => rankedTop3(card.value))
+const locations = computed(() => props.directory
+  ? matchCandidates(rankedCandidates.value, mapDepartments(props.directory)).map(row => row.location)
+  : [])
 const citesOpen = ref(false)
 
 async function toggleCites(event) {

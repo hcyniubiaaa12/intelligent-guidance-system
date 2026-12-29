@@ -84,6 +84,7 @@ export function applyBookingToEntries(entries, booking) {
       card: {
         ...prev,
         booked: true,
+        actualDeptId: booking.deptId || prev.actualDeptId || '',
         actualDept: booking.deptName || prev.actualDept || '',
         actualDeptLocation: booking.location || prev.actualDeptLocation || '',
         registerSource: booking.registerSource ?? prev.registerSource ?? null,

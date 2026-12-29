@@ -23,6 +23,12 @@
 
       <!-- ---------- 中：接诊与对话 ---------- -->
       <div class="p-chat__stage" :class="{ 'is-intake': isEmpty }" :inert="sideOpen || profileOpen || mapOpen">
+        <button type="button" class="p-chat__tour" aria-haspopup="dialog"
+          aria-label="3D 医院导览" title="3D 医院导览" @click="openHospital">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>
+          <span>3D<span class="p-chat__tour-label"> 医院</span></span>
+        </button>
+
         <!-- 手机端顶栏 -->
         <header class="p-topbar p-chat__topbar">
           <button ref="menuEl" class="p-chat__menubtn" aria-label="打开会话列表" aria-controls="patient-side" :aria-expanded="sideOpen" @click="sideOpen = true">
@@ -134,6 +140,8 @@
                 <ConclusionCard
                   v-else-if="m.type === 'card'"
                   :entry="m"
+                  :directory="i === lastCardIndex ? candidateDirectory : null"
+                  @locate="hospital = $event"
                   :replay="isReplay"
                   :can-register="i === lastCardIndex && !opening && !openFailure"
                   @register="goRegister(m)"
@@ -150,6 +158,7 @@
                 <AgentBookingCard
                   v-else-if="m.type === 'booking'"
                   :booking="m.booking"
+                  @locate="hospital = $event"
                   @modify="goModifyRegister(m.booking)"
                 />
 
@@ -315,6 +324,8 @@
         </div>
       </div>
 
+      <HospitalGuide v-if="hospital" :key="guidePreview" v-bind="hospital" :demo="user.isGuest || guidePreview"
+        @preview="openPreview" @close="closeHospital" />
       <LoginDialog v-if="loginOpen" :has-draft="!!chat.guestDraft" @close="dismissLogin" @authenticated="finishLogin" />
       <HealthProfileOverlay :open="profileOpen" @update:open="closeProfile" />
       <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onInlinePartsChange" />
@@ -329,7 +340,7 @@ import { useUserStore } from '../../stores/user'
 import { useChatStore } from '../../stores/chat'
 import { loginDestination } from '../../utils/loginForm'
 import { logout as apiLogout } from '../../api/auth'
-import { pauseTurn, getRestriction } from '../../api/chat'
+import { pauseTurn, getRestriction, listDepts } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { replaceDeclaredSentence } from '../../utils/bodyMap'
@@ -363,12 +374,36 @@ import CopyButton from '../../components/patient/CopyButton.vue'
 import guideAvatar from '../../assets/patient/guide-avatar.png'
 import '../../styles/patient.css'
 
+const HospitalGuide = defineAsyncComponent(() => import('../../components/patient/HospitalGuide.vue'))
+const hospital = ref(null)
 const LoginDialog = defineAsyncComponent(() => import('../common/Login.vue'))
 const props = defineProps({ loginOnOpen: Boolean })
 const loginOpen = ref(props.loginOnOpen)
 const router = useRouter()
 const user = useUserStore()
 const chat = useChatStore()
+
+// 顶栏入口可直接分享，链接不记录患者的推荐结果、科室或路线。
+const guideHash = '#hospital'
+const previewHash = '#hospital-demo'
+const isGuideLink = hash => hash === guideHash || hash === previewHash
+const guidePreview = computed(() => router.currentRoute.value.hash === previewHash)
+function openPreview() {
+  router.replace({ path: '/', hash: previewHash, state: { openedFromChat: !!window.history.state?.openedFromChat } })
+}
+function openHospital() {
+  router.push({ path: '/', hash: guideHash, state: { openedFromChat: true } })
+}
+function closeHospital() {
+  hospital.value = null
+  if (!isGuideLink(router.currentRoute.value.hash)) return
+  if (window.history.state?.openedFromChat) router.back()
+  else router.replace({ path: '/' })
+}
+watch(() => router.currentRoute.value.hash, (hash, previous) => {
+  if (isGuideLink(hash) && !props.loginOnOpen) hospital.value = {}
+  else if (isGuideLink(previous)) hospital.value = null
+}, { immediate: true })
 
 // 流式正文、追问和资料回答共用同一布局。消息类型仍用于读屏和复制。
 const replyLabels = { ai: '回复', question: '追问', info: '资料回答' }
@@ -893,6 +928,21 @@ const lastCardIndex = computed(() => {
   }
   return -1
 })
+
+// 只为当前会话的最新建议补充位置。切换记录后丢弃旧响应，不改动导诊快照。
+const candidateDirectory = ref(null)
+watch(() => !isReplay.value && !user.isGuest && shown.value[lastCardIndex.value]?.card, async (card, _, onCleanup) => {
+  candidateDirectory.value = null
+  if (!card?.top3?.length || card.booked) return
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  try {
+    const directory = await listDepts()
+    if (!cancelled && Array.isArray(directory) && directory.length) candidateDirectory.value = directory
+  } catch {
+    // 科室目录不影响出卡、告警和挂号。患者主动打开导览时会重新请求。
+  }
+}, { immediate: true })
 const hasConclusion = computed(() => lastCardIndex.value >= 0)
 const isBooked = computed(() =>
   Boolean(
@@ -1574,6 +1624,63 @@ onBeforeUnmount(() => {
 }
 .p-chat__stage.is-intake {
   background: var(--stage-aura), var(--stage);
+}
+.p-chat__tour {
+  position: absolute;
+  z-index: 5;
+  top: 12px;
+  right: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--leaf-line);
+  color: var(--leaf-deep);
+  background: var(--surface-glass-strong);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.p-chat__tour svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+.p-chat__tour:hover { background: var(--leaf-soft); }
+@media (min-width: 768px) {
+  @container chat-stage (max-width: 710px) {
+    .p-chat__tour { right: 8px; width: 44px; padding: 0; justify-content: center; gap: 2px; font-size: 12px; }
+    .p-chat__tour-label { display: none; }
+  }
+  @container chat-stage (max-height: 500px) {
+    .p-chat__tour { top: 0; }
+  }
+}
+@media (max-width: 767px) {
+  .p-chat__tour {
+    top: max(3px, env(safe-area-inset-top));
+    left: calc(max(12px, env(safe-area-inset-left)) + 42px);
+    right: auto;
+    padding-inline: 6px;
+    gap: 4px;
+    background: transparent;
+    border: 0;
+    font-size: 13px;
+  }
+  @container chat-stage (max-width: 380px) or (max-height: 500px) {
+    .p-chat__tour-label { display: none; }
+  }
+  @container chat-stage (min-width: 560px) and (max-height: 500px) {
+    .p-chat__tour { top: 0; width: 44px; padding: 0; justify-content: center; gap: 2px; }
+  }
+}
+@container chat-stage (max-height: 269px) {
+  .p-chat__stage:has(.p-composer__input) .p-chat__tour { display: none; }
 }
 .p-chat__main {
   flex: 1;
