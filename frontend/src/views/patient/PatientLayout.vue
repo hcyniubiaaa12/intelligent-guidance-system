@@ -12,19 +12,14 @@ import '../../styles/visit.css'
 
 const HospitalGuide = defineAsyncComponent(() => import('../../components/patient/HospitalGuide.vue'))
 const LoginDialog = defineAsyncComponent(() => import('../common/Login.vue'))
-const HealthProfileOverlay = defineAsyncComponent(
-  () => import('../../components/patient/HealthProfileOverlay.vue')
-)
 const user = useUserStore()
 const route = useRoute()
 const router = useRouter()
-const { state, load, openTour, book, signOut } = provideVisit(go)
+const { state, openTour, book } = provideVisit(go)
 const menu = ref(null)
-const content = ref(null)
-const loginOpen = ref(false)
-const profileOpen = ref(false)
-const page = computed(() => (route.name === 'login' ? 'chat' : route.name))
-const publicPage = computed(() => ['home', 'clinic', 'departments'].includes(page.value))
+const loginOpen = computed(() => route.name === 'login' || state.loginOpen)
+const page = computed(() => (route.name === 'login' ? 'home' : route.name))
+const publicPage = computed(() => !route.meta.workspace)
 const header = ref(null),
   main = ref(null)
 const homeSections = ['symptoms', 'guide', 'clinic']
@@ -60,7 +55,6 @@ function href(id) {
 function go(name) {
   menu.value?.close()
   if (name === 'chat') {
-    if (content.value?.activateBooking) return content.value.activateBooking()
     // 点击顶部入口时浏览器可能先将隐藏的顶栏滚回视口。
     // 使用患者最后一次明确的选择，避免把滚动位置当作部位声明。
     if (page.value === 'home' && state.selection) {
@@ -75,7 +69,7 @@ function go(name) {
 }
 async function enter(hash, instant = false) {
   await nextTick()
-  if (!main.value || hash !== route.hash) return
+  if (!main.value || !header.value || hash !== route.hash) return
   const name = hash.slice(1)
   const block =
     homeSections.includes(name) || name === 'spaces' || name === 'faq'
@@ -85,7 +79,7 @@ async function enter(hash, instant = false) {
   // 直达页面锚点时，先让标题字形和前面的区块完成排版。
   if (block && instant) {
     await document.fonts.ready
-    if (!block.isConnected || route.hash !== hash) return
+    if (!block.isConnected || !header.value || route.hash !== hash) return
   }
   const anchor = block ? scrollY + block.getBoundingClientRect().top : 0
   // 下滑时收起导航。向上返回或关闭动态效果时，为可见顶栏留出高度。
@@ -98,25 +92,26 @@ function keydown(e) {
   if (
     e.key === 'Escape' &&
     !state.hospital &&
-    !profileOpen.value &&
     !loginOpen.value &&
     !document.querySelector('dialog[open]') &&
     page.value === 'home'
   )
     state.area = ''
 }
+function dismissLogin() {
+  state.incoming = null
+  state.loginOpen = false
+  if (route.name === 'login') router.replace('/')
+}
 function authenticated(account) {
+  const target = loginDestination(account.role, route.name === 'login' ? route.query.redirect : null)
   user.setLogin(account)
-  loginOpen.value = false
-  if (user.isAdmin) router.replace(loginDestination(account.role))
-  else load()
+  router.replace(target)
 }
 function menuAction(action) {
   menu.value.close()
   if (action === 'map') return openTour()
-  if (action === 'login') loginOpen.value = true
-  if (action === 'profile') profileOpen.value = true
-  if (action === 'logout') return signOut()
+  if (action === 'login') return book()
 }
 // 公共全景链接只记录打开状态。患者的候选科室不写进地址和浏览历史。
 const isTour = (hash) => hash === '#hospital' || hash === '#hospital-demo'
@@ -140,10 +135,10 @@ watch(
     const [previousPath, previousHash] = old || []
     if (path === previousPath && hash === previousHash) return
     menu.value?.close()
-    profileOpen.value = loginOpen.value = false
+    state.loginOpen = false
     if (!route.matched.some((record) => record.name === 'patient')) return
     const label =
-      page.value === 'records' ? '就诊记录' : pages.find((p) => p[0] === page.value)?.[1] || '确认挂号'
+      page.value === 'chat' ? '导诊对话' : pages.find((p) => p[0] === page.value)?.[1] || '确认挂号'
     document.title = (route.name === 'login' ? '登录' : label) + ' · 智能导诊'
     if (isTour(hash) && route.name !== 'login') {
       state.hospital = { demo: user.isGuest || hash === '#hospital-demo' }
@@ -151,6 +146,11 @@ watch(
     }
     state.hospital = null
     if (previousPath === path && isTour(previousHash)) return
+    if (!publicPage.value) {
+      if (previousPath !== path) window.scrollTo(0, 0)
+      return
+    }
+    if (!loginOpen.value) state.incoming = null
     activeNav.value = page.value
     enter(hash, previousPath !== path)
   },
@@ -173,8 +173,8 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div class="patient-root patient-visit" :class="'page-' + page">
-    <a class="skip" href="#visit-main" @click.prevent="main.focus()">跳到主要内容</a>
-    <header class="mast site-ui" ref="header" :class="{ reading: reading }" @focusin="reading = false">
+    <a v-if="publicPage" class="skip" href="#visit-main" @click.prevent="main.focus()">跳到主要内容</a>
+    <header v-if="publicPage" class="mast site-ui" ref="header" :class="{ reading: reading }" @focusin="reading = false">
       <div class="wide mast-inner">
         <a class="identity" href="/" @click.prevent="go('home')" aria-label="智能导诊首页">
           <b>智能<span>导诊</span></b
@@ -193,16 +193,10 @@ onBeforeUnmount(() => {
         <button class="show-menu" aria-label="打开菜单" aria-haspopup="dialog" @click="menu.showModal()">
           <i aria-hidden="true"></i><span>菜单</span>
         </button>
-        <a
-          class="book-now"
-          href="/chat"
-          @click.prevent="go('chat')"
-          :aria-current="page === 'chat' ? 'page' : null"
-          ><span>{{ page === 'sim-register' ? '返回对话' : '预约挂号' }}</span></a
-        >
+        <a class="book-now" href="/chat" @click.prevent="go('chat')"><span>预约挂号</span></a>
       </div>
     </header>
-    <dialog class="site-menu site-ui" ref="menu" aria-label="就诊菜单" @click.self="menu.close()">
+    <dialog v-if="publicPage" class="site-menu site-ui" ref="menu" aria-label="就诊菜单" @click.self="menu.close()">
       <div class="wide menu-label">
         <a class="identity" href="/" @click.prevent="go('home')" aria-label="返回首页">
           <b>智能<span>导诊</span></b
@@ -233,21 +227,12 @@ onBeforeUnmount(() => {
         <div class="menu-group">
           <p class="kicker">就诊服务</p>
           <a href="/clinic#faq" @click.prevent="go('faq')">常见问题</a>
-          <template v-if="page !== 'chat'">
-            <button v-if="user.isGuest" @click="menuAction('login')">登录 / 注册</button>
-            <template v-else>
-              <button @click="menuAction('profile')">健康档案</button>
-              <button @click="menuAction('logout')">退出登录</button>
-            </template>
-          </template>
+          <button @click="menuAction('login')">登录 / 注册</button>
         </div>
       </section>
     </dialog>
     <main id="visit-main" tabindex="-1" ref="main" :class="{ 'site-ui': publicPage }">
-      <!-- 登录路由单独挂载对话。游客跳转登录时仍保留患者端内存中的草稿。 -->
-      <RouterView v-slot="{ Component }">
-        <component :is="Component" :key="route.name === 'login'" ref="content" />
-      </RouterView>
+      <RouterView />
     </main>
     <footer v-if="publicPage" class="foot site-ui">
       <div class="wrap">
@@ -285,7 +270,11 @@ onBeforeUnmount(() => {
       @preview="openPreview"
       @close="closeHospital"
     />
-    <LoginDialog v-if="loginOpen" @close="loginOpen = false" @authenticated="authenticated" />
-    <HealthProfileOverlay v-if="profileOpen" :open="profileOpen" @update:open="profileOpen = false" />
+    <LoginDialog
+      v-if="loginOpen"
+      :summary="state.incoming?.sample || state.incoming?.locations.join('、') || state.incoming?.department"
+      @close="dismissLogin"
+      @authenticated="authenticated"
+    />
   </div>
 </template>

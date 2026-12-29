@@ -1,331 +1,322 @@
 <template>
-  <div ref="chatRootEl" class="p-chat consult-page">
-    <!-- 只播报一轮结束的摘要，逐字流式文本会让读屏反复打断患者。 -->
+  <div ref="chatRootEl" class="p-chat desk" :class="{ folded: small }" @pointerdown.capture="onOutsideMarks">
     <div class="p-sr-only" aria-live="polite" aria-atomic="true">{{ turnAnnouncement }}</div>
-    <div class="p-chat__body" @pointerdown.capture="onOutsideMarks">
-      <!-- 就诊记录抽屉在宽屏与手机共用。 -->
-      <SideRail
-        ref="rail"
-        :inert="profileOpen || mapOpen"
-        :active-session-id="activeSessionId"
-        :nickname="user.nickname"
-        :mobile-open="sideOpen"
-        :is-guest="user.isGuest"
-        @select="openSession"
-        @new="startNew"
-        @close-mobile="closeSide"
-        @open-booked="rail?.showBooked()"
-        @open-profile="openProfile"
-        @logout="onLogout"
-        @archive-change="onArchiveChange"
-        @login="goLogin"
-      />
-
-      <div class="p-chat__stage consult-layout" :class="{ 'is-intake': isEmpty }" :inert="sideOpen || profileOpen || mapOpen">
-        <section class="consult-title site-ui" aria-label="导诊工具">
-          <div class="p-chat__topbar">
-            <TitleReveal :rows="['导诊对话']"/>
-            <span class="p-chat__progress sr" role="status">{{ progressLabel }}</span>
-            <div class="consult-controls">
-              <button ref="menuEl" class="p-chat__menubtn" aria-label="打开会话列表"
-                aria-controls="patient-side" :aria-expanded="sideOpen" @click="sideOpen = true">
-                <Icon name="RotateCcw" size="17"/>历史
-              </button>
-              <button v-if="user.isGuest" class="p-chat__login" @click="goLogin">登录</button>
-              <button v-else class="p-chat__login" title="健康档案" @click="openProfile">健康档案</button>
-              <button v-if="!isReplay && (!isEmpty || draft || preferred || openFailure)" class="p-chat__restart" @click="startNew">
-                <span aria-hidden="true">＋</span>新对话
-              </button>
-              <RouterLink v-else to="/" class="p-chat__return"><Icon name="ArrowLeft" size="16" />返回人体图</RouterLink>
-            </div>
-          </div>
-          <p v-if="preferred && isEmpty" class="consult-choice">
-            <span>关注科室 · {{ preferred }}</span>
-            <button class="choice-map" @click="visit.map(preferred)">查看位置 <Icon name="ArrowUpRight" size="15"/></button>
-            <button class="choice-remove" aria-label="移除关注科室" @click="preferred = ''"><Icon name="X" size="17"/></button>
-          </p>
-          <p v-else-if="isEmpty" class="consult-note">请勿填写身份证号、电话等个人信息。</p>
-        </section>
-
-        <!-- 对话区：首屏选部位并补充描述，对话后为流式消息与底部输入 -->
-        <div class="p-chat__main" :class="{ 'is-empty': isEmpty }">
-          <div role="region" aria-label="导诊消息" ref="threadEl" class="p-thread p-chat__thread" @scroll.passive="onThreadScroll">
-            <EmptyState
-              v-if="isEmpty && !opening && !openFailure"
-              :parts="parts"
-              :sample="sample"
-              @change="onInlinePartsChange"
-              @clear="rechooseParts"
-              @open-detail="mapOpen = true"
-            />
-            <p v-else-if="opening && isEmpty" class="p-empty" role="status">正在打开就诊记录…</p>
-
-            <template v-else>
-              <template v-for="(m, i) in shown" :key="m.id">
-                <div
-                  v-if="m.type === 'user'"
-                  :ref="(el) => setQRef(el, m.qNo)"
-                  class="p-q"
-                  :class="{ 'is-active': m.qNo && m.qNo === activeQ }"
-                >
-                  <div class="p-q__col">
-                    <div class="p-user">{{ m.content }}</div>
-                    <CopyButton
-                      :content="m.content"
-                      aria-label="复制这条主诉"
-                      text=""
-                    />
-                  </div>
+    <span class="p-chat__progress p-sr-only" role="status">{{ progressLabel }}</span>
+    <button v-if="sideOpen" class="shade-rail" aria-label="关闭抽屉" tabindex="-1" @click="closeSide" />
+    <SideRail
+      ref="rail"
+      :blocked="profileOpen || mapOpen"
+      :active-session-id="activeSessionId"
+      :drafts="drafts"
+      :nickname="user.nickname"
+      :mobile-open="sideOpen"
+      :phone="phone"
+      :small="small"
+      :is-guest="user.isGuest"
+      @select="openSession"
+      @restore="restoreDraft"
+      @new="startNew"
+      @fold="folded = !folded"
+      @close-mobile="closeSide"
+      @open-profile="openProfile"
+      @tour="tour"
+      @logout="onLogout"
+      @archive-change="onArchiveChange"
+    />
+    <div class="desk-work" :inert="sideOpen || profileOpen || mapOpen">
+      <div v-if="phone" class="desk-corners">
+        <button ref="menuEl" class="square" aria-label="打开侧栏" aria-controls="patient-side"
+          :aria-expanded="sideOpen" @click="sideOpen = true">
+          <Icon name="Menu" size="22" />
+        </button>
+        <span class="corner-identity">智能<strong>导诊</strong></span>
+        <button class="square" aria-label="新建对话" @click="startNew"><Icon name="SquarePen" size="20" /></button>
+      </div>
+      <div class="p-chat__main" :class="{ 'is-empty start-frame': starting }">
+        <div v-show="!starting" role="region" aria-label="导诊消息" ref="threadEl" class="p-thread p-chat__thread" @scroll.passive="onThreadScroll">
+          <p v-if="opening && isEmpty" class="p-empty" role="status">正在打开就诊记录…</p>
+          <template v-else>
+            <template v-for="(m, i) in shown" :key="m.id">
+              <div
+                v-if="m.type === 'user'"
+                :ref="(el) => setQRef(el, m.qNo)"
+                class="p-q"
+                :class="{ 'is-active': m.qNo && m.qNo === activeQ }"
+              >
+                <div class="p-q__col">
+                  <div class="p-user">{{ m.content }}</div>
+                  <CopyButton
+                    :content="m.content"
+                    aria-label="复制这条主诉"
+                    text=""
+                  />
                 </div>
+              </div>
 
-                <div v-else-if="replyLabels[m.type]" class="p-ai" role="group" :aria-label="`导诊助手的${replyLabels[m.type]}`">
-                  <img :src="guideAvatar" alt="" class="p-ai__ava" />
-                  <div class="p-ai__bd">
-                    <div v-if="m.paused && m.content" class="p-ai__paused-note">已暂停</div>
-                    <div v-if="m.content" class="p-ai__text">{{ m.content }}</div>
-                    <span v-else-if="!isReplay && chat.streaming && i === shown.length - 1" class="p-ai__wait" role="status">
-                      <span class="p-ai__dot" aria-hidden="true" />{{ turnStatus }}
-                    </span>
-                    <p v-else-if="m.paused" class="p-ai__paused-note">{{ pausedPlaceholderText(m.stage) }}</p>
-                    <CopyButton
-                      v-if="m.content && (isReplay || !chat.streaming || i !== shown.length - 1)"
-                      :content="m.content"
-                      :aria-label="`复制这条${replyLabels[m.type]}`"
-                      text=""
-                    />
-                    <div
-                      v-if="!isReplay && m.paused && !chat.streaming && chat.activeCheckpoint?.checkpointId === m.checkpointId"
-                      class="p-ai__resume-bar"
-                    >
-                      <button type="button" class="p-ai__resume-btn" @click="resumeFromCheckpoint(m.checkpointId)">
-                        继续回答
-                      </button>
-                      <span class="p-ai__resume-hint">也可直接在下方补充新情况</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div v-else-if="m.type === 'notice'" class="p-notice" role="status">
-                  <span class="p-notice__icon" aria-hidden="true">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M12 3 4 6v5c0 5 3.5 8.2 8 10 4.5-1.8 8-5 8-10V6z" />
-                      <path d="M12 8v4m0 3h.01" />
-                    </svg>
+              <div v-else-if="replyLabels[m.type]" class="p-ai" role="group" :aria-label="`导诊助手的${replyLabels[m.type]}`">
+                <ConsultMark class="p-ai__ava" />
+                <div class="p-ai__bd">
+                  <div v-if="m.paused && m.content" class="p-ai__paused-note">已暂停</div>
+                  <div v-if="m.content" class="p-ai__text">{{ m.content }}</div>
+                  <span v-else-if="!isReplay && chat.streaming && i === shown.length - 1" class="p-ai__wait" role="status">
+                    <span class="p-ai__dot" aria-hidden="true" />{{ turnStatus }}
                   </span>
-                  <div class="p-notice__body">
-                    <div class="p-notice__label">系统提示</div>
-                    {{ m.content }}
+                  <p v-else-if="m.paused" class="p-ai__paused-note">{{ pausedPlaceholderText(m.stage) }}</p>
+                  <CopyButton
+                    v-if="m.content && (isReplay || !chat.streaming || i !== shown.length - 1)"
+                    :content="m.content"
+                    :aria-label="`复制这条${replyLabels[m.type]}`"
+                    text=""
+                  />
+                  <div
+                    v-if="!isReplay && m.paused && !chat.streaming && chat.activeCheckpoint?.checkpointId === m.checkpointId"
+                    class="p-ai__resume-bar"
+                  >
+                    <button type="button" class="p-ai__resume-btn" @click="resumeFromCheckpoint(m.checkpointId)">
+                      继续回答
+                    </button>
+                    <span class="p-ai__resume-hint">也可直接在下方补充新情况</span>
                   </div>
                 </div>
-
-                <ConclusionCard
-                  v-else-if="m.type === 'card'"
-                  :entry="m"
-                  :directory="i === lastCardIndex ? candidateDirectory : null"
-                  @locate="visit.state.hospital = $event"
-                  :replay="isReplay"
-                  :can-register="i === lastCardIndex && !opening && !openFailure"
-                  @register="goRegister(m)"
-                  @modify="goModifyRegister(m)"
-                />
-
-                <RecentVisitsCard
-                  v-else-if="m.type === 'visits'"
-                  :visits="m.visits"
-                  :current-session-id="activeSessionId || ''"
-                  @open-session="(sid) => openSession(sid)"
-                />
-
-                <AgentBookingCard
-                  v-else-if="m.type === 'booking'"
-                  :booking="m.booking"
-                  @locate="visit.state.hospital = $event"
-                  @modify="goModifyRegister(m.booking)"
-                />
-
-                <div v-else-if="m.type === 'error'" class="p-error">
-                  <span>{{ m.message }}</span>
-                  <button class="p-error__retry" @click="retry(m)">重新发送</button>
-                </div>
-              </template>
-            </template>
-          </div>
-
-          <div v-if="openFailure" class="p-chat__openfail">
-            <div class="p-error" role="alert">
-              <span>{{ openFailure.message }}</span>
-              <button class="p-error__retry" @click="openSession(openFailure.id, openFailure.mode)">重新加载</button>
-            </div>
-          </div>
-
-          <!-- 游客可先编辑，选择部位后解锁输入和发送。 -->
-          <footer v-else-if="!opening && !isReplay" class="p-composer">
-            <button v-if="hasNewReply && !followingBottom" type="button" class="p-composer__newreply" @click="scrollToBottom(true)">↓ 有新回复</button>
-
-            <div v-if="mute" class="p-composer__box p-composer__box--muted">
-              <span class="p-mute__icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="4" y="10" width="16" height="10" rx="2" />
-                  <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-                </svg>
-              </span>
-              <div class="p-mute__body" role="status">
-                <div class="p-mute__head">
-                  <span class="p-mute__title">暂时限制发言</span>
-                  <span class="p-mute__time" aria-live="off" :aria-label="`剩余 ${muteText}`">{{ muteText }}</span>
-                </div>
-                <p class="p-mute__desc">{{ mute.message }}</p>
               </div>
-            </div>
 
-            <div
-              v-else
-              class="p-composer__box"
-              :class="{
-                'p-composer__box--reply': !isEmpty,
-                'p-composer__box--ready': isEmpty && parts.locations.length > 0,
-                'p-composer__box--awaiting': awaitingParts
-              }"
-            >
-              <!-- 只读已选部位横幅：进入多轮对话后持续标识首轮所选部位，对话期间锁定不可再选 -->
-              <div v-if="!isEmpty && parts.locations.length" class="p-composer__ctx">
-                <span class="p-composer__ctxbadge">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-                    <path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Z" />
-                    <circle cx="12" cy="11" r="2.2" />
+              <div v-else-if="m.type === 'notice'" class="p-notice" role="status">
+                <span class="p-notice__icon" aria-hidden="true">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 3 4 6v5c0 5 3.5 8.2 8 10 4.5-1.8 8-5 8-10V6z" />
+                    <path d="M12 8v4m0 3h.01" />
                   </svg>
-                  已选部位
                 </span>
-                <span v-for="(loc, idx) in parts.locations" :key="`${loc}-${idx}`" class="p-composer__ctxchip">
-                  <span>{{ loc }}</span>
-                </span>
-                <span class="p-composer__ctxnote">本次咨询已锁定</span>
+                <div class="p-notice__body">
+                  <div class="p-notice__label">系统提示</div>
+                  {{ m.content }}
+                </div>
               </div>
 
-              <textarea
-                ref="inputEl"
-                v-model="draft"
-                class="p-composer__input"
-                rows="1"
-                aria-label="描述不适"
-                enterkeyhint="send"
-                :disabled="awaitingParts"
-                :placeholder="composerPlaceholder"
-                @input="autoGrow"
-                @focus="keepComposerInView()"
-                @keydown.enter.exact="onEnter"
+              <ConclusionCard
+                v-else-if="m.type === 'card'"
+                :entry="m"
+                :directory="i === lastCardIndex ? candidateDirectory : null"
+                @locate="visit.state.hospital = $event"
+                :replay="isReplay"
+                :can-register="i === lastCardIndex && !opening && !openFailure"
+                @register="goRegister(m)"
+                @modify="goModifyRegister(m)"
               />
 
-              <div class="p-composer__bar">
-                <button
-                  v-if="chat.streaming && canPauseTurn"
-                  type="button"
-                  class="p-composer__send is-pause"
-                  :disabled="pausing"
-                  :aria-label="pausing ? '正在暂停' : '暂停回答'"
-                  :title="pausing ? '正在暂停' : '暂停回答'"
-                  @click="pauseCurrentTurn()"
-                >
-                  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-                    <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" fill="currentColor" />
-                  </svg>
+              <RecentVisitsCard
+                v-else-if="m.type === 'visits'"
+                :visits="m.visits"
+                :current-session-id="activeSessionId || ''"
+                @open-session="(sid) => openSession(sid)"
+              />
+
+              <AgentBookingCard
+                v-else-if="m.type === 'booking'"
+                :booking="m.booking"
+                @locate="visit.state.hospital = $event"
+                @modify="goModifyRegister(m.booking)"
+              />
+
+              <div v-else-if="m.type === 'error'" class="p-error">
+                <span>{{ m.message }}</span>
+                <button class="p-error__retry" @click="retry(m)">重新发送</button>
+              </div>
+            </template>
+          </template>
+        </div>
+
+        <div v-if="openFailure" class="p-chat__openfail">
+          <div class="p-error" role="alert">
+            <span>{{ openFailure.message }}</span>
+            <button class="p-error__retry" @click="openSession(openFailure.id, openFailure.mode)">重新加载</button>
+          </div>
+        </div>
+
+        <footer v-else-if="!opening && !isReplay" class="p-composer" :class="{ 'center-start first-act': isEmpty }">
+          <div v-if="isEmpty" class="opening">
+            <ConsultMark />
+            <h1 v-if="hasBody">{{ parts.locations.join('、') }}<strong>有什么感觉？</strong></h1>
+            <h1 v-else-if="sample">还想<strong>补充些什么？</strong></h1>
+            <h1 v-else>您好，<strong>今天哪里不舒服？</strong></h1>
+          </div>
+          <button v-if="hasNewReply && !followingBottom" type="button" class="p-composer__newreply" @click="scrollToBottom(true)">↓ 有新回复</button>
+
+          <div v-if="mute" class="p-composer__box p-composer__box--muted">
+            <span class="p-mute__icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="10" width="16" height="10" rx="2" />
+                <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+              </svg>
+            </span>
+            <div class="p-mute__body" role="status">
+              <div class="p-mute__head">
+                <span class="p-mute__title">暂时限制发言</span>
+                <span class="p-mute__time" aria-live="off" :aria-label="`剩余 ${muteText}`">{{ muteText }}</span>
+              </div>
+              <p class="p-mute__desc">{{ mute.message }}</p>
+            </div>
+          </div>
+
+          <div v-else class="p-composer__box write" :class="{ 'p-composer__box--reply compact': !isEmpty }">
+            <div v-if="preferred && isEmpty" class="write-preferred">
+              <button class="choice-map" @click="visit.map(preferred)" title="查看 3D 位置">
+                <Icon name="MapPin" size="15" />关注科室 · {{ preferred }}<Icon name="ArrowUpRight" size="14" />
+              </button>
+              <button aria-label="移除关注科室" @click="preferred = ''"><Icon name="X" size="14" /></button>
+            </div>
+            <!-- 只读已选部位横幅：进入多轮对话后持续标识首轮所选部位，对话期间锁定不可再选 -->
+            <div v-if="!isEmpty && parts.locations.length" class="p-composer__ctx">
+              <span class="p-composer__ctxbadge">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Z" />
+                  <circle cx="12" cy="11" r="2.2" />
+                </svg>
+                已选部位
+              </span>
+              <span v-for="(loc, idx) in parts.locations" :key="`${loc}-${idx}`" class="p-composer__ctxchip">
+                <span>{{ loc }}</span>
+              </span>
+              <span class="p-composer__ctxnote">本次咨询已锁定</span>
+            </div>
+
+            <textarea
+              ref="inputEl"
+              v-model="draft"
+              class="p-composer__input"
+              rows="1"
+              aria-label="导诊内容"
+              enterkeyhint="send"
+              maxlength="500"
+              :placeholder="composerPlaceholder"
+              @input="onEdit"
+              @focus="keepComposerInView()"
+              @keydown.enter.exact="onEnter"
+            />
+
+            <div class="p-composer__bar write-bottom">
+              <template v-if="isEmpty">
+                <button class="writer-tool" @click="mapOpen = true" aria-haspopup="dialog">
+                  <Icon name="PersonStanding" size="19" />点选人体图
                 </button>
+                <DurationPicker v-model="parts.duration" />
+              </template>
+              <span v-if="draft.length > 440" class="char-count">{{ draft.length }}/500</span>
+              <button
+                v-if="chat.streaming && canPauseTurn"
+                type="button"
+                class="p-composer__send send is-pause"
+                :disabled="pausing"
+                :aria-label="pausing ? '正在暂停' : '暂停回答'"
+                :title="pausing ? '正在暂停' : '暂停回答'"
+                @click="pauseCurrentTurn()"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                  <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" fill="currentColor" />
+                </svg>
+              </button>
+              <button
+                v-else
+                class="p-composer__send send"
+                :class="{ ready: draft.trim() }"
+                :disabled="chat.streaming || !draft.trim()"
+                aria-label="发送"
+                title="发送"
+                @click="send()"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 13.5V3M3.2 7.8 8 3l4.8 4.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div v-if="isEmpty && !mute" class="quick-list" :key="batch + parts.locations.join()"
+            role="group" :aria-label="hasBody ? '常见感受' : '常见症状'">
+            <button v-for="opt in options" :key="opt" class="sym-quick"
+              :aria-pressed="sample === opt || parts.feelings.includes(opt)" @click="choose(opt)">
+              <QuickSymptom v-if="!hasBody" :name="opt" />{{ opt }}
+            </button>
+            <button v-if="!hasBody" class="batch" @click="batch = !batch">
+              <Icon name="RefreshCw" size="15" />换一批
+            </button>
+            <button v-else class="batch" @click="mapOpen = true"><Icon name="Pencil" size="15" />换部位</button>
+          </div>
+        </footer>
+
+        <div v-else-if="!opening && isReplay" class="p-chat__lock">
+          <nav
+            v-if="marks.length"
+            class="p-chat__marks"
+            :class="{ 'is-open': marksOpen }"
+            aria-label="历史问题导航"
+            @keydown.esc.stop="closeMarks"
+            @focusout="onMarksFocusOut"
+          >
+            <button
+              ref="marksButton"
+              type="button"
+              class="p-chat__marksgrip"
+              aria-controls="patient-questions"
+              :aria-expanded="marksOpen"
+              aria-label="问题列表"
+              @click="toggleMarks"
+            >
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                <path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5" />
+              </svg>
+              <span>问题</span>
+            </button>
+            <div id="patient-questions" class="p-chat__markspanel" :inert="!marksOpen">
+              <div class="p-chat__markshd">
+                <span class="p-eyebrow">我的提问</span>
+                <span class="p-chat__marksno">{{ activeQ ? `${activeQ} / ${marks.length}` : `${marks.length} 问` }}</span>
+              </div>
+              <div
+                ref="marksEl"
+                class="p-chat__markset"
+                :class="{ 'is-scroll': marksScroll }"
+                @wheel="onMarksWheel"
+              >
                 <button
-                  v-else
-                  class="p-composer__send"
-                  :disabled="chat.streaming || awaitingParts || !draft.trim()"
-                  :aria-label="user.isGuest ? '发送，需先登录' : '发送'"
-                  :aria-haspopup="user.isGuest ? 'dialog' : undefined"
-                  :title="user.isGuest ? '登录后发送' : '发送'"
-                  @click="send()"
+                  v-for="q in marks"
+                  :key="q.no"
+                  :ref="(el) => setMarkRef(el, q.no)"
+                  class="p-mark"
+                  :class="{ on: q.no === activeQ }"
+                  :aria-current="q.no === activeQ ? 'true' : undefined"
+                  :title="`问题 ${q.no} · ${hhmm(q.at)}`"
+                  :aria-label="`跳到问题 ${q.no}：${q.content}`"
+                  @click="jump(q.no)"
                 >
-                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M8 13.5V3M3.2 7.8 8 3l4.8 4.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
-                  </svg>
+                  <span class="p-mark__number">{{ q.no }}</span>
+                  <span class="p-mark__x">{{ q.content }}</span>
                 </button>
               </div>
             </div>
-            <p v-if="!mute" class="p-composer__disclaimer">导诊建议仅供参考，不能替代医生诊断</p>
-          </footer>
-
-          <div v-else-if="!opening && isReplay" class="p-chat__lock">
-            <nav
-              v-if="marks.length"
-              class="p-chat__marks"
-              :class="{ 'is-open': marksOpen }"
-              aria-label="历史问题导航"
-              @keydown.esc.stop="closeMarks"
-              @focusout="onMarksFocusOut"
-            >
-              <button
-                ref="marksButton"
-                type="button"
-                class="p-chat__marksgrip"
-                aria-controls="patient-questions"
-                :aria-expanded="marksOpen"
-                aria-label="问题列表"
-                @click="toggleMarks"
-              >
-                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-                  <path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5" />
-                </svg>
-                <span>问题</span>
-              </button>
-              <div id="patient-questions" class="p-chat__markspanel" :inert="!marksOpen">
-                <div class="p-chat__markshd">
-                  <span class="p-eyebrow">我的提问</span>
-                  <span class="p-chat__marksno">{{ activeQ ? `${activeQ} / ${marks.length}` : `${marks.length} 问` }}</span>
-                </div>
-                <div
-                  ref="marksEl"
-                  class="p-chat__markset"
-                  :class="{ 'is-scroll': marksScroll }"
-                  @wheel="onMarksWheel"
-                >
-                  <button
-                    v-for="q in marks"
-                    :key="q.no"
-                    :ref="(el) => setMarkRef(el, q.no)"
-                    class="p-mark"
-                    :class="{ on: q.no === activeQ }"
-                    :aria-current="q.no === activeQ ? 'true' : undefined"
-                    :title="`问题 ${q.no} · ${hhmm(q.at)}`"
-                    :aria-label="`跳到问题 ${q.no}：${q.content}`"
-                    @click="jump(q.no)"
-                  >
-                    <span class="p-mark__number">{{ q.no }}</span>
-                    <span class="p-mark__x">{{ q.content }}</span>
-                  </button>
-                </div>
-              </div>
-            </nav>
-            <span class="p-chat__locktxt" role="status">{{ lockText }}</span>
-            <button class="p-chat__lockbtn" @click="startNew">开始新的咨询</button>
-          </div>
+          </nav>
+          <span class="p-chat__locktxt" role="status">{{ lockText }}</span>
+          <button class="p-chat__lockbtn" @click="startNew">开始新的咨询</button>
         </div>
       </div>
-
-      <LoginDialog v-if="loginOpen" :has-draft="!!chat.guestDraft" @close="dismissLogin" @authenticated="finishLogin" />
-      <HealthProfileOverlay :open="profileOpen" @update:open="closeProfile" />
-      <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onInlinePartsChange" />
+      <p class="desk-foot">导诊建议仅供参考，不能替代医生诊断</p>
     </div>
+    <HealthProfileOverlay :open="profileOpen" @update:open="closeProfile" />
+    <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onInlinePartsChange" />
   </div>
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useUserStore } from '../../stores/user'
 import { useChatStore } from '../../stores/chat'
-import { loginDestination } from '../../utils/loginForm'
 import { useVisit } from '../../components/patient/visit/portal'
-import TitleReveal from '../../components/patient/visit/TitleReveal.vue'
 import { Icon } from '../../components/patient/visit/Icon'
 import { pauseTurn, getRestriction, listDepts } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
-import { visitSentence } from '../../utils/visitIndex'
-import { replaceDeclaredSentence } from '../../utils/bodyMap'
+import { suggestedFeelingsFor } from '../../utils/bodyMap'
+import { changeChoice, emptyParts, messageWithDuration, quickSymptoms, selectQuick } from '../../utils/consultDraft'
 import { guideStep, GUIDE_STEPS } from '../../utils/guideStage'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import { formatCountdown, MUTE_TICK_MS, normalizeRestriction } from '../../utils/muteState'
@@ -346,18 +337,16 @@ import {
   buildBookingModifyQuery
 } from '../../utils/agentBooking'
 import SideRail from '../../components/patient/SideRail.vue'
-import EmptyState from '../../components/patient/EmptyState.vue'
+import QuickSymptom from '../../components/patient/QuickSymptom.vue'
+import ConsultMark from '../../components/patient/ConsultMark.vue'
+import DurationPicker from '../../components/patient/DurationPicker.vue'
 import ConclusionCard from '../../components/patient/ConclusionCard.vue'
 import RecentVisitsCard from '../../components/patient/RecentVisitsCard.vue'
 import AgentBookingCard from '../../components/patient/AgentBookingCard.vue'
 import HealthProfileOverlay from '../../components/patient/HealthProfileOverlay.vue'
 import BodyMapOverlay from '../../components/patient/BodyMapOverlay.vue'
 import CopyButton from '../../components/patient/CopyButton.vue'
-import guideAvatar from '../../assets/patient/guide-avatar.png'
 
-const LoginDialog = defineAsyncComponent(() => import('../common/Login.vue'))
-const props = defineProps({ loginOnOpen: Boolean })
-const loginOpen = ref(props.loginOnOpen)
 const router = useRouter()
 const user = useUserStore()
 const chat = useChatStore()
@@ -377,6 +366,18 @@ const inputEl = ref(null)
 const rail = ref(null)
 const menuEl = ref(null)
 const sideOpen = ref(false)
+const narrow = matchMedia('(max-width: 800px)')
+const phone = ref(narrow.matches)
+const folded = ref(false)
+const small = computed(() => !phone.value && folded.value)
+function resizeRail() {
+  phone.value = narrow.matches
+  sideOpen.value = false
+}
+function tour() {
+  sideOpen.value = false
+  visit.openTour()
+}
 const profileOpen = ref(false)
 let vvRaf = 0
 
@@ -403,7 +404,7 @@ function syncMobileViewport() {
   vvRaf = requestAnimationFrame(() => {
     const focused = document.activeElement
     // 横屏键盘下只滚动侧栏的中段，把搜索框和首条结果放在一起。
-    if (focused?.matches('#patient-side input')) {
+    if (focused?.matches('.consult-history input')) {
       focused.scrollIntoView({ block: 'start' })
       return
     }
@@ -431,7 +432,6 @@ function closeSide() {
 }
 
 const parts = ref(emptyParts())
-const partStage = ref('awaiting') // 'awaiting' | 'locked'
 const mapOpen = ref(false)
 const partsSubmitted = ref(false)
 
@@ -501,47 +501,42 @@ function onWindowFocus() {
   refreshRestriction()
 }
 
-function emptyParts() {
-  return { locations: [], sentence: '', feelings: [], duration: '' }
-}
-
-const awaitingParts = computed(() => isEmpty.value && parts.value.locations.length === 0)
-
+const batch = ref(false)
+const hasBody = computed(() => !sample.value && parts.value.locations.length > 0)
+const options = computed(() => hasBody.value
+  ? suggestedFeelingsFor(parts.value.locations).slice(0, 4)
+  : quickSymptoms.slice(batch.value ? 4 : 0, batch.value ? 8 : 4))
 const composerPlaceholder = computed(() => {
   if (chat.activeCheckpoint) return '输入「继续」或补充新情况…'
-  if (awaitingParts.value) return '请先选择不适部位…'
-  if (isEmpty.value) return '补充感受或开始时间…'
-  return '还有什么想补充的，慢慢说…'
+  return isEmpty.value ? '说说哪里不舒服，例如「最近两天饭后胃胀」' : '继续补充您的情况…'
 })
 
-function onInlinePartsChange(result) {
-  const previous = parts.value
-  const nextLocations = Array.isArray(result?.locations) ? result.locations : []
-  const nextSentence = visitSentence(sample.value, result)
-  if (!nextLocations.length) sample.value = ''
-  parts.value = {
-    locations: nextLocations,
-    sentence: nextSentence,
-    feelings: Array.isArray(result?.feelings) ? result.feelings : [],
-    duration: typeof result?.duration === 'string' ? result.duration : ''
-  }
-  partStage.value = nextLocations.length > 0 ? 'locked' : 'awaiting'
+function putChoice(next) {
+  parts.value = next.parts
+  sample.value = next.sample
+  draft.value = next.text
   partsSubmitted.value = false
-  const nextDraft = replaceDeclaredSentence(draft.value, previous.sentence, nextSentence)
-  if (nextDraft !== draft.value) {
-    draft.value = nextDraft
-    nextTick(autoGrow)
-  }
-}
-
-function rechooseParts() {
-  sample.value = ''
-  const nextDraft = replaceDeclaredSentence(draft.value, parts.value.sentence, '')
-  parts.value = emptyParts()
-  partStage.value = 'awaiting'
-  partsSubmitted.value = false
-  draft.value = nextDraft
   nextTick(autoGrow)
+}
+function onInlinePartsChange(result) {
+  putChoice(changeChoice(draft.value, parts.value, result, sample.value))
+}
+function choose(name) {
+  if (!hasBody.value) return putChoice(selectQuick(draft.value, parts.value, sample.value, name))
+  const feelings = parts.value.feelings.includes(name)
+    ? parts.value.feelings.filter(value => value !== name)
+    : [...parts.value.feelings, name]
+  onInlinePartsChange({ ...parts.value, feelings })
+}
+function onEdit(event) {
+  const text = event.target.value
+  const prefix = parts.value.sentence.replace(/[。，]$/, '')
+  if (isEmpty.value && prefix && !text.startsWith(prefix)) {
+    // 手动删改已选部位后，不再带入旧的结构化声明。
+    parts.value = { ...emptyParts(), duration: text.trim() ? parts.value.duration : '' }
+    sample.value = ''
+  }
+  autoGrow()
 }
 
 // 旋转屏幕或折叠侧栏也会让草稿重新换行。仅在可用宽度变化时重新量取高度。
@@ -605,6 +600,7 @@ const lockText = computed(() => {
 
 const isReplay = computed(() => !!replay.value)
 const isEmpty = computed(() => !replay.value && chat.entries.length === 0)
+const starting = computed(() => isEmpty.value && !opening.value && !openFailure.value)
 const shown = computed(() => (replay.value ? replay.value.entries : chat.entries))
 const marks = computed(() => replay.value?.questions || [])
 const activeSessionId = computed(() => replay.value?.session?.id || chat.sessionId || null)
@@ -660,7 +656,6 @@ function enterInPlaceBookedReplay({ session, entries, questions, justBooked = tr
   }
   chat.reset()
   parts.value = emptyParts()
-  partStage.value = 'awaiting'
   partsSubmitted.value = false
   hasNewReply.value = false
   activeQ.value = null
@@ -703,11 +698,11 @@ async function openSession(id, mode = 'select') {
       startNew()
       return
     }
+    if (mode !== 'restore') saveDraft()
     preferred.value = ''
     sample.value = ''
-    source = null
     const entries = toReplayEntries(d)
-    if (id !== chat.sessionId) draft.value = ''
+    if (mode !== 'restore' && id !== chat.sessionId) draft.value = ''
     mapOpen.value = false
     if (live) {
       replay.value = null
@@ -719,7 +714,6 @@ async function openSession(id, mode = 'select') {
       parts.value = savedParts.length
         ? { locations: savedParts, sentence: '', feelings: [], duration: '' }
         : emptyParts()
-      partStage.value = started || savedParts.length ? 'locked' : 'awaiting'
       partsSubmitted.value = started
     } else {
       parts.value = emptyParts()
@@ -750,8 +744,27 @@ async function openSession(id, mode = 'select') {
   }
 }
 
+// 未发送的新咨询只保留在本次页面内。恢复后从侧栏移除，退出或刷新即清空。
+const drafts = ref([])
+let draftId = 0
+function saveDraft() {
+  if (!isEmpty.value || (!draft.value.trim() && !preferred.value)) return
+  drafts.value.unshift({
+    id: ++draftId, text: draft.value, preferred: preferred.value,
+    sample: sample.value, parts: { ...parts.value }
+  })
+}
+function restoreDraft(id) {
+  const index = drafts.value.findIndex(item => item.id === id)
+  if (index === -1) return
+  const [item] = drafts.value.splice(index, 1)
+  startNew()
+  preferred.value = item.preferred
+  putChoice(item)
+}
 function startNew() {
-  source = null
+  saveDraft()
+  batch.value = false
   sample.value = ''
   preferred.value = ''
   visit.state.draft = null
@@ -772,13 +785,12 @@ function startNew() {
   followingBottom.value = true
   hasNewReply.value = false
   parts.value = emptyParts()
-  partStage.value = 'awaiting'
   partsSubmitted.value = false
   draft.value = ''
   nextTick(() => {
     autoGrow()
     threadEl.value?.parentElement?.scrollTo(0, 0)
-    threadEl.value?.querySelector('.p-studio__title')?.focus({ preventScroll: true })
+    if (!phone.value) inputEl.value?.focus({ preventScroll: true })
   })
 }
 
@@ -975,12 +987,9 @@ function scrollToBottom(force = false) {
 }
 
 function send(text) {
-  const content = (typeof text === 'string' ? text : draft.value).trim()
-  if (!content || chat.streaming || awaitingParts.value || mute.value) return
-  if (user.isGuest) {
-    goLogin()
-    return
-  }
+  const content = messageWithDuration(typeof text === 'string' ? text : draft.value,
+    isEmpty.value ? parts.value.duration : '')
+  if (!content || user.isGuest || chat.streaming || opening.value || isReplay.value || mute.value) return
   mapOpen.value = false
   draft.value = ''
   nextTick(autoGrow)
@@ -1139,10 +1148,9 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
     await streamChat(
       { sessionId: chat.sessionId, content, parts: partsToSend, resumeCheckpointId },
       {
-        onSession: ({ sessionId, firstTurn }) => {
+        onSession: ({ sessionId }) => {
           chat.setSession(sessionId)
           if (parts.value.locations.length) chat.saveSessionParts(sessionId, parts.value.locations)
-          if (firstTurn && !resumeCheckpointId && !parts.value.locations.length) partStage.value = 'awaiting'
         },
 
         onStatus: (payload) => {
@@ -1443,126 +1451,56 @@ function goModifyRegister(bookingOrCardEntry) {
   router.push({ path: '/register', query })
 }
 
-// 页首的挂号入口在对话内继续当前流程。任何挂号写入都留给明确的确认动作。
-function activateBooking() {
-  if (opening.value || loginOpen.value || chat.streaming) return
-  if (isReplay.value) return startNew()
-  if (isBooked.value) return showBookedDept()
-  if (hasConclusion.value) return goRegister(shown.value[lastCardIndex.value])
-  if (awaitingParts.value) {
-    threadEl.value?.querySelector('.p-studio__starter')?.focus()
-  } else inputEl.value?.focus()
-}
-defineExpose({ activateBooking })
-
 function onLogout() {
-  chat.clearGuestDraft()
-  startNew()
+  ++openSeq
+  turnAbort?.abort()
   return visit.signOut()
-}
-
-function goLogin() {
-  if (!user.isGuest || loginOpen.value) return
-  const { locations, sentence, feelings, duration } = parts.value
-  chat.saveGuestDraft({ draft: draft.value, parts: locations, partStage: partStage.value, sentence, feelings, duration })
-  if (sideOpen.value) closeSide()
-  loginOpen.value = true
-}
-
-function dismissLogin() {
-  chat.clearGuestDraft()
-  loginOpen.value = false
-  if (props.loginOnOpen) router.replace(visit.state.draft ? '/chat' : '/')
-}
-
-async function finishLogin(account) {
-  const redirect = props.loginOnOpen ? router.currentRoute.value.query.redirect : null
-  user.setLogin(account)
-  chat.clearGuestDraft()
-  if (props.loginOnOpen || user.isAdmin) {
-    await router.replace(loginDestination(account.role, redirect))
-    return
-  }
-
-  // 对话页原地登录保留患者的选项、文字和滚动位置。只补取游客态跳过的个人信息。
-  loginOpen.value = false
-  await nextTick()
-  rail.value?.reload()
-  if (preferred.value) visit.load()
-  refreshRestriction()
 }
 
 function hhmm(at) {
   return at ? String(at).slice(11, 16) : ''
 }
 
-// 只在患者路由树内传递草稿。切换账号、刷新或登出都会清除，不进入 URL、存储或会话请求。
-let source = null
-// 过期响应可能先于路由守卫触发。退出后禁止离开守卫把上一个账号的内容写回布局。
-let sessionEnded = false
-watch(() => user.isGuest, guest => { if (guest) sessionEnded = true }, { flush: 'sync' })
+// 切换到确认挂号页后，可恢复当前会话中尚未发送的追问。
 onBeforeRouteLeave(to => {
-  if (sessionEnded || props.loginOnOpen) return
-  if (chat.streaming && !user.isGuest && !window.confirm('助手还在回复，离开将停止接收本次回复。确定离开吗？')) {
-    return false
-  }
-  if (!['home', 'clinic', 'departments', 'records', 'login'].includes(to.name)) return
-  if (isEmpty.value && !opening.value && !openFailure.value && (draft.value || parts.value.locations.length || preferred.value)) {
-    visit.state.draft = { parts: parts.value, text: draft.value, preferred: preferred.value, sample: sample.value, source }
-  } else if (!isReplay.value && chat.sessionId && draft.value) {
-    visit.state.draft = { sessionId: chat.sessionId, text: draft.value }
-  }
+  if (user.isGuest || !to.meta.workspace) return
+  if (chat.streaming && !window.confirm('助手还在回复，离开将停止接收本次回复。确定离开吗？')) return false
+  visit.state.draft = !isReplay.value && chat.sessionId && draft.value
+    ? { sessionId: chat.sessionId, text: draft.value } : null
 })
 
 function restoreEntry() {
-  if (props.loginOnOpen) return
   const state = visit.state
-  const record = state.record
-  const incoming = state.incoming
-  const edit = state.draft
-  state.record = state.incoming = state.draft = null
+  const { incoming, draft: edit } = state
+  state.incoming = state.draft = null
   const pending = chat.consumeReplay()
-  const saved = chat.consumeGuestDraft()
-  if (!user.isGuest && pending) return openSession(pending.sessionId, 'booked')
-  if (!user.isGuest && record != null) return openSession(record)
-
-  // 重新从同一入口进来时优先保留患者改过的内容。默认示例不会生成任何草稿。
-  if (incoming && (incoming.department !== edit?.source?.department || incoming.sentence !== edit?.source?.sentence)) {
-    startNew()
-    source = incoming
-    const { locations, sentence, department } = incoming
-    preferred.value = department
-    sample.value = incoming.sample
-    draft.value = sentence
-    parts.value = { ...emptyParts(), locations, sentence }
-    partStage.value = locations.length ? 'locked' : 'awaiting'
-  } else if (edit?.parts) {
-    source = edit.source
-    preferred.value = edit.preferred
-    sample.value = edit.sample
-    draft.value = edit.text
-    parts.value = edit.parts
-    partStage.value = edit.parts.locations.length ? 'locked' : 'awaiting'
-  } else if (saved) {
-    draft.value = saved.draft
-    parts.value = {
-      locations: saved.parts, sentence: saved.sentence || '',
-      feelings: saved.feelings || [], duration: saved.duration || ''
-    }
-    partStage.value = saved.partStage
-  } else if (!user.isGuest) {
-    const active = chat.rememberedSession()
-    if (active) {
-      if (edit?.sessionId === active) draft.value = edit.text
-      return openSession(active, 'restore')
-    }
+  if (pending) return openSession(pending.sessionId, 'booked')
+  if (incoming) {
+    chat.reset()
+    preferred.value = incoming.department
+    if (preferred.value) visit.load()
+    putChoice({ sample: incoming.sample, text: incoming.sentence,
+      parts: { ...emptyParts(), locations: incoming.locations, sentence: incoming.sentence } })
+    return
   }
-  nextTick(autoGrow)
+  const active = chat.rememberedSession()
+  if (active) {
+    if (edit?.sessionId === active) draft.value = edit.text
+    return openSession(active, 'restore')
+  }
 }
+
+watch(() => router.currentRoute.value.hash, async (hash) => {
+  if (hash !== '#history') return
+  await nextTick()
+  rail.value?.showHistory()
+  router.replace('/chat')
+}, { immediate: true })
 
 onMounted(() => {
   if (typeof ResizeObserver !== 'undefined') marksRO = new ResizeObserver(syncMarksScroll)
   restoreEntry()
+  narrow.addEventListener('change', resizeRail)
 
   if (!user.isGuest) refreshRestriction()
   window.addEventListener('focus', onWindowFocus)
@@ -1572,6 +1510,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  narrow.removeEventListener('change', resizeRail)
   ++openSeq
   ++muteSeq
   clearPauseTimer()
@@ -1586,99 +1525,359 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.p-chat__body { position: relative; height: 100%; }
-.consult-title {
-  grid-area: heading;
-  min-width: 0;
-  border-bottom: 1px solid var(--line);
+.desk {
+  display: grid;
+  position: relative;
+  grid-template-columns: clamp(252px, 20.1vw, 300px) minmax(0, 1fr);
+  height: var(--vv-height);
+  grid-template-rows: minmax(0, 1fr);
+  color: var(--consult-navy);
+  background: var(--consult-bg);
+  font-size: 15px;
+  line-height: 1.55;
+  transition: grid-template-columns 0.34s var(--ease);
 }
-.p-chat__topbar, .consult-controls, .consult-controls > *, .consult-choice, .consult-choice button {
-  display: flex;
-  align-items: center;
+.desk.folded {
+  grid-template-columns: 78px minmax(0, 1fr);
 }
-.p-chat__topbar { justify-content: space-between; gap: 10px; }
-@media (min-width: 961px) {
-  .p-chat__stage:not(.is-intake) .p-chat__topbar { padding-bottom: 12px; }
-}
-.p-chat__topbar .display { font-size: clamp(31px, 2.95vw, 48px); flex: none; }
-.consult-controls { gap: clamp(13px, 1.4vw, 28px); }
-.consult-controls > * {
-  gap: 5px;
-  font-size: 14px;
-  letter-spacing: .035em;
-  min-height: 44px;
-  white-space: nowrap;
-}
-.consult-controls > *:hover, .consult-choice button:hover { color: var(--copper); }
-.consult-note, .consult-choice {
-  font-size: 14px;
-  color: var(--muted);
-  line-height: 1.75;
-  font-weight: 360;
-  margin: 10px 0 22px;
-}
-.consult-choice { min-height: 38px; margin: 5px 0 12px; color: var(--ink); gap: 10px; flex-wrap: wrap; }
-.consult-choice > span { font-weight: 500; overflow-wrap: anywhere; }
-.consult-choice .choice-map { gap: 4px; font-size: 14px; color: var(--copper); min-height: 38px; }
-.consult-choice .choice-remove { min-width: 38px; min-height: 38px; justify-content: center; }
-.p-chat__main {
-  grid-area: dialogue;
+.desk-work {
   min-width: 0;
   min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  position: relative;
+  isolation: isolate;
+  background: var(--consult-bg);
+}
+.desk-foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 13px;
+  padding: 11px 12px max(15px, env(safe-area-inset-bottom));
+  color: var(--ink-3);
+  font-size: 12px;
+  text-align: center;
+  letter-spacing: 0.025em;
+}
+.p-chat__main {
+  min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
+  container: chat-stage / size;
 }
 .p-chat__main .p-chat__thread {
   flex: 1;
   min-height: 0;
-  padding: 23px 8px 22px 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding: clamp(24px, 6vh, 72px) max(24px, (100% - 748px) / 2) 18px;
 }
-.p-chat__main.is-empty .p-chat__thread { container: intake / size; }
+.p-chat__main .p-composer,
+.p-chat__main .p-chat__lock,
+.p-chat__main .p-chat__openfail {
+  width: min(748px, 100% - 48px);
+  margin-inline: auto;
+}
 .p-chat__main .p-composer {
-  padding: 14px 0 0;
   position: relative;
+  padding: 12px 0 0;
   background: none;
 }
-.p-chat__main .p-composer__box {
-  border-radius: 21px;
-  box-shadow: none;
-  background: var(--ivory);
-  border-color: color-mix(in srgb, var(--navy) 38%, transparent);
-}
-@media (min-width: 961px) {
-  @container chat-stage (max-height: 690px) {
-    .consult-note { margin: 4px 0 11px; }
-    .p-chat__main .p-chat__thread { padding-block: 14px; }
-  }
-  @container chat-stage (min-height: 560px) {
-    .p-chat__main.is-empty .p-composer__input { padding: 18px 16px 16px 22px; min-height: 82px; font-size: 17px; }
-    .p-chat__main.is-empty .p-composer__bar { padding: 10px 16px 18px 0; }
-    .p-chat__main.is-empty .p-composer__send { width: 44px; height: 44px; }
-  }
-}
-.p-chat__main .p-composer__box:focus-within { border-color: var(--navy); box-shadow: var(--sh-focus); }
-.p-chat__main .p-composer__disclaimer { margin-top: 8px; font-size: 12px; }
 .p-chat__main .p-chat__lock { padding-inline: 0; }
 .p-chat__main .p-ai__text { font-weight: 390; line-height: 1.9; }
-@media (max-width: 960px) {
-  .consult-title { padding-bottom: 6px; }
-  .consult-note { display: none; }
-  .consult-choice { margin: 1px 0; }
-  .p-chat__main .p-chat__thread { padding: 17px 0; }
+.p-chat__main .p-ai__ava { width: 34px; height: 34px; }
+@keyframes act-in {
+  from {
+    opacity: 0;
+    transform: translateY(11px);
+  }
 }
-@media (max-width: 560px) {
-  .p-chat__topbar .display { font-size: clamp(20px, 5.8vw, 28px); letter-spacing: .06em; }
-  .consult-controls { gap: 12px; }
-  .consult-controls > * { font-size: 13px; gap: 3px; min-height: 40px; }
-  .consult-controls .p-chat__return, .consult-controls button svg { display: none; }
-  .consult-choice { font-size: 13px; gap: 6px; }
+.start-frame {
+  display: flex;
+  min-height: 0;
+  overflow: auto;
+  flex-direction: column;
+  padding: 20px clamp(28px, 5.1vw, 96px);
+}
+.first-act {
+  margin: auto;
+  animation: act-in 0.48s var(--ease);
+}
+.p-chat__main .center-start {
+  width: min(100%, 748px);
+  text-align: center;
+  padding-bottom: clamp(20px, 5vh, 80px);
+}
+.opening .blossom {
+  width: clamp(65px, 8.8vh, 88px);
+  margin: 0 auto 20px;
+  display: block;
+  animation: wake 1.2s var(--ease);
+}
+@keyframes wake {
+  from {
+    opacity: 0.1;
+    transform: scale(0.76) rotate(-38deg);
+  }
+}
+.first-act h1 {
+  font-size: clamp(32px, 3vw, 46px);
+  line-height: 1.4;
+  font-weight: 300;
+  letter-spacing: 0.035em;
+  color: var(--navy);
+  text-wrap: balance;
+}
+.first-act h1 strong {
+  font-weight: 530;
+}
+.opening {
+  margin-bottom: 33px;
+}
+.p-composer .write {
+  display: block;
+  border: 1px solid var(--line-2);
+  background: white;
+  text-align: left;
+  box-shadow:
+    0 15px 40px color-mix(in srgb, var(--navy) 4%, transparent),
+    0 3px 7px color-mix(in srgb, var(--navy) 2%, transparent);
+  border-radius: 25px;
+  padding: 21px 18px 15px;
+  position: relative;
+  transition:
+    border 0.22s,
+    box-shadow 0.22s;
+}
+.write textarea {
+  width: 100%;
+  resize: none;
+  display: block;
+  padding: 0 6px;
+  line-height: 1.62;
+  font-size: 17px;
+  color: var(--navy);
+  min-height: 46px;
+  outline: none !important;
+}
+.write textarea::placeholder {
+  color: var(--muted);
+  font-weight: 340;
+}
+.write-bottom {
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 13px;
+}
+.write-preferred {
+  margin: 0 0 12px 6px;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--copper);
+  background: var(--surface-soft);
+  padding: 3px 7px 3px 12px;
+  border-radius: 10px;
+}
+.write-preferred button:not(.choice-map) {
+  width: 27px;
+  height: 27px;
+}
+.choice-map { overflow-wrap: anywhere; }
+.write-preferred { max-width: 100%; }
+.write-preferred button { flex-shrink: 0; }
+.write-preferred .choice-map { flex-shrink: 1; }
+.write .p-composer__ctx { padding-inline: 4px; padding-top: 0; margin-bottom: 8px; }
+.write:focus-within { border-color: var(--muted); box-shadow: var(--sh-raised); }
+.write .send { margin-left: auto; width: 43px; height: 43px; background: var(--icon-accent); }
+.write .send:not(:disabled):hover { background: var(--leaf-deep); }
+.write .send:disabled { background: var(--send-muted); box-shadow: none; }
+.write .send svg { width: 23px; height: 23px; }
+.char-count { color: var(--muted); font-size: 12px; margin-left: auto; }
+.char-count + .send { margin-left: 0; }
+.quick-list {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+  animation: act-in 0.45s var(--ease);
+}
+.quick-list button {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--ink-2);
+  background: transparent;
+  border: 1px solid var(--control-line);
+  border-radius: 30px;
+  min-height: 40px;
+  gap: 8px;
+  padding: 0 17px;
+  white-space: nowrap;
+}
+.quick-list .batch {
+  border: none;
+  color: var(--muted);
+  padding: 0 8px;
+}
+.quick-list button:hover {
+  background: var(--paper);
+}
+.desk .quick-list [aria-pressed='true'] {
+  color: var(--icon-accent);
+  background: var(--leaf-soft);
+  border-color: var(--muted);
+}
+.write.compact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 12px 14px;
+  column-gap: 10px;
+}
+.write.compact .p-composer__ctx {
+  grid-column: 1 / -1;
+}
+.write.compact textarea {
+  min-height: 31px;
+  font-size: 16px;
+}
+.write.compact .write-bottom {
+  margin-top: 0;
+}
+@media (max-height: 745px) {
+  .p-chat__main .center-start { padding-bottom: 15px; }
+  .opening .blossom { width: 61px; margin-bottom: 14px; }
+  .opening { margin-bottom: 25px; }
+}
+@media (max-width: 1150px) and (min-width: 801px) {
+  .desk:not(.folded) { grid-template-columns: 231px minmax(0, 1fr); }
+  .start-frame { padding-inline: 26px; }
+  .quick-list { gap: 7px; }
+  .quick-list button { padding-inline: 12px; }
+}
+@media (max-width: 800px) {
+  .desk { grid-template-columns: minmax(0,1fr); }
+  .desk-work { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .desk-corners { display: flex; align-items: center; justify-content: space-between; }
+  .p-chat__main .p-chat__thread { padding: 22px 18px 12px; }
+  .p-chat__main .p-composer:not(.center-start),
+  .p-chat__main .p-chat__lock { width: calc(100% - 36px); }
+  .shade-rail {
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--night) 35%, transparent);
+    z-index: 19;
+    backdrop-filter: blur(3px);
+  }
+  .desk .shade-rail:active {
+    transform: none !important;
+  }
+  .desk-corners {
+    position: relative;
+    padding: 13px 20px 0 13px;
+  }
+  .corner-identity {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 17px;
+    letter-spacing: 0.12em;
+    font-weight: 320;
+    color: var(--navy);
+  }
+  .corner-identity strong {
+    font-weight: 530;
+  }
+  .start-frame {
+    padding: 20px 22px;
+  }
+  .desk-foot {
+    gap: 10px;
+    padding: 11px 13px max(12px, env(safe-area-inset-bottom));
+    font-size: 11px;
+  }
+}
+@media (max-width: 600px) {
+  .start-frame {
+    padding: 14px 17px;
+  }
+  .p-chat__main .center-start {
+    padding-bottom: 18px;
+  }
+  .opening {
+    margin-bottom: 25px;
+  }
+  .opening .blossom {
+    width: 64px;
+    margin-bottom: 20px;
+  }
+  .opening h1 {
+    font-size: clamp(23px, 6.45vw, 31px);
+    letter-spacing: 0.015em;
+  }
+  .p-composer .write,
+  .write.compact {
+    border-radius: 21px;
+    padding: 16px 12px 12px;
+  }
+  .write textarea,
+  .write.compact textarea {
+    padding-inline: 5px;
+    font-size: 16px;
+    min-height: 65px;
+  }
+  .write.compact { padding-block: 9px; }
+  .write.compact textarea {
+    min-height: 30px;
+    align-self: center;
+  }
+  .write-bottom {
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .desk .send {
+    width: 39px;
+    height: 39px;
+  }
+  .quick-list {
+    max-width: 345px;
+    gap: 10px 8px;
+    margin: 20px auto 0;
+  }
+  .quick-list .sym-quick {
+    min-height: 40px;
+    padding: 0 12px;
+    font-size: 13.5px;
+    gap: 6px;
+  }
+  .quick-list .batch { font-size: 13px; }
+  .write .send { min-width: 39px; min-height: 39px; }
+  .char-count { position: absolute; right: 16px; bottom: 56px; }
+  .char-count + .send { margin-left: auto; }
+  .write:has(.char-count) textarea { margin-bottom: 22px; }
 }
 @media (max-width: 374px) {
-  .consult-controls { gap: 9px; }
-  .consult-controls > * { letter-spacing: 0; }
-  .consult-controls button span { display: none; }
+  .desk-foot { font-size: 11px; letter-spacing: 0; }
+  .start-frame { padding-inline: 13px; }
+}
+@media (max-height: 650px) {
+  .opening .blossom { width: 45px; margin-bottom: 12px; }
+  .opening { margin-bottom: 15px; }
+  .quick-list { margin-top: 12px; }
+  .desk-work .desk-foot { min-height: 0; padding-block: 6px; }
+  .p-chat__main .center-start { padding-block: 12px; }
+}
+@media (max-height: 445px) {
+  .desk-corners { padding-block: 1px; }
+  .desk-foot { display: none; }
 }
 
 .p-composer__newreply {
@@ -1923,46 +2122,37 @@ onBeforeUnmount(() => {
 
 
 @media (max-width: 767px) {
-  .p-chat__main.is-empty .p-composer { position: static; padding: 10px 0 0; }
+  .p-chat__main.is-empty .p-composer { position: static; }
   .p-q__col { max-width: 96%; }
   .p-chat__lock { gap: 8px; padding: 12px 0; }
 }
-@container chat-stage (max-height: 590px) {
-  .consult-note { margin: 5px 0 10px; }
-  .consult-choice { margin: 0; }
-  .p-chat__main .p-chat__thread { padding-block: 12px; }
-  .p-chat__main .p-composer { padding-top: 8px; }
-}
-@container chat-stage (max-height: 400px) {
-  .consult-note { display: none; }
-  .p-chat__main .p-composer__box .p-composer__input { padding-block: 9px; }
-  .p-chat__main .p-composer__bar { padding-block: 5px; }
-}
-@container chat-stage (max-height: 345px) {
-  .consult-title:has(+ .p-chat__main .p-composer__input:focus) { display: none; }
-}
-@container chat-stage (max-height: 270px) {
-  .p-chat__main .p-chat__thread { padding-block: 4px; }
-  .consult-title { display: none; }
-  .p-chat__main .p-composer__disclaimer { display: none; }
-}
-
 /* 横屏和虚拟键盘都可能让实际可用高度变小。主区按真实高度收紧。 */
 @container chat-stage (max-height: 500px) {
   .p-chat .p-composer { padding-block: 4px max(4px, env(safe-area-inset-bottom)); }
   .p-chat .p-composer__input { max-height: min(90px, 18cqh); }
   .p-chat .p-composer__ctx { padding-block: 4px; flex-wrap: nowrap; overflow-x: auto; }
   .p-chat .p-composer__ctx > * { flex: none; }
-  .p-chat .p-composer__disclaimer { margin-top: 4px; font-size: 12px; }
+  .p-composer .write.compact { padding-block: 6px; }
+  .write.compact .p-composer__ctx { margin-bottom: 4px; }
+  .first-act .opening .blossom { width: 42px; margin-bottom: 10px; }
+  .p-chat .opening h1 { font-size: clamp(21px, 5vw, 28px); }
   .p-chat .p-chat__thread { padding-bottom: 10px; }
 }
+@container chat-stage (max-height: 320px) {
+  .opening .blossom { display: none; }
+  .opening { margin-bottom: 12px; }
+  .first-act .write { padding-block: 10px; }
+  .first-act .write textarea { min-height: 34px; }
+  .first-act .write-bottom { margin-top: 4px; }
+}
 @media (min-height: 280px) {
-  @container chat-stage (min-width: 440px) and (max-height: 269px) {
+  @container chat-stage (min-width: 440px) and (max-height: 320px) {
     .p-chat .p-composer__box--reply:has(.p-composer__ctx) {
       grid-template-columns: auto minmax(0, 1fr) auto;
     }
-    .p-chat .p-composer__ctx {
+    .p-chat .write.compact .p-composer__ctx {
       grid-column: auto;
+      margin: 0;
       max-width: 34cqw;
       padding-inline: 10px;
       border: 0;

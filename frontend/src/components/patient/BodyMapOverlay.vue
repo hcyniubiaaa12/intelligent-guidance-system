@@ -12,7 +12,7 @@
       >
         <header class="p-overlay__head">
           <div>
-            <div id="body-map-title" ref="titleEl" class="p-overlay__title" tabindex="-1">选择不适部位 <span class="p-map__must">必填</span></div>
+            <div id="body-map-title" ref="titleEl" class="p-overlay__title" tabindex="-1">选择不适部位</div>
             <p id="body-map-sub" class="p-overlay__sub">可选择多处，也可以稍后补充感受。</p>
           </div>
           <button type="button" class="p-overlay__close" aria-label="关闭人体图" @click="close">×</button>
@@ -335,7 +335,6 @@ onBeforeUnmount(() => {
 .p-map__box .p-overlay__title { font-size: 19px; font-weight: 600; color: var(--ink); letter-spacing: 0; }
 .p-map__box .p-overlay__sub { font-size: 12.5px; color: var(--ink-2); }
 .p-map__box .p-overlay__close { justify-content: center; width: 44px; padding: 0; font-size: 28px; line-height: 1; letter-spacing: 0; }
-.p-map__must { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: var(--r-full); background: var(--leaf-soft); color: var(--leaf-deep); font-size: 12px; font-weight: 600; vertical-align: 1px; }
 .p-map__bd { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .p-map__fig { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 22px 18px; overflow-y: auto; }
 .p-map__figurehead { display: flex; justify-content: space-between; align-items: center; flex: none; font-size: 15px; font-weight: 600; color: var(--ink-2); }

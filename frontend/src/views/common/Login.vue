@@ -1,98 +1,85 @@
 <template>
-  <dialog ref="dialog" class="p-login" :class="{ 'is-signup': signup }" aria-labelledby="login-title"
+  <dialog ref="dialog" class="p-login site-ui" aria-labelledby="gate-heading"
     @cancel.prevent="dismiss" @pointerdown="outside = $event.target === dialog"
     @click.self="outside && dismiss()" @focusin="keepVisible">
-    <div class="p-login__panel">
-      <button type="button" class="p-login__close" :disabled="loading" aria-label="关闭登录窗口" @click="dismiss">
-        <svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" fill="none"
-          stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg>
-      </button>
-      <LoginCarousel :editing="editing || loading"/>
-      <div ref="sheet" class="p-login__sheet">
-        <form class="p-login__card" :aria-busy="loading" novalidate @submit.prevent="submit"
-          @focusin="editing = $event.target !== heading" @focusout="editing = false"
-          @input="clearError">
-          <header class="p-login__head">
-            <div class="p-login__brand">
-              <GuideMark />
-              智能导诊
+    <div class="gate-content">
+      <div class="gate-photo" aria-hidden="true">
+        <div class="identity">
+          <b>智能<span>导诊</span></b
+          ><small>CARE GUIDE</small>
+        </div>
+        <div class="gate-caption"><i></i> 从导诊到挂号<br /><b>再到诊室门口</b></div>
+      </div>
+      <div class="gate-panel" ref="sheet">
+        <button type="button" class="cancel-gate" :disabled="loading" aria-label="关闭登录窗口" @click="dismiss">
+          <Icon name="X" size="22" />
+        </button>
+        <form :aria-busy="loading" novalidate @input="clearError" @submit.prevent="submit">
+          <div class="gate-kicker">{{ signup ? '患者注册' : '预约挂号' }}</div>
+          <h1 id="gate-heading" ref="heading" tabindex="-1" autofocus>{{ signup ? '注册患者账号' : '登录后继续导诊' }}</h1>
+          <p v-if="summary" class="gate-lead">将为您保留所选的「{{ summary }}」</p>
+          <p v-else class="gate-lead">{{ signup ? '注册后可直接进入导诊对话。' : '使用患者账号登录，继续您的就诊流程。' }}</p>
+          <div class="p-login__field">
+            <label for="u">用户名</label>
+            <div class="gate-field">
+              <Icon name="UserRound" size="18" />
+              <input id="u" v-model="form.username" class="p-login__input" name="username" autocomplete="username"
+                autocapitalize="none" :spellcheck="false" enterkeyhint="next" :aria-invalid="invalid === 'u'" :aria-describedby="invalid === 'u' ? 'login-error' : null" required
+                :placeholder="signup ? '3–32 个字符' : '请输入用户名'" :disabled="loading"
+                @keydown.enter="focusPassword"/>
             </div>
-            <h1 id="login-title" ref="heading" tabindex="-1" autofocus>{{ signup ? '注册患者账号' : '账号登录' }}</h1>
-            <p v-if="hasDraft">已保留刚才填写的内容，{{ signup ? '注册' : '登录' }}后可以继续。</p>
-          </header>
-
-          <div class="p-login__fields">
-            <div class="p-login__field">
-              <label for="u">用户名</label>
-              <div class="p-login__control">
-                <input id="u" v-model="form.username" class="p-login__input" name="username" autocomplete="username"
-                  autocapitalize="none" :spellcheck="false" enterkeyhint="next" :aria-invalid="invalid === 'u'" :aria-describedby="invalid === 'u' ? 'login-error' : null" required
-                  :placeholder="signup ? '3–32 个字符' : '请输入用户名'" :disabled="loading"
-                  @keydown.enter="focusPassword"/>
-                <svg class="p-login__icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <circle cx="12" cy="7" r="4"/><path d="M4 21v-1a7 6 0 0 1 7-6h2a7 6 0 0 1 7 6v1Z"/>
-                </svg>
-              </div>
-              <p v-if="invalid === 'u'" id="login-error" class="p-login__err" role="alert">{{ error }}</p>
-            </div>
-            <div class="p-login__field">
-              <label for="p">密码</label>
-              <div class="p-login__control">
-                <input id="p" ref="passwordEl" v-model="form.password" class="p-login__input p-login__input--pw" name="password"
-                  :type="showPassword ? 'text' : 'password'" :disabled="loading" :aria-invalid="invalid === 'p'" :aria-describedby="invalid === 'p' ? 'login-error' : null" required
-                  :autocomplete="signup ? 'new-password' : 'current-password'" enterkeyhint="go"
-                  :placeholder="signup ? '6–64 个字符' : '请输入密码'"
-                  autocapitalize="none" :spellcheck="false"/>
-                <svg class="p-login__icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="4" y="10.5" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 1 1 10 0v3m-5 5v2"/>
-                </svg>
-                <button type="button" class="p-login__eye" :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-                  :disabled="loading" :aria-pressed="showPassword" @mousedown.prevent @click="showPassword = !showPassword">
-                  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/>
-                    <circle cx="12" cy="12" r="3"/>
-                    <path v-if="!showPassword" d="m3 3 18 18"/>
-                  </svg>
-                </button>
-              </div>
-              <p v-if="invalid === 'p'" id="login-error" class="p-login__err" role="alert">{{ error }}</p>
-            </div>
-            <button v-if="signup" type="button" class="p-login__optional" aria-controls="login-details"
-              :aria-expanded="expanded" :disabled="loading" @click="expanded = !expanded">
-              补充个人信息（选填）
-              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-                <path d="M3 10h14"/><path v-if="!expanded" d="M10 3v14"/>
-              </svg>
-            </button>
-            <div v-if="signup" id="login-details" class="p-login__extra" :class="{ 'is-expanded': expanded }">
-              <div class="p-login__field">
-                <label for="n">昵称<span>选填</span></label>
-                <input id="n" v-model="form.nickname" class="p-login__input" name="nickname" enterkeyhint="go" autocomplete="nickname"
-                  :aria-invalid="invalid === 'n'" :aria-describedby="invalid === 'n' ? 'login-error' : null" :disabled="loading" placeholder="怎么称呼您"/>
-                <p v-if="invalid === 'n'" id="login-error" class="p-login__err" role="alert">{{ error }}</p>
-              </div>
-              <div class="p-login__field">
-                <label id="p-login-l-gender" for="p-login-gender">性别<span>选填</span></label>
-                <PatientSelect id="p-login-gender" label-id="p-login-l-gender" v-model="form.gender"
-                  :options="genderOptions" :disabled="loading" placeholder="请选择" none-label="不填写"/>
-              </div>
-              <div class="p-login__field p-login__birth">
-                <div id="p-login-l-birth">出生日期<span>选填</span><span v-if="birthAgeHint">{{ birthAgeHint }}</span></div>
-                <PatientBirthInput label-id="p-login-l-birth" :submitted="invalid === 'birth'" v-model="form.birthParts" :disabled="loading"/>
-              </div>
-            </div>
+            <p v-if="invalid === 'u'" id="login-error" class="gate-error" role="alert">{{ error }}</p>
           </div>
-
-          <p v-if="error && !invalid" ref="errorEl" class="p-login__err" role="alert">{{ error }}</p>
-          <button type="submit" class="p-btn p-login__submit" :disabled="loading">
-            {{ loading ? '请稍候…' : signup ? '注册并登录' : '登录' }}
+          <div class="p-login__field">
+            <label for="p">密码</label>
+            <div class="gate-field">
+              <Icon name="LockKeyhole" size="18" />
+              <input id="p" ref="passwordEl" v-model="form.password" class="p-login__input p-login__input--pw" name="password"
+                :type="showPassword ? 'text' : 'password'" :disabled="loading" :aria-invalid="invalid === 'p'" :aria-describedby="invalid === 'p' ? 'login-error' : null" required
+                :autocomplete="signup ? 'new-password' : 'current-password'" enterkeyhint="go"
+                :placeholder="signup ? '6–64 个字符' : '请输入密码'"
+                autocapitalize="none" :spellcheck="false"/>
+              <button type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" :disabled="loading"
+                :aria-pressed="showPassword" @mousedown.prevent @click="showPassword = !showPassword">
+                <Icon :name="showPassword ? 'EyeOff' : 'Eye'" size="18" />
+              </button>
+            </div>
+            <p v-if="invalid === 'p'" id="login-error" class="gate-error" role="alert">{{ error }}</p>
+          </div>
+          <button v-if="signup" type="button" class="p-login__optional" aria-controls="login-details"
+            :aria-expanded="expanded" :disabled="loading" @click="expanded = !expanded">
+            补充个人信息（选填）
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path d="M3 10h14"/><path v-if="!expanded" d="M10 3v14"/>
+            </svg>
           </button>
-          <div class="p-login__switch">
-            <span>{{ signup ? '已有账号？' : '还没有账号？' }}</span>
-            <button type="button" :disabled="loading" @click="switchMode">{{ signup ? '返回登录' : '立即注册' }}</button>
+          <div v-if="signup" v-show="expanded" id="login-details" class="p-login__extra">
+            <div class="p-login__field">
+              <label for="n">昵称<span>选填</span></label>
+              <input id="n" v-model="form.nickname" class="extra-input" name="nickname" enterkeyhint="go" autocomplete="nickname"
+                :aria-invalid="invalid === 'n'" :aria-describedby="invalid === 'n' ? 'login-error' : null" :disabled="loading" placeholder="怎么称呼您"/>
+              <p v-if="invalid === 'n'" id="login-error" class="p-login__err" role="alert">{{ error }}</p>
+            </div>
+            <div class="p-login__field">
+              <label id="p-login-l-gender" for="p-login-gender">性别<span>选填</span></label>
+              <PatientSelect id="p-login-gender" label-id="p-login-l-gender" v-model="form.gender"
+                :options="genderOptions" :disabled="loading" placeholder="请选择" none-label="不填写"/>
+            </div>
+            <div class="p-login__field p-login__birth">
+              <div id="p-login-l-birth">出生日期<span>选填</span><span v-if="birthAgeHint">{{ birthAgeHint }}</span></div>
+              <PatientBirthInput label-id="p-login-l-birth" :submitted="invalid === 'birth'" v-model="form.birthParts" :disabled="loading"/>
+            </div>
           </div>
+          <p v-if="error && !invalid" ref="errorEl" class="gate-error" role="alert">{{ error }}</p>
+          <button type="submit" class="confirm-login p-login__submit" :disabled="loading">
+            {{ loading ? '请稍候…' : signup ? '注册并登录' : '登录并继续' }} <Icon name="MoveRight" size="20" />
+          </button>
+          <p class="gate-switch">
+            {{ signup ? '已有账号？' : '第一次使用？' }}
+            <button type="button" :disabled="loading" @click="switchMode">{{ signup ? '返回登录' : '立即注册' }}</button>
+          </p>
         </form>
+        <small class="gate-note"><Icon name="ShieldCheck" size="15" />请在个人设备上使用，完成后退出登录</small>
       </div>
     </div>
   </dialog>
@@ -100,22 +87,20 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { login, register } from '../../api/auth'
+import { login, register, logout } from '../../api/auth'
 import { ageFromBirthParts } from '../../utils/datePicker'
 import { loginRequest } from '../../utils/loginForm'
-import GuideMark from '../../components/patient/GuideMark.vue'
-import LoginCarousel from '../../components/patient/LoginCarousel.vue'
+import { Icon } from '../../components/patient/visit/Icon'
 import PatientBirthInput from '../../components/patient/PatientBirthInput.vue'
 import PatientSelect from '../../components/patient/PatientSelect.vue'
 
-defineProps({ hasDraft: Boolean })
+defineProps({ summary: String })
 const emit = defineEmits(['close', 'authenticated'])
 const dialog = ref(null)
 const sheet = ref(null)
 const heading = ref(null)
 const passwordEl = ref(null)
 const errorEl = ref(null)
-const editing = ref(false)
 const outside = ref(false)
 const signup = ref(false)
 const expanded = ref(false)
@@ -157,11 +142,12 @@ function dismiss() {
 
 async function switchMode() {
   signup.value = !signup.value
+  form.value.password = ''
   showPassword.value = false
   clearError()
   await nextTick()
   heading.value?.focus({ preventScroll: true })
-  if (sheet.value) sheet.value.scrollTop = 0
+  if (dialog.value) dialog.value.scrollTop = 0
 }
 
 function focusPassword(event) {
@@ -180,7 +166,7 @@ function keepVisible() {
     const field = target.closest('.p-login__field')
     if (!field) return
     // 横屏软键盘可能只留下一行空间，先保证正在输入的控件完整可见。
-    const height = sheet.value.clientHeight
+    const height = dialog.value.clientHeight
     const item = field.offsetHeight > height ? target : field
     item.scrollIntoView({ block: field.offsetHeight + 16 > height ? 'center' : 'nearest' })
   })
@@ -233,6 +219,7 @@ async function submit() {
   try {
     const account = await (signup.value ? register : login)(result.data)
     if (dialog.value?.open) emit('authenticated', account)
+    else await logout(account.token).catch(() => {})
   } catch (e) {
     error.value = /network error|timeout|failed to fetch/i.test(e.message)
       ? '暂时无法连接，请检查网络后重试。'
@@ -247,441 +234,326 @@ async function submit() {
 
 <style scoped>
 .p-login {
+  width: min(842px, calc(100% - 44px));
+  max-width: none;
   --login-height: 100dvh;
   --login-offset: 0px;
-  --edge: clamp(18px, 4vh, 44px);
-  --field-gap: clamp(16px, 2.3vh, 24px);
-  --input-size: clamp(50px, 6vh, 62px);
-  --input-radius: 15px;
-  --label-size: clamp(16px, 1.12vw, 18px);
-  --label-gap: 8px;
-  --brand-size: clamp(24px, 2.15vw, 32px);
-  --brand-gap: clamp(20px, 3.5vh, 34px);
-  --title-size: clamp(30px, 2.7vw, 40px);
-  --head-gap: clamp(23px, 3vh, 34px);
-  --action-gap: clamp(26px, 4vh, 42px);
-  --switch-gap: clamp(14px, 2.6vh, 28px);
-  position: fixed;
-  inset: var(--login-offset) 0 auto;
-  margin: 0;
+  top: var(--login-offset);
+  max-height: calc(var(--login-height) - 36px);
+  min-width: 0;
+  padding: 0;
+  overflow-y: auto;
   border: 0;
-  padding: max(var(--edge), env(safe-area-inset-top)) max(var(--edge), env(safe-area-inset-right))
-    max(var(--edge), env(safe-area-inset-bottom)) max(var(--edge), env(safe-area-inset-left));
-  width: 100%;
-  height: 100vh;
-  height: var(--login-height);
-  max-width: none;
-  max-height: none;
-  overflow: hidden;
+  margin: auto;
+  border-radius: 26px;
+  color: var(--navy);
+  background: var(--ivory);
+  box-shadow: var(--login-shadow);
   overscroll-behavior: contain;
-  color: var(--ink);
-  background: transparent;
 }
-.p-login[open] { display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .p-login::backdrop {
   background: var(--login-mask);
-  -webkit-backdrop-filter: blur(5px);
-  backdrop-filter: blur(5px);
+  backdrop-filter: blur(7px);
 }
-.p-login__panel {
-  position: relative;
-  width: min(100%, clamp(940px, 72.4vw, 1150px));
-  height: min(100%, clamp(634px, 47vw, 744px));
+.p-login[open] {
+  animation: gate-in 0.4s var(--ease);
+}
+@keyframes gate-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+}
+.gate-content {
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 56fr) minmax(0, 44fr);
-  background: var(--surface);
-  padding: 11px;
-  border-radius: 40px;
-  box-shadow: var(--login-shadow);
+  grid-template-columns: minmax(0, 41fr) minmax(0, 59fr);
+  min-height: min(550px, 85dvh);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .p-login__panel { animation: login-in .32s var(--ease-out); }
-  .p-login::backdrop { animation: login-fade .24s ease-out; }
+.gate-photo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 36px 32px 42px;
+  background:
+    linear-gradient(180deg, var(--login-mask), transparent 39%, transparent 47%, color-mix(in srgb, var(--night) 80%, transparent)),
+    url('../../assets/patient/visit/cardsCare.webp') center center/auto 100%;
+  color: var(--ivory);
 }
-@keyframes login-in {
-  from { opacity: 0; transform: translateY(10px) scale(.982); }
-  to { opacity: 1; transform: none; }
+.gate-photo .identity b {
+  font-size: 23px;
 }
-@keyframes login-fade { from { opacity: 0; } }
-.p-login__close, .p-login__eye, .p-login__switch button {
-  display: inline-flex;
-  align-items: center;
+.gate-photo .identity small {
+  font-size: 10px;
+}
+.gate-caption {
+  line-height: 1.52;
+  letter-spacing: 0.07em;
+  font-size: 27px;
+  font-weight: 290;
+}
+.gate-caption b {
+  font-weight: 530;
+}
+.gate-caption i {
+  display: block;
+  width: 42px;
+  height: 2px;
+  background: var(--gold);
+  margin-bottom: 19px;
+}
+.gate-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   justify-content: center;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  color: var(--ink-3);
-  min-height: 44px;
-  transition: background-color .2s, color .2s;
+  padding: 60px clamp(30px, 5vw, 68px) 72px;
+  background: var(--surface);
 }
-.p-login__close {
+.cancel-gate {
   position: absolute;
-  top: 15px;
-  right: 17px;
-  z-index: 2;
-  width: 44px;
+  right: 18px;
+  top: 18px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
 }
-.p-login__close:hover { background: var(--surface-soft); color: var(--ink); }
-.p-login__sheet {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scroll-padding-block: 18px;
-  padding: 44px clamp(28px, 3.5vw, 58px) 32px;
+.cancel-gate:hover {
+  background: var(--paper);
 }
-.p-login__card {
-  min-width: 0;
-  width: 100%;
-  margin: auto;
-}
-.p-login__head { text-align: center; margin-bottom: var(--head-gap); }
-.p-login__brand {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: .42em;
-  line-height: 1.3;
-  font-size: var(--brand-size);
-  font-weight: 520;
-  letter-spacing: .095em;
-  margin-bottom: var(--brand-gap);
-}
-.p-login__brand svg { width: 1.82em; height: 1.82em; }
-.p-login__head h1 { width: fit-content; margin-inline: auto; font-size: var(--title-size); font-weight: 420; line-height: 1.4; letter-spacing: .12em; }
-.p-login .p-login__head h1:focus { outline: none; }
-.p-login__head p { font-size: 14px; color: var(--ink-2); margin-top: 6px; line-height: 1.5; }
-.p-login__fields, .p-login__extra, .p-login__field {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-.p-login__fields { gap: var(--field-gap); }
-.p-login__field { gap: var(--label-gap); }
-.p-login__field > label, .p-login__birth > div:first-child {
-  font-size: var(--label-size);
-  font-weight: 600;
-  line-height: 1.55;
-}
-.p-login__field > label span, .p-login__birth span {
-  margin-left: 7px;
-  color: var(--ink-3);
+.gate-kicker {
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 490;
+  color: var(--bronze);
+  letter-spacing: 0.2em;
+  margin-bottom: 14px;
 }
-.p-login__control { position: relative; min-width: 0; }
-.p-login__input {
-  width: 100%;
+h1:focus { outline: none !important; }
+h1 {
+  font-weight: 540;
+  letter-spacing: 0.04em;
+  font-size: clamp(24px, 3.35vw, 32px);
+  line-height: 1.35;
+}
+.gate-lead {
+  font-size: 15px;
+  color: var(--ink-3);
+  margin: 10px 0 27px;
+  line-height: 1.6;
+}
+label {
+  font-weight: 490;
+  display: inline-block;
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+.gate-field {
+  height: 51px;
+  background: white;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 15px;
+  color: var(--muted);
+  border: 1px solid var(--border-arch);
+  border-radius: 12px;
+}
+.gate-field:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px var(--leaf-wash);
+}
+.gate-field input {
+  flex: 1;
   min-width: 0;
-  height: var(--input-size);
-  padding: 0 14px;
-  border: 1px solid var(--control-line);
-  border-radius: var(--input-radius);
-  color: var(--ink);
-  background: var(--surface);
+  outline: none;
+  background: none;
+  border: none;
+  color: var(--navy);
   font-size: 16px;
-  transition: border-color .2s, box-shadow .2s, background-color .2s;
 }
-.p-login__control .p-login__input { padding-left: 51px; }
-.p-login__input::placeholder { color: var(--ink-3); opacity: 1; }
-.p-login__input:hover { border-color: var(--leaf-line); }
-.p-login .p-login__input:focus {
-  border-color: var(--leaf);
-  background: var(--surface);
-  box-shadow: 0 0 0 4px var(--leaf-glow);
+.gate-field button {
+  display: grid;
+  place-items: center;
+  height: 42px;
+  width: 36px;
+  margin-right: -8px;
+}
+.p-login__field + .p-login__field {
+  margin-top: 19px;
+}
+.gate-error {
+  font-size: 13px;
+  color: var(--alert);
+  margin-top: 10px;
+}
+.gate-error button {
+  text-decoration: underline;
+}
+.gate-panel .confirm-login {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  font-weight: 490;
+  background: var(--navy);
+  color: white;
+  letter-spacing: 0.08em;
+  width: 100%;
+  min-height: 50px;
+  border-radius: 32px;
+  margin-top: 26px;
+  transition: background 0.2s;
+}
+.gate-panel .confirm-login:hover {
+  background: var(--leaf-grad-hover);
+}
+.gate-panel .confirm-login svg {
+  transition: transform 0.3s;
+}
+.confirm-login:hover svg {
+  transform: translateX(5px);
+}
+.gate-panel .confirm-login:focus {
   outline: none;
 }
-.p-login__icon, .p-login__eye {
-  position: absolute;
-  inset-block: 0;
-  margin: auto 0;
+.gate-panel .confirm-login:focus-visible {
+  outline: 3px solid var(--sand);
+}
+.gate-switch {
+  margin-top: 19px;
+  text-align: center;
+  font-size: 14px;
   color: var(--ink-3);
 }
-.p-login__icon {
-  left: 16px;
-  width: 22px;
-  height: 22px;
-  pointer-events: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: color .18s;
+.gate-switch button {
+  margin-left: 5px;
+  color: var(--ink);
+  border-bottom: 1px solid var(--bronze);
+  font-weight: 490;
+  padding-bottom: 3px;
 }
-.p-login .p-login__input[aria-invalid="true"] { border-color: var(--alert); }
-.p-login__input:focus + .p-login__icon, .p-login__eye:hover { color: var(--leaf); }
-.p-login__input--pw { padding-right: 54px; }
-.p-login__input--pw::-ms-reveal { display: none; }
-.p-login__eye { right: 4px; width: 46px; height: 44px; border-radius: var(--r-sm); }
+.gate-note {
+  font-size: 12.5px;
+  color: var(--muted);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+}
+.gate-note {
+  position: absolute;
+  inset: auto 14px 23px;
+  text-align: center;
+}
+.gate-kicker, .gate-lead, .gate-field { overflow-wrap: anywhere; }
+.gate-panel { min-width: 0; }
+.p-login__optional {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding-block: 16px 4px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
 .p-login__extra {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: start;
-  gap: var(--field-gap) clamp(12px, 1.5vw, 20px);
-  animation: p-arrive .26s var(--ease-out);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+  font-size: 14px;
 }
+.p-login__extra .p-login__field { min-width: 0; margin: 0; }
+.p-login__extra span { margin-left: 6px; color: var(--ink-3); font-size: 12px; }
 .p-login__birth { grid-column: 1 / -1; }
-.p-login__optional { display: none; }
-.p-login__extra :deep(.p-sel__btn), .p-login__extra :deep(.p-birth__in) {
-  height: var(--input-size);
-  border-radius: var(--input-radius);
-  font-size: 16px;
-}
-.p-login__extra :deep(.p-sel__btn:not(.is-open)), .p-login__extra :deep(.p-birth__in:not(:focus):not([aria-invalid="true"])) {
-  border-color: var(--control-line);
+.p-login__birth > div:first-child { margin-bottom: 8px; }
+.extra-input, .p-login__extra :deep(.p-sel__btn), .p-login__extra :deep(.p-birth__in) {
+  border: 1px solid var(--border-arch);
+  border-radius: 10px;
+  font-size: 15px;
+  width: 100%;
+  padding: 0 9px;
+  min-height: 42px;
+  background: var(--white);
 }
 .p-login__extra :deep(.p-birth__cell) { flex: 1 1 0; }
 .p-login__extra :deep(.p-birth__cell:first-child) { flex-grow: 1.4; }
-.p-login__extra :deep(.p-birth__in) { min-width: 0; width: 100%; padding-inline: 3px; }
-.p-login__extra :deep(.p-birth__unit), .p-login__extra :deep(.p-birth__err) { font-size: 14px; }
-.p-login__err { color: var(--alert); line-height: 1.5; font-size: 14px; overflow-wrap: anywhere; }
-.p-login__card > .p-login__err { margin-top: 10px; }
-.p-login__submit {
-  position: relative;
-  overflow: hidden;
-  margin-top: var(--action-gap);
-  min-height: calc(var(--input-size) + 4px);
-  border-radius: var(--r-full);
-  letter-spacing: .1em;
-  font-weight: 520;
-  font-size: clamp(18px, 1.38vw, 22px);
+.p-login__extra :deep(.p-birth__in) { padding-inline: 3px; min-width: 0; }
+.p-login__err { color: var(--alert); margin-top: 8px; font-size: 13px; }
+.gate-field:has([aria-invalid="true"]) { border-color: var(--alert); }
+.gate-panel button:disabled { opacity: .65; }
+@media (max-width: 380px) {
+  .p-login__extra { grid-template-columns: minmax(0, 1fr); }
 }
-.p-login__submit:not(:disabled):not(:hover) { background: var(--login-button); }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .p-login__submit::before {
-    position: absolute;
-    content: '';
-    inset: 0;
-    background: var(--login-highlight);
-    transform: translateX(-100%);
-  }
-  .p-login__submit:hover::before { transform: translateX(100%); transition: transform .72s ease; }
-}
-.p-login__switch {
-  margin-top: var(--switch-gap);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 3px;
-  color: var(--ink-2);
-  font-size: clamp(15px, 1.16vw, 18px);
-}
-.p-login__switch button { font-size: inherit; font-weight: 600; color: var(--leaf); }
-.p-login__switch button:hover { color: var(--leaf-deep); text-decoration: underline; text-underline-offset: 4px; }
-.p-login button:disabled { cursor: wait; }
-.p-login.is-signup {
-  --input-size: clamp(44px, 5.4vh, 50px);
-  --field-gap: clamp(12px, 1.65vh, 17px);
-  --label-size: 15px;
-  --label-gap: 6px;
-  --brand-size: 21px;
-  --brand-gap: 10px;
-  --title-size: 29px;
-  --head-gap: 16px;
-  --action-gap: 20px;
-  --switch-gap: 6px;
-  --input-radius: 12px;
-}
-.is-signup .p-login__sheet { padding-block: 22px 12px; }
-@media (max-width: 959px) {
-  .p-login__panel { grid-template-columns: minmax(0, 1fr) minmax(340px, 48%); height: min(100%, 570px); }
-  .p-login, .p-login.is-signup { --brand-gap: 8px; --head-gap: 16px; --input-size: 46px; --field-gap: 12px; --action-gap: 20px; }
-  .is-signup .p-login__brand { display: none; }
-  .p-login__sheet { padding-inline: clamp(19px, 3.3vw, 32px); }
-  .p-login__close { right: 9px; top: 9px; }
-}
-
-
-@media (min-width: 960px) and (max-width: 1380px) {
-  .p-login.is-signup {
-    --input-size: 46px;
-    --field-gap: 13px;
-    --label-gap: 5px;
-    --head-gap: 14px;
-  }
-}
-/* 窄屏将轮播置顶，背景四周仍留白。矮屏优先保证表单可以滚到末尾。 */
-@media (max-width: 959px) and (orientation: portrait),
-       (max-width: 790px) and (min-height: 561px), (max-width: 559px) {
+@media (max-width: 735px) {
   .p-login {
-    --edge: clamp(10px, 3.4vw, 18px);
-    --photo: clamp(130px, 24.5svh, 247px);
-    --brand-size: 21px;
-    --brand-gap: 12px;
-    --title-size: 27px;
-    --input-size: 48px;
-    --input-radius: 12px;
-    --label-size: 15px;
-    --label-gap: 6px;
-    --field-gap: 15px;
-    --head-gap: 17px;
-    --action-gap: 24px;
-    --switch-gap: 8px;
+    width: min(425px, calc(100% - 32px));
+    border-radius: 22px;
   }
-  .p-login__panel {
-    width: min(100%, clamp(440px, 65vw, 512px));
-    height: auto;
-    max-height: 100%;
-    padding: 7px;
-    grid-template: var(--photo) minmax(0, 1fr) / minmax(0, 1fr);
-    border-radius: 25px;
+  .gate-content {
+    display: block;
+    min-height: 0;
   }
-  .p-login__close {
-    top: 10px;
-    right: 10px;
-    color: var(--ink);
-    background: var(--surface-glass-strong);
-    box-shadow: var(--sh-rest);
+  .gate-panel {
+    padding: 32px clamp(21px, 7.8vw, 43px) 60px;
   }
-  .p-login__close svg { width: 20px; height: 20px; }
-  .p-login__sheet { padding: 19px clamp(15px, 4.65vw, 24px) 8px; }
-  .p-login__submit { border-radius: var(--r-full); font-size: 18px; }
-  .p-login__switch { font-size: 15px; }
-  .p-login.is-signup .p-login__brand { display: flex; }
-  .p-login.is-signup {
-    --photo: clamp(142px, 100svh - 585px, 20svh);
-    --input-size: 44px;
-    --brand-size: 17px;
-    --brand-gap: 6px;
-    --title-size: 23px;
-    --label-gap: 4px;
-    --label-size: 14px;
-    --field-gap: 10px;
-    --head-gap: 12px;
-    --action-gap: 16px;
-    --switch-gap: 3px;
+  .gate-kicker {
+    margin-bottom: 9px;
   }
-  .is-signup .p-login__sheet { padding-block: 12px 0; }
-  .p-login__extra { gap: var(--field-gap) 10px; }
-  .p-login__extra .p-login__input { padding-inline: 9px; }
-  .p-login__field > label span, .p-login__birth span { margin-left: 4px; font-size: 12px; }
-  .p-login__head p { font-size: 13px; }
+  .gate-lead {
+    margin: 8px 0 20px;
+  }
+  .gate-photo {
+    height: clamp(84px, 16dvh, 143px);
+    background:
+      linear-gradient(90deg, color-mix(in srgb, var(--night) 78%, transparent), transparent),
+      url('../../assets/patient/visit/waterCare.webp') center 60% / cover;
+    justify-content: center;
+    padding: 0 24px;
+  }
+  .gate-caption {
+    display: none;
+  }
+  .gate-panel .cancel-gate {
+    top: -1px;
+    transform: translateY(calc(-100% - 16px));
+    color: white;
+    background: var(--navy);
+  }
+  .gate-field {
+    height: 48px;
+  }
+  .gate-note {
+    font-size: 11.5px;
+    bottom: 20px;
+  }
+  .gate-panel .confirm-login {
+    margin-top: 21px;
+  }
 }
-@media (max-width: 790px) and (min-height: 561px) and (max-height: 720px),
-       (max-width: 559px) and (max-height: 720px) {
-  .p-login, .p-login.is-signup {
-    --photo: clamp(108px, 100svh - 422px, 24svh);
-    --input-size: 44px;
-    --field-gap: 10px;
-    --brand-size: 17px;
-    --brand-gap: 4px;
-    --title-size: 23px;
-    --head-gap: 11px;
-    --action-gap: 15px;
-    --switch-gap: 3px;
-    --label-gap: 4px;
+@media (max-height: 580px) {
+  .gate-photo {
+    display: none;
   }
-  .p-login.is-signup { --photo: clamp(122px, 100svh - 507px, 21svh); }
-  .p-login__panel { max-width: max(330px, 70svh); }
-  .p-login .p-login__sheet { padding-block: 11px 0; padding-inline: 13px; }
-  .p-login.is-signup .p-login__brand { display: none; }
-}
-@media (max-height: 700px) and (min-width: 791px), (max-height: 560px) and (min-width: 560px) {
-  .p-login, .p-login.is-signup {
-    --edge: 12px;
-    --brand-size: 20px;
-    --brand-gap: 10px;
-    --title-size: 26px;
-    --input-size: 44px;
-    --label-size: 14px;
-    --label-gap: 4px;
-    --head-gap: 14px;
-    --field-gap: 12px;
-    --action-gap: 18px;
-    --switch-gap: 6px;
+  .gate-content {
+    display: block;
   }
-  .p-login__panel { padding: 8px; border-radius: 30px; }
-  .p-login .p-login__sheet { padding-block: 16px 8px; }
-  .p-login__close { top: 8px; right: 8px; }
-}
-@media (min-width: 560px) and (max-height: 560px) {
-  .p-login, .p-login.is-signup {
-    --edge: 8px;
-    --title-size: 21px;
-    --label-gap: 2px;
-    --field-gap: 8px;
-    --action-gap: 12px;
-    --head-gap: 9px;
-    --switch-gap: 1px;
+  .p-login {
+    max-width: 500px;
   }
-  .p-login__panel {
-    width: min(100%, 840px);
-    grid-template-columns: minmax(0, 1fr) minmax(307px, 53%);
-    border-radius: 26px;
-    padding: 6px;
+  .gate-panel {
+    padding-top: 32px;
   }
-  .p-login .p-login__sheet { padding: 8px 44px 0 clamp(14px, 3.5vw, 36px); }
-  .p-login__close { top: 1px; right: 4px; }
-  .p-login__close svg { width: 20px; }
-  .p-login__brand { display: none; }
-  .p-login__extra { column-gap: 10px; }
-  .p-login__extra .p-login__input { padding-inline: 8px; }
-  .p-login__head p { font-size: 13px; }
-  .p-login__switch { font-size: 14px; }
-  .p-login__submit { font-size: 17px; min-height: 44px; }
-}
-/* 矮屏先展示必填项。字段不卸载，展开输入后切换方向也不会丢值。 */
-@media (max-height: 610px), (max-width: 790px) and (max-height: 720px) {
-  .p-login__optional {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 44px;
-    color: var(--leaf-deep);
-    border: 0;
+  .gate-panel .cancel-gate {
+    top: 15px;
+    transform: none;
+    color: var(--navy);
     background: transparent;
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
   }
-  .p-login__extra:not(.is-expanded) { display: none; }
-  .p-login.is-signup { --action-gap: 10px; }
-  .p-login.is-signup .p-login__panel { --photo: clamp(134px, 100svh - 432px, 24svh); }
 }
-@media (max-height: 375px) and (min-width: 560px), (max-height: 520px) and (max-width: 559px) {
-  /* 小横屏将切换入口和标题放在同一行，保留完整的注册按钮。 */
-  .p-login .p-login__card { position: relative; }
-  .p-login .p-login__brand { display: none; }
-  .p-login .p-login__head { text-align: left; }
-  .p-login .p-login__head h1 { margin-inline: 0; }
-  .p-login__switch {
-    position: absolute;
-    top: -8px;
-    right: 0;
-  }
-  .p-login__switch span { display: none; }
-  .p-login__switch button { font-size: 14px; }
-  .p-login .p-login__head p { margin: 1px 0; font-size: 12px; }
-  .p-login .p-login__sheet { padding-block: 7px; }
-  .p-login .p-login__submit { margin-top: 5px; }
-  .p-login.is-signup { --field-gap: 5px; --head-gap: 6px; }
-  .p-login.is-signup .p-login__optional { min-height: 40px; }
-}
-/* 键盘出现时收起轮播，标题与关闭按钮固定在表单滚动区域外。 */
-.p-login.has-keyboard .p-login__panel {
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  width: min(100%, 480px);
-  max-height: 100%;
-  height: auto;
-  padding: 46px 6px 6px;
-  border-radius: 24px;
-}
-.p-login.has-keyboard .p-tour, .p-login.has-keyboard .p-login__brand { display: none; }
-.p-login.has-keyboard .p-login__close { top: 1px; right: 4px; box-shadow: none; }
-.p-login.has-keyboard .p-login__card { position: static; }
-.p-login.has-keyboard .p-login__sheet { padding: 6px 16px 0; scroll-padding-block: 7px; }
-.p-login.has-keyboard .p-login__head { margin: 0; }
-.p-login.has-keyboard .p-login__head h1 {
-  position: absolute;
-  inset: 0 46px auto;
-  font-size: 21px;
-  line-height: 46px;
-}
-.p-login.has-keyboard .p-login__head p { margin: 0 0 10px; }
-@media (max-height: 375px) and (min-width: 560px), (max-height: 520px) and (max-width: 559px) {
-  .p-login.has-keyboard .p-login__head h1 { left: 22px; }
-  .p-login.has-keyboard .p-login__switch { right: 54px; top: 0; }
-}
+.p-login.has-keyboard .gate-photo { display: none; }
+.p-login.has-keyboard .gate-content { display: block; min-height: 0; }
+.p-login.has-keyboard .cancel-gate { top: 12px; transform: none; color: var(--navy); background: none; }
 </style>

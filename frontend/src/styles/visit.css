@@ -771,7 +771,7 @@ html:has(.patient-visit dialog[open]) {
 /* 单栏导诊和科室确认共用版心。只有确认页呈现进度条。 */
 .patient-visit .consult-page {
   --outer: clamp(18px, 4.8svh, 76px);
-  height: calc(var(--vv-height) - var(--mast));
+  height: var(--vv-height);
   min-height: 0;
   background: var(--paper);
   color: var(--navy);
@@ -823,9 +823,6 @@ html:has(.patient-visit dialog[open]) {
   }
 }
 @media (max-height: 500px) {
-  .patient-root.patient-visit:is(.page-sim-register, .page-chat) {
-    --mast: 52px;
-  }
   .patient-visit .consult-page {
     --outer: 6px;
   }

@@ -1,7 +1,7 @@
 import { buildGuidedSentence } from './bodyMap.js'
 import { BUILDINGS, mapDepartments, previewDepartments, readLocation } from './hospitalLocation.js'
 
-// 只映射用户明确选择的部位。咳嗽等没有明确部位的症状仍需在对话中自行选定。
+// 只映射用户明确选择的部位。咳嗽等没有明确部位的症状只带入原文。
 export const parts = [
   { id: 'head', name: '头部', words: ['头'] },
   { id: 'neck', name: '颈肩', words: ['颈', '肩'] },

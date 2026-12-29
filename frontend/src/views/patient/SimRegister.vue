@@ -2,13 +2,16 @@
   <div class="p-reg consult-page">
     <div class="consult-layout">
       <header class="p-reg__topbar site-ui">
+        <button type="button" class="reg-back" :disabled="submitting" aria-label="返回对话" @click="backToChat">
+          <Icon name="ArrowLeft" size="20" /><span>返回对话</span>
+        </button>
         <TitleReveal :rows="[done ? '挂号凭条' : mode === 'modify' ? '修改科室' : '确认就诊科室']"/>
         <button v-if="!loading && !error && !!(done || depts.length)" type="button"
           class="p-reg__map line-link" :disabled="submitting" aria-haspopup="dialog" @click="openGuide">
           3D 位置 <Icon name="ArrowUpRight" size="17"/>
         </button>
       </header>
-        <nav class="p-steps p-reg__steps" aria-label="就诊进度">
+      <nav class="p-steps p-reg__steps" aria-label="就诊进度">
         <template v-for="(s, i) in GUIDE_STEPS" :key="s.n">
           <span v-if="i" class="p-steps__link p-steps__link--done" aria-hidden="true" />
           <span class="p-steps__item" :class="`p-steps__item--${stepState(s.n, stepOpts)}`"
@@ -17,7 +20,7 @@
             {{ s.label }}
           </span>
         </template>
-        </nav>
+      </nav>
 
       <div role="region" aria-label="挂号信息" ref="bodyEl" class="p-reg__body" :aria-busy="loading">
         <p v-if="loading" class="p-empty" role="status">
@@ -343,22 +346,21 @@ async function submit() {
 function openSessionReplay() {
   chat.reset()
   if (booked.value?.sessionId) chat.requestReplay(booked.value.sessionId)
-  router.push('/chat')
+  router.replace('/chat')
 }
 
 function startNewChat() {
   chat.reset()
-  router.push('/chat')
+  router.replace('/chat')
 }
 
 function backToChat() {
   if (done.value) openSessionReplay()
-  else router.push('/chat')
+  else router.replace('/chat')
 }
 
 // 提交期间避免经站点导航中断确认结果，授权过期仍按原路径返回登录。
 onBeforeRouteLeave(to => !submitting.value || to.name === 'login')
-defineExpose({ activateBooking: backToChat })
 
 watch(recordId, init, { immediate: true })
 onBeforeUnmount(() => {
@@ -377,6 +379,20 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding-bottom: clamp(12px, 2vh, 24px);
   border-bottom: 1px solid var(--line);
+}
+.p-reg__topbar .reg-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 14px;
+  min-height: 44px;
+  color: var(--ink-2);
+}
+.p-reg__topbar .reg-back:hover { color: var(--bronze); }
+@media (max-width: 600px) {
+  .reg-back span { display: none; }
+  .p-reg__topbar .reg-back { width: 32px; }
 }
 .p-reg__topbar .display { font-size: clamp(23px, 3vw, 46px); letter-spacing: .07em; }
 .p-reg__map { white-space: nowrap; min-height: 44px; }

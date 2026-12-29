@@ -19,7 +19,7 @@ export function provideVisit(go) {
     selection: null,
     incoming: null,
     draft: null,
-    record: null,
+    loginOpen: false,
     hospital: null,
     directory: null,
     loading: false,
@@ -29,10 +29,10 @@ export function provideVisit(go) {
   let generation = 0
   function clear() {
     chat.clearSessionParts()
-    chat.clearGuestDraft()
     chat.consumeReplay()
     state.area = ''
-    state.selection = state.incoming = state.draft = state.record = null
+    state.selection = state.incoming = state.draft = null
+    state.loginOpen = false
     state.hospital = null
     state.directory = null
     state.loading = state.failed = false
@@ -68,7 +68,7 @@ export function provideVisit(go) {
     return findDepartment(rows.value, name)
   }
   function locate(row, peers = []) {
-    if (!row) return router.push('/departments')
+    if (!row) return openTour()
     state.hospital = guideFor(row, peers, state.directory)
   }
   function map(name, peers = []) {
@@ -81,11 +81,11 @@ export function provideVisit(go) {
   }
   function book(department = '', sample = '', area = '') {
     state.incoming = department || sample || area ? visitDraft({ department, sample, area }) : null
-    return router.push('/chat')
-  }
-  function openRecord(id) {
-    state.record = id
-    return router.push('/chat')
+    if (user.isGuest) {
+      state.loginOpen = true
+      return
+    }
+    return router.replace('/chat')
   }
   async function signOut() {
     try {
@@ -98,7 +98,7 @@ export function provideVisit(go) {
       router.replace('/')
     }
   }
-  const visit = { go, signOut, state, rows, department, load, locate, map, book, openRecord, openTour }
+  const visit = { go, signOut, state, rows, department, load, locate, map, book, openTour }
   provide(key, visit)
   return visit
 }

@@ -1,10 +1,10 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '../stores/user'
-import { loginDestination } from '../utils/loginForm'
+import { accessRedirect } from '../utils/loginForm'
 
 const routes = [
   { path: '/preview', name: 'preview', component: () => import('../components/patient/BodyMapPreview.vue'), meta: { public: true } },
-  // 公开页面允许游客浏览。就诊记录和确认挂号继续走登录校验。
+  // 入口允许游客浏览，导诊工作区须登录。父布局只共享内存选择与 3D 导览。
   {
     path: '/',
     name: 'patient',
@@ -13,11 +13,17 @@ const routes = [
       { path: '', name: 'home', component: () => import('../views/patient/Home.vue'), meta: { public: true } },
       { path: 'clinic', name: 'clinic', component: () => import('../views/patient/Clinic.vue'), meta: { public: true } },
       { path: 'departments', name: 'departments', component: () => import('../views/patient/Departments.vue'), meta: { public: true } },
-      { path: 'chat', name: 'chat', component: () => import('../views/patient/Chat.vue'), meta: { public: true } },
-      { path: 'login', name: 'login', component: () => import('../views/patient/Chat.vue'), props: { loginOnOpen: true } },
-      { path: 'records', name: 'records', component: () => import('../views/patient/Records.vue') },
-      { path: 'register', name: 'sim-register', component: () => import('../views/patient/SimRegister.vue') }
+      { path: 'login', name: 'login', component: () => import('../views/patient/Home.vue'), meta: { public: true } },
+      { path: 'chat', name: 'chat', component: () => import('../views/patient/Chat.vue'), meta: { workspace: true } },
+      { path: 'records', name: 'records', redirect: { name: 'chat', hash: '#history' } },
+      { path: 'register', name: 'sim-register', component: () => import('../views/patient/SimRegister.vue'), meta: { workspace: true } }
     ]
+  },
+  {
+    path: '/admin/login',
+    name: 'admin-login',
+    component: () => import('../views/admin/AdminLogin.vue'),
+    meta: { public: true }
   },
   // —— 管理端（Element Plus，PC，校验 ROLE_ADMIN）——
   {
@@ -93,18 +99,12 @@ const router = createRouter({
   routes
 })
 
-// 路由守卫：未登录跳登录；admin 路由校验 ROLE_ADMIN
+// 所有入口共用同一角色判断，包含浏览器前进、后退和刷新。站外历史仍由浏览器管理。
 router.beforeEach((to) => {
+  const redirect = accessRedirect(to, useUserStore())
+  if (redirect) return redirect
   if (to.name === 'home' && ['#chat', '#departments', '#records'].includes(to.hash)) {
     return { name: to.hash.slice(1), replace: true }
-  }
-  const user = useUserStore()
-  if (to.name === 'login' && !user.isGuest) return loginDestination(user.role, to.query.redirect)
-  if (to.name !== 'login' && !to.meta.public && user.isGuest) {
-    return { path: '/login', query: { redirect: to.fullPath } }
-  }
-  if (to.meta.requiresAdmin && !user.isAdmin) {
-    return { path: '/' }
   }
 })
 

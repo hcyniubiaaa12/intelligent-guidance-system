@@ -17,19 +17,20 @@ export const useUserStore = defineStore('user', () => {
   function setLogin(data) {
     token.value = data.token
     role.value = data.role
-    nickname.value = data.nickname
-    localStorage.setItem('token', data.token)
+    nickname.value = data.nickname || data.username || ''
     localStorage.setItem('role', data.role)
-    localStorage.setItem('nickname', data.nickname)
+    localStorage.setItem('nickname', nickname.value)
+    // 最后变更 token，其他标签页收到事件时即可读取完整身份。
+    localStorage.setItem('token', data.token)
   }
 
   function logout() {
     token.value = ''
     role.value = ''
     nickname.value = ''
-    localStorage.removeItem('token')
     localStorage.removeItem('role')
     localStorage.removeItem('nickname')
+    localStorage.removeItem('token')
   }
 
   return { token, role, nickname, isGuest, isAdmin, setLogin, logout }

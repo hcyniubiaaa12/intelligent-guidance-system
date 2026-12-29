@@ -143,7 +143,7 @@ const patientCodeFiles = [
   ...walk(join(FRONTEND_DIR, 'src/utils'), ['.js']).filter((f) =>
     ['agentBooking.js', 'agentCheckpoint.js', 'agentStatus.js', 'bodyMap.js',
       'candidateMerge.js', 'chatBody.js', 'conclusion.js', 'datePicker.js',
-      'loginForm.js', 'recentVisits.js', 'registerState.js', 'scrollbar.js', 'sessionHistory.js', 'visitIndex.js'].some((n) => f.endsWith(n))
+      'loginForm.js', 'consultDraft.js', 'recentVisits.js', 'registerState.js', 'scrollbar.js', 'sessionHistory.js', 'visitIndex.js'].some((n) => f.endsWith(n))
   )
 ]
 
@@ -314,29 +314,21 @@ check('3D 人体图 SVG ID 隔离：HumanBodyFigure 禁止静态 id 且须使用
   assert.match(tpl, /:id="`\$\{uid\}-/, 'HumanBodyFigure.vue <defs> 元素必须使用 :id="`${uid}-...`"')
 })
 
-check('首屏水平引线防遮挡：.p-studio__pins / .p-studio__pin 禁接点击且仅外侧胶囊可点', () => {
-  const emptySrc = readFileSync(join(FRONTEND_DIR, 'src/components/patient/EmptyState.vue'), 'utf8')
-  const tpl = stripHtmlComments(extractSections(emptySrc, 'template'))
-  const style = extractSections(emptySrc, 'style')
-
-  assert.equal(
-    /<button\b[^>]*class="[^"]*\bp-studio__pin(?:\s|")/i.test(tpl),
-    false,
-    'EmptyState.vue .p-studio__pin 外层不得是 <button>，防止水平引线横跨上臂遮挡 arm:vl 点击'
-  )
-  assert.match(
-    tpl,
-    /<button\b[^>]*class="[^"]*\bp-studio__pinpill(?:\s|")/i,
-    'EmptyState.vue 引线外侧胶囊按钮须保留独立 <button class="p-studio__pinpill">'
-  )
-
-  const blocks = extractRuleBlocks(style)
-  const pinsRule = findRulesForSelector(blocks, '.p-studio__pins')[0]
-  const pinRule = findRulesForSelector(blocks, '.p-studio__pin')[0]
-  const pillRule = findRulesForSelector(blocks, '.p-studio__pinpill')[0]
-  assert.ok(pinsRule && /pointer-events\s*:\s*none\b/i.test(pinsRule.body), '.p-studio__pins 必须设置 pointer-events: none')
-  assert.ok(pinRule && /pointer-events\s*:\s*none\b/i.test(pinRule.body), '.p-studio__pin 必须设置 pointer-events: none')
-  assert.ok(pillRule && /pointer-events\s*:\s*auto\b/i.test(pillRule.body), '.p-studio__pinpill 必须设置 pointer-events: auto')
+check('独立导诊工作区不渲染站点栏，侧栏不能返回导航页', () => {
+  const layout = readFileSync(join(FRONTEND_DIR, 'src/views/patient/PatientLayout.vue'), 'utf8')
+  const rail = readFileSync(join(FRONTEND_DIR, 'src/components/patient/SideRail.vue'), 'utf8')
+  const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
+  const register = readFileSync(join(FRONTEND_DIR, 'src/views/patient/SimRegister.vue'), 'utf8')
+  assert.match(layout, /publicPage = computed\(\(\) => !route\.meta\.workspace\)/)
+  for (const tag of ['header', 'footer', 'dialog']) {
+    assert.ok(layout.includes('<' + tag + ' v-if="publicPage"'), tag + ' 须留在导航页')
+  }
+  for (const view of [chat, rail, register]) {
+    assert.doesNotMatch(view, /返回首页|智能导诊首页|返回人体图|(?:href|to)="\/"|router\.(push|replace)\(['"]\/['"]\)/)
+  }
+  assert.match(rail, /退出登录/)
+  assert.match(rail, /3D 医院导览/)
+  assert.match(rail, /历史对话/)
 })
 
 check('Chromium 121+ 滚动条保护：scrollbar-width/color 仅允许写在 Firefox @supports 兜底块内', () => {
@@ -359,56 +351,32 @@ check('Chromium 121+ 滚动条保护：scrollbar-width/color 仅允许写在 Fir
   assert.deepEqual(hits, [], `禁止在 @supports not selector(::-webkit-scrollbar) 之外使用 scrollbar-width/color:\n${hits.join('\n')}`)
 })
 
-check('首页登录弹窗保留草稿，轮播只提供选图指示点，编辑时停止自动切换', () => {
-  const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
+check('预约入口在挂载对话前弹出登录，取消清理临时选择，登录后按角色替换当前记录', () => {
+  const layout = readFileSync(join(FRONTEND_DIR, 'src/views/patient/PatientLayout.vue'), 'utf8')
+  const portal = readFileSync(join(FRONTEND_DIR, 'src/components/patient/visit/portal.js'), 'utf8')
   const login = readFileSync(join(FRONTEND_DIR, 'src/views/common/Login.vue'), 'utf8')
-  const carousel = readFileSync(join(FRONTEND_DIR, 'src/components/patient/LoginCarousel.vue'), 'utf8')
-  const modal = stripHtmlComments(extractSections(chat, 'template')).match(/<LoginDialog\b[^>]*>/)?.[0] || ''
-  assert.match(modal, /v-if="loginOpen"/, '登录应在导诊首页打开')
-  assert.match(modal, /:has-draft="[^"]*chat\.guestDraft"/, '弹窗应获知已有草稿')
+  const modal = extractSections(layout, 'template').match(/<LoginDialog\b[^>]*>/)?.[0] || ''
+  assert.match(modal, /v-if="loginOpen"/)
+  assert.match(modal, /:summary="state\.incoming/)
   assert.match(modal, /@close="dismissLogin"/)
-  assert.match(modal, /@authenticated="finishLogin"/)
-  const form = stripHtmlComments(extractSections(login, 'template'))
-  assert.match(form, /<dialog\b[\s\S]*<LoginCarousel\b[^>]*:editing="[^"]*\bediting\b[\s\S]*<form\b/)
-  assert.match(extractSections(login, 'script'), /\.showModal\(\)/)
-
-  const tpl = stripHtmlComments(extractSections(carousel, 'template'))
-  const controls = tpl.match(/<button\b[^>]*>/gi) || []
-  assert.ok(controls.length && controls.every(tag => /\bp-tour__dot\b/.test(tag) && /:aria-current=/.test(tag)),
-    '轮播只保留标记当前图片的指示点，不显示方向或暂停按钮')
-  const script = extractSections(carousel, 'script')
-  const playing = script.match(/\bplaying\s*=\s*computed\(\s*\(\)\s*=>\s*([^)]+)\)/)?.[1] || ''
-  assert.match(script, /prefers-reduced-motion:\s*reduce/)
-  assert.match(playing, /!props\.editing\b/, '输入期间应停止自动切换')
-  assert.match(playing, /!reduced\.value\b/, '减少动态效果时应停止自动切换')
-  assert.match(playing, /!hidden\.value\b/, '页面进入后台时应停止自动切换')
-  assert.match(script, /\bwatch\(\s*\[[^\]]*\bplaying\b[^\]]*\][\s\S]*?\bsetTimeout\([\s\S]*?\bclearTimeout\(/,
-    '自动轮播应跟随播放条件启动并清理计时器')
+  assert.match(modal, /@authenticated="authenticated"/)
+  assert.match(portal, /function book[\s\S]*state\.incoming =[\s\S]*state\.loginOpen = true/)
+  assert.doesNotMatch(portal, /sessionStorage|localStorage|streamChat/)
+  assert.match(layout, /function dismissLogin[\s\S]*state\.incoming = null/)
+  assert.match(layout, /function authenticated[\s\S]*router\.replace\(target\)/)
+  assert.match(login, /\.showModal\(\)/)
+  assert.match(login, /loginRequest\(form\.value, signup\.value\)/)
+  assert.doesNotMatch(login, /care_demo|演示账号|localStorage/)
 })
 
-check('游客态与 401 口径：发送按钮不按游客禁用，登出带 skipAuthRedirect 且 401 真值表严格收敛', () => {
+check('访客被保护路由拦截，登录过期清理会话，管理端和患者端分别回到各自入口', () => {
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
-  const chatTpl = stripHtmlComments(extractSections(chat, 'template'))
-  const sendButtons = [...chatTpl.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)]
-    .filter((m) => /\bp-composer__send\b/.test(m[1]))
-  assert.ok(sendButtons.length >= 1, 'Chat.vue 未找到 .p-composer__send 按钮')
-  assert.doesNotMatch(chatTpl, /p-composer__hint--guest/, '游客发送时不再需要二次点击提示')
-  assert.match(chatTpl, /@keydown\.enter\.exact="onEnter"/, '输入框回车应经过输入法检查')
-  assert.match(chat, /function onEnter\(\w+\)\s*\{\s*if\s*\([^)]*\bisComposing\b[^)]*\)\s*return\s+[^}]*\bsend\(\)/,
-    '中文输入法选词时应跳过发送')
-  assert.match(chat, /function send\(text\)[\s\S]*?if \(user\.isGuest\)\s*\{\s*goLogin\(\)\s*return\s*\}/,
-    '游客点击发送应直接打开登录弹窗，并在提交主诉前返回')
-  for (const [, attrs] of sendButtons) {
-    const disMatch = attrs.match(/:disabled="([^"]*)"/)
-    if (disMatch) {
-      assert.equal(/\bisGuest\b|\btoken\b/.test(disMatch[1]), false, `.p-composer__send :disabled 禁止引用 isGuest/token: ${disMatch[1]}`)
-    }
-  }
-  assert.ok(
-    sendButtons.some(([, attrs]) => /:disabled="chat\.streaming \|\| awaitingParts \|\| !draft\.trim\(\)"/.test(attrs)),
-    'Chat.vue 发送按钮必须保留 :disabled="chat.streaming || awaitingParts || !draft.trim()"'
-  )
-
+  const router = readFileSync(join(FRONTEND_DIR, 'src/router/index.js'), 'utf8')
+  assert.match(router, /path: 'chat'.*meta: \{ workspace: true \}/)
+  assert.match(router, /path: 'register'.*meta: \{ workspace: true \}/)
+  assert.match(router, /accessRedirect\(to, useUserStore\(\)\)/)
+  assert.doesNotMatch(chat, /<LoginDialog|loginOnOpen|登录并继续/)
+  assert.match(chat, /:disabled="chat\.streaming \|\| !draft\.trim\(\)"/)
   const authApi = readFileSync(join(FRONTEND_DIR, 'src/api/auth.js'), 'utf8')
   assert.match(authApi, /logout\s*\([\s\S]*skipAuthRedirect\s*:\s*true/, 'auth.js logout() 必须传入 skipAuthRedirect: true')
 
@@ -424,6 +392,8 @@ check('游客态与 401 口径：发送按钮不按游客禁用，登出带 skip
     { name: 'public+expired', pub: true, guest: false, path: '/', fullPath: '/?q=1', expectReset: 1, expectPush: { path: '/login', query: { redirect: '/?q=1' } } },
     { name: 'auth+guest', pub: false, guest: true, path: '/register', fullPath: '/register?recordId=9', expectReset: 1, expectPush: { path: '/login', query: { redirect: '/register?recordId=9' } } },
     { name: 'auth+expired', pub: false, guest: false, path: '/register', fullPath: '/register', expectReset: 1, expectPush: { path: '/login', query: { redirect: '/register' } } },
+    { name: 'tour+expired', pub: false, guest: false, path: '/chat', fullPath: '/chat#hospital', expectReset: 1, expectPush: { path: '/login', query: { redirect: '/chat' } } },
+    { name: 'admin+expired', admin: true, pub: false, guest: false, path: '/admin/kb', fullPath: '/admin/kb', expectReset: 1, expectPush: { path: '/admin/login', query: { redirect: '/admin/kb' } } },
     { name: 'on-login', pub: false, guest: false, path: '/login', fullPath: '/login', expectReset: 1, expectPush: null }
   ]
   for (const c of cases) {
@@ -431,25 +401,18 @@ check('游客态与 401 口径：发送按钮不按游客禁用，登出带 skip
     let userLogout = 0
     const pushes = []
     const fn = makeOnUnauthorized(
-      { currentRoute: { value: { meta: { public: c.pub }, path: c.path, fullPath: c.fullPath } }, push: (arg) => pushes.push(arg) },
+      { currentRoute: { value: { name: c.path === '/login' ? 'login' : '', meta: { public: c.pub, requiresAdmin: c.admin }, path: c.path, fullPath: c.fullPath } }, replace: (arg) => pushes.push(arg) },
       () => ({ isGuest: c.guest, logout: () => { userLogout++ } }),
-      () => ({ reset: () => { chatReset++ } })
+      () => ({ reset: () => { chatReset++ }, clearSessionParts() {}, consumeReplay() {} })
     )
     fn()
     assert.equal(chatReset, c.expectReset, `401 真值表 [${c.name}] chatReset 断言失败`)
     assert.equal(userLogout, c.expectReset, `401 真值表 [${c.name}] userLogout 断言失败`)
-    assert.deepEqual(pushes, c.expectPush ? [c.expectPush] : [], `401 真值表 [${c.name}] router.push 断言失败`)
+    assert.deepEqual(pushes, c.expectPush ? [c.expectPush] : [], `401 真值表 [${c.name}] router.replace 断言失败`)
   }
 })
 
-check('首屏必选部位与对话期只读锁定：无直输跳过入口、对话禁重选人体图且发送按钮纯 SVG 图标', () => {
-  const emptySrc = readFileSync(join(FRONTEND_DIR, 'src/components/patient/EmptyState.vue'), 'utf8')
-  assert.equal(
-    /p-studio__nextcue|已填入下方输入框|p-studio__freebtn|直接打字描述/.test(emptySrc),
-    false,
-    'EmptyState.vue 不得残留冗余提示条或跳过选部位的直输入口'
-  )
-
+check('首轮可点选人体图，对话期只读锁定，发送与暂停保留可访问名称', () => {
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
   const chatTpl = stripHtmlComments(extractSections(chat, 'template'))
   assert.equal(/\bp-composer__map\b/.test(chatTpl), false, 'Chat.vue 对话区禁止保留「人体图选部位」入口')
@@ -511,14 +474,7 @@ check('导诊单栏：对话播报当前进度，确认页渲染唯一步骤条�
   assert.equal(/\bp-band\b|\bp-steps\b|\bGUIDE_STEPS\b/.test(card), false, 'ConclusionCard.vue 禁止复现步骤条或 p-band')
 })
 
-check('容器查询与移动防裁切：@container 挂父包裹层、移动空态自然流且侧栏抽屉关闭态隐藏', () => {
-  const emptyStyle = extractSections(readFileSync(join(FRONTEND_DIR, 'src/components/patient/EmptyState.vue'), 'utf8'), 'style')
-  const emptyBlocks = extractRuleBlocks(emptyStyle)
-  const wrapRule = findRulesForSelector(emptyBlocks, '.p-studio__wrap')[0]
-  const studioRule = findRulesForSelector(emptyBlocks, '.p-studio')[0]
-  assert.ok(wrapRule && /container-type\s*:\s*inline-size\b/i.test(wrapRule.body), 'EmptyState.vue .p-studio__wrap 必须声明 container-type: inline-size')
-  assert.equal(Boolean(studioRule && /container-type\s*:/i.test(studioRule.body)), false, 'EmptyState.vue .p-studio 自身不得声明 container-type')
-
+check('移动防裁切，输入框自然流且手机抽屉关闭时不可聚焦', () => {
   const chatStyle = extractSections(readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8'), 'style')
   const chatMobileBodies = findAtBlocks(chatStyle, /@media\s*\(\s*max-width\s*:\s*767px\s*\)\s*\{/)
     .map((b) => b.body)
@@ -530,26 +486,27 @@ check('容器查询与移动防裁切：@container 挂父包裹层、移动空�
   )
 
   const railStyle = extractSections(readFileSync(join(FRONTEND_DIR, 'src/components/patient/SideRail.vue'), 'utf8'), 'style')
-  const railMobileBodies = findAtBlocks(railStyle, /@media\s*\(\s*max-width\s*:\s*767px\s*\)\s*\{/)
+  const railMobileBodies = findAtBlocks(railStyle, /@media\s*\(\s*max-width\s*:\s*800px\s*\)\s*\{/)
     .map((b) => b.body)
     .join('\n')
   const railMobileBlocks = extractRuleBlocks(railMobileBodies)
-  const sideRule = findRulesForSelector(railMobileBlocks, '.p-chat__side')[0]
-  const sideOpenRule = findRulesForSelector(railMobileBlocks, '.p-chat__side.is-open')[0]
-  assert.ok(sideRule && /visibility\s*:\s*hidden\b/i.test(sideRule.body), 'SideRail.vue 手机抽屉关闭态 .p-chat__side 必须声明 visibility: hidden')
+  const sideRule = findRulesForSelector(railMobileBlocks, '.rail')[0]
+  const sideOpenRule = findRulesForSelector(railMobileBlocks, '.rail.is-open')[0]
+  assert.ok(sideRule && /visibility\s*:\s*hidden\b/i.test(sideRule.body), 'SideRail.vue 手机抽屉关闭态 .rail 必须声明 visibility: hidden')
   assert.match(sideRule.body, /height\s*:\s*var\(--vv-height\)/, '手机抽屉须跟随对话页的可见高度，避免软键盘遮挡')
   assert.match(sideRule.body, /var\(--vv-offset\)/, '手机抽屉须跟随可见视口偏移，避免标题被裁切')
-  assert.ok(sideOpenRule && /visibility\s*:\s*visible\b/i.test(sideOpenRule.body), 'SideRail.vue 手机抽屉展开态 .p-chat__side.is-open 必须声明 visibility: visible')
+  assert.ok(sideOpenRule && /visibility\s*:\s*visible\b/i.test(sideOpenRule.body), 'SideRail.vue 手机抽屉展开态 .rail.is-open 必须声明 visibility: visible')
 })
 
-check('人体图首轮必选门禁与回显接线：门禁硬拦截、对话期保留只读横幅、关闭按钮复位与无双焦点环', () => {
+check('文字可直接发送，人体图可选且回显、对话期保留只读横幅、关闭按钮复位与无双焦点环', () => {
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
   const chatTpl = stripHtmlComments(extractSections(chat, 'template'))
   assert.match(chatTpl, /<BodyMapOverlay\b[^>]*:initial="parts"/, 'Chat.vue 必须向 BodyMapOverlay 传入 :initial="parts"')
-  assert.match(chatTpl, /<textarea\b[^>]*:disabled="awaitingParts"/, 'Chat.vue 输入框未选部位时必须 :disabled="awaitingParts"')
+  assert.doesNotMatch(chatTpl, /awaitingParts/)
   const sendBody = chat.match(/function send\s*\([^)]*\)\s*\{([\s\S]*?)\n\}/)
-  assert.ok(sendBody && /awaitingParts\.value/.test(sendBody[1]), 'Chat.vue send() 入口必须硬拦截 awaitingParts.value')
-  assert.match(chat, /\breplaceDeclaredSentence\s*\(/, 'Chat.vue 必须调用 replaceDeclaredSentence() 替换旧部位声明句')
+  assert.ok(sendBody && /!content.*user\.isGuest.*chat\.streaming.*mute\.value/.test(sendBody[1]), '发送须拦截空主诉、游客、重复提交和禁言')
+  const choices = readFileSync(join(FRONTEND_DIR, 'src/utils/consultDraft.js'), 'utf8')
+  assert.match(choices, /replaceDeclaredSentence\(/, '点选新部位前应移除原有声明，保留自由文本')
   const deliveredMatch = chat.match(/const markPartsDelivered\s*=\s*\(\)\s*=>\s*\{([\s\S]*?)\}/)
   assert.ok(
     deliveredMatch &&

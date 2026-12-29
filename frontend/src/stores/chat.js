@@ -30,14 +30,6 @@ export const useChatStore = defineStore('chat', () => {
    */
   const pendingReplay = ref(null) // { sessionId, justBooked: true }
 
-  /**
-   * 游客草稿只留在当前 Pinia 实例，禁止将主诉写到浏览器持久存储。
-   * 首页弹窗沿用对话页本地状态，关闭、完成登录或登出时清快照。
-   * 页面如重新挂载，由 consumeGuestDraft() 一次性恢复，reset() 不清草稿。
-   * 保留自动声明原文和选项，避免从患者自行修改过的文字反推选择。
-   */
-  const guestDraft = ref(null)
-
   /** 追加条目并返回其响应式引用（流式增量直接改引用即可触发渲染，避免整数组替换） */
   function pushEntry(entry) {
     // 删除占位气泡会移动下标，稳定 id 才能把复制等组件状态留在原消息上。
@@ -111,10 +103,7 @@ export const useChatStore = defineStore('chat', () => {
     activeCheckpoint.value = null
   }
 
-  /**
-   * 清空"这次会话"。**`guestDraft` 不在这里清、也不许加进来**（见上方那一组字段的注释：
-   * 塞进来会把"游客去登录、回来输入框空了"这个缺陷造回来）。
-   */
+  // 新对话只清当前会话，登录过期时另清其他会话的部位缓存。
   function reset() {
     sessionId.value = ''
     entries.value = []
@@ -135,44 +124,9 @@ export const useChatStore = defineStore('chat', () => {
     return next
   }
 
-  /**
-   * 存游客草稿。**空草稿不存**（无文字、无部位 ⇒ 存成 null）：否则登录回来会拿一个空值
-   * 覆写输入框与声明，比"没恢复"更糟。判空看 `trim`，但**存的是原文**——不替患者改写他写的字
-   * （首尾空格在拼句时自有它的位置）。
-   */
-  function saveGuestDraft(next) {
-    const draft = next?.draft || ''
-    const parts = next?.parts || []
-    if (!draft.trim() && parts.length === 0) {
-      guestDraft.value = null
-      return
-    }
-    const snapshot = { draft, parts: [...parts], partStage: next.partStage || 'awaiting' }
-    if (next.sentence) snapshot.sentence = next.sentence
-    if (next.duration) snapshot.duration = next.duration
-    if (Array.isArray(next.feelings)) snapshot.feelings = [...next.feelings]
-    guestDraft.value = snapshot
-  }
-
-  /** 取走游客草稿并清空（一次性：对话页挂载时调那一次。取走即清让时序单向，不赌登录跳转的先后） */
-  function consumeGuestDraft() {
-    const next = guestDraft.value
-    guestDraft.value = null
-    return next
-  }
-
-  /**
-   * 关闭弹窗、完成登录和登出都需显式清空快照。
-   * 与 `reset()` 分开两个动作，正是为了"谁清草稿"永远能一眼看见：不是 reset 顺带干的。
-   */
-  function clearGuestDraft() {
-    guestDraft.value = null
-  }
-
   return {
-    sessionId, entries, streaming, activeCheckpoint, pendingReplay, guestDraft,
+    sessionId, entries, streaming, activeCheckpoint, pendingReplay,
     pushEntry, removeEntry, setSession, rememberedSession, saveSessionParts, loadSessionParts, clearSessionParts, restoreSession,
-    setCheckpoint, clearCheckpoint, reset, requestReplay, consumeReplay,
-    saveGuestDraft, consumeGuestDraft, clearGuestDraft
+    setCheckpoint, clearCheckpoint, reset, requestReplay, consumeReplay
   }
 })

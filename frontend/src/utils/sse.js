@@ -103,7 +103,7 @@ export async function streamChat({ sessionId, content, parts, resumeCheckpointId
     const { code, message } = await readFailure(res)
     // 已离开的旧页面不能用迟到的 401 清掉新登录态。
     if (signal?.aborted) return
-    if (res.status === 401 || code === 2000) onUnauthorized()
+    if (res.status === 401 || code === 2000) onUnauthorized(token ? 'Bearer ' + token : undefined)
     fail(message)
     return
   }
