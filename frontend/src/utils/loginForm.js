@@ -23,12 +23,25 @@ export function loginRequest({ username, password, nickname, gender, birthParts 
   return { data }
 }
 
-// 仅恢复角色可访问的站内入口。忽略重复参数、登录页自身和无效的来源。
+// 登录只允许回到本角色的功能页，公共导航和登录页不能作为成功后的落点。
 export function loginDestination(role, redirect) {
   const target = typeof redirect === 'string' ? redirect : ''
   const path = target.split(/[?#]/, 1)[0]
   if (role === 'admin') {
-    return path === '/admin' || path.startsWith('/admin/') ? target : '/admin/dashboard'
+    const adminPage = /^\/admin\/(dashboard|depts|kb|users|sensitive-words|config(?:\/(model|kb|sensitive))?|llm)\/?$/
+    return adminPage.test(path) ? target : '/admin/dashboard'
   }
-  return ['/', '/register', '/records', '/preview'].includes(path) ? target : '/'
+  return ['/chat', '/records', '/register'].includes(path) ? target : '/chat'
+}
+
+export function accessRedirect(to, user) {
+  if (user.isGuest) {
+    if (to.meta.public) return
+    return { path: '/login', query: { redirect: to.fullPath }, replace: true }
+  }
+  if (user.isAdmin ? to.meta.requiresAdmin : to.meta.workspace) return
+  const origin = to.name === 'login' ? to.query.redirect : undefined
+  const target = loginDestination(user.role, origin)
+  // Vue Router 的对象 path 不解析查询串和锚点，保留带参数的受保护深链接。
+  return target.includes('?') || target.includes('#') ? target : { path: target, replace: true }
 }

@@ -1,0 +1,27 @@
+figure.bin, figure-areas.json, figure-front.webp and figure-back.webp
+Adapted from the MakeHuman Community hm08 base mesh, with head, hands, eyes,
+opaque clothing shell and rig weights. Posed for this clothed, porcelain body guide.
+CC0 1.0 Universal. https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md
+
+guide-sc.woff2 is a subset of Noto Sans SC. See OFL-noto.txt.
+jost-latin.woff2 is Jost Variable Latin. See OFL-jost.txt.
+Icons use the lucide package. Its ISC license is included below.
+
+The campus watercolor and the visit and indoor photo illustrations are generated
+images. They are fictional and do not identify real patients or staff.
+
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.

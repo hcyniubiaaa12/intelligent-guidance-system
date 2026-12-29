@@ -4,7 +4,6 @@
       <h1>智能导诊</h1>
       <p>{{ result?.sentence || '请选择不适部位' }}</p>
       <button type="button" class="p-btn" @click="open = true">选择不适部位</button>
-      <!-- 回执里那个 24×56 的缩略图：`show-sides=false` 关掉左右方位字（与 EmptyState 的锁定回执同一条路径） -->
       <p class="body-map-preview__mini" aria-label="回执缩略图">
         <HumanBodyFigure
           :face="lockedFace"

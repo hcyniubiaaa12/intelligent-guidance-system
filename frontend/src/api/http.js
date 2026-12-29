@@ -11,7 +11,7 @@ const http = axios.create({
 
 http.interceptors.request.use((config) => {
   const token = localStorage.getItem('token')
-  if (token) config.headers.Authorization = `Bearer ${token}`
+  if (token && !config.headers.Authorization) config.headers.Authorization = `Bearer ${token}`
   return config
 })
 
@@ -33,13 +33,15 @@ http.interceptors.response.use(
     // 业务码 2000 = 未登录/登录已过期（HTTP 200 场景兜底，如登出后 token 失效）
     if (body.code === 2000) {
       // 公开路由上、游客态下 onUnauthorized 不跳转：错误照旧 reject 交调用方展示
-      if (!skipRedirect(res.config)) onUnauthorized()
+      if (!skipRedirect(res.config)) onUnauthorized(res.config.headers?.Authorization)
       return Promise.reject(new Error(body.message || '未登录或登录已过期'))
     }
     return Promise.reject(Object.assign(new Error(body.message || '请求失败'), { code: body.code }))
   },
   (err) => {
-    if (err.response?.status === 401 && !skipRedirect(err.config)) onUnauthorized()
+    if (err.response?.status === 401 && !skipRedirect(err.config)) {
+      onUnauthorized(err.config?.headers?.Authorization)
+    }
     const message = err.response?.data?.message || err.message || '网络异常'
     return Promise.reject(Object.assign(new Error(message), { code: err.response?.data?.code }))
   }

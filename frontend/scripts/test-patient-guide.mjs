@@ -16,11 +16,12 @@ const card = {
   alerts: [{ level: 'hard', text: '测试提醒' }]
 }
 
-async function openPage(browser, url, width, height, noGPU = false) {
-  const page = await browser.newPage({
+async function openPage(browser, url, width, height, noGPU = false, entry = '') {
+  const context = await browser.newContext({
     viewport: { width, height }, locale: 'zh-CN', reducedMotion: 'reduce',
     isMobile: width < 600, hasTouch: width < 600
   })
+  const page = await context.newPage()
   page.setDefaultTimeout(10000)
   const state = { page, calls: [], writes: [], errors: [], unexpected: [], failDirectory: false }
   page.on('pageerror', e => state.errors.push(e.message))
@@ -31,19 +32,46 @@ async function openPage(browser, url, width, height, noGPU = false) {
       return type === 'webgl2' ? null : native.call(this, type, ...rest)
     }
   })
-  await page.route(url + 'api/**', route => {
+  await page.context().route(url + 'api/**', route => {
     const req = route.request()
     const key = req.method() + ' ' + new URL(req.url()).pathname
     state.calls.push(key)
+    if (key === 'POST /api/chat/message') state.message = req.postDataJSON()
     const reply = data => route.fulfill({ json: { code: 200, data } })
     switch (key) {
+      case 'POST /api/auth/register':
       case 'POST /api/auth/login':
-        return reply({ nickname: '测试', role: 'patient', token: 'test-only' })
+        return reply({ nickname: '测试', role: state.admin ? 'admin' : 'patient', token: 'test-only' })
+      case 'GET /api/admin/dashboard/overview':
+        return reply({ kpis: [], trend: [], topDepts: [] })
+      case 'GET /api/admin/dashboard/records':
+        return reply({ records: [], total: 0, current: 1, size: 10 })
+      case 'GET /api/admin/kb/depts':
+      case 'GET /api/profile/tags':
+        return reply([])
+      case 'GET /api/profile':
+        return reply({})
+      case 'GET /api/memory':
+        return reply({ memoryEnabled: false, preferences: [], backgrounds: [], candidates: [], limits: {} })
       case 'GET /api/records/sessions':
+        if (state.hasRecord) return reply({
+          days: [{ date: '2026-01-01', sessions: [{
+            id: 'test-session', firstComplaint: '测试信息', startedAt: '2026-01-01T13:00:00', questionCount: 1,
+            booked: true, actualDept: '全科医学科'
+          }] }],
+          archivedDays: [], totalSessions: 1, totalBooked: 1
+        })
         return reply({ days: [], archivedDays: [], totalSessions: 0, totalBooked: 0 })
       case 'GET /api/chat/restriction':
         return reply({ muted: false })
+      case 'POST /api/auth/logout':
+        state.revoked = req.headers().authorization
+        return reply(null)
       case 'GET /api/chat/depts':
+        if (state.expireDirectory) {
+          state.expireDirectory = false
+          return route.fulfill({ json: { code: 2000, message: '模拟身份过期' } })
+        }
         if (state.failDirectory) {
           state.failDirectory = false
           return route.fulfill({ json: { code: 1000, message: '模拟目录读取失败' } })
@@ -90,10 +118,41 @@ async function openPage(browser, url, width, height, noGPU = false) {
         return route.abort()
     }
   })
-  await page.goto(url)
-  await page.locator('.p-studio__starter').first().waitFor()
-  assert.equal(await page.locator('dialog.p-hospital').count(), 0, '进入首页不应自动开启导览')
+  await page.goto(url + entry)
+  await page.locator(entry ? '.p-login[open]' : '.landing').first().waitFor()
+  assert.equal(await page.locator('dialog.p-hospital').count(), 0, '进入页面不应自动开启导览')
   return state
+}
+
+async function signIn(page) {
+  await page.locator('.p-login[open]').waitFor()
+  assert.equal(await page.locator('.desk, .p-composer__input').count(), 0)
+  await page.locator('#u').fill('test_user')
+  await page.locator('#p').fill('test_input')
+  await page.locator('.p-login__submit').click()
+  await page.locator('.desk').waitFor()
+  await page.locator('.p-login').waitFor({state:'detached'})
+  assert.equal(await page.locator('.mast,.site-menu,.foot,.go-home,a[href="/"]').count(), 0)
+  assert.equal(await page.getByText(/返回首页|返回人体图|演示账号|布局切换器/).count(), 0)
+}
+async function openRail(page) {
+  const open = page.getByRole('button', { name: '打开侧栏' })
+  if (await open.isVisible()) await open.click()
+}
+async function signOut(page) {
+  await openRail(page)
+  await page.getByRole('button', { name: '账户菜单' }).click()
+  await page.getByRole('button', { name: '退出登录', exact: true }).click()
+  await page.locator('.landing').waitFor()
+}
+async function openGuide(page) {
+  if (await page.locator('.desk').count()) {
+    await openRail(page)
+    await page.getByRole('button', { name: '3D 医院导览' }).click()
+    return
+  }
+  await page.getByRole('button', { name: '打开菜单' }).click()
+  await page.getByRole('dialog', { name: '就诊菜单' }).getByRole('button', { name: '3D 医院导览' }).click()
 }
 
 async function closeGuide(page) {
@@ -102,35 +161,603 @@ async function closeGuide(page) {
   await page.waitForURL(url => !url.hash.startsWith('#hospital'))
 }
 
+async function loseWebGL(canvas) {
+  return canvas.evaluate(el => {
+    const extension = el.getContext('webgl2').getExtension('WEBGL_lose_context')
+    extension?.loseContext()
+    return !!extension
+  })
+}
+
 async function endCase({ page, unexpected, errors }) {
   assert.deepEqual(unexpected, [])
   assert.deepEqual(errors, [])
-  await page.close()
+  await page.context().close()
+}
+
+// 首页和科室索引不提交主诉。登录也只解锁操作，仍需患者亲自发送。
+async function visit(browser, url, mobile) {
+  const state = await openPage(browser, url, mobile ? 390 : 1440, mobile ? 844 : 900, mobile, '')
+  const { page, calls, writes } = state
+  const button = name => page.getByRole('button', { name, exact: true })
+  const banner = name => page.getByRole('banner').getByRole('link', { name, exact: true })
+  const draft = page.locator('.p-composer__input')
+  const drawer = page.getByRole('dialog', { name: '就诊菜单' })
+  const go = async name => {
+    await button('打开菜单').click()
+    await drawer.getByRole('link', { name: new RegExp(name) }).click()
+  }
+  async function checkGate(label) {
+    await page.locator('.p-login[open]').waitFor()
+    if (label) assert.ok((await page.locator('.gate-lead').innerText()).includes(label))
+    assert.equal(await draft.count(), 0, '游客不能提前挂载导诊工作区')
+    assert.deepEqual(calls, [], '登录前不能读取患者数据或自动发起请求')
+    await button('关闭登录窗口').click()
+    await page.locator('.p-login').waitFor({state:'detached'})
+  }
+  const noOverflow = async () => assert.ok(await page.evaluate(() =>
+    document.documentElement.scrollWidth <= document.documentElement.clientWidth
+  ), '患者页面不能出现横向滚动条')
+  const overview = page.locator('.choices')
+  const routeTitle = page.locator('.p-hospital__title h3')
+  assert.equal(await draft.count(), 0)
+  assert.equal(await page.locator('.landing input, .landing textarea').count(), 0)
+  assert.equal(await page.locator('header a[href="/records"],.site-menu a[href="/records"]').count(), 0)
+  assert.equal(await page.locator('.visit-index [aria-pressed="true"]').count(), 0)
+  assert.equal(await page.locator('.relation path,.dept-preview').count(), 0)
+  if (!mobile) {
+    await page.locator('.figure-stage canvas:not(.preparing)').waitFor()
+    assert.equal(await page.locator('.site-pin:visible').count(), 5)
+    await button('放大头部').click()
+    await button('眼部').click()
+    await page.getByRole('heading', { name: '眼部', exact: true }).waitFor()
+    await button('全部部位').click()
+    await button('咳嗽').click()
+    await button('风湿免疫科').click()
+    assert.equal(await page.locator('dialog[open]').count(), 0)
+    assert.equal(await page.locator('.relation path').count(), 1)
+    assert.equal(await overview.locator('h3').textContent(), '风湿免疫科')
+    await overview.getByRole('button', { name: '预约挂号' }).click()
+    await checkGate('风湿免疫科')
+  } else {
+    await banner('预约挂号').click()
+    await checkGate()
+  }
+  if (mobile) {
+    await page.locator('.no-model .body-poster').waitFor()
+    await button('背面').click()
+    await button('选择腰背').waitFor()
+    await page.waitForFunction(() => document.querySelector('.body-poster')?.naturalWidth > 0)
+    await button('正面').click()
+    await button('选择腹部').click()
+  } else {
+    await page.locator('.figure-stage canvas:not(.preparing)').waitFor()
+    await button('背面').click()
+    await button('选择腰背').waitFor()
+    await button('正面').click()
+    await button('选择腹部').click()
+  }
+  await button('全部部位').waitFor()
+  if (!mobile && await loseWebGL(page.locator('.figure-stage canvas'))) {
+    await page.locator('.no-model .body-poster').waitFor()
+    assert.equal(await button('选择腹部').getAttribute('aria-pressed'), 'true')
+    await button('上腹').waitFor()
+  }
+  await noOverflow()
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
+    .some(entry => /\/(HospitalGuide|viewer)-/.test(entry.name))), false)
+  await banner('预约挂号').click()
+  await checkGate('腹部')
+  await button('全部部位').waitFor()
+  await go('症状索引')
+  await page.waitForURL(url + '#symptoms')
+  await button('膝盖疼').click()
+  if (!mobile) assert.equal(await page.locator('.relation path').count(), 2)
+  await button(mobile ? '查看风湿免疫科位置' : '风湿免疫科').click()
+  assert.equal(await overview.locator('h3').textContent(), '风湿免疫科')
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  if (!mobile) {
+    assert.equal(await page.locator('.relation path').count(), 1)
+    assert.equal(await button('风湿免疫科').getAttribute('aria-pressed'), 'true')
+  }
+  await noOverflow()
+  await overview.getByRole('button', { name: '查看 3D 路线' }).click()
+  assert.equal(await routeTitle.innerText(), '风湿免疫科')
+  await closeGuide(page)
+  assert.equal(page.url(), url + '#symptoms')
+  await overview.getByRole('button', { name: '预约挂号' }).click()
+  await checkGate('膝盖疼')
+  await button('咳嗽').click()
+  await overview.getByRole('button', { name: '清除选择' }).click()
+  assert.equal(await page.locator('.visit-index [aria-pressed="true"]').count(), 0)
+  await button('咳嗽').click()
+  await banner('预约挂号').click()
+  await checkGate('咳嗽')
+  await go('就诊指南')
+  await button('01 选择部位').click()
+  assert.equal(await button('01 选择部位').getAttribute('aria-expanded'), 'true')
+  await go('走进医院')
+  await page.waitForURL(url + '#clinic')
+  await page.locator('#visit-clinic').waitFor()
+  assert.equal(await page.locator('.landing').count(), 1)
+  assert.equal(await page.locator('#visit-clinic .painting img').count(), 2)
+  assert.equal(await page.locator('.journey li').count(), 5)
+  assert.equal(await page.locator('.journey-display').evaluate(el=>getComputedStyle(el).position),'static',
+    '开启减少动态效果时不固定滚动区')
+  await page.locator('.places button').click()
+  await page.locator('dialog.p-hospital').waitFor()
+  await closeGuide(page)
+  await page.waitForURL(url + '#clinic')
+  await page.getByRole('link',{name:'院内空间与常见问题'}).click()
+  await page.waitForURL(url + 'clinic')
+  await button('04 院内服务').click()
+  await page.getByRole('button', { name: /走进院内空间/ }).click()
+  await page.waitForURL(url + 'clinic#spaces')
+  await button('02 电梯厅').click()
+  assert.equal(await button('02 电梯厅').getAttribute('aria-expanded'), 'true')
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await button('03 候诊区').getAttribute('aria-expanded'), 'true')
+  const questions = page.locator('.qa-list h3 button')
+  await questions.nth(1).click()
+  assert.equal(await questions.first().getAttribute('aria-expanded'), 'false')
+  assert.equal(await page.locator('#answer-1').getAttribute('aria-hidden'), 'false')
+  await noOverflow()
+  await button('03 急诊楼').click()
+  await page.getByRole('button', { name: /查看急诊楼/ }).click()
+  await page.waitForURL(url + 'departments?building=emergency')
+  const search = page.getByRole('searchbox', { name: '搜索科室或位置' })
+  await search.fill('１２Ｆ')
+  const entries = page.locator('.entries article')
+  assert.equal(await entries.count(), 1)
+  assert.match(await entries.first().innerText(), /急诊病房/)
+  await button('查看急诊病房的 3D 位置').click()
+  assert.equal(await routeTitle.innerText(), '急诊病房')
+  await closeGuide(page)
+  assert.equal(await search.inputValue(), '１２Ｆ')
+  assert.deepEqual(calls, [])
+  await button('全部').click()
+  await search.fill('耳鼻喉科')
+  await button('耳鼻咽喉科预约挂号').click()
+  await checkGate('耳鼻咽喉科')
+  assert.equal(await search.inputValue(), '耳鼻喉科')
+  await button('耳鼻咽喉科预约挂号').click()
+  state.hasRecord = true
+  await signIn(page)
+  await page.waitForURL(url + 'chat')
+  assert.equal(await draft.inputValue(), '', '只查科室不应自动带入示例症状')
+  assert.match(await page.locator('.write-preferred').innerText(), /耳鼻咽喉科/)
+  await button('移除关注科室').click()
+  await noOverflow()
+
+  // 从目录登录后回退不能显示导航页，也不能丢失工作区内的草稿。
+  await draft.fill('尚未发送的补充')
+  await page.goBack()
+  await page.waitForURL(url + 'chat')
+  assert.equal(await page.locator('.mast, .landing').count(), 0)
+  assert.equal(await draft.inputValue(), '尚未发送的补充')
+  await draft.fill('')
+  await button('点选人体图').click()
+  const detail = page.locator('.p-map__box')
+  const knee = '正面 左膝'
+  const selected = name => detail.getByRole('button',{ name, exact:true }).getAttribute('aria-pressed')
+  await button(knee).click()
+  assert.equal(await selected(knee), 'true')
+  await button('确认部位').click()
+  assert.equal(await draft.inputValue(), '左膝不舒服。')
+  await button('换部位').click()
+  if (mobile) await detail.getByRole('tab', { name: '背面' }).click()
+  assert.equal(await selected('背面 左膝'), 'true')
+  await button('确认部位').click()
+  await button('持续时间').click()
+  await button('持续两三天').click()
+  await draft.fill('左膝不舒服。额外的补充')
+  await openRail(page)
+  await page.locator('.rail-new').click()
+  assert.equal(await draft.inputValue(), '')
+  await openRail(page)
+  await page.locator('.recent-items button').filter({hasText:'草稿'}).click()
+  assert.equal(await draft.inputValue(), '左膝不舒服。额外的补充')
+  assert.ok(await button('持续两三天').isVisible())
+  await openRail(page)
+  await button('健康档案').click()
+  const profile = page.getByRole('dialog', { name: '健康档案' })
+  await profile.locator('.p-hp__foot').waitFor()
+  await button('关闭健康档案').click()
+  await profile.waitFor({ state: 'hidden' })
+  assert.equal(await draft.inputValue(), '左膝不舒服。额外的补充')
+  assert.ok(await button('持续两三天').isVisible())
+  assert.equal(await page.locator('.mast,.site-menu,.foot').count(), 0)
+  await openRail(page)
+  await button('我的挂号').click()
+  await page.locator('.consult-history .p-i').first().click()
+  await page.locator('.p-chat__lock').waitFor()
+  assert.match(await page.locator('.p-chat__thread').innerText(), /测试信息/)
+  await noOverflow()
+  await openRail(page)
+  await button('历史对话').click()
+  await page.getByRole('searchbox', { name: '搜索咨询内容' }).fill('额外的补充')
+  await page.locator('.draft-row').click()
+  assert.equal(await draft.inputValue(), '左膝不舒服。额外的补充')
+  assert.ok(!calls.includes('POST /api/chat/message'))
+  assert.deepEqual(writes, [])
+
+  await page.reload()
+  await page.locator('.desk').waitFor()
+  assert.equal(await draft.inputValue(), '')
+  for (const publicPath of ['', '#symptoms', 'clinic#spaces', 'departments', 'preview', 'login', 'admin']) {
+    await page.goto(url + publicPath)
+    await page.waitForURL(url + 'chat')
+    await page.locator('.desk').waitFor()
+    assert.equal(await page.locator('.mast,.foot,.landing').count(), 0)
+  }
+  await page.goto(url + 'records')
+  await page.locator('.consult-history[open]').waitFor()
+  await button('关闭记录').click()
+  await page.waitForURL(url + 'chat')
+  // 会话过期清除旧账号内容，重新认证不恢复旧的 3D 浮层。
+  await draft.fill('仅旧账号可见的测试草稿')
+  state.expireDirectory = true
+  await openGuide(page)
+  await page.waitForURL(u => u.pathname === '/login')
+  await signIn(page)
+  assert.equal(await draft.inputValue(), '')
+  assert.equal(await page.locator('.write-preferred').count(), 0)
+  await page.waitForURL(url + 'chat')
+  assert.equal(await page.locator('dialog.p-hospital').count(), 0)
+  await signOut(page)
+  await page.waitForURL(url)
+  assert.equal(await page.locator('.landing.zoomed').count(), 0)
+  assert.equal(calls.filter(key=>key==='POST /api/auth/logout').length,1)
+  assert.ok(!calls.includes('POST /api/chat/message'))
+  assert.deepEqual(writes, [])
+  await endCase(state)
+}
+
+// 公共首页与登录后的功能页不能因其他标签页或浏览器历史而串用身份。
+async function workspace(browser, url) {
+  const state = await openPage(browser, url, 1280, 720, true)
+  const { page } = state
+  const other = await page.context().newPage()
+  other.setDefaultTimeout(10000)
+  await other.goto(url + 'clinic')
+  await other.locator('.mast').waitFor()
+  const button = name => page.getByRole('button', { name, exact: true })
+  const input = page.locator('.p-composer__input')
+  await button('选择腹部').click()
+  await button('上腹').click()
+  await page.locator('.mast .book-now').click()
+  await signIn(page)
+  await other.locator('.desk').waitFor()
+  assert.equal(await other.locator('.mast').count(), 0)
+  assert.equal(await other.locator('.p-composer__input').inputValue(), '')
+  assert.equal(await input.inputValue(), '上腹不舒服。')
+  await button('收起侧栏').click()
+  await page.locator('.rail.is-small').waitFor()
+  await button('展开侧栏').click()
+  await button('持续时间').click()
+  await button('持续两三天').click()
+  await input.fill('我自己输入的症状')
+  for (const [width, height] of [[320, 568], [390, 844], [568, 320], [768, 600], [820, 820], [1024, 768], [1440, 900]]) {
+    await page.setViewportSize({ width, height })
+    await button(width <= 800 ? '打开侧栏' : '收起侧栏').waitFor()
+    await page.locator('.p-composer__send').scrollIntoViewIfNeeded()
+    for (const css of ['.desk', '.p-composer__box', '.write-bottom', '.p-composer__send']) {
+      const box = await page.locator(css).boundingBox()
+      assert.ok(box.x >= -1 && box.x + box.width <= width + 1, width + 'px 下控件溢出 ' + css)
+    }
+    if (width === 568) {
+      await button('持续两三天').click()
+      await button('一周以上').click()
+      await button('一周以上').click()
+      await button('持续两三天').click()
+    }
+    assert.ok(await page.locator('.write-bottom').evaluate(el => el.scrollWidth <= el.clientWidth + 1), '输入工具栏溢出 ' + width)
+    if (width <= 800) {
+      await openRail(page)
+      await page.keyboard.press('Escape')
+      await page.locator('.rail[inert]').waitFor({ state: 'attached' })
+    }
+  }
+  assert.equal(await input.inputValue(), '我自己输入的症状')
+  assert.equal(state.message, undefined)
+  await input.press('Enter')
+  await page.locator('.p-card__alert').waitFor()
+  assert.deepEqual(state.message, { content: '我自己输入的症状，持续两三天。' })
+  await other.locator('.p-composer__input').fill('旧账号不应保留的文字')
+  await signOut(page)
+  await other.locator('.landing').waitFor()
+  assert.equal(await other.locator('.desk,.p-composer__input').count(), 0)
+  await other.close()
+  await endCase(state)
+}
+
+async function patientSignup(browser, url) {
+  const state = await openPage(browser, url, 390, 844, true)
+  const { page } = state
+  await page.getByRole('button', { name: '咳嗽', exact: true }).click()
+  await page.locator('.mast .book-now').click()
+  const gate = page.locator('.p-login[open]')
+  await gate.locator('.p-login__submit').click()
+  assert.match(await gate.getByRole('alert').innerText(), /请输入用户名/)
+  assert.deepEqual(state.calls, [])
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
+    .some(entry => /\/(Chat|AdminLayout|HospitalGuide)-/.test(entry.name))), false)
+  await gate.getByRole('button', { name: '注册患者账号' }).click()
+  await gate.locator('.p-login__optional').click()
+  await gate.locator('#n').fill('测试')
+  await signIn(page)
+  assert.ok(state.calls.includes('POST /api/auth/register'))
+  assert.equal(await page.locator('.p-composer__input').inputValue(), '咳嗽')
+  assert.equal(state.message, undefined, '注册后应当等待患者确认发送')
+  assert.deepEqual(state.writes, [])
+  await endCase(state)
+}
+
+async function adminEntry(browser, url) {
+  const state = await openPage(browser, url, 1280, 800, false, 'admin/depts')
+  const { page } = state
+  await page.waitForURL(u => u.pathname === '/login' && u.searchParams.get('redirect') === '/admin/depts')
+  assert.equal(await page.locator('.desk,.a-side').count(), 0)
+  await signIn(page)
+  assert.equal(page.url(), url + 'chat', '患者登录不能沿管理端深链接进入后台')
+  assert.ok(state.calls.every(key => !key.includes('/api/admin/')))
+  await signOut(page)
+  state.calls.length = 0
+  state.admin = true
+  await page.goto(url + 'admin/login?redirect=/admin/depts')
+  await page.waitForURL(u => u.pathname === '/login' && u.searchParams.get('redirect') === '/admin/depts')
+  async function signInAsAdmin() {
+    await page.locator('#u').fill('staff_test')
+    await page.locator('#p').fill('test_input')
+    await page.locator('.p-login__submit').click()
+  }
+  await signInAsAdmin()
+  await page.waitForURL(url + 'admin/depts')
+  await page.locator('.dm-toolbar').waitFor()
+  assert.equal(await page.title(), '科室管理 · 智能导诊')
+  assert.ok(!state.calls.includes('GET /api/records/sessions'))
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
+    .some(entry => /\/(Chat|HospitalGuide)-/.test(entry.name))), false)
+  await page.locator('.a-side__user-btn').click()
+  await page.getByText('退出登录', { exact: true }).click()
+  await page.getByRole('button', { name: '退出', exact: true }).click()
+  await page.waitForURL(url + 'login')
+  await page.locator('.p-login[open]').waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('token')), null)
+  // 与患者相同的首页「预约挂号」入口。后台账号不应进入对话或携带所选部位。
+  state.calls.length = 0
+  await page.getByRole('button', { name: '关闭登录窗口' }).click()
+  await page.waitForURL(url)
+  await page.getByRole('button', { name: '选择脚部' }).click()
+  await page.getByRole('banner').getByRole('link', { name: '预约挂号' }).click()
+  await signInAsAdmin()
+  await page.waitForURL(url + 'admin/dashboard')
+  await page.locator('.a-side').waitFor()
+  assert.equal(await page.title(), '数据看板 · 智能导诊')
+  assert.equal(await page.locator('.mast,.desk,.p-login').count(), 0)
+  assert.ok(!state.calls.some(key => /\/api\/(chat|records)\//.test(key)))
+  await endCase(state)
+}
+
+// 直接点击人体轮廓，不能只验证标签按钮。三维图与静态图共用同一组全身坐标。
+async function figureZoom(browser, url, mobile, noGPU) {
+  const state = await openPage(browser, url, mobile ? 390 : 1265, mobile ? 844 : 712, noGPU)
+  const { page } = state
+  const stage = page.locator('.landing .figure-stage')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.locator(noGPU ? '.no-model .body-poster' : '.figure-stage canvas:not(.preparing)').waitFor()
+  const paint = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  const tap = async (x, y, zone) => {
+    const rect = await stage.boundingBox()
+    const dx = rect.x + rect.width * (rect.width < 540 ? 0.5 : 0.46) + x * rect.height / 18.45
+    const dy = rect.y + rect.height * (0.5 - (y + 0.12) / 18.45)
+    if (mobile) await page.touchscreen.tap(dx, dy)
+    else await page.mouse.click(dx, dy)
+    await page.locator('.figure-stage[data-zone="' + zone + '"]').waitFor()
+    await paint()
+  }
+  await paint()
+  await tap(0.1, 7.44, 'head')
+  if (!mobile) {
+    const pins = await stage.locator('.site-pin:visible span').evaluateAll(elements =>
+      elements.map(el => el.getBoundingClientRect().toJSON())
+    )
+    assert.equal(pins.length, 6)
+    const bounds = await stage.boundingBox()
+    assert.ok(pins.every(rect => rect.y >= bounds.y && rect.bottom <= bounds.y + bounds.height &&
+      rect.x >= bounds.x && rect.right <= bounds.x + bounds.width), '头部标签应随镜头重排')
+    assert.ok(pins.every((rect, i) => pins.slice(i + 1).every(other =>
+      rect.top >= other.bottom || rect.bottom <= other.top || rect.left >= other.right || rect.right <= other.left
+    )), '头部标签不应重叠')
+  }
+  // 放大后直接点击眼睛。点击左侧标签可退一级，Escape 返回全身。
+  const box = await stage.boundingBox()
+  const scale = Math.min(box.height / 3.12, box.width / (mobile ? 3.06 : 3.65))
+  const eyeX = box.x + box.width * (mobile ? 0.5 : 0.46) + 0.56 * scale
+  const eyeY = box.y + box.height / 2 - 0.40 * scale
+  if (mobile) await page.touchscreen.tap(eyeX, eyeY)
+  else await page.mouse.click(eyeX, eyeY)
+  await page.locator('.figure-stage[data-zone="eye"]').waitFor()
+  assert.equal(await button('眼部').getAttribute('aria-pressed'), 'true')
+  if (!mobile) {
+    await button('定位嘴唇').click()
+    assert.equal(await stage.getAttribute('data-zone'), 'mouth')
+  }
+  await button('返回头部').click()
+  await page.keyboard.press('Escape')
+  await button('选择脚部').waitFor()
+  await paint()
+  await tap(-1.24, -8.37, 'foot')
+  await button('全部部位').click()
+  await paint()
+  await tap(1.49, -8.37, 'foot')
+  if (mobile) await button('脚趾').click()
+  else await button('定位脚趾').click()
+  assert.equal(await stage.getAttribute('data-zone'), 'toes')
+  assert.deepEqual(state.calls, [])
+  await page.getByRole('banner').getByRole('link', { name: '预约挂号' }).click()
+  await page.locator('.p-login[open]').waitFor()
+  assert.match(await page.locator('.gate-lead').innerText(), /脚趾/)
+  await signIn(page)
+  assert.equal(await page.locator('.p-composer__input').inputValue(), '脚趾不舒服。')
+  assert.equal(state.message, undefined)
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/chat/message')),
+    page.locator('.p-composer__send').click()
+  ])
+  assert.deepEqual(state.message, { content: '脚趾不舒服。', parts: ['脚'] })
+  await endCase(state)
+}
+
+// 使用正常动效的真实滚动与旋转，不能只在 reduced-motion 下验收最终静态帧。
+async function motion(browser, url) {
+  const state = await openPage(browser, url, 1440, 900, false, '')
+  const { page } = state
+  const button = name => page.getByRole('button', { name, exact: true })
+  // 竖屏平板上，手部等靠近边缘的标注也必须完整显示。
+  await page.setViewportSize({ width: 834, height: 1112 })
+  await page.locator('.figure-stage canvas:not(.preparing)').waitFor()
+  for (const label of ['手臂', '头部', '腿部', '脚部', '腰背']) {
+    await button('选择' + label).click()
+    await page.waitForFunction(() => {
+      const stage = document.querySelector('.figure-stage').getBoundingClientRect()
+      return Array.from(document.querySelectorAll('.site-pin')).every(pin => {
+        const b = pin.getBoundingClientRect()
+        return (
+          !b.width ||
+          (b.left >= stage.left && b.right <= stage.right && b.top >= stage.top && b.bottom <= stage.bottom)
+        )
+      })
+    })
+  }
+  await button('全部部位').click()
+  await button('正面').click()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const canvas = page.locator('.figure-stage canvas:not(.preparing)')
+  await canvas.waitFor()
+  const rect = await canvas.boundingBox()
+  const y = rect.y + rect.height * 0.45
+  await page.mouse.move(rect.x + rect.width * 0.27, y)
+  await page.mouse.down()
+  await page.mouse.move(rect.x + rect.width * 0.76, y, { steps: 8 })
+  await page.mouse.up()
+  await button('放大腰背').waitFor()
+  assert.equal(await button('背面').getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.locator('.zoomed').count(), 0, '拖动不应误选部位')
+  await button('正面').click()
+  await button('放大躯干').click()
+  await button('腹部').click()
+  await button('上腹').click()
+  await page.getByRole('heading', { name: '上腹' }).waitFor()
+
+  await page.setViewportSize({ width: 1920, height: 920 })
+  const header = page.getByRole('banner')
+  await header.getByRole('link', { name: '预约挂号' }).click()
+  await page.locator('.p-login[open]').waitFor()
+  assert.match(await page.locator('.gate-lead').innerText(), /上腹/)
+  await button('关闭登录窗口').click()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await button('全部部位').click()
+  await page.mouse.move(4, 4)
+
+  const panels = page.locator('.stories')
+  await panels.scrollIntoViewIfNeeded()
+  await panels.locator('.progress-line').waitFor()
+  const showing = await panels.locator('[aria-expanded=true]').getAttribute('aria-label')
+  await page.waitForFunction(
+    name => document.querySelector('.stories [aria-expanded=true]')?.getAttribute('aria-label') !== name,
+    showing
+  )
+  await button('02 对话挂号').focus()
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await button('03 院内带路').getAttribute('aria-expanded'), 'true')
+  await page.keyboard.press('Tab')
+
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844]
+  ]) {
+    await page.setViewportSize({ width, height })
+    const art = page.locator('.painting')
+    const setTop = async percent =>
+      art.evaluate((el, p) => {
+        scrollTo(0, scrollY + el.getBoundingClientRect().top - innerHeight * p)
+      }, percent)
+    const wipe = async (min, max) =>
+      page.waitForFunction(
+        ([lo, hi]) => {
+          const root = document.querySelector('#visit-clinic')
+          const at = parseFloat(root.style.getPropertyValue('--wipe'))
+          return at >= lo && at <= hi
+        },
+        [min, max]
+      )
+    await setTop(0.83)
+    await wipe(0, 40)
+    await setTop(0.49)
+    await wipe(30, 90)
+    const [grey, color] = await art.locator('img').evaluateAll(images =>
+      images.map(el => {
+        const { x, y, width, height } = el.getBoundingClientRect()
+        return {
+          x,
+          y,
+          width,
+          height,
+          filter: getComputedStyle(el).filter,
+          clip: getComputedStyle(el).clipPath
+        }
+      })
+    )
+    assert.match(grey.filter, /grayscale/)
+    assert.notEqual(grey.clip, 'none')
+    assert.notEqual(color.clip, 'none')
+    for (const key of ['x', 'y', 'width', 'height']) assert.equal(grey[key], color[key])
+    await setTop(-0.19)
+    await wipe(99, 100)
+    await setTop(0.83)
+    await wipe(0, 40)
+    const journey = page.locator('.journey')
+    const show = async fraction =>
+      journey.evaluate((el, at) => {
+        const b = el.getBoundingClientRect()
+        scrollTo(0, scrollY + b.top + at * (b.height - innerHeight))
+      }, fraction)
+    await show(0.5)
+    await page.waitForFunction(() => {
+      const lines = document.querySelectorAll('.journey li')
+      return (
+        +lines[2].style.getPropertyValue('--clarity') === 1 &&
+        +lines[4].style.getPropertyValue('--clarity') === 0
+      )
+    })
+    assert.equal(
+      await page.locator('.journey-display').evaluate(el => getComputedStyle(el).position),
+      'sticky'
+    )
+    await show(0.98)
+    await page.waitForFunction(
+      () => +document.querySelector('.journey-cta').style.getPropertyValue('--clarity') > 0.8
+    )
+    await show(0.27)
+    await button('跳过流程动画').focus()
+    await page.keyboard.press('Enter')
+    assert.ok(await page.locator('.journey-cta button').evaluate(el => document.activeElement === el))
+    assert.equal(await page.locator('dialog[open]').count(), 0)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
+  assert.deepEqual(state.calls, [])
+  await endCase(state)
 }
 
 async function explore(browser, url, noGPU) {
   const state = await openPage(browser, url, 390, 844, noGPU)
   const { page } = state
-  // 首页不应下载 Three，连正常的游客预览也不访问受保护的科室接口。
+  // 游客始终从首页进入示意院区，不读取登录后科室接口。
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
-    .some(entry => /\/(viewer|three-core|three-renderer)-/.test(entry.name))), false)
-  const launcher = page.getByRole('button', { name: '3D 医院导览' })
+    .some(entry => /\/(viewer|HospitalGuide)-/.test(entry.name))), false)
   if (noGPU) {
-    // 导览入口适配原有的手机顶栏和桌面就诊进度，不能压住原有操作。
-    for (const [width, height] of [[320, 568], [390, 844], [560, 360], [768, 600], [1024, 768], [1440, 900]]) {
-      await page.setViewportSize({ width, height })
-      await launcher.click({ trial: true })
-      const collisions = await launcher.evaluate(el => {
-        const a = el.getBoundingClientRect()
-        return Array.from(document.querySelectorAll('.p-chat__topbar > *, .p-steps--top .p-steps__item'))
-          .filter(other => {
-            const b = other.getBoundingClientRect()
-            return b.width && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
-          }).map(other => other.innerText || other.getAttribute('aria-label'))
-      })
-      assert.deepEqual(collisions, [], width + 'px 的 3D 医院入口遮挡了原有操作')
-    }
-    await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(url + '#hospital-demo')
     await page.locator('.p-scene__fallback').waitFor()
     await closeGuide(page)
@@ -138,17 +765,8 @@ async function explore(browser, url, noGPU) {
     await page.locator('.p-scene__fallback').waitFor()
     await closeGuide(page)
     await page.waitForURL(url)
-    await page.locator('.p-studio__starter').first().click()
-    const input = page.locator('.p-composer__input')
-    const draft = await input.inputValue()
-    await launcher.click()
-    await page.locator('.p-scene__fallback').waitFor()
-    assert.equal(page.url(), url + '#hospital')
-    await page.goBack()
-    await page.locator('dialog.p-hospital').waitFor({ state: 'detached' })
-    assert.equal(await input.inputValue(), draft)
   }
-  await launcher.click()
+  await openGuide(page)
   if (noGPU) {
     await page.getByRole('region', { name: '楼层索引' }).getByText('消化内科').click()
   } else {
@@ -234,41 +852,36 @@ async function explore(browser, url, noGPU) {
     assert.equal(await page.locator('.p-walk').count(), 0)
     assert.equal(await page.locator('.p-hospital__transfer [aria-pressed="true"]').innerText(), '门诊楼2F')
     await button('近看科室').click()
-    const lost = await canvas.evaluate(el => {
-      const extension = el.getContext('webgl2').getExtension('WEBGL_lose_context')
-      extension?.loseContext()
-      return !!extension
-    })
+    const lost = await loseWebGL(canvas)
     if (lost) await page.locator('.p-scene__fallback').waitFor()
   }
   assert.equal(await page.locator('.p-hospital__title h3').innerText(), '消化内科')
   assert.match(await page.locator('.p-hospital__title p').innerText(), /2 层/)
   await closeGuide(page)
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '3D 医院导览')
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '打开菜单')
   assert.deepEqual(state.calls, [])
   await endCase(state)
 }
 
 async function consultationWithCard(browser, url, width, height) {
-  const state = await openPage(browser, url, width, height)
+  const state = await openPage(browser, url, width, height, false, 'chat')
   const { page } = state
+  await page.waitForURL(u => u.pathname === '/login' && u.searchParams.get('redirect') === '/chat')
+  assert.deepEqual(state.calls, [])
+  await signIn(page)
   const send = page.locator('.p-composer__send')
   const input = page.locator('.p-composer__input')
   assert.ok(await send.isDisabled())
-  await page.locator('.p-studio__starter').first().click()
-  await page.locator('.p-studio__times button').first().click()
-  const draft = await input.inputValue()
-  assert.ok(draft.length)
-  await send.click()
-  await page.locator('#u').fill('test_user')
-  await page.locator('#p').fill('test_input')
-  await page.locator('.p-login__submit').click()
-  await page.locator('.p-login').waitFor({ state: 'detached' })
-  assert.equal(await input.inputValue(), draft)
+  assert.ok(await input.isEnabled())
+  await page.getByRole('button',{name:'饭后胃胀',exact:true}).click()
+  await page.getByRole('button',{name:'持续时间'}).click()
+  await page.getByRole('button',{name:'今天开始'}).click()
+  assert.equal(await input.inputValue(), '饭后胃胀')
   assert.ok(!state.calls.includes('POST /api/chat/message'))
   await send.click()
   assert.equal(await page.locator('.p-card__alert').innerText(), '测试提醒')
   assert.equal(await page.locator('dialog.p-hospital').count(), 0)
+  assert.deepEqual(state.message, { content: '饭后胃胀，今天开始。', parts: ['胃'] })
   const locations = page.locator('.p-bar__name small')
   await locations.first().waitFor()
   assert.deepEqual(await locations.allTextContents(), directory.slice(0, 3).map(d => d.location))
@@ -279,14 +892,14 @@ async function consult(browser, url, width, height) {
   const state = await consultationWithCard(browser, url, width, height)
   const { page } = state
   state.failDirectory = true
-  await page.getByRole('button', { name: '3D 医院导览' }).click()
+  await openGuide(page)
   const previewButton = page.getByRole('button', { name: '查看演示院区' })
   await previewButton.waitFor()
   await page.getByRole('button', { name: '重新加载', exact: true }).click()
   await page.locator('.p-hospital__title').waitFor()
   await closeGuide(page)
   state.failDirectory = true
-  await page.getByRole('button', { name: '3D 医院导览' }).click()
+  await openGuide(page)
   await previewButton.waitFor()
   const beforeDemo = state.calls.length
   await previewButton.click()
@@ -403,6 +1016,19 @@ let browser
 try {
   const url = server.resolvedUrls.local[0]
   browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' })
+  await adminEntry(browser, url)
+  for (const mobile of [false, true]) {
+    for (const noGPU of [false, true]) await figureZoom(browser, url, mobile, noGPU)
+  }
+  console.log('✓ 正常渲染与无 WebGL、桌面与触控、头部放大、眼部拾取、双脚近景及细分草稿')
+  await patientSignup(browser, url)
+  await workspace(browser, url)
+  console.log('✓ 统一登录、患者注册、按角色分流、跨标签页登录与退出、七种尺寸、部位带入及纯文本发送')
+  await visit(browser, url, false)
+  await visit(browser, url, true)
+  console.log('✓ 首页选区、症状连线、草稿、档案开关、图集、急诊楼、真实目录覆盖、记录鉴权及回放')
+  await motion(browser, url)
+  console.log('✓ 人体旋转与细分部位、卡片轮播、双层着色回退、流程滚动与键盘跳过')
   await explore(browser, url, false)
   await explore(browser, url, true)
   console.log('✓ 游客预览、双楼旋转、摇杆、自动带路、点击厅门叫梯、手动乘梯至 12F、到达后跨楼接续、光照、无 WebGL 和渲染中断')

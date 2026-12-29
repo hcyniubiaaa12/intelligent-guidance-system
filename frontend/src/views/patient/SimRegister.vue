@@ -1,148 +1,147 @@
 <template>
-  <div class="patient-root p-reg">
-    <header class="p-reg__topbar">
-      <button type="button" class="p-reg__back" @click="backToChat">
-        <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg>
-        返回对话
-      </button>
-      <h1>{{ done ? '挂号凭条' : mode === 'modify' ? '修改科室' : '挂号' }}</h1>
-      <button v-if="!loading && !error && (done || depts.length)" type="button"
-        class="p-map-link p-reg__map" aria-haspopup="dialog" :disabled="submitting" @click="openGuide">
-        <LocationMark />3D 位置
-      </button>
-    </header>
-
-    <nav class="p-steps p-reg__steps" aria-label="就诊进度">
-      <template v-for="(s, i) in GUIDE_STEPS" :key="s.n">
-        <span v-if="i" class="p-steps__link p-steps__link--done" aria-hidden="true" />
-        <span class="p-steps__item" :class="`p-steps__item--${stepState(s.n, stepOpts)}`"
-          :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined">
-          <span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>
-          {{ s.label }}
-        </span>
-      </template>
-    </nav>
-
-    <main ref="bodyEl" class="p-reg__body" :aria-busy="loading">
-      <p v-if="loading" class="p-empty" role="status">
-        {{ mode === 'unknown' ? '正在核对挂号状态…' : '正在加载科室…' }}
-      </p>
-
-      <section v-else-if="error" class="p-error p-reg__tip" role="alert">
-        <p>{{ error.message }}</p>
-        <button v-if="error.retry" type="button" class="p-error__retry" @click="init">
-          {{ error.retry }}
+  <div class="p-reg consult-page">
+    <div class="consult-layout">
+      <header class="p-reg__topbar site-ui">
+        <button type="button" class="reg-back" :disabled="submitting" aria-label="返回对话" @click="backToChat">
+          <Icon name="ArrowLeft" size="20" /><span>返回对话</span>
         </button>
-        <button v-else type="button" class="p-error__retry" @click="backToChat">返回对话</button>
-      </section>
-
-      <section v-else-if="done" class="p-card p-reg__done">
-        <div class="p-reg__passhead">
-          <span class="p-reg__passbadge" role="status">
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M20 6 9 17l-5-5"/>
-            </svg>
-            {{ justModified ? '科室修改成功' : '已挂号' }}
+        <TitleReveal :rows="[done ? '挂号凭条' : mode === 'modify' ? '修改科室' : '确认就诊科室']"/>
+        <button v-if="!loading && !error && !!(done || depts.length)" type="button"
+          class="p-reg__map line-link" :disabled="submitting" aria-haspopup="dialog" @click="openGuide">
+          3D 位置 <Icon name="ArrowUpRight" size="17"/>
+        </button>
+      </header>
+      <nav class="p-steps p-reg__steps" aria-label="就诊进度">
+        <template v-for="(s, i) in GUIDE_STEPS" :key="s.n">
+          <span v-if="i" class="p-steps__link p-steps__link--done" aria-hidden="true" />
+          <span class="p-steps__item" :class="`p-steps__item--${stepState(s.n, stepOpts)}`"
+            :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined">
+            <span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>
+            {{ s.label }}
           </span>
-          <button type="button" class="p-reg__passcopy" aria-live="polite" @click="copyPass">
-            {{ copyLabel }}
+        </template>
+      </nav>
+
+      <div role="region" aria-label="挂号信息" ref="bodyEl" class="p-reg__body" :aria-busy="loading">
+        <p v-if="loading" class="p-empty" role="status">
+          {{ mode === 'unknown' ? '正在核对挂号状态…' : '正在加载科室…' }}
+        </p>
+
+        <section v-else-if="error" class="p-error p-reg__tip" role="alert">
+          <p>{{ error.message }}</p>
+          <button v-if="error.retry" type="button" class="p-error__retry" @click="init">
+            {{ error.retry }}
           </button>
-        </div>
-        <h2 class="p-card__dept">{{ booked.deptName || '就诊科室' }}</h2>
-        <dl class="p-reg__receipt">
-          <div v-if="booked.location"><dt>门诊位置</dt><dd>{{ booked.location }}</dd></div>
-          <div v-if="bookedSourceLabel"><dt>挂号方式</dt><dd>{{ bookedSourceLabel }}</dd></div>
-          <div><dt>登记状态</dt><dd>已登记，科室已锁定</dd></div>
-        </dl>
-        <p class="p-reg__note">这份凭条仅用于系统内演示，不能作为医院就诊凭证。</p>
-        <div class="p-reg__actions">
-          <button v-if="booked.sessionId" type="button" class="p-btn" @click="openSessionReplay">
-            查看本次就诊记录
-          </button>
-          <button type="button" class="p-btn p-btn--ghost" @click="startNewChat">开始新的咨询</button>
-        </div>
-      </section>
+          <button v-else type="button" class="p-error__retry" @click="backToChat">返回对话</button>
+        </section>
 
-      <section v-else-if="!depts.length" class="p-empty" role="status">
-        <p>暂时没有可挂号的科室。</p>
-        <button type="button" class="p-btn-outline" @click="init">重新加载</button>
-      </section>
-
-      <template v-else>
-        <div v-if="mode === 'modify'" class="p-reg__banner">
-          <h2>当前已代挂{{ currentBooked.deptName ? ' · ' + currentBooked.deptName : '' }}</h2>
-          <p>可修改一次，请选择其他科室。确认后将无法再次修改。</p>
-        </div>
-        <div v-else class="p-reg__guide">
-          <h2>确认就诊科室</h2>
-          <p>确认后无法更改科室。本次登记仅用于系统内演示。</p>
-        </div>
-
-        <section v-for="group in groups" :key="group.id" class="p-reg__section">
-          <button v-if="group.collapsible" type="button" class="p-reg__morebtn"
-            aria-controls="reg-other" :aria-expanded="otherExpanded" @click="otherExpanded = !otherExpanded">
-            <span>其他门诊科室（{{ otherDepts.length }}）</span>
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-          <h3 v-else class="p-reg__label">{{ group.id === 'recommended' ? '导诊建议' : '门诊科室' }}</h3>
-
-          <div v-show="!group.collapsible || otherExpanded" :id="'reg-' + group.id" class="p-reg__options">
-            <div v-if="group.id === 'other' && otherDepts.length > 5" class="p-reg__searchbar">
+        <section v-else-if="done" class="p-card p-reg__done">
+          <div class="p-reg__passhead">
+            <span class="p-reg__passbadge" role="status">
               <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+                <path d="M20 6 9 17l-5-5"/>
               </svg>
-              <input v-model="keyword" type="text" class="p-reg__searchin"
-                placeholder="搜索科室名称或位置" aria-label="搜索其他科室" />
-              <button v-if="keyword" type="button" class="p-reg__searchclr"
-                aria-label="清空搜索" @click="keyword = ''">×</button>
-            </div>
-
-            <div v-if="!group.items.length" class="p-reg__nohit">
-              <span>没有匹配的科室</span>
-              <button type="button" class="p-btn-outline" @click="keyword = ''">清空搜索</button>
-            </div>
-
-            <div v-else class="p-deptlist">
-              <button v-for="d in group.items" :key="d.id" type="button" class="p-dept"
-                :class="{ 'p-dept--on': d.id === selected?.id }" :aria-pressed="d.id === selected?.id"
-                :disabled="submitting" @click="selected = d">
-                <span class="p-dept__c" aria-hidden="true"></span>
-                <span class="p-dept__info">
-                  <span class="p-reg__depthead">
-                    <span class="p-dept__name">{{ d.name }}</span>
-                    <span v-if="mode === 'modify' && d.id === currentBooked.deptId"
-                      class="p-dept__hint p-dept__hint--alt">当前已挂</span>
-                    <span v-else-if="d.id === recMeta.recDeptId" class="p-dept__hint">推荐</span>
-                    <span v-else-if="group.id === 'recommended'" class="p-dept__hint p-dept__hint--alt">
-                      备选 {{ recRank(d.id) }}
-                    </span>
-                  </span>
-                  <span v-if="d.location" class="p-dept__loc">{{ d.location }}</span>
-                  <span v-if="d.intro" class="p-dept__intro">{{ d.intro }}</span>
-                </span>
-              </button>
-            </div>
+              {{ justModified ? '科室修改成功' : '已挂号' }}
+            </span>
+            <button type="button" class="p-reg__passcopy" aria-live="polite" @click="copyPass">
+              {{ copyLabel }}
+            </button>
+          </div>
+          <h2 class="p-card__dept">{{ booked.deptName || '就诊科室' }}</h2>
+          <dl class="p-reg__receipt">
+            <div v-if="booked.location"><dt>门诊位置</dt><dd>{{ booked.location }}</dd></div>
+            <div v-if="bookedSourceLabel"><dt>挂号方式</dt><dd>{{ bookedSourceLabel }}</dd></div>
+            <div><dt>登记状态</dt><dd>已登记，科室已锁定</dd></div>
+          </dl>
+          <p class="p-reg__note">这份凭条仅用于系统内演示，不能作为医院就诊凭证。</p>
+          <div class="p-reg__actions">
+            <button v-if="booked.sessionId" type="button" class="p-btn" @click="openSessionReplay">
+              查看本次就诊记录
+            </button>
+            <button type="button" class="p-btn p-btn--ghost" @click="startNewChat">开始新的咨询</button>
           </div>
         </section>
-      </template>
-    </main>
 
-    <div v-if="!done && !error && !loading && depts.length" class="p-reg__dock">
-      <div class="p-reg__dockinfo" aria-live="polite">
-        <template v-if="selected">
-          <div class="p-reg__dockmain">
-            <span>已选科室</span>
-            <strong>{{ selected.name }}</strong>
-            <span v-if="selected.location" class="p-reg__dockloc">{{ selected.location }}</span>
+        <section v-else-if="!depts.length" class="p-empty" role="status">
+          <p>暂时没有可挂号的科室。</p>
+          <button type="button" class="p-btn-outline" @click="init">重新加载</button>
+        </section>
+
+        <template v-else>
+          <div v-if="mode === 'modify'" class="p-reg__banner">
+            <h2>当前已代挂{{ currentBooked.deptName ? ' · ' + currentBooked.deptName : '' }}</h2>
+            <p>可修改一次，请选择其他科室。确认后将无法再次修改。</p>
           </div>
-          <p v-if="submitState.hint" id="p-reg-submit-hint" class="p-reg__hint">{{ submitState.hint }}</p>
+          <div v-else class="p-reg__guide">
+            <p>确认后无法更改科室。本次登记仅用于系统内演示。</p>
+          </div>
+
+          <section v-for="group in groups" :key="group.id" class="p-reg__section">
+            <button v-if="group.collapsible" type="button" class="p-reg__morebtn"
+              aria-controls="reg-other" :aria-expanded="otherExpanded" @click="otherExpanded = !otherExpanded">
+              <span>其他门诊科室（{{ otherDepts.length }}）</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <h2 v-else class="p-reg__label">{{ group.id === 'recommended' ? '导诊建议' : '门诊科室' }}</h2>
+
+            <div v-show="!group.collapsible || otherExpanded" :id="'reg-' + group.id" class="p-reg__options">
+              <div v-if="group.id === 'other' && otherDepts.length > 5" class="p-reg__searchbar">
+                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+                </svg>
+                <input v-model="keyword" type="text" class="p-reg__searchin"
+                  placeholder="搜索科室名称或位置" aria-label="搜索其他科室" />
+                <button v-if="keyword" type="button" class="p-reg__searchclr"
+                  aria-label="清空搜索" @click="keyword = ''">×</button>
+              </div>
+
+              <div v-if="!group.items.length" class="p-reg__nohit">
+                <span>没有匹配的科室</span>
+                <button type="button" class="p-btn-outline" @click="keyword = ''">清空搜索</button>
+              </div>
+
+              <div v-else class="p-deptlist">
+                <button v-for="d in group.items" :key="d.id" type="button" class="p-dept"
+                  :class="{ 'p-dept--on': d.id === selected?.id }" :aria-pressed="d.id === selected?.id"
+                  :disabled="submitting" @click="selected = d">
+                  <span class="p-dept__c" aria-hidden="true"></span>
+                  <span class="p-dept__info">
+                    <span class="p-reg__depthead">
+                      <span class="p-dept__name">{{ d.name }}</span>
+                      <span v-if="mode === 'modify' && d.id === currentBooked.deptId"
+                        class="p-dept__hint p-dept__hint--alt">当前已挂</span>
+                      <span v-else-if="d.id === recMeta.recDeptId" class="p-dept__hint">推荐</span>
+                      <span v-else-if="group.id === 'recommended'" class="p-dept__hint p-dept__hint--alt">
+                        备选 {{ recRank(d.id) }}
+                      </span>
+                    </span>
+                    <span v-if="d.location" class="p-dept__loc">{{ d.location }}</span>
+                    <span v-if="d.intro" class="p-dept__intro">{{ d.intro }}</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
         </template>
-        <span v-else>请先选择科室</span>
       </div>
-      <button type="button" class="p-btn p-reg__dockbtn" :disabled="submitState.disabled"
-        :aria-describedby="submitState.hint ? 'p-reg-submit-hint' : undefined" @click="submit">
-        {{ submitState.label }}
-      </button>
+
+      <div v-if="!done && !error && !loading && depts.length" class="p-reg__dock">
+        <div class="p-reg__dockinfo" aria-live="polite">
+          <template v-if="selected">
+            <div class="p-reg__dockmain">
+              <span>已选科室</span>
+              <strong>{{ selected.name }}</strong>
+              <span v-if="selected.location" class="p-reg__dockloc">{{ selected.location }}</span>
+            </div>
+            <p v-if="submitState.hint" id="p-reg-submit-hint" class="p-reg__hint">{{ submitState.hint }}</p>
+          </template>
+          <span v-else>请先选择科室</span>
+        </div>
+        <button type="button" class="p-btn p-reg__dockbtn" :disabled="submitState.disabled"
+          :aria-describedby="submitState.hint ? 'p-reg-submit-hint' : undefined" @click="submit">
+          {{ submitState.label }}
+        </button>
+      </div>
     </div>
     <HospitalGuide v-if="guide" v-bind="guide" @close="guide = null" />
   </div>
@@ -150,7 +149,7 @@
 
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { listDepts, confirmRegister, modifyRegister, getRegisterStatus } from '../../api/chat'
 import { useChatStore } from '../../stores/chat'
 import { copyToClipboard } from '../../utils/clipboard'
@@ -162,8 +161,8 @@ import {
   registerSourceLabel
 } from '../../utils/registerState'
 import { GUIDE_STEPS, stepState } from '../../utils/guideStage'
-import LocationMark from '../../components/patient/LocationMark.vue'
-import '../../styles/patient.css'
+import TitleReveal from '../../components/patient/visit/TitleReveal.vue'
+import { Icon } from '../../components/patient/visit/Icon'
 
 const HospitalGuide = defineAsyncComponent(() => import('../../components/patient/HospitalGuide.vue'))
 const guide = ref(null)
@@ -347,18 +346,21 @@ async function submit() {
 function openSessionReplay() {
   chat.reset()
   if (booked.value?.sessionId) chat.requestReplay(booked.value.sessionId)
-  router.push('/')
+  router.replace('/chat')
 }
 
 function startNewChat() {
   chat.reset()
-  router.push('/')
+  router.replace('/chat')
 }
 
 function backToChat() {
   if (done.value) openSessionReplay()
-  else router.push('/')
+  else router.replace('/chat')
 }
+
+// 提交期间避免经站点导航中断确认结果，授权过期仍按原路径返回登录。
+onBeforeRouteLeave(to => !submitting.value || to.name === 'login')
 
 watch(recordId, init, { immediate: true })
 onBeforeUnmount(() => {
@@ -368,38 +370,51 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.p-reg {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  height: 100dvh;
-  background: var(--stage-aura), var(--stage);
-  overflow-wrap: anywhere;
-}
-.p-reg svg {
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.9;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.p-reg__topbar,
-.p-reg__body,
-.p-reg__dock {
-  padding-inline: max(18px, env(safe-area-inset-left), (100% - 680px) / 2)
-                  max(18px, env(safe-area-inset-right), (100% - 680px) / 2);
-}
+.p-reg { overflow-wrap: anywhere; }
 .p-reg__topbar {
-  flex: none;
-  display: grid;
+  grid-area: heading;
+  display: flex;
+  justify-content: space-between;
   align-items: center;
-  grid-template-columns: 1fr auto 1fr;
-  padding-top: max(12px, env(safe-area-inset-top));
+  gap: 12px;
+  padding-bottom: clamp(12px, 2vh, 24px);
+  border-bottom: 1px solid var(--line);
 }
-.p-reg__map { justify-self: end; min-height: 44px; margin-left: auto; }
-.p-reg__topbar h1 { font-size: 18px; font-weight: 650; }
-.p-reg__back, .p-reg__morebtn, .p-reg__passcopy, .p-reg__searchclr {
+.p-reg__topbar .reg-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 14px;
+  min-height: 44px;
+  color: var(--ink-2);
+}
+.p-reg__topbar .reg-back:hover { color: var(--bronze); }
+@media (max-width: 600px) {
+  .reg-back span { display: none; }
+  .p-reg__topbar .reg-back { width: 32px; }
+}
+.p-reg__topbar .display { font-size: clamp(23px, 3vw, 46px); letter-spacing: .07em; }
+.p-reg__map { white-space: nowrap; min-height: 44px; }
+.p-reg__steps { grid-area: progress; justify-content: center; width: 100%; padding-inline: 0; }
+@media (min-width: 961px) {
+  .p-reg__steps { min-height: 56px; }
+}
+
+
+.p-reg__body .p-dept { background: var(--ivory); box-shadow: none; border-color: var(--line); }
+.p-reg__body .p-dept--on {
+  border-color: var(--navy);
+  box-shadow: inset 0 0 0 1px var(--navy);
+}
+.p-reg__body .p-dept__name { font-size: 17px; font-weight: 520; letter-spacing: .045em; }
+.p-reg__body .p-dept__loc { margin-top: 5px; font-weight: 390; }
+.p-reg__body .p-dept__hint { font-weight: 510; }
+.p-reg__body .p-reg__done { box-shadow: none; }
+.p-reg__dock .p-btn,
+.p-reg__actions .p-btn { border-radius: var(--r-full); letter-spacing: .07em; font-weight: 510; }
+.p-reg__morebtn svg { stroke: currentColor; stroke-width: 1.9; fill: none; }
+.p-reg__morebtn, .p-reg__passcopy, .p-reg__searchclr {
   display: inline-flex;
   gap: 4px;
   align-items: center;
@@ -413,20 +428,20 @@ onBeforeUnmount(() => {
   font-weight: 550;
   cursor: pointer;
 }
-.p-reg__back { justify-self: start; color: var(--ink-2); }
-.p-reg__back:hover, .p-reg__morebtn:hover, .p-reg__passcopy:hover { color: var(--leaf); }
+.p-reg__morebtn:hover, .p-reg__passcopy:hover { color: var(--leaf); }
 .p-reg__body {
-  flex: 1;
+  grid-area: dialogue;
+  padding-right: 7px;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-block: clamp(16px, 4vh, 42px) max(24px, env(safe-area-inset-bottom));
+  padding-block: 12px max(18px, env(safe-area-inset-bottom));
 }
 .p-reg__body > * { animation: p-arrive .26s var(--ease-out); }
 .p-reg__tip { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
 .p-reg__tip p { flex: 1 1 230px; }
 .p-reg__tip button { margin: 0; min-height: 44px; }
-.p-reg__guide h2, .p-reg__banner h2 { font-size: 26px; line-height: 1.45; }
+.p-reg__banner h2 { font-size: 20px; line-height: 1.45; font-weight: 510; }
 .p-reg__guide p, .p-reg__banner p, .p-reg__note {
   font-size: 14px;
   color: var(--ink-2);
@@ -434,7 +449,7 @@ onBeforeUnmount(() => {
   margin-top: 8px;
 }
 .p-reg__section { margin-top: 22px; }
-.p-reg__label { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
+.p-reg__label { font-size: 15px; font-weight: 460; color: var(--copper); letter-spacing: .1em; margin-bottom: 12px; }
 .p-reg__morebtn {
   width: 100%;
   justify-content: space-between;
@@ -470,12 +485,11 @@ onBeforeUnmount(() => {
 .p-reg__nohit { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 14px; }
 
 .p-reg__dock {
-  flex: none;
+  grid-area: actions;
   display: flex;
   align-items: center;
   gap: 16px;
   padding-block: 16px max(16px, env(safe-area-inset-bottom));
-  background: var(--surface-glass-strong);
   border-top: 1px solid var(--line);
 }
 .p-reg__dockinfo {
@@ -503,22 +517,20 @@ onBeforeUnmount(() => {
 .p-reg__receipt dt { flex: none; color: var(--ink-2); }
 .p-reg__receipt dd { margin: 0; font-weight: 600; text-align: end; }
 .p-reg__actions { margin-top: 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 767px) {
-  .p-reg__topbar { padding-top: max(4px, env(safe-area-inset-top)); }
-  .p-reg__body { padding-top: 16px; }
-  .p-reg__guide h2, .p-reg__banner h2 { font-size: 23px; }
+@media (max-width: 960px) {
+  .p-reg__topbar { padding: 7px 0; border-bottom: 0; }
+  .p-reg__body { padding: 8px 0 14px; }
+  .p-reg__topbar .display { font-size: clamp(21px, 5.8vw, 29px); }
 }
 @media (max-width: 600px) {
-  .p-reg__back { font-size: 13px; gap: 0; }
   .p-reg__dock { flex-direction: column; align-items: stretch; gap: 12px; padding-block: 12px max(12px, env(safe-area-inset-bottom)); }
   .p-reg__dockbtn { width: 100%; }
   .p-reg__actions { grid-template-columns: 1fr; }
 }
 @media (max-height: 500px) {
-  .p-reg__topbar { padding-top: env(safe-area-inset-top); }
-  .p-reg__steps { padding-block: 0; }
+  .p-reg__topbar .display { font-size: 20px; }
   .p-reg__body { padding-top: 8px; }
-  .p-reg__guide h2, .p-reg__banner h2 { font-size: 20px; }
+  .p-reg__banner h2 { font-size: 18px; }
   .p-reg__guide p, .p-reg__banner p { margin-top: 4px; font-size: 13px; }
   .p-reg__section { margin-top: 10px; }
   .p-reg__label { margin-bottom: 6px; }
@@ -526,14 +538,8 @@ onBeforeUnmount(() => {
   .p-reg__dockbtn { min-width: 128px; width: auto; }
   .p-reg__dockloc { display: none; }
 }
-@media (min-width: 560px) and (max-height: 500px) {
-  .p-reg__topbar { display: flex; gap: 20px; }
-  .p-reg__steps {
-    align-self: flex-end;
-    min-height: 44px;
-    margin-top: -44px;
-    padding-right: max(18px, env(safe-area-inset-right), (100% - 680px) / 2);
-    pointer-events: none;
-  }
+@media (max-height: 500px) {
+  .p-reg__topbar { padding-bottom: 0; }
+  .p-reg__steps { min-height: 32px; padding: 0; }
 }
 </style>

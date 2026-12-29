@@ -194,7 +194,7 @@ async function onLogout() {
     await apiLogout()
   } finally {
     user.logout()
-    router.push('/login')
+    router.replace('/login')
     ElMessage.success('已退出登录')
   }
 }
@@ -238,12 +238,15 @@ const openGroups = ref({
 watch(
   () => route.path,
   (path) => {
+    if (!route.meta.requiresAdmin) return
+    document.title = (route.meta.title || '管理端') + ' · 智能导诊'
     for (const item of navs) {
       if (item.children && path.startsWith(item.path)) {
         openGroups.value[item.path] = true
       }
     }
-  }
+  },
+  { immediate: true }
 )
 
 function isGroupOpen(path) {
