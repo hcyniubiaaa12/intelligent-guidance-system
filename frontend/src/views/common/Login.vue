@@ -345,11 +345,12 @@ async function submit() {
   gap: .42em;
   line-height: 1.3;
   font-size: var(--brand-size);
-  font-weight: 750;
+  font-weight: 520;
+  letter-spacing: .095em;
   margin-bottom: var(--brand-gap);
 }
 .p-login__brand svg { width: 1.82em; height: 1.82em; }
-.p-login__head h1 { width: fit-content; margin-inline: auto; font-size: var(--title-size); font-weight: 750; line-height: 1.35; }
+.p-login__head h1 { width: fit-content; margin-inline: auto; font-size: var(--title-size); font-weight: 420; line-height: 1.4; letter-spacing: .12em; }
 .p-login .p-login__head h1:focus { outline: none; }
 .p-login__head p { font-size: 14px; color: var(--ink-2); margin-top: 6px; line-height: 1.5; }
 .p-login__fields, .p-login__extra, .p-login__field {
@@ -442,7 +443,9 @@ async function submit() {
   overflow: hidden;
   margin-top: var(--action-gap);
   min-height: calc(var(--input-size) + 4px);
-  border-radius: calc(var(--input-radius) + 3px);
+  border-radius: var(--r-full);
+  letter-spacing: .1em;
+  font-weight: 520;
   font-size: clamp(18px, 1.38vw, 22px);
 }
 .p-login__submit:not(:disabled):not(:hover) { background: var(--login-button); }

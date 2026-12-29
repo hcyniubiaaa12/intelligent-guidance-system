@@ -5,7 +5,7 @@
     @keydown.left.prevent="step($event, -1)" @keydown.right.prevent="step($event, 1)">
     <div class="p-tour__photos" aria-hidden="true">
       <img v-for="(slide, i) in slides" :key="slide.src" class="p-tour__image" :class="{ 'is-current': i === index }"
-        :src="slide.src" :fetchpriority="i === 0 ? 'high' : 'low'" alt="" width="2172" height="724" draggable="false"/>
+        :src="slide.src" :fetchpriority="i === 0 ? 'high' : 'low'" alt=""  draggable="false"/>
     </div>
     <div class="p-tour__caption" :aria-live="playing ? 'off' : 'polite'" aria-atomic="true">
       <div :key="index">
@@ -24,13 +24,13 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import guide from '../../assets/patient/login-guide-wide.webp'
-import conversation from '../../assets/patient/login-conversation-wide.webp'
-import records from '../../assets/patient/login-records-wide.webp'
+import guide from '../../assets/patient/visit/waterCare.webp'
+import conversation from '../../assets/patient/visit/cardsCare.webp'
+import records from '../../assets/patient/visit/spacesCare.webp'
 
 const props = defineProps({ editing: Boolean })
 const slides = [
-  { src: guide, title: '让就诊更有方向', text: '描述你的不适，找到合适的科室。' },
+  { src: guide, title: '出发前，先熟悉路线', text: '在 3D 医院里查看楼栋和楼层。' },
   { src: conversation, title: '从哪里不舒服说起', text: '选好部位，补充感受和持续时间。' },
   { src: records, title: '随时回看就诊记录', text: '在就诊记录里查看导诊建议和挂号信息。' }
 ]
@@ -109,7 +109,7 @@ function endSwipe(e) {
   pointer-events: none;
   z-index: -1;
 }
-.p-tour__photos { overflow: hidden; }
+.p-tour__photos { overflow: hidden; container-type: size; }
 .p-tour::after { content: ''; background: var(--login-shade); }
 .p-tour__image {
   position: absolute;
@@ -121,10 +121,21 @@ function endSwipe(e) {
   opacity: 0;
   transition: opacity .68s ease-in-out;
 }
+/* 后两张复用就诊指南与院内空间的三联图，分别对齐医生和候诊区。 */
+.p-tour__image:nth-child(2), .p-tour__image:nth-child(3) {
+  left: 50%;
+  top: 50%;
+  width: max(303cqw, 202cqh);
+  height: auto;
+  max-width: none;
+  transform: translate(-50%, -50%);
+}
+.p-tour__image:nth-child(2) { top: 26%; transform: translate(-50%, -26%); }
+.p-tour__image:nth-child(3) { transform: translate(-83.333%, -50%); }
 .p-tour__image.is-current { opacity: 1; }
 .p-tour__caption { text-shadow: var(--login-shadow-text); }
 .p-tour__caption > div { animation: p-arrive .42s var(--ease-out); }
-.p-tour__caption h2 { font-size: clamp(24px, 2.28vw, 35px); line-height: 1.35; }
+.p-tour__caption h2 { font-size: clamp(22px, 2.13vw, 34px); line-height: 1.45; font-weight: 500; letter-spacing: .08em; }
 .p-tour__caption p { margin-top: 7px; font-size: clamp(15px, 1.12vw, 18px); line-height: 1.6; }
 .p-tour__pager { display: flex; align-items: center; align-self: flex-start; margin-top: 7px; }
 .p-tour__dot {

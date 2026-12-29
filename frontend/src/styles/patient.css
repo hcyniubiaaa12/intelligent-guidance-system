@@ -1,59 +1,83 @@
 /* ============================================================
-   患者端「冬日冰瓷 · Spatial Porcelain & Otaru Ice」设计系统
+   患者端 · 预约与院区导览
    作用域：全部令牌仅定义在 .patient-root（严禁定义 :root），与管理端互不干扰。
    ============================================================ */
 
 .patient-root {
-  /* ---------- 1. 空间分层底色与磨砂玻璃 ---------- */
-  --bg: #EFF7FB;
-  --bg-subtle: #E2F0F6;
-  --stage: #FCFEFF;
-  --stage-aura: radial-gradient(ellipse 64% 67% at 98% 0%, rgba(122, 225, 232, .24), transparent 82%);
-  --stage-mobile-aura: radial-gradient(ellipse 95% 42% at 50% 59%, rgba(149, 224, 239, .22), transparent 90%);
-  --stage-fade: linear-gradient(180deg, rgba(252, 254, 255, 0) 0%, rgba(252, 254, 255, .92) 40%, #FCFEFF 100%);
-  --rail: #ECF7FC;
+  /* 仅患者端使用的院区配色、字体与响应式版心。 */
+  --navy: #0e2955;
+  --ivory: #faf4f1;
+  --paper: #f0e8e2;
+  --gold: #e2bf96;
+  --bronze: #956c4c;
+  --wire: #907461;
+  --sand: #d7b58b;
+  --muted: #536780;
+  --moon: #c1cee1;
+  --mist: #d8e0ec;
+  --cloud: #e4e9f2;
+  --focus-gold: #d7984c;
+  --copper: #805436;
+  --night: #05142e;
+  --mask-black: #000000;
+  --white: #ffffff;
+  --sky: #73b5e9;
+  --ease: cubic-bezier(.19,.76,.24,1);
+  --mast: clamp(80px, 10.65svh, 108px);
+  --strip: clamp(113px, 16.3svh, 166px);
+  --hero-margin: clamp(32px,4.71vw,126px);
+  --paper-margin: clamp(50px,6.92vw,152px);
+
+  /* ---------- 1. 底色与浮层 ---------- */
+  --bg: var(--paper);
+  --bg-subtle: #e9dfd7;
+  --stage: #fbf6f2;
+  --stage-aura: none;
+  --stage-mobile-aura: none;
+  --stage-fade: linear-gradient(180deg,transparent,var(--stage));
+  --rail: var(--ivory);
   /* 对话和侧栏共用可见视口；软键盘打开时由 Chat.vue 同步。 */
   --vv-height: 100vh;
   --vv-offset: 0px;
-  --surface: #FFFFFF;
-  --surface-soft: #F1F7FA;
-  --surface-hover: #E6F3F7;
-  --surface-glass: rgba(252, 254, 255, .82);
-  --surface-glass-strong: rgba(252, 254, 255, .94);
+  --surface: #fffcf9;
+  --surface-soft: #f7f0eb;
+  --surface-hover: #ece4de;
+  --surface-glass: #fffaf5dd;
+  --surface-glass-strong: #fffaf5f2;
 
-  /* ---------- 2. 墨色与可读性层级（冬衣墨黑 / 浅雾青灰） ---------- */
-  --ink: #11253C;
-  --ink-2: #455D73;
-  --ink-3: #586F83;
-  --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
-  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  /* ---------- 2. 墨色与可读性层级 ---------- */
+  --ink: #102d59;
+  --ink-2: #405676;
+  --ink-3: #52617a;
+  --sans: GuideLatin, GuideCN, 'PingFang SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif;
+  --ease-out: var(--ease);
 
   /* ---------- 3. 光学细线与描边 ---------- */
-  --line: rgba(64, 112, 142, .16);
-  --line-2: rgba(64, 112, 142, .26);
-  --border-subtle: rgba(91, 116, 130, .11);
+  --line: #112d5526;
+  --line-2: #112d5544;
+  --border-subtle: #112d5524;
   --border-glass: rgba(255, 255, 255, .88);
-  --border-ready: rgba(8, 126, 128, .58);
-  --border-arch: rgba(182, 211, 223, .45);
+  --border-ready: #102d59bf;
+  --border-arch: #0e29553d;
 
-  /* ---------- 4. 冰川青主焦点与小樽冰蓝（Otaru Ice & Glacier） ---------- */
-  --leaf: #087E80;
-  --leaf-deep: #075E66;
-  --leaf-grad: linear-gradient(120deg, #098788, #07737A);
-  --leaf-grad-hover: linear-gradient(120deg, #087678, #065D67);
-  --leaf-soft: #E2F6F4;
-  --leaf-wash: rgba(9, 130, 133, .065);
-  --leaf-line: #A1D6D6;
-  --leaf-glow: rgba(6, 134, 138, .12);
+  /* ---------- 4. 深蓝主色和操作状态 ---------- */
+  --leaf: var(--navy);
+  --leaf-deep: #0c315a;
+  --leaf-grad: linear-gradient(130deg, #1d406d, #102b56);
+  --leaf-grad-hover: linear-gradient(130deg, #254f81, #18365d);
+  --leaf-soft: #e7edf4;
+  --leaf-wash: #102e5510;
+  --leaf-line: #a6bad0;
+  --leaf-glow: #14396424;
 
-  --brand-emblem: #00989A;
-  --icon-accent: #009397;
-  --control-line: #BFD5E4;
-  --composer-line: #B3D7EA;
-  --send-muted: #B9D9E7;
+  --brand-emblem: var(--navy);
+  --icon-accent: #143663;
+  --control-line: #b1b9c6;
+  --composer-line: #112d5566;
+  --send-muted: #8594a8;
   --diagram-rings: repeating-radial-gradient(circle closest-side, transparent 0 calc(16.66% - 1px), rgba(92, 186, 204, .11) 16.66%);
   --diagram-shadow: radial-gradient(ellipse closest-side, rgba(82, 162, 195, .32), transparent);
-  --sh-control: 0 6px 18px -8px rgba(14, 114, 139, .28);
+  --sh-control: 0 6px 20px -9px #0e295542;
   --spring: cubic-bezier(.2, 1.45, .35, 1);
   --hover-lift: translateY(-1px);
   --hover-nudge: translateX(3px);
@@ -74,14 +98,14 @@
   --building-selected: linear-gradient(125deg, #e1f1ff, #c4e3ff);
 
   /* 导诊登录弹窗。图片下缘保留文字对比度，背景页面仍可辨认。 */
-  --login-mask: rgba(28, 69, 104, .39);
+  --login-mask: #05142e93;
   --login-shadow: 0 28px 80px -20px rgba(8, 39, 73, .42), 0 8px 24px -8px rgba(8, 39, 73, .12);
-  --login-sky: linear-gradient(160deg, #C3E9FF, #E1F6F9 57%, #54BCC5);
-  --login-shade: linear-gradient(0deg, rgba(0, 70, 82, .94), rgba(0, 86, 99, .79) 11%, rgba(0, 85, 100, .28) 22%, transparent 32%);
-  --login-shade-small: linear-gradient(0deg, rgba(5, 62, 82, .43), transparent 28%);
-  --login-glass: rgba(8, 52, 68, .53);
+  --login-sky: var(--navy);
+  --login-shade: linear-gradient(0deg,#0e2955f7,#0e295599 16%,transparent 46%);
+  --login-shade-small: linear-gradient(0deg,#0e295582,transparent 33%);
+  --login-glass: #0e2955aa;
   --login-shadow-text: 0 1px 4px rgba(4, 42, 53, .45);
-  --login-button: linear-gradient(108deg, #067D80, #078080 60%, #06777D);
+  --login-button: var(--leaf-grad);
   --login-highlight: linear-gradient(110deg, transparent 28%, rgba(255, 255, 255, .19) 52%, transparent 76%);
 
   /* ---------- 5. 语义辅色：微暖琥珀与冷暖平衡急症红 ---------- */
@@ -104,27 +128,27 @@
   --ring-line-dash: rgba(91, 116, 130, .18);
   --glass-chip: rgba(252, 254, 255, .90);
   --glass-pill-bg: rgba(24, 32, 38, .055);
-  --mask: rgba(24, 32, 38, .42);
+  --mask: #05142e93;
   --on-accent: #FCFEFF;
   --accent-wash: rgba(252, 254, 255, .20);
   --on-accent-muted: rgba(252, 254, 255, .86);
   --hover-rail: rgba(252, 254, 255, .78);
   --hover-soft: rgba(14, 124, 142, .07);
-  --scroll-thumb: rgba(91, 116, 130, .28);
-  --scroll-thumb-hover: rgba(31, 110, 140, .48);
+  --scroll-thumb: #19365b42;
+  --scroll-thumb-hover: #19365b78;
   --diagram-halo: radial-gradient(ellipse closest-side, rgba(180, 235, 246, .38), rgba(209, 245, 251, .26) 64%, transparent);
   --sh-body-drop: 0 6px 8px rgba(92, 163, 192, .12);
-  --pin-dot: #089DA9;
+  --pin-dot: var(--bronze);
   --pin-dot-ring: 0 0 0 2px rgba(4, 148, 169, .10);
-  --pin-dot-on: #087E80;
+  --pin-dot-on: var(--navy);
   --pin-dot-ring-on: 0 0 0 6px rgba(4, 148, 169, .15);
   --pin-line: rgba(14, 134, 157, .69);
   --pin-line-on: #09868F;
   --pin-pill-bg: rgba(249, 253, 255, .84);
-  --body-sel: #C95B40;
-  --body-sel-deep: #9A3E28;
+  --body-sel: #435f85;
+  --body-sel-deep: #1e426e;
   --body-sel-stroke: #B84D33;
-  --body-sel-soft: #FFF1EC;
+  --body-sel-soft: #dae4f0;
   --body-sel-line: #F0C2B3;
   --body-sel-glow: rgba(201, 91, 64, .28);
   --pin-dot-sel-ring: 0 0 0 5px rgba(201, 91, 64, .26), 0 2px 6px rgba(154, 62, 40, .25);
@@ -147,10 +171,10 @@
   --sh-user-bubble: 0 6px 18px -4px rgba(31, 110, 140, .14), 0 1px 2px rgba(24, 32, 38, .05);
   --sh-overlay: 0 28px 70px -14px rgba(24, 32, 38, .22), 0 4px 16px rgba(24, 32, 38, .08);
   --sh-studio: 0 2px 6px rgba(24, 32, 38, .03), 0 22px 54px -14px rgba(24, 32, 38, .08), inset 0 1px 0 rgba(255, 255, 255, .96);
-  --sh-focus: 0 0 0 3px var(--leaf-glow), 0 10px 30px -10px rgba(6, 134, 138, .18);
+  --sh-focus: 0 0 0 3px var(--leaf-glow);
   --sh-avatar: 0 8px 18px rgba(24, 32, 38, .09);
   --sh-pill: 0 2px 8px rgba(24, 32, 38, .05), inset 0 1px 0 rgba(255, 255, 255, .88);
-  --sh-chip-on: 0 4px 14px -2px rgba(31, 110, 140, .26);
+  --sh-chip-on: 0 4px 14px -2px #102d5936;
   --sh-stage: 0 0 0 1px rgba(91, 116, 130, .11), 0 14px 40px -12px rgba(24, 32, 38, .075);
 
   min-height: 100vh;

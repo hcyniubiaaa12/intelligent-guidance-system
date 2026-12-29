@@ -136,12 +136,14 @@ const patientAndLoginVueFiles = [
   ...patientVueFiles,
   join(FRONTEND_DIR, 'src/views/common/Login.vue')
 ]
+const visitCssFile = join(FRONTEND_DIR, 'src/styles/visit.css')
 const patientCodeFiles = [
   ...patientAndLoginVueFiles,
+  ...walk(join(FRONTEND_DIR, 'src/components/patient/visit'), ['.js']),
   ...walk(join(FRONTEND_DIR, 'src/utils'), ['.js']).filter((f) =>
     ['agentBooking.js', 'agentCheckpoint.js', 'agentStatus.js', 'bodyMap.js',
       'candidateMerge.js', 'chatBody.js', 'conclusion.js', 'datePicker.js',
-      'loginForm.js', 'recentVisits.js', 'registerState.js', 'scrollbar.js', 'sessionHistory.js'].some((n) => f.endsWith(n))
+      'loginForm.js', 'recentVisits.js', 'registerState.js', 'scrollbar.js', 'sessionHistory.js', 'visitIndex.js'].some((n) => f.endsWith(n))
   )
 ]
 
@@ -170,10 +172,11 @@ check('零硬编码色值与令牌定义完整：患者端组件 <style> 不写�
   const rawColorHits = []
   const undefVarHits = []
 
-  for (const file of patientAndLoginVueFiles) {
+  for (const file of [...patientAndLoginVueFiles, visitCssFile]) {
     const src = readFileSync(file, 'utf8')
-    const style = stripCssComments(extractSections(src, 'style'))
+    const style = stripCssComments(file === visitCssFile ? src : extractSections(src, 'style'))
     if (!style) continue
+    if (file === visitCssFile) assert.doesNotMatch(style, /(^|\n)\s*:root\b/, 'visit.css 禁止定义 :root')
 
     const rawMatches = style.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)/g)
     if (rawMatches) {

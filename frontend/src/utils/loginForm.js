@@ -30,5 +30,5 @@ export function loginDestination(role, redirect) {
   if (role === 'admin') {
     return path === '/admin' || path.startsWith('/admin/') ? target : '/admin/dashboard'
   }
-  return ['/', '/register', '/records', '/preview'].includes(path) ? target : '/'
+  return ['/', '/chat', '/clinic', '/departments', '/register', '/records', '/preview'].includes(path) ? target : '/'
 }

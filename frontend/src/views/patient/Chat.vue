@@ -1,9 +1,9 @@
 <template>
-  <div ref="chatRootEl" class="patient-root p-chat">
+  <div ref="chatRootEl" class="p-chat consult-page">
     <!-- 只播报一轮结束的摘要，逐字流式文本会让读屏反复打断患者。 -->
     <div class="p-sr-only" aria-live="polite" aria-atomic="true">{{ turnAnnouncement }}</div>
     <div class="p-chat__body" @pointerdown.capture="onOutsideMarks">
-      <!-- ---------- 左：我的就诊（透明空间导航坞，桌面常驻 / 64px 精简轨 / 手机抽屉） ---------- -->
+      <!-- 就诊记录抽屉在宽屏与手机共用。 -->
       <SideRail
         ref="rail"
         :inert="profileOpen || mapOpen"
@@ -21,58 +21,65 @@
         @login="goLogin"
       />
 
-      <!-- ---------- 中：接诊与对话 ---------- -->
-      <div class="p-chat__stage" :class="{ 'is-intake': isEmpty }" :inert="sideOpen || profileOpen || mapOpen">
-        <button type="button" class="p-chat__tour" aria-haspopup="dialog"
-          aria-label="3D 医院导览" title="3D 医院导览" @click="openHospital">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>
-          <span>3D<span class="p-chat__tour-label"> 医院</span></span>
-        </button>
+      <div class="p-chat__stage consult-layout" :class="{ 'is-intake': isEmpty }" :inert="sideOpen || profileOpen || mapOpen">
+        <section class="consult-title site-ui" aria-label="导诊工具">
+          <div class="p-chat__topbar">
+            <TitleReveal :rows="['导诊对话']"/>
+            <div class="consult-controls">
+              <button ref="menuEl" class="p-chat__menubtn" aria-label="打开会话列表"
+                aria-controls="patient-side" :aria-expanded="sideOpen" @click="sideOpen = true">
+                <Icon name="RotateCcw" size="17"/>历史
+              </button>
+              <button v-if="user.isGuest" class="p-chat__login" @click="goLogin">登录</button>
+              <button v-else class="p-chat__login" title="健康档案" @click="openProfile">健康档案</button>
+              <button v-if="!isReplay && (!isEmpty || draft || preferred || openFailure)" class="p-chat__restart" @click="startNew">
+                <span aria-hidden="true">＋</span>新对话
+              </button>
+              <RouterLink v-else to="/" class="p-chat__return"><Icon name="ArrowLeft" size="16" />返回人体图</RouterLink>
+            </div>
+          </div>
+          <p v-if="preferred && isEmpty" class="consult-choice">
+            <span>关注科室 · {{ preferred }}</span>
+            <button class="choice-map" @click="visit.map(preferred)">查看位置 <Icon name="ArrowUpRight" size="15"/></button>
+            <button class="choice-remove" aria-label="移除关注科室" @click="preferred = ''"><Icon name="X" size="17"/></button>
+          </p>
+          <p v-else-if="isEmpty" class="consult-note">请勿填写身份证号、电话等个人信息。</p>
+        </section>
 
-        <!-- 手机端顶栏 -->
-        <header class="p-topbar p-chat__topbar">
-          <button ref="menuEl" class="p-chat__menubtn" aria-label="打开会话列表" aria-controls="patient-side" :aria-expanded="sideOpen" @click="sideOpen = true">
-            <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-              <path d="M3 5.5h18M3 12h18M3 18.5h18" />
-            </svg>
-          </button>
-          <div class="p-topbar__title">智能导诊</div>
-          <button v-if="user.isGuest" class="p-chat__login" @click="goLogin">登录</button>
-          <button v-else class="p-chat__login" title="看我的挂号历史" @click="openBooked">{{ user.nickname || '我的就诊' }}</button>
-        </header>
-
-        <!-- 可交互就诊进度胶囊（支持步进后快速跳转定位） -->
-        <nav class="p-steps p-steps--top" aria-label="就诊进度">
-          <template v-for="(s, i) in steps" :key="s.n">
-            <span
-              v-if="i"
-              class="p-steps__link"
-              :class="{ 'p-steps__link--done': stepState(s.n - 1, stepOpts) === 'done' }"
-              aria-hidden="true"
-            />
-            <button
-              v-if="isStepClickable(s.n)"
-              type="button"
-              class="p-steps__item p-steps__item--btn"
-              :class="{ 'p-steps__item--now': stepState(s.n, stepOpts) === 'now', 'p-steps__item--done': stepState(s.n, stepOpts) === 'done' }"
-              :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined"
-              @click="onStepClick(s.n)"
-            ><span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>{{ s.label }}</button>
-            <span
-              v-else
-              class="p-steps__item"
-              :class="{ 'p-steps__item--now': stepState(s.n, stepOpts) === 'now', 'p-steps__item--done': stepState(s.n, stepOpts) === 'done' }"
-              :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined"
-            ><span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>{{ s.label }}</span>
-          </template>
-        </nav>
+        <ConsultSteps @map="visit.openTour">
+          <nav class="p-steps p-steps--top" aria-label="就诊进度">
+            <template v-for="(s, i) in steps" :key="s.n">
+              <span
+                v-if="i"
+                class="p-steps__link"
+                :class="{ 'p-steps__link--done': stepState(s.n - 1, stepOpts) === 'done' }"
+                aria-hidden="true"
+              />
+              <button
+                v-if="isStepClickable(s.n)"
+                type="button"
+                class="p-steps__item p-steps__item--btn"
+                :class="{ 'p-steps__item--now': stepState(s.n, stepOpts) === 'now', 'p-steps__item--done': stepState(s.n, stepOpts) === 'done' }"
+                :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined"
+                @click="onStepClick(s.n)"
+              ><span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>{{ s.label }}</button>
+              <span
+                v-else
+                class="p-steps__item"
+                :class="{ 'p-steps__item--now': stepState(s.n, stepOpts) === 'now', 'p-steps__item--done': stepState(s.n, stepOpts) === 'done' }"
+                :aria-current="stepState(s.n, stepOpts) === 'now' ? 'step' : undefined"
+              ><span class="p-steps__no">{{ stepState(s.n, stepOpts) === 'done' ? '✓' : s.n }}</span>{{ s.label }}</span>
+            </template>
+          </nav>
+        </ConsultSteps>
 
         <!-- 对话区：首屏选部位并补充描述，对话后为流式消息与底部输入 -->
         <div class="p-chat__main" :class="{ 'is-empty': isEmpty }">
-          <main ref="threadEl" class="p-thread p-chat__thread" @scroll.passive="onThreadScroll">
+          <div role="region" aria-label="导诊消息" ref="threadEl" class="p-thread p-chat__thread" @scroll.passive="onThreadScroll">
             <EmptyState
               v-if="isEmpty && !opening && !openFailure"
               :parts="parts"
+              :sample="sample"
               @change="onInlinePartsChange"
               @clear="rechooseParts"
               @open-detail="mapOpen = true"
@@ -141,7 +148,7 @@
                   v-else-if="m.type === 'card'"
                   :entry="m"
                   :directory="i === lastCardIndex ? candidateDirectory : null"
-                  @locate="hospital = $event"
+                  @locate="visit.state.hospital = $event"
                   :replay="isReplay"
                   :can-register="i === lastCardIndex && !opening && !openFailure"
                   @register="goRegister(m)"
@@ -158,7 +165,7 @@
                 <AgentBookingCard
                   v-else-if="m.type === 'booking'"
                   :booking="m.booking"
-                  @locate="hospital = $event"
+                  @locate="visit.state.hospital = $event"
                   @modify="goModifyRegister(m.booking)"
                 />
 
@@ -168,7 +175,7 @@
                 </div>
               </template>
             </template>
-          </main>
+          </div>
 
           <div v-if="openFailure" class="p-chat__openfail">
             <div class="p-error" role="alert">
@@ -324,8 +331,6 @@
         </div>
       </div>
 
-      <HospitalGuide v-if="hospital" :key="guidePreview" v-bind="hospital" :demo="user.isGuest || guidePreview"
-        @preview="openPreview" @close="closeHospital" />
       <LoginDialog v-if="loginOpen" :has-draft="!!chat.guestDraft" @close="dismissLogin" @authenticated="finishLogin" />
       <HealthProfileOverlay :open="profileOpen" @update:open="closeProfile" />
       <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onInlinePartsChange" />
@@ -335,14 +340,18 @@
 
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useUserStore } from '../../stores/user'
 import { useChatStore } from '../../stores/chat'
 import { loginDestination } from '../../utils/loginForm'
-import { logout as apiLogout } from '../../api/auth'
+import { useVisit } from '../../components/patient/visit/portal'
+import TitleReveal from '../../components/patient/visit/TitleReveal.vue'
+import { Icon } from '../../components/patient/visit/Icon'
+import ConsultSteps from '../../components/patient/visit/ConsultSteps.vue'
 import { pauseTurn, getRestriction, listDepts } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
+import { visitSentence } from '../../utils/visitIndex'
 import { replaceDeclaredSentence } from '../../utils/bodyMap'
 import { guideStep, stepState, GUIDE_STEPS } from '../../utils/guideStage'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
@@ -372,10 +381,7 @@ import HealthProfileOverlay from '../../components/patient/HealthProfileOverlay.
 import BodyMapOverlay from '../../components/patient/BodyMapOverlay.vue'
 import CopyButton from '../../components/patient/CopyButton.vue'
 import guideAvatar from '../../assets/patient/guide-avatar.png'
-import '../../styles/patient.css'
 
-const HospitalGuide = defineAsyncComponent(() => import('../../components/patient/HospitalGuide.vue'))
-const hospital = ref(null)
 const LoginDialog = defineAsyncComponent(() => import('../common/Login.vue'))
 const props = defineProps({ loginOnOpen: Boolean })
 const loginOpen = ref(props.loginOnOpen)
@@ -383,27 +389,9 @@ const router = useRouter()
 const user = useUserStore()
 const chat = useChatStore()
 
-// 顶栏入口可直接分享，链接不记录患者的推荐结果、科室或路线。
-const guideHash = '#hospital'
-const previewHash = '#hospital-demo'
-const isGuideLink = hash => hash === guideHash || hash === previewHash
-const guidePreview = computed(() => router.currentRoute.value.hash === previewHash)
-function openPreview() {
-  router.replace({ path: '/', hash: previewHash, state: { openedFromChat: !!window.history.state?.openedFromChat } })
-}
-function openHospital() {
-  router.push({ path: '/', hash: guideHash, state: { openedFromChat: true } })
-}
-function closeHospital() {
-  hospital.value = null
-  if (!isGuideLink(router.currentRoute.value.hash)) return
-  if (window.history.state?.openedFromChat) router.back()
-  else router.replace({ path: '/' })
-}
-watch(() => router.currentRoute.value.hash, (hash, previous) => {
-  if (isGuideLink(hash) && !props.loginOnOpen) hospital.value = {}
-  else if (isGuideLink(previous)) hospital.value = null
-}, { immediate: true })
+const visit = useVisit()
+const preferred = ref('')
+const sample = ref('')
 
 // 流式正文、追问和资料回答共用同一布局。消息类型仍用于读屏和复制。
 const replyLabels = { ai: '回复', question: '追问', info: '资料回答' }
@@ -417,7 +405,6 @@ const rail = ref(null)
 const menuEl = ref(null)
 const sideOpen = ref(false)
 const profileOpen = ref(false)
-let mobileMQ = null
 let vvRaf = 0
 
 // 部分手机键盘只缩小 visualViewport。缩放时保留浏览器原生的平移和放大行为。
@@ -431,7 +418,6 @@ function syncMobileViewport() {
   const root = chatRootEl.value
   const vv = window.visualViewport
   if (!root) return
-  if (!mobileMQ?.matches) sideOpen.value = false
   syncSideOffset()
   if (!vv || vv.scale > 1.01) {
     root.style.removeProperty('--vv-height')
@@ -558,7 +544,8 @@ const composerPlaceholder = computed(() => {
 function onInlinePartsChange(result) {
   const previous = parts.value
   const nextLocations = Array.isArray(result?.locations) ? result.locations : []
-  const nextSentence = typeof result?.sentence === 'string' ? result.sentence : ''
+  const nextSentence = visitSentence(sample.value, result)
+  if (!nextLocations.length) sample.value = ''
   parts.value = {
     locations: nextLocations,
     sentence: nextSentence,
@@ -575,6 +562,7 @@ function onInlinePartsChange(result) {
 }
 
 function rechooseParts() {
+  sample.value = ''
   const nextDraft = replaceDeclaredSentence(draft.value, parts.value.sentence, '')
   parts.value = emptyParts()
   partStage.value = 'awaiting'
@@ -742,6 +730,9 @@ async function openSession(id, mode = 'select') {
       startNew()
       return
     }
+    preferred.value = ''
+    sample.value = ''
+    source = null
     const entries = toReplayEntries(d)
     if (id !== chat.sessionId) draft.value = ''
     mapOpen.value = false
@@ -787,6 +778,10 @@ async function openSession(id, mode = 'select') {
 }
 
 function startNew() {
+  source = null
+  sample.value = ''
+  preferred.value = ''
+  visit.state.draft = null
   ++openSeq
   opening.value = false
   openFailure.value = null
@@ -810,18 +805,13 @@ function startNew() {
   nextTick(() => {
     autoGrow()
     threadEl.value?.parentElement?.scrollTo(0, 0)
-    threadEl.value?.querySelector('h1')?.focus({ preventScroll: true })
+    threadEl.value?.querySelector('.p-studio__title')?.focus({ preventScroll: true })
   })
 }
 
 function onArchiveChange({ session, archived }) {
   if (!archived) return
   if (activeSessionId.value === session.id) startNew()
-}
-
-function openBooked() {
-  rail.value?.showBooked()
-  sideOpen.value = Boolean(mobileMQ?.matches)
 }
 
 let profileOpener = null
@@ -1502,19 +1492,21 @@ function goModifyRegister(bookingOrCardEntry) {
   router.push({ path: '/register', query })
 }
 
-async function onLogout() {
-  turnAbort?.abort()
-  try {
-    await apiLogout()
-  } catch (e) {
-    console.warn('[chat] 登出接口失败，本地照常清态', e)
-  } finally {
-    startNew()
-    chat.clearGuestDraft()
-    chat.clearSessionParts()
-    user.logout()
-    if (router.currentRoute.value.path !== '/') router.push('/')
-  }
+// 页首的挂号入口在对话内继续当前流程。任何挂号写入都留给明确的确认动作。
+function activateBooking() {
+  if (opening.value || loginOpen.value || chat.streaming) return
+  if (isReplay.value) return startNew()
+  if (hasConclusion.value) return onStepClick(3)
+  if (awaitingParts.value) {
+    threadEl.value?.querySelector('.p-studio__starter')?.focus()
+  } else inputEl.value?.focus()
+}
+defineExpose({ activateBooking })
+
+function onLogout() {
+  chat.clearGuestDraft()
+  startNew()
+  return visit.signOut()
 }
 
 function goLogin() {
@@ -1528,7 +1520,7 @@ function goLogin() {
 function dismissLogin() {
   chat.clearGuestDraft()
   loginOpen.value = false
-  if (props.loginOnOpen) router.replace('/')
+  if (props.loginOnOpen) router.replace(visit.state.draft ? '/chat' : '/')
 }
 
 async function finishLogin(account) {
@@ -1540,10 +1532,11 @@ async function finishLogin(account) {
     return
   }
 
-  // 首页原地登录保留患者的选项、文字和滚动位置。只补取游客态跳过的个人信息。
+  // 对话页原地登录保留患者的选项、文字和滚动位置。只补取游客态跳过的个人信息。
   loginOpen.value = false
   await nextTick()
   rail.value?.reload()
+  if (preferred.value) visit.load()
   refreshRestriction()
 }
 
@@ -1551,33 +1544,77 @@ function hhmm(at) {
   return at ? String(at).slice(11, 16) : ''
 }
 
-onMounted(() => {
-  if (typeof ResizeObserver !== 'undefined') marksRO = new ResizeObserver(syncMarksScroll)
-  const pending = chat.consumeReplay()
-  if (!user.isGuest) {
-    if (pending) openSession(pending.sessionId, 'booked')
-    else {
-      const active = chat.rememberedSession()
-      if (active) openSession(active, 'restore')
-    }
+// 只在患者路由树内传递草稿。切换账号、刷新或登出都会清除，不进入 URL、存储或会话请求。
+let source = null
+// 过期响应可能先于路由守卫触发。退出后禁止离开守卫把上一个账号的内容写回布局。
+let sessionEnded = false
+watch(() => user.isGuest, guest => { if (guest) sessionEnded = true }, { flush: 'sync' })
+onBeforeRouteLeave(to => {
+  if (sessionEnded || props.loginOnOpen) return
+  if (chat.streaming && !user.isGuest && !window.confirm('助手还在回复，离开将停止接收本次回复。确定离开吗？')) {
+    return false
   }
+  if (!['home', 'clinic', 'departments', 'records', 'login'].includes(to.name)) return
+  if (isEmpty.value && !opening.value && !openFailure.value && (draft.value || parts.value.locations.length || preferred.value)) {
+    visit.state.draft = { parts: parts.value, text: draft.value, preferred: preferred.value, sample: sample.value, source }
+  } else if (!isReplay.value && chat.sessionId && draft.value) {
+    visit.state.draft = { sessionId: chat.sessionId, text: draft.value }
+  }
+})
 
+function restoreEntry() {
+  if (props.loginOnOpen) return
+  const state = visit.state
+  const record = state.record
+  const incoming = state.incoming
+  const edit = state.draft
+  state.record = state.incoming = state.draft = null
+  const pending = chat.consumeReplay()
   const saved = chat.consumeGuestDraft()
-  if (saved) {
+  if (!user.isGuest && pending) return openSession(pending.sessionId, 'booked')
+  if (!user.isGuest && record != null) return openSession(record)
+
+  // 重新从同一入口进来时优先保留患者改过的内容。默认示例不会生成任何草稿。
+  if (incoming && (incoming.department !== edit?.source?.department || incoming.sentence !== edit?.source?.sentence)) {
+    startNew()
+    source = incoming
+    const { locations, sentence, department } = incoming
+    preferred.value = department
+    sample.value = incoming.sample
+    draft.value = sentence
+    parts.value = { ...emptyParts(), locations, sentence }
+    partStage.value = locations.length ? 'locked' : 'awaiting'
+  } else if (edit?.parts) {
+    source = edit.source
+    preferred.value = edit.preferred
+    sample.value = edit.sample
+    draft.value = edit.text
+    parts.value = edit.parts
+    partStage.value = edit.parts.locations.length ? 'locked' : 'awaiting'
+  } else if (saved) {
     draft.value = saved.draft
     parts.value = {
       locations: saved.parts, sentence: saved.sentence || '',
       feelings: saved.feelings || [], duration: saved.duration || ''
     }
     partStage.value = saved.partStage
-    nextTick(autoGrow)
+  } else if (!user.isGuest) {
+    const active = chat.rememberedSession()
+    if (active) {
+      if (edit?.sessionId === active) draft.value = edit.text
+      return openSession(active, 'restore')
+    }
   }
+  nextTick(autoGrow)
+}
+
+onMounted(() => {
+  if (typeof ResizeObserver !== 'undefined') marksRO = new ResizeObserver(syncMarksScroll)
+  restoreEntry()
 
   if (!user.isGuest) refreshRestriction()
   window.addEventListener('focus', onWindowFocus)
-  mobileMQ = window.matchMedia('(max-width: 767px)')
   syncMobileViewport()
-  mobileMQ.addEventListener?.('change', syncMobileViewport)
   window.visualViewport?.addEventListener('resize', syncMobileViewport)
   window.visualViewport?.addEventListener('scroll', syncSideOffset)
 })
@@ -1591,111 +1628,106 @@ onBeforeUnmount(() => {
   marksRO?.disconnect()
   cancelAnimationFrame(vvRaf)
   window.removeEventListener('focus', onWindowFocus)
-  mobileMQ?.removeEventListener?.('change', syncMobileViewport)
   window.visualViewport?.removeEventListener('resize', syncMobileViewport)
   window.visualViewport?.removeEventListener('scroll', syncSideOffset)
 })
 </script>
 
 <style scoped>
-/* ============================================================
-   对话页 —— 空间悬浮瓷白舞台布局（全部颜色走 .patient-root 令牌）
-   ============================================================ */
-
-.patient-root.p-chat {
-  min-height: 0;
-  height: 100vh;
-  height: var(--vv-height);
-  background: var(--rail);
-}
-
-@supports (height: 100dvh) {
-  .patient-root.p-chat { --vv-height: 100dvh; }
-}
-.p-chat__body { position: relative; display: flex; height: 100%; }
-.p-chat__stage {
-  container: chat-stage / size;
-  position: relative;
-  flex: 1;
+.p-chat__body { position: relative; height: 100%; }
+.consult-title {
+  grid-area: heading;
   min-width: 0;
+  border-bottom: 1px solid var(--line);
+}
+.p-chat__topbar, .consult-controls, .consult-controls > *, .consult-choice, .consult-choice button {
   display: flex;
-  flex-direction: column;
-  background: var(--stage);
-}
-.p-chat__stage.is-intake {
-  background: var(--stage-aura), var(--stage);
-}
-.p-chat__tour {
-  position: absolute;
-  z-index: 5;
-  top: 12px;
-  right: 20px;
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 13px;
-  border-radius: var(--r-full);
-  border: 1px solid var(--leaf-line);
-  color: var(--leaf-deep);
-  background: var(--surface-glass-strong);
+}
+.p-chat__topbar { justify-content: space-between; gap: 10px; }
+@media (min-width: 961px) {
+  .p-chat__stage:not(.is-intake) .p-chat__topbar { padding-bottom: 12px; }
+  @container chat-stage (max-height: 690px) {
+    .consult-note { margin: 4px 0 11px; }
+    .p-chat__main .p-chat__thread { padding-block: 14px; }
+  }
+}
+.p-chat__topbar .display { font-size: clamp(31px, 3.1vw, 65px); flex: none; }
+.consult-controls { gap: clamp(13px, 1.4vw, 28px); }
+.consult-controls > * {
+  gap: 5px;
   font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
+  letter-spacing: .035em;
+  min-height: 44px;
+  white-space: nowrap;
 }
-.p-chat__tour svg {
-  width: 19px;
-  height: 19px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linejoin: round;
+.consult-controls > *:hover, .consult-choice button:hover { color: var(--copper); }
+.consult-note, .consult-choice {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.75;
+  font-weight: 360;
+  margin: 10px 0 22px;
 }
-.p-chat__tour:hover { background: var(--leaf-soft); }
-@media (min-width: 768px) {
-  @container chat-stage (max-width: 710px) {
-    .p-chat__tour { right: 8px; width: 44px; padding: 0; justify-content: center; gap: 2px; font-size: 12px; }
-    .p-chat__tour-label { display: none; }
-  }
-  @container chat-stage (max-height: 500px) {
-    .p-chat__tour { top: 0; }
-  }
-}
-@media (max-width: 767px) {
-  .p-chat__tour {
-    top: max(3px, env(safe-area-inset-top));
-    left: calc(max(12px, env(safe-area-inset-left)) + 42px);
-    right: auto;
-    padding-inline: 6px;
-    gap: 4px;
-    background: transparent;
-    border: 0;
-    font-size: 13px;
-  }
-  @container chat-stage (max-width: 380px) or (max-height: 500px) {
-    .p-chat__tour-label { display: none; }
-  }
-  @container chat-stage (min-width: 560px) and (max-height: 500px) {
-    .p-chat__tour { top: 0; width: 44px; padding: 0; justify-content: center; gap: 2px; }
-  }
-}
-@container chat-stage (max-height: 269px) {
-  .p-chat__stage:has(.p-composer__input) .p-chat__tour { display: none; }
-}
+.consult-choice { min-height: 38px; margin: 5px 0 12px; color: var(--ink); gap: 10px; flex-wrap: wrap; }
+.consult-choice > span { font-weight: 500; overflow-wrap: anywhere; }
+.consult-choice .choice-map { gap: 4px; font-size: 14px; color: var(--copper); min-height: 38px; }
+.consult-choice .choice-remove { min-width: 38px; min-height: 38px; justify-content: center; }
 .p-chat__main {
-  flex: 1;
+  grid-area: dialogue;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
-.p-chat__thread {
+.p-chat__main .p-chat__thread {
   flex: 1;
   min-height: 0;
+  padding: 23px 8px 22px 0;
   overflow-y: auto;
-  padding-bottom: 24px;
+  overscroll-behavior: contain;
+}
+.p-chat__main .p-composer {
+  padding: 14px 0 0;
+  position: relative;
+  background: none;
+}
+.p-chat__main .p-composer__box {
+  border-radius: 21px;
+  box-shadow: none;
+  background: var(--ivory);
+  border-color: color-mix(in srgb, var(--navy) 38%, transparent);
+}
+@media (min-width: 961px) {
+  @container chat-stage (min-height: 560px) {
+    .p-chat__main.is-empty .p-composer__input { padding: 18px 16px 16px 22px; min-height: 82px; font-size: 17px; }
+    .p-chat__main.is-empty .p-composer__bar { padding: 10px 16px 18px 0; }
+    .p-chat__main.is-empty .p-composer__send { width: 44px; height: 44px; }
+  }
+}
+.p-chat__main .p-composer__box:focus-within { border-color: var(--navy); box-shadow: var(--sh-focus); }
+.p-chat__main .p-composer__disclaimer { margin-top: 8px; font-size: 12px; }
+.p-chat__main .p-chat__lock { padding-inline: 0; }
+.p-chat__main .p-ai__text { font-weight: 390; line-height: 1.9; }
+@media (max-width: 960px) {
+  .consult-title { border-bottom: none; }
+  .consult-note { display: none; }
+  .consult-choice { margin: 1px 0; }
+  .p-chat__main .p-chat__thread { padding: 17px 0; }
+}
+@media (max-width: 560px) {
+  .p-chat__topbar .display { font-size: clamp(20px, 5.8vw, 28px); letter-spacing: .06em; }
+  .consult-controls { gap: 12px; }
+  .consult-controls > * { font-size: 13px; gap: 3px; min-height: 40px; }
+  .consult-controls .p-chat__return, .consult-controls button svg { display: none; }
+  .consult-choice { font-size: 13px; gap: 6px; }
+}
+@media (max-width: 374px) {
+  .consult-controls { gap: 9px; }
+  .consult-controls > * { letter-spacing: 0; }
+  .consult-controls button span { display: none; }
 }
 
-.p-composer { position: relative; }
 .p-composer__newreply {
   position: absolute;
   bottom: calc(100% + 8px);
@@ -1749,48 +1781,6 @@ onBeforeUnmount(() => {
   border: 3px solid transparent;
 }
 
-/* 空态整页一处滚动，进入对话后只有消息列表滚动。 */
-.p-chat__main.is-empty {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.p-chat__main.is-empty .p-chat__thread {
-  flex: 0 0 auto;
-  overflow: visible;
-  margin-top: auto;
-  padding-block: 12px 0;
-}
-.p-chat__main.is-empty .p-composer {
-  background: none;
-  padding-top: clamp(20px, 4dvh, 44px);
-  padding-bottom: 24px;
-  margin-bottom: auto;
-}
-.p-chat__main.is-empty .p-composer__box {
-  width: 100%;
-  max-width: var(--studio-width);
-  margin: 0 auto;
-}
-@media (max-width: 767px) {
-  .p-chat__stage.is-intake { background: var(--stage-mobile-aura), var(--stage); }
-  .p-chat__main.is-empty .p-chat__thread {
-    flex-grow: 1;
-    margin-top: 0;
-    padding-top: clamp(10px, 2.4dvh, 27px);
-  }
-  .p-chat__main.is-empty .p-composer {
-    position: static;
-    padding: clamp(12px, 2.6dvh, 26px) max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-    margin-bottom: 0;
-  }
-  @container chat-stage (max-height: 610px) {
-    .p-chat__main.is-empty .p-composer__disclaimer { margin-top: 4px; }
-  }
-  @container chat-stage (max-height: 675px) {
-    .p-chat__main.is-empty .p-chat__thread { padding-top: 8px; }
-    .p-chat__main.is-empty .p-composer { padding-block: 10px max(8px, env(safe-area-inset-bottom)); }
-  }
-}
 
 /* ---------- 回放只读条 ---------- */
 .p-chat__lock {
@@ -1978,55 +1968,33 @@ onBeforeUnmount(() => {
   .p-chat__marksgrip span { display: none; }
 }
 
-@media (min-width: 768px) {
-  /* 手机旋转后也可能进入双栏布局，左右两端都要避开屏幕开孔。 */
-  .p-chat__body { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-  .p-chat__stage { overflow: hidden; }
-  .p-chat .p-chat__topbar { display: none; }
-  .p-chat .p-thread,
-  .p-chat .p-composer,
-  .p-chat .p-chat__lock,
-  .p-chat .p-chat__openfail {
-    width: 100%;
-    max-width: none;
-    padding-inline: max(28px, calc((100% - 780px) / 2));
-  }
-  .p-chat .is-empty .p-thread,
-  .p-chat .is-empty .p-composer {
-    padding-inline: max(28px, calc((100% - var(--studio-width)) / 2));
-  }
-}
 
 @media (max-width: 767px) {
-  .p-chat__thread { overscroll-behavior: contain; }
+  .p-chat__main.is-empty .p-composer { position: static; padding: 10px 0 0; }
   .p-q__col { max-width: 96%; }
-  .p-chat .p-chat__topbar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    flex: none;
-    padding: max(3px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 3px max(12px, env(safe-area-inset-left));
-    border-bottom: 0;
-    background: transparent;
-  }
-  .p-chat__menubtn, .p-chat__login {
-    min-width: 44px;
-    min-height: 44px;
-    border: 0;
-    background: none;
-    border-radius: var(--r-sm);
-    cursor: pointer;
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--leaf);
-  }
-  .p-chat__menubtn { display: grid; place-items: center; justify-self: start; margin-left: -6px; color: var(--ink); }
-  .p-chat__login { justify-self: end; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .p-chat__menubtn:hover, .p-chat__login:hover { background: var(--hover-soft); }
-  .p-chat__lock {
-    gap: 8px;
-    padding: 12px 14px max(12px, env(safe-area-inset-bottom));
-  }
+  .p-chat__lock { gap: 8px; padding: 12px 0; }
 }
+@container chat-stage (max-height: 590px) {
+  .consult-note { margin: 5px 0 10px; }
+  .consult-choice { margin: 0; }
+  .p-chat__main .p-chat__thread { padding-block: 12px; }
+  .p-chat__main .p-composer { padding-top: 8px; }
+}
+@container chat-stage (max-height: 400px) {
+  .consult-note { display: none; }
+  .p-chat__main .p-composer__box .p-composer__input { padding-block: 9px; }
+  .p-chat__main .p-composer__bar { padding-block: 5px; }
+}
+@container chat-stage (max-height: 345px) {
+  .consult-title:has(+ .consult-steps + .p-chat__main .p-composer__input:focus),
+  .consult-steps:has(+ .p-chat__main .p-composer__input:focus) { display: none; }
+}
+@container chat-stage (max-height: 270px) {
+  .p-chat__main .p-chat__thread { padding-block: 4px; }
+  .consult-title { display: none; }
+  .p-chat__main .p-composer__disclaimer { display: none; }
+}
+
 /* 横屏和虚拟键盘都可能让实际可用高度变小。主区按真实高度收紧。 */
 @container chat-stage (max-height: 500px) {
   .p-chat .p-steps { padding-block: 0; min-height: 44px; }
@@ -2037,34 +2005,7 @@ onBeforeUnmount(() => {
   .p-chat .p-composer__disclaimer { margin-top: 4px; font-size: 12px; }
   .p-chat .p-chat__thread { padding-bottom: 10px; }
 }
-@media (max-width: 767px) {
-  @container chat-stage (min-width: 560px) and (max-height: 500px) {
-    .p-chat .p-chat__topbar {
-      grid-template-columns: 1fr 1fr;
-      padding-block: 0;
-      z-index: 2;
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-    }
-    .p-chat__topbar .p-topbar__title { display: none; }
-    .p-chat__topbar .p-chat__login { max-width: 76px; }
-    .p-chat .p-steps { align-self: center; margin-top: -44px; }
-  }
-}
-/* 手机横屏输入时，可见区可能只够放两行内容。键盘收起后恢复完整导航。 */
-@media (min-height: 420px) {
-  @container chat-stage (max-height: 360px) and (max-width: 559px) {
-    .p-chat__stage:has(.p-composer__input) .p-steps { display: none; }
-  }
-}
 @media (min-height: 280px) {
-  @container chat-stage (max-height: 269px) {
-    .p-chat .p-chat__stage:has(.p-composer__input) .p-chat__topbar,
-    .p-chat .p-chat__stage:has(.p-composer__input) .p-steps { display: none; }
-    .p-chat .p-chat__thread { padding-block: 4px; }
-    .p-chat .p-composer { padding-block: 3px; }
-    .p-chat .p-composer__box--reply .p-composer__bar { padding-block: 2px; }
-  }
   @container chat-stage (min-width: 440px) and (max-height: 269px) {
     .p-chat .p-composer__box--reply:has(.p-composer__ctx) {
       grid-template-columns: auto minmax(0, 1fr) auto;

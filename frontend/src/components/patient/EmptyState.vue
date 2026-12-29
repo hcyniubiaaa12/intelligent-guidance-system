@@ -3,12 +3,13 @@
     <section class="p-studio" :class="{ 'has-picks': hasPicks, 'is-expanded': expanded }" aria-label="描述不适">
       <div class="p-studio__left">
         <header :key="hasPicks" class="p-studio__head">
-          <h1 ref="titleEl" class="p-studio__title" tabindex="-1">{{ hasPicks ? '感觉怎么样？' : '哪里不舒服？' }}</h1>
-          <p class="p-studio__lead">{{ hasPicks ? '可以点选感受和时长，也可以直接输入。' : '点选常见症状，或在人体图上选择部位。' }}</p>
+          <p class="p-studio__author">导诊助手</p>
+          <h2 ref="titleEl" class="p-studio__title" tabindex="-1">{{ hasPicks ? '这个部位有什么感觉，持续多久了？' : sample ? '您提到“' + sample + '”，哪个部位不舒服？' : '您好，您哪里不舒服？' }}</h2>
+          <p class="p-studio__lead">{{ hasPicks ? '可以点选下面的选项，也可以直接输入。' : '请先选一个部位，再补充具体情况。' }}</p>
         </header>
 
         <div v-if="!hasPicks" class="p-studio__guide">
-          <h2 class="p-studio__sechead">常见症状</h2>
+          <h3 class="p-studio__sechead">{{ sample ? '不适部位' : '常见症状' }}</h3>
           <div class="p-studio__starters">
             <button
               v-for="item in quickStarters"
@@ -22,7 +23,7 @@
               @blur="onStarterLeave"
               @click="onStarterPick(item)"
             >
-              <SymptomIcon :part="item.region || 'skin'" />
+              <SymptomIcon v-if="!sample" :part="item.region || 'skin'" />
               <span>{{ item.label }}</span>
             </button>
             <button type="button" class="p-studio__starter p-studio__zoom" aria-haspopup="dialog"
@@ -31,6 +32,13 @@
               <span>更多部位</span>
             </button>
           </div>
+          <button type="button" class="p-studio__reveal" :aria-expanded="expanded" :aria-controls="figureId"
+            @click="expanded = !expanded">
+            {{ expanded ? '收起人体图' : '在人体图上选择' }}
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="m4 7 6 6 6-6"/>
+            </svg>
+          </button>
         </div>
 
         <div v-else class="p-studio__followup">
@@ -58,14 +66,14 @@
             </div>
           </div>
           <div>
-            <h2 class="p-studio__sechead">有什么感觉</h2>
+            <h3 class="p-studio__sechead">有什么感觉</h3>
             <div class="p-studio__chips">
               <button v-for="f in suggestedFeelings" :key="f" type="button" class="p-studio__chip"
                 :aria-pressed="feelings.includes(f)" @click="toggleFeeling(f)">{{ f }}</button>
             </div>
           </div>
           <div>
-            <h2 class="p-studio__sechead">持续多久了</h2>
+            <h3 class="p-studio__sechead">持续多久了</h3>
             <div class="p-studio__chips p-studio__times">
               <button v-for="d in durationOptions" :key="d" type="button" class="p-studio__chip"
                 :aria-pressed="duration === d" @click="toggleDuration(d)">{{ d }}</button>
@@ -160,6 +168,7 @@ import {
 } from '../../utils/bodyMap'
 
 const props = defineProps({
+  sample: { type: String, default: '' },
   parts: {
     type: Object,
     default: () => ({ locations: [], sentence: '', feelings: [], duration: '' })
@@ -190,7 +199,11 @@ const duration = computed(() => (typeof props.parts?.duration === 'string' ? pro
 const locations = computed(() => declarationLocations(picked.value, sides.value))
 
 const hasPicks = computed(() => locations.value.length > 0)
-const quickStarters = QUICK_PICKS
+// 已从首页带入症状且还没有部位时，只显示中性的部位选项，不追加快捷项的默认感受。
+const locationsOnly = ['头', '咽', '喉', '胸', '腹部'].map(word => ({
+  word, region: regionOfWord(word)?.id, label: word.length === 1 ? word + '部' : word
+}))
+const quickStarters = computed(() => props.sample ? locationsOnly : QUICK_PICKS)
 const durationOptions = GUIDED_DURATIONS.slice(0, 3)
 // 固定顺序，已选的其他部位感受保留在末尾，允许逐项取消。
 const suggestedFeelings = computed(() => {
@@ -371,7 +384,7 @@ function onStarterPick(item) {
   } else {
     actRegion.value = null
   }
-  const defaultFeel = quickPickMeta(item.word)
+  const defaultFeel = props.sample ? '' : quickPickMeta(item.word)
   const nextFeelings = defaultFeel ? [defaultFeel] : []
   emitUpdate([item.word], {}, nextFeelings, '')
 }
@@ -420,11 +433,30 @@ function toggleDuration(d) {
 
 .p-studio {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: clamp(24px, 5cqi, 60px);
-  padding-inline: 2%;
+  padding-inline: 0;
 }
+.p-studio:not(.is-expanded) .p-studio__canvas { display: none; }
+@container (min-width: 701px) {
+  .p-studio.is-expanded { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .p-studio.is-expanded .p-studio__starters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.p-studio__reveal {
+  background: none;
+  border: 0;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+  min-height: 44px;
+  margin-top: 8px;
+  letter-spacing: .05em;
+  color: var(--navy);
+}
+.p-studio__reveal[aria-expanded="true"] svg { transform: rotate(180deg); }
+.p-studio__author { margin-bottom: 9px; font-size: 13px; font-weight: 480; letter-spacing: .12em; color: var(--copper); }
 .p-studio button {
   font-family: inherit;
   cursor: pointer;
@@ -433,10 +465,10 @@ function toggleDuration(d) {
 .p-studio__left { min-width: 0; }
 .p-studio__head { animation: p-arrive .36s var(--ease-out); }
 .p-studio__title {
-  font-size: clamp(30px, 4.25cqi, 46px);
-  line-height: 1.36;
-  letter-spacing: -.03em;
-  font-weight: 700;
+  font-size: clamp(18px, 2.55cqi, 27px);
+  line-height: 1.6;
+  letter-spacing: .04em;
+  font-weight: 430;
   color: var(--ink);
 }
 .p-studio__title:focus { outline: none; }
@@ -449,13 +481,14 @@ function toggleDuration(d) {
 .p-studio__guide { margin-top: clamp(24px, 4dvh, 42px); }
 .p-studio__sechead {
   margin-bottom: 14px;
-  font-size: clamp(16px, 1.9cqi, 20px);
+  font-size: 15px;
   line-height: 1.45;
-  font-weight: 650;
+  font-weight: 480;
+  letter-spacing: .06em;
 }
 .p-studio__starters {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
 .p-studio__starter {
@@ -464,14 +497,14 @@ function toggleDuration(d) {
   display: flex;
   align-items: center;
   gap: clamp(10px, 1.55cqi, 16px);
-  min-height: clamp(56px, 7.8dvh, 80px);
+  min-height: clamp(52px, 7.2dvh, 74px);
   padding: 0 clamp(14px, 2.3cqi, 26px);
   border: 1px solid var(--control-line);
   border-radius: var(--r-md);
   background: var(--surface-glass);
   color: var(--ink);
   font-size: clamp(15px, 1.75cqi, 18px);
-  font-weight: 550;
+  font-weight: 450;
   white-space: nowrap;
   transition: border-color .2s, background-color .2s, box-shadow .2s, transform .24s var(--ease-out);
 }
@@ -568,9 +601,9 @@ function toggleDuration(d) {
   white-space: nowrap;
   transition: background-color .18s, color .18s, border-color .18s, transform .24s var(--ease-out);
 }
-.p-studio__times .p-studio__chip { flex: 1; }
+.p-studio__times .p-studio__chip { flex: 1; max-width: 156px; }
 .p-studio__tools { border-top: 1px solid var(--line); padding-top: 5px; }
-.p-studio__tools .p-studio__expand { display: none; }
+.p-studio__tools .p-studio__expand { display: inline-flex; color: var(--ink); }
 .p-studio__tools .p-studio__zoom { margin-left: auto; }
 
 /* 人体图以同一纵横比和 SVG 热区缩放。标注层只让文字按钮响应点击。 */
@@ -701,7 +734,7 @@ function toggleDuration(d) {
 }
 @container (max-width: 700px) {
   .p-studio { grid-template-columns: 1fr; gap: clamp(12px, 2.6dvh, 24px); padding: 0; }
-  .p-studio__title { font-size: 26px; }
+  .p-studio__title { font-size: clamp(16px, 4.5cqi, 21px); }
   .p-studio__lead { font-size: 14px; margin-top: 4px; }
   .p-studio__guide { margin-top: 18px; }
   .p-studio__guide .p-studio__sechead { display: none; }
@@ -724,7 +757,6 @@ function toggleDuration(d) {
   .p-studio__followup { flex-grow: 1; align-content: space-between; margin-top: 16px; gap: 20px; }
   .p-studio__chip, .p-studio__pill, .p-studio__edit button, .p-studio__tools button { min-height: 44px; }
   .p-studio__tools { padding-block: 3px; border-bottom: 1px solid var(--line); }
-  .p-studio__tools .p-studio__expand { display: inline-flex; color: var(--ink); }
   .p-studio__expand svg:last-child { transition: transform .22s var(--ease-out); }
   .is-expanded .p-studio__expand svg:last-child { transform: rotate(180deg); }
   .has-picks:not(.is-expanded) .p-studio__canvas { display: none; }
@@ -761,6 +793,17 @@ function toggleDuration(d) {
   .p-studio__followup .p-studio__sechead { margin-bottom: 6px; }
 }
 
+@container chat-stage (max-height: 700px) {
+  .has-picks .p-studio__lead { display: none; }
+  .p-studio__followup { gap: 13px; margin-top: 12px; }
+  .p-studio__followup .p-studio__sechead { margin-bottom: 7px; font-size: 15px; }
+  .p-studio__author { margin-bottom: 6px; }
+}
+@container chat-stage (max-height: 380px) {
+  .p-studio__lead, .p-studio__author { display: none; }
+  .p-studio__guide { margin-top: 8px; }
+}
+
 /* 小屏选好部位后，优先留出完整的输入框和发送键。 */
 @container chat-stage (max-width: 559px) and (max-height: 610px) {
   .has-picks .p-studio__lead { display: none; }
@@ -777,12 +820,12 @@ function toggleDuration(d) {
 }
 @media (max-height: 500px) {
   @container (min-width: 520px) {
-    .p-studio:not(.has-picks) {
+    .p-studio:not(.has-picks).is-expanded {
       grid-template-columns: minmax(0, 1.08fr) minmax(236px, 1fr);
       gap: 12px;
       padding-inline: 0;
     }
-    .p-studio__title { font-size: 24px; }
+    .p-studio__title { font-size: 18px; }
     .p-studio__lead { font-size: 13px; margin-top: 4px; }
     .p-studio__guide .p-studio__sechead { display: none; }
     .p-studio__starters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

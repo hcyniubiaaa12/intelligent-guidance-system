@@ -36,6 +36,9 @@ const booking = '/register?recordId=123#detail'
 const dashboard = '/admin/dashboard'
 assert.equal(loginDestination('patient', booking), booking)
 assert.equal(loginDestination('patient', '/?from=chat'), '/?from=chat')
+for (const path of ['/chat', '/chat#hospital', '/#symptoms', '/records', '/clinic#spaces', '/departments?building=emergency']) {
+  assert.equal(loginDestination('patient', path), path)
+}
 assert.equal(loginDestination('patient', dashboard), '/')
 assert.equal(loginDestination('admin', booking), dashboard)
 assert.equal(loginDestination('admin', '/admin/kb?tab=doc'), '/admin/kb?tab=doc')

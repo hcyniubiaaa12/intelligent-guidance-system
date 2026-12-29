@@ -3,15 +3,22 @@ import { useUserStore } from '../stores/user'
 import { loginDestination } from '../utils/loginForm'
 
 const routes = [
-  // 旧链接、受保护页面和登录过期统一回到导诊首页，以弹窗完成登录。
-  { path: '/login', name: 'login', component: () => import('../views/patient/Chat.vue'), props: { loginOnOpen: true } },
   { path: '/preview', name: 'preview', component: () => import('../components/patient/BodyMapPreview.vue'), meta: { public: true } },
-  // —— 患者端（手写 CSS，手机与桌面）——
-  // 公开路由：游客可看接诊卡（不发任何 /api 请求，靠前端不请求实现，后端鉴权不放宽）
-  { path: '/', name: 'chat', component: () => import('../views/patient/Chat.vue'), meta: { public: true } },
-  { path: '/register', name: 'sim-register', component: () => import('../views/patient/SimRegister.vue') },
-  // 就诊记录已并入首页左侧栏（点会话即只读回放）；老链接重定向回首页，不留 404
-  { path: '/records', redirect: '/' },
+  // 公开页面允许游客浏览。就诊记录和确认挂号继续走登录校验。
+  {
+    path: '/',
+    name: 'patient',
+    component: () => import('../views/patient/PatientLayout.vue'),
+    children: [
+      { path: '', name: 'home', component: () => import('../views/patient/Home.vue'), meta: { public: true } },
+      { path: 'clinic', name: 'clinic', component: () => import('../views/patient/Clinic.vue'), meta: { public: true } },
+      { path: 'departments', name: 'departments', component: () => import('../views/patient/Departments.vue'), meta: { public: true } },
+      { path: 'chat', name: 'chat', component: () => import('../views/patient/Chat.vue'), meta: { public: true } },
+      { path: 'login', name: 'login', component: () => import('../views/patient/Chat.vue'), props: { loginOnOpen: true } },
+      { path: 'records', name: 'records', component: () => import('../views/patient/Records.vue') },
+      { path: 'register', name: 'sim-register', component: () => import('../views/patient/SimRegister.vue') }
+    ]
+  },
   // —— 管理端（Element Plus，PC，校验 ROLE_ADMIN）——
   {
     path: '/admin',
@@ -88,6 +95,9 @@ const router = createRouter({
 
 // 路由守卫：未登录跳登录；admin 路由校验 ROLE_ADMIN
 router.beforeEach((to) => {
+  if (to.name === 'home' && ['#chat', '#clinic', '#departments', '#records'].includes(to.hash)) {
+    return { name: to.hash.slice(1), replace: true }
+  }
   const user = useUserStore()
   if (to.name === 'login' && !user.isGuest) return loginDestination(user.role, to.query.redirect)
   if (to.name !== 'login' && !to.meta.public && user.isGuest) {

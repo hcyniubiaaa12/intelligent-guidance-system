@@ -1,0 +1,708 @@
+@font-face {
+  font-family: GuideCN;
+  src: url('../assets/patient/visit/guide-sc.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: GuideLatin;
+  src: url('../assets/patient/visit/jost-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+.patient-root.patient-visit {
+  font-family: var(--sans);
+  font-weight: 400;
+  font-size: 16px;
+  line-height: normal;
+  text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  color: var(--ivory);
+  background: var(--navy);
+}
+html:has(.patient-visit dialog[open]) {
+  overflow: hidden;
+}
+:where(.patient-visit .site-ui) :where(input, button, textarea, select) {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+:where(.patient-visit .site-ui) :where(button, a) {
+  color: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+:where(.patient-visit .site-ui) button {
+  border: 0;
+  padding: 0;
+  background: none;
+}
+:where(.patient-visit .site-ui) button:disabled {
+  cursor: default;
+}
+:where(.patient-visit .site-ui) :is(button, a) svg {
+  pointer-events: none;
+  flex: none;
+}
+.patient-visit .site-ui :focus-visible {
+  outline: 3px solid var(--focus-gold);
+  outline-offset: 4px;
+}
+.patient-visit :is(main, section, div)[tabindex='-1']:focus {
+  outline: none;
+}
+.patient-visit ::selection {
+  background: var(--gold);
+  color: var(--navy);
+}
+.patient-visit .site-ui {
+  line-height: normal;
+}
+:where(.patient-visit) .sr,
+:where(.patient-visit) .skip:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+:where(.patient-visit) .skip:focus {
+  position: fixed;
+  z-index: 100;
+  top: 8px;
+  left: 18px;
+  background: var(--ivory);
+  padding: 12px;
+  color: var(--navy);
+}
+:where(.patient-visit) .wrap,
+:where(.patient-visit) .wide {
+  position: relative;
+  margin-inline: auto;
+}
+:where(.patient-visit) .wrap {
+  width: min(calc(100% - 2 * var(--paper-margin)), 1580px);
+}
+:where(.patient-visit) .wide {
+  width: min(calc(100% - 2 * var(--hero-margin)), 1910px);
+}
+:where(.patient-visit) .paper {
+  background: var(--paper);
+  color: var(--navy);
+}
+:where(.patient-visit) .mast {
+  transition: transform 0.35s var(--ease);
+  z-index: 15;
+  position: sticky;
+  top: 0;
+  background: var(--navy);
+  color: var(--ivory);
+}
+@media (min-width: 821px) {
+  :where(.patient-visit) .mast.reading {
+    transform: translateY(-102%);
+  }
+}
+:where(.patient-visit) .mast-inner,
+:where(.patient-visit) .mast nav,
+:where(.patient-visit) .identity,
+:where(.patient-visit) .show-menu,
+:where(.patient-visit) .foot-links,
+:where(.patient-visit) .foot-primary,
+:where(.patient-visit) .menu-label {
+  display: flex;
+  align-items: center;
+}
+:where(.patient-visit) .mast-inner {
+  height: var(--mast);
+  gap: clamp(22px, 2.3vw, 48px);
+}
+:where(.patient-visit) .identity {
+  flex-direction: column;
+  align-items: stretch;
+  font-weight: 350;
+  white-space: nowrap;
+  margin-right: auto;
+}
+:where(.patient-visit) .identity b {
+  font-size: clamp(22px, 1.85vw, 36px);
+  font-weight: 300;
+  letter-spacing: 0.18em;
+  line-height: 1.16;
+}
+:where(.patient-visit) .identity b span {
+  font-weight: 560;
+}
+:where(.patient-visit) .identity small {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  letter-spacing: 0.29em;
+  font-weight: 440;
+  font-size: clamp(8px, 0.686vw, 12px);
+  margin: 4px 0.44em 0 0;
+}
+:where(.patient-visit) .identity small::before,
+:where(.patient-visit) .identity small::after {
+  content: '';
+  background: currentColor;
+  height: 1px;
+  opacity: 0.5;
+  flex: 1;
+}
+:where(.patient-visit) .mast nav {
+  gap: clamp(19px, 2.08vw, 44px);
+}
+:where(.patient-visit) .mast nav a,
+:where(.patient-visit) .show-menu {
+  display: flex;
+  align-items: center;
+  position: relative;
+  font-size: clamp(14px, 1.03vw, 20px);
+  font-weight: 490;
+  min-height: 44px;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+}
+:where(.patient-visit) .mast nav a:after {
+  content: '';
+  position: absolute;
+  bottom: 5px;
+  background: var(--gold);
+  height: 1.5px;
+  left: 0;
+  right: 0.15em;
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 0.4s var(--ease);
+}
+:where(.patient-visit) .mast nav a[aria-current='page']:after,
+:where(.patient-visit) .mast nav a:hover:after {
+  transform: scaleX(1);
+}
+:where(.patient-visit) .show-menu {
+  gap: 10px;
+}
+:where(.patient-visit) .show-menu i,
+:where(.patient-visit) .show-menu i::before,
+:where(.patient-visit) .show-menu i::after {
+  height: 1.5px;
+  background: var(--sand);
+  display: block;
+}
+:where(.patient-visit) .show-menu i {
+  width: 22px;
+  position: relative;
+}
+:where(.patient-visit) .show-menu i:before,
+:where(.patient-visit) .show-menu i:after {
+  content: '';
+  width: 100%;
+  position: absolute;
+  left: 0;
+  transition: transform 0.36s;
+  transform-origin: left;
+}
+:where(.patient-visit) .show-menu i:before {
+  top: -7px;
+  transform: scaleX(0.73);
+}
+:where(.patient-visit) .show-menu i:after {
+  top: 7px;
+  transform: scaleX(0.52);
+}
+:where(.patient-visit) .show-menu:hover i:before,
+:where(.patient-visit) .show-menu:hover i:after {
+  transform: scaleX(1);
+}
+:where(.patient-visit) .book-now {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  min-height: 42px;
+  white-space: nowrap;
+  background: var(--ivory);
+  color: var(--navy);
+  border-radius: 80px;
+  padding: 11px clamp(24px, 2.08vw, 43px);
+  font-size: clamp(14px, 1.04vw, 19px);
+  letter-spacing: 0.18em;
+  font-weight: 580;
+  line-height: 1.3;
+}
+:where(.patient-visit) .book-now span {
+  position: relative;
+  z-index: 1;
+}
+:where(.patient-visit) .book-now:before {
+  content: '';
+  position: absolute;
+  inset: -70% 0;
+  background: var(--sand);
+  transform: translateX(-90%) rotate(18deg);
+  border-radius: 34%;
+  transition: transform 0.6s var(--ease);
+}
+:where(.patient-visit) .book-now:hover:before,
+:where(.patient-visit) .book-now:focus-visible:before {
+  transform: translateX(0) rotate(0);
+}
+:where(.patient-visit) .round {
+  display: inline-grid;
+  place-items: center;
+  width: 42px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent);
+}
+:where(.patient-visit) .round:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+:where(.patient-visit) .site-menu {
+  position: fixed;
+  inset: 0;
+  margin: 0 0 0 auto;
+  width: min(100%, 508px);
+  max-height: 100dvh;
+  max-width: none;
+  height: 100dvh;
+  color: var(--ink);
+  border: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  background: var(--ivory);
+}
+:where(.patient-visit) .site-menu[open] {
+  animation: visit-drawer 0.42s var(--ease);
+}
+:where(.patient-visit) .site-menu::backdrop {
+  background: color-mix(in srgb, var(--night) 58%, transparent);
+  backdrop-filter: blur(4px);
+}
+:where(.patient-visit) .site-menu section {
+  padding: clamp(28px, 5vh, 52px) clamp(26px, 4.5vw, 57px);
+}
+:where(.patient-visit) .menu-label {
+  justify-content: space-between;
+}
+:where(.patient-visit) .site-menu nav {
+  display: grid;
+  margin: 40px 0;
+}
+:where(.patient-visit) .site-menu nav a {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  min-height: clamp(61px, 8.9vh, 94px);
+  border-top: 1px solid color-mix(in srgb, var(--navy) 24%, transparent);
+  font-size: clamp(20px, 2vw, 27px);
+  letter-spacing: 0.12em;
+  font-weight: 390;
+}
+:where(.patient-visit) .site-menu nav a:is([aria-current], :hover) {
+  color: var(--bronze);
+}
+:where(.patient-visit) .site-menu nav a small {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+:where(.patient-visit) .site-menu nav a svg {
+  margin-left: auto;
+}
+@keyframes visit-drawer {
+  from {
+    transform: translateX(100%);
+  }
+}
+:where(.patient-visit) .display {
+  font-weight: 270;
+  letter-spacing: 0.11em;
+  line-height: 1.32;
+  font-size: clamp(41px, 4.32vw, 85px);
+}
+:where(.patient-visit) .display-row {
+  display: block;
+}
+:where(.patient-visit) .display-row span {
+  display: inline-block;
+  animation: visit-letter-in 0.68s var(--ease) both;
+}
+@keyframes visit-letter-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(0.38em);
+  }
+}
+@keyframes visit-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(13px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+:where(.patient-visit) .line-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  letter-spacing: 0.135em;
+  font-weight: 510;
+  font-size: clamp(14px, 1.08vw, 20px);
+  position: relative;
+  padding: 8px 0 9px;
+  line-height: 1.4;
+}
+:where(.patient-visit) .line-link:after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 3px;
+  right: 0;
+  height: 1px;
+  background: var(--bronze);
+  transform-origin: left;
+  transition: transform 0.32s var(--ease);
+}
+:where(.patient-visit) .line-link.light:after {
+  background: var(--gold);
+}
+:where(.patient-visit) .line-link svg {
+  transition: transform 0.32s var(--ease);
+}
+:where(.patient-visit) .line-link:hover svg {
+  transform: translateX(5px);
+}
+:where(.patient-visit) .line-link:hover:after {
+  transform: scaleX(0.38);
+}
+:where(.patient-visit) .kicker {
+  letter-spacing: 0.215em;
+  line-height: 1.5;
+  font-size: clamp(13px, 1.08vw, 20px);
+  font-weight: 390;
+}
+:where(.patient-visit) .section-block {
+  padding: clamp(62px, 5.58vw, 128px) 0 clamp(74px, 6.4vw, 150px);
+}
+:where(.patient-visit) .section-head {
+  max-width: min(48.3vw, 888px);
+}
+:where(.patient-visit) .section-head h2,
+:where(.patient-visit) .foot-primary h2 {
+  font-size: clamp(31px, 2.51vw, 54px);
+  line-height: 1.32;
+  letter-spacing: 0.07em;
+  font-weight: 260;
+  margin: 12px 0 10px;
+}
+:where(.patient-visit) .section-head h2 strong,
+:where(.patient-visit) .foot-primary h2 strong {
+  font-weight: 630;
+  letter-spacing: 0.06em;
+}
+:where(.patient-visit) .section-head p:not(.kicker) {
+  text-wrap: pretty;
+  font-size: clamp(16px, 1.23vw, 24px);
+  line-height: 1.76;
+  font-weight: 320;
+  letter-spacing: 0.015em;
+}
+:where(.patient-visit) .foot {
+  background: var(--navy);
+  color: var(--ivory);
+  padding: clamp(50px, 5.8vw, 131px) 0 31px;
+}
+:where(.patient-visit) .foot-primary {
+  justify-content: space-between;
+  margin-bottom: 44px;
+}
+:where(.patient-visit) .foot-primary .kicker {
+  color: var(--gold);
+}
+:where(.patient-visit) .foot-links {
+  gap: 35px;
+  border-block: 1px solid color-mix(in srgb, var(--paper) 32%, transparent);
+  padding: 17px 0;
+  letter-spacing: 0.06em;
+  font-size: 15px;
+}
+:where(.patient-visit) .foot-links button,
+:where(.patient-visit) .foot-links a {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 38px;
+}
+:where(.patient-visit) .foot-links :is(button, a):hover {
+  color: var(--gold);
+}
+:where(.patient-visit) .back-top {
+  margin-left: auto;
+}
+:where(.patient-visit) .fine {
+  font-size: 13px;
+  font-weight: 330;
+  line-height: 1.75;
+  letter-spacing: 0.03em;
+}
+:where(.patient-visit) .foot .fine {
+  margin-top: 24px;
+  color: var(--moon);
+}
+:where(.patient-visit) .crumb {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  letter-spacing: 0.16em;
+  font-weight: 450;
+  padding: clamp(25px, 3vw, 54px) 0 clamp(30px, 3.2vw, 70px);
+}
+:where(.patient-visit) .crumb a,
+:where(.patient-visit) .crumb i {
+  opacity: 0.72;
+}
+:where(.patient-visit) .crumb a:hover {
+  opacity: 1;
+}
+:where(.patient-visit) .crumb i {
+  font-style: normal;
+  font-size: 13px;
+}
+@media (min-width: 821px) and (max-height: 790px) {
+  .patient-root.patient-visit {
+    --strip: 99px;
+    --mast: 74px;
+  }
+}
+@media (max-width: 1070px) {
+  .patient-root.patient-visit {
+    --hero-margin: 4.35vw;
+    --paper-margin: 5.4vw;
+  }
+  :where(.patient-visit) .mast-inner {
+    gap: 18px;
+  }
+  :where(.patient-visit) .mast nav {
+    gap: 17px;
+  }
+  :where(.patient-visit) .mast nav a,
+  :where(.patient-visit) .show-menu {
+    letter-spacing: 0.07em;
+  }
+  :where(.patient-visit) .book-now {
+    font-size: 14px;
+    padding: 11px 21px;
+  }
+  :where(.patient-visit) .section-head {
+    max-width: min(73vw, 675px);
+  }
+}
+@media (max-width: 1060px) {
+  :where(.patient-visit) .mast nav a[href='/records'] {
+    display: none;
+  }
+}
+@media (max-width: 905px) {
+  :where(.patient-visit) .show-menu span {
+    display: none;
+  }
+  :where(.patient-visit) .mast nav {
+    gap: 13px;
+  }
+  :where(.patient-visit) .identity b {
+    font-size: 20px;
+  }
+}
+@media (max-width: 820px) {
+  .patient-root.patient-visit {
+    --mast: 72px;
+    --strip: 67px;
+    --hero-margin: 6vw;
+    --paper-margin: 5.5vw;
+  }
+  :where(.patient-visit) .mast nav {
+    display: none;
+  }
+  :where(.patient-visit) .mast-inner {
+    gap: 11px;
+  }
+  :where(.patient-visit) .show-menu {
+    order: 2;
+    width: 37px;
+    justify-content: center;
+    margin-right: -6px;
+  }
+  :where(.patient-visit) .book-now {
+    font-size: 13px;
+    min-height: 38px;
+    padding: 10px 20px;
+    letter-spacing: 0.09em;
+  }
+  :where(.patient-visit) .identity b {
+    font-size: 20px;
+    letter-spacing: 0.16em;
+  }
+  :where(.patient-visit) .identity small {
+    font-size: 8px;
+    gap: 5px;
+    letter-spacing: 0.29em;
+  }
+  :where(.patient-visit) .section-block {
+    padding: 48px 0 62px;
+  }
+  :where(.patient-visit) .section-head {
+    max-width: none;
+  }
+  :where(.patient-visit) .section-head h2,
+  :where(.patient-visit) .foot-primary h2 {
+    font-size: clamp(23px, 5.5vw, 36px);
+    letter-spacing: 0.034em;
+  }
+  :where(.patient-visit) .section-head p:not(.kicker) {
+    font-size: 15px;
+    line-height: 1.83;
+    letter-spacing: 0.01em;
+  }
+  :where(.patient-visit) .display {
+    font-size: clamp(30px, 6.8vw, 46px);
+    letter-spacing: 0.07em;
+  }
+  :where(.patient-visit) .kicker {
+    font-size: 13px;
+    letter-spacing: 0.16em;
+  }
+  :where(.patient-visit) .crumb {
+    padding: 18px 0 29px;
+    font-size: 12px;
+  }
+  :where(.patient-visit) .foot-primary {
+    align-items: flex-start;
+    gap: 24px;
+    flex-direction: column;
+    margin-bottom: 32px;
+  }
+  :where(.patient-visit) .foot-links {
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    font-size: 13px;
+  }
+  :where(.patient-visit) .foot .fine {
+    font-size: 12px;
+  }
+  :where(.patient-visit) .back-top {
+    margin-left: 0;
+  }
+}
+@media (max-width: 365px) {
+  :where(.patient-visit) .mast-inner {
+    gap: 9px;
+  }
+  :where(.patient-visit) .book-now {
+    padding: 9px 16px;
+  }
+  :where(.patient-visit) .section-head h2 {
+    font-size: 21px;
+  }
+}
+/* 对话和确认科室使用同一版心，窄屏把右侧就诊进度放回标题下方。 */
+.patient-visit .consult-page {
+  --outer: clamp(18px, 4.8svh, 76px);
+  height: calc(var(--vv-height) - var(--mast));
+  min-height: 0;
+  background: var(--paper);
+  color: var(--navy);
+}
+@supports (height: 100dvh) {
+  .patient-visit .consult-page {
+    --vv-height: 100dvh;
+  }
+}
+.patient-visit .consult-layout {
+  container: chat-stage / size;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 62%) minmax(0, 32%);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  justify-content: space-between;
+  grid-template-areas: 'heading progress' 'dialogue progress' 'actions progress';
+  height: 100%;
+  width: min(calc(100% - 2 * var(--paper-margin)), 1580px);
+  margin: 0 auto;
+  padding: var(--outer) 0;
+}
+@media (min-width: 961px) and (max-height: 850px) {
+  .patient-visit .consult-page {
+    --outer: clamp(14px, 3.25svh, 27px);
+  }
+}
+@media (max-width: 1120px) {
+  .patient-visit .consult-layout {
+    width: 92%;
+    grid-template-columns: 63% 33%;
+  }
+}
+@media (max-width: 960px) {
+  .patient-visit .consult-page {
+    --outer: clamp(12px, 2.25svh, 22px);
+  }
+  .patient-visit .consult-layout {
+    width: min(92%, 760px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: 'heading' 'progress' 'dialogue' 'actions';
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 560px) {
+  .patient-visit .consult-layout {
+    width: calc(100% - 36px);
+  }
+}
+@media (max-width: 374px) {
+  .patient-visit .consult-layout {
+    width: calc(100% - 24px);
+  }
+}
+@media (max-height: 500px) {
+  .patient-root.patient-visit:is(.page-sim-register, .page-chat) {
+    --mast: 52px;
+  }
+  .patient-visit .consult-page {
+    --outer: 6px;
+  }
+  .patient-visit .mast .identity b {
+    font-size: 17px;
+  }
+  .patient-visit .mast .identity small {
+    font-size: 8px;
+    margin-top: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .patient-visit *,
+  .patient-visit *::before,
+  .patient-visit *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
