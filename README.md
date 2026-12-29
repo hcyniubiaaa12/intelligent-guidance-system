@@ -39,8 +39,8 @@
 
 | 维度 | 核心能力 |
 |------|----------|
-| **患者端体验** | 手写 CSS、首轮部位选择与人体图、游客预览与登录弹窗、主诉草稿保留、多轮对话与警报提示、推荐依据、挂号与改科、断连对账、会话归档与回放 |
-| **管理端控制台** | Element Plus（「曜石清瓷」配色与交互方案）：数据看板（导诊转化 / 推荐采纳率含代挂·改科计数 / 低置信度盲区 / 知识库待处理直达 / 每日挂号转化趋势 / 热门科室分布 Top-8 附切片数 / 最近导诊记录筛选、按需证据回放抽屉与 L2 流式导出 Excel）、科室管理、知识库管理（文档入库与父子块切片查看）、用户管理（封禁 / 解除禁言 / 违规明细）、敏感词库（启停与批量导入）与多级「系统配置」（模型与导诊 / 知识库入库 / 敏感词风控） |
+| **患者端体验** | 新对话首轮必选不适部位，支持人体图选区、症状快捷选择、多轮问诊、健康提醒、推荐依据、挂号与改科、断连对账和历史回放 |
+| **管理端控制台** | 数据看板、导诊记录与证据回放、Excel 导出、科室与知识库管理、用户管理、敏感词库和系统配置 |
 | **工程与可靠性** | Maven 11 模块严格单向依赖、静态 system 前缀缓存优化、写工具五层安全防线（ACID 事务 + `LOCK IN SHARE MODE` 并发回查 + 已提交副作用锁与确定性兜底 + 硬超时余量预检 + 前端断连对账）、全量后端单测 + 前端纯规则与 UI 静态守卫 + Git pre-commit/pre-merge 硬闸 + 100 条金标评测集（`eval/`） |
 
 ---
@@ -60,9 +60,9 @@
 
 | 分类 | 技术选型 | 说明 |
 |------|----------|------|
-| 基础框架 | Vue `3.4`、Vite `5.2`、Vue Router `4.3`、Pinia `2.1`、Axios `1.20` | `/api` 代理转发至后端；路由守卫按角色隔离患者端与管理端 |
-| 患者端 UI | **手写 CSS**（无第三方组件库） | `src/views/patient/` 与 `src/components/patient/`，自研 `fetch + ReadableStream` SSE 客户端与纯规则校验模块 |
-| 管理端 UI | **Element Plus `2.7`** | `src/views/admin/`，与患者端物理隔离、不互相 import |
+| 基础框架 | Vue 3、Vite、Vue Router、Pinia、Axios | 单工程构建，按角色划分路由，开发环境将 `/api` 代理至后端 |
+| 患者端 UI | 手写 CSS、Three.js | 无 UI 组件库，使用 `fetch` 和 `ReadableStream` 接收 SSE |
+| 管理端 UI | Element Plus | 进入管理路由时按需加载 |
 
 ---
 
@@ -138,7 +138,7 @@ flowchart TB
 
 ```mermaid
 flowchart TD
-    U["患者输入主诉（首轮可携带人体图部位声明 parts）"] --> S1["POST /api/chat/message SSE<br>会话解析（ONGOING 续聊 / CLOSED 开新会话）+ 消息落库"]
+    U["患者输入主诉（患者端首轮必选部位并提交 parts）"] --> S1["POST /api/chat/message SSE<br>会话解析（ONGOING 续聊 / CLOSED 开新会话）+ 消息落库"]
     S1 --> G1{"① 敏感词入口校验<br>滑动窗口累计处置"}
     G1 -->|禁止词或禁言期| B1["返回固定引导话术 + done（不调模型）"]
     G1 -->|通过或观察词留痕| G2{"② 规则硬门槛 ruleGate<br>noSignal / 首轮 tooVague"}
@@ -222,7 +222,7 @@ flowchart LR
 │   ├── src/views/common/        # 共用登录/注册弹窗
 │   ├── src/components/patient/  # 人体图覆盖层、结论卡、代挂成功卡、速览卡、健康档案浮层等
 │   ├── src/utils/               # SSE 客户端、纯规则模块（人体图/请求体/代挂对账/挂号三态等）
-│   └── scripts/                 # 零依赖 Node 纯规则与 UI 静态守卫脚本（npm run check）
+│   └── scripts/                 # 前端自动化检查与浏览器测试
 ├── scripts/sql/                 # MySQL / pgvector 全量初始化脚本与 PgExec 执行器
 ├── eval/                        # 100 条脱敏金标评测集、HTTP+SSE runner 与基线对比报告生成器
 ├── docs/architecture/           # 分册架构设计文档（链路 A / B / C / D / 管理端控制台）
@@ -288,7 +288,7 @@ npm run dev
 ## 相关文档
 
 - [总体架构与链路设计.md](总体架构与链路设计.md) — 全局分层视图、模块依赖规范与默认参数汇总
-- [患者端验收清单](docs/患者端前后端优化验收说明.md) — 自动检查、浏览器验收与接口联测
+- [患者端规范](.claude/rules/前端设计方案-患者端.md)与[管理端规范](.claude/rules/前端设计方案-管理端.md) — 项目约束与技术栈注意事项
 - [docs/architecture/链路A-导诊对话.md](docs/architecture/链路A-导诊对话.md) — 导诊状态机、Agent 工具循环、写工具五层防线、健康档案与长期记忆、敏感词治理
 - [docs/architecture/链路B-知识库入库.md](docs/architecture/链路B-知识库入库.md) — 文档解析、三层切分、父子块打包与多存储一致性
 - [docs/architecture/链路C-反馈闭环.md](docs/architecture/链路C-反馈闭环.md) — 挂号事实来源、敏感词留痕与不可变证据快照说明

@@ -11,8 +11,8 @@
 ```
 frontend/
 ├── src/
-│   ├── views/patient/   # 患者端（手写 CSS、无组件库；方向 04「导诊伙伴 · 冬日冰瓷」）
-│   ├── views/admin/     # 管理端（Element Plus；「曜石清瓷 Deep Slate & Clinical Teal」）
+│   ├── views/patient/   # 患者端（手写 CSS、无组件库）
+│   ├── views/admin/     # 管理端（Element Plus）
 │   ├── views/common/    # 双端共用：登录/注册弹窗
 │   ├── api/             # HTTP 统一封装
 │   ├── stores/          # Pinia：登录态、会话状态
@@ -21,7 +21,7 @@ frontend/
 └── vite.config.js       # /api 代理到后端
 ```
 
-- 患者端与管理端物理隔离、不互相 import，分别遵循 `.claude/rules/前端设计方案-患者端.md` 与 `前端设计方案-管理端.md`（由 `frontend/scripts/check-patient-ui.mjs` 与 `check-admin-ui.mjs` 守卫）。
+- 患者端与管理端物理隔离，禁止相互导入。分别遵循[患者端规范](.claude/rules/前端设计方案-患者端.md)和[管理端规范](.claude/rules/前端设计方案-管理端.md)。
 
 ### 1.2 后端（Maven 多模块）
 
@@ -72,7 +72,7 @@ MySQL（事实）、PostgreSQL + pgvector（语义）、Elasticsearch（全文�
 ## 6. 功能完成后的校验与关键安全边界
 
 - **自动化硬闸与回归**：
-  - 前端：`cd frontend; npm run check`（覆盖纯规则模块 + 患者端/管理端 UI 静态守卫），已接入 `.githooks/pre-commit`（需启用 `git config core.hooksPath .githooks`）同时拦截基线文档 `.scratch/` 链接、密钥与错放 `.log` 并触发后端增量编译；提交前同步过 `npm run build`。
+  - 前端变更执行[工程脚本](frontend/package.json)中的 `check` 和 `build`。提交钩子的启用方式见 [Git hooks](.githooks/README.md)。
   - 后端：运行全量单测 `mvn -o -f backend/pom.xml -B test "-Dstdout.encoding=UTF-8"`（含 `EnumConventionTest`、`SchemaContractTest`、`AgentPromptLayoutTest` 等离线契约测试），并实测链路真实接口。
 - **手检与同步**：chunk 改动须同步 MySQL / pgvector / ES 三处与写时/删除补偿；涉及链路对齐点、参数、边界时同步更新《总体架构与链路设计.md》及对应 `docs/architecture/` 分册，并复核 `.claude/rules/` 与本文件是否过时。
 - **链路 A（agent 循环与代挂写工具）**：
