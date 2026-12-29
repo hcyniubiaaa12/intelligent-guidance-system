@@ -37,11 +37,10 @@ export function loginDestination(role, redirect) {
 export function accessRedirect(to, user) {
   if (user.isGuest) {
     if (to.meta.public) return
-    const path = to.meta.requiresAdmin ? '/admin/login' : '/login'
-    return { path, query: { redirect: to.fullPath }, replace: true }
+    return { path: '/login', query: { redirect: to.fullPath }, replace: true }
   }
   if (user.isAdmin ? to.meta.requiresAdmin : to.meta.workspace) return
-  const origin = to.name === 'login' || to.name === 'admin-login' ? to.query.redirect : undefined
+  const origin = to.name === 'login' ? to.query.redirect : undefined
   const target = loginDestination(user.role, origin)
   // Vue Router 的对象 path 不解析查询串和锚点，保留带参数的受保护深链接。
   return target.includes('?') || target.includes('#') ? target : { path: target, replace: true }

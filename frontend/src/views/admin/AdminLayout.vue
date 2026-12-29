@@ -194,7 +194,7 @@ async function onLogout() {
     await apiLogout()
   } finally {
     user.logout()
-    router.replace('/admin/login')
+    router.replace('/login')
     ElMessage.success('已退出登录')
   }
 }

@@ -42,6 +42,10 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
       case 'POST /api/auth/register':
       case 'POST /api/auth/login':
         return reply({ nickname: '测试', role: state.admin ? 'admin' : 'patient', token: 'test-only' })
+      case 'GET /api/admin/dashboard/overview':
+        return reply({ kpis: [], trend: [], topDepts: [] })
+      case 'GET /api/admin/dashboard/records':
+        return reply({ records: [], total: 0, current: 1, size: 10 })
       case 'GET /api/admin/kb/depts':
       case 'GET /api/profile/tags':
         return reply([])
@@ -115,7 +119,7 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
     }
   })
   await page.goto(url + entry)
-  await page.locator(entry.startsWith('admin') ? '.console-login' : entry ? '.p-login' : '.landing').first().waitFor()
+  await page.locator(entry ? '.p-login[open]' : '.landing').first().waitFor()
   assert.equal(await page.locator('dialog.p-hospital').count(), 0, '进入页面不应自动开启导览')
   return state
 }
@@ -203,7 +207,7 @@ async function visit(browser, url, mobile) {
   assert.equal(await page.locator('.relation path,.dept-preview').count(), 0)
   if (!mobile) {
     await page.locator('.figure-stage canvas:not(.preparing)').waitFor()
-    assert.equal(await page.locator('.site-pin:visible').count(), 4)
+    assert.equal(await page.locator('.site-pin:visible').count(), 5)
     await button('放大头部').click()
     await button('眼部').click()
     await page.getByRole('heading', { name: '眼部', exact: true }).waitFor()
@@ -477,17 +481,8 @@ async function patientSignup(browser, url) {
   assert.match(await gate.getByRole('alert').innerText(), /请输入用户名/)
   assert.deepEqual(state.calls, [])
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
-    .some(entry => /\/(Chat|AdminLogin|AdminLayout|HospitalGuide)-/.test(entry.name))), false)
-  state.admin = true
-  await gate.locator('#u').fill('staff_test')
-  await gate.locator('#p').fill('test_input')
-  await gate.locator('.p-login__submit').click()
-  await gate.getByRole('alert').filter({ hasText: '仅供患者' }).waitFor()
-  assert.equal(state.revoked, 'Bearer test-only')
-  assert.equal(await page.evaluate(() => localStorage.getItem('token')), null)
-  assert.equal(await page.locator('.desk,.a-side').count(), 0)
-  state.admin = false
-  await gate.getByRole('button', { name: '立即注册' }).click()
+    .some(entry => /\/(Chat|AdminLayout|HospitalGuide)-/.test(entry.name))), false)
+  await gate.getByRole('button', { name: '注册患者账号' }).click()
   await gate.locator('.p-login__optional').click()
   await gate.locator('#n').fill('测试')
   await signIn(page)
@@ -501,33 +496,116 @@ async function patientSignup(browser, url) {
 async function adminEntry(browser, url) {
   const state = await openPage(browser, url, 1280, 800, false, 'admin/depts')
   const { page } = state
-  const submit = async () => {
-    await page.locator('#admin-user').fill('staff_test')
-    await page.locator('#admin-password').fill('test_input')
-    await page.getByRole('button', { name: '登录管理端' }).click()
-  }
-  await page.waitForURL(u => u.pathname === '/admin/login' && u.searchParams.get('redirect') === '/admin/depts')
-  assert.equal(await page.locator('.mast,.p-login,.desk,.a-side').count(), 0)
-  assert.equal(await page.getByText(/注册/).count(), 0)
-  await submit()
-  await page.getByRole('alert').filter({ hasText: '没有管理权限' }).waitFor()
-  await page.getByRole('button', { name: '登录管理端' }).waitFor()
-  assert.equal(state.revoked, 'Bearer test-only')
-  assert.equal(await page.evaluate(() => localStorage.getItem('token')), null)
+  await page.waitForURL(u => u.pathname === '/login' && u.searchParams.get('redirect') === '/admin/depts')
+  assert.equal(await page.locator('.desk,.a-side').count(), 0)
+  await signIn(page)
+  assert.equal(page.url(), url + 'chat', '患者登录不能沿管理端深链接进入后台')
+  assert.ok(state.calls.every(key => !key.includes('/api/admin/')))
+  await signOut(page)
+  state.calls.length = 0
   state.admin = true
-  await submit()
+  await page.goto(url + 'admin/login?redirect=/admin/depts')
+  await page.waitForURL(u => u.pathname === '/login' && u.searchParams.get('redirect') === '/admin/depts')
+  async function signInAsAdmin() {
+    await page.locator('#u').fill('staff_test')
+    await page.locator('#p').fill('test_input')
+    await page.locator('.p-login__submit').click()
+  }
+  await signInAsAdmin()
   await page.waitForURL(url + 'admin/depts')
   await page.locator('.dm-toolbar').waitFor()
   assert.equal(await page.title(), '科室管理 · 智能导诊')
   assert.ok(!state.calls.includes('GET /api/records/sessions'))
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
-    .some(entry => /\/(Chat|PatientLayout|HospitalGuide)-/.test(entry.name))), false)
+    .some(entry => /\/(Chat|HospitalGuide)-/.test(entry.name))), false)
   await page.locator('.a-side__user-btn').click()
   await page.getByText('退出登录', { exact: true }).click()
   await page.getByRole('button', { name: '退出', exact: true }).click()
-  await page.waitForURL(url + 'admin/login')
-  await page.locator('.console-login').waitFor()
+  await page.waitForURL(url + 'login')
+  await page.locator('.p-login[open]').waitFor()
   assert.equal(await page.evaluate(() => localStorage.getItem('token')), null)
+  // 与患者相同的首页「预约挂号」入口。后台账号不应进入对话或携带所选部位。
+  state.calls.length = 0
+  await page.getByRole('button', { name: '关闭登录窗口' }).click()
+  await page.waitForURL(url)
+  await page.getByRole('button', { name: '选择脚部' }).click()
+  await page.getByRole('banner').getByRole('link', { name: '预约挂号' }).click()
+  await signInAsAdmin()
+  await page.waitForURL(url + 'admin/dashboard')
+  await page.locator('.a-side').waitFor()
+  assert.equal(await page.title(), '数据看板 · 智能导诊')
+  assert.equal(await page.locator('.mast,.desk,.p-login').count(), 0)
+  assert.ok(!state.calls.some(key => /\/api\/(chat|records)\//.test(key)))
+  await endCase(state)
+}
+
+// 直接点击人体轮廓，不能只验证标签按钮。三维图与静态图共用同一组全身坐标。
+async function figureZoom(browser, url, mobile, noGPU) {
+  const state = await openPage(browser, url, mobile ? 390 : 1265, mobile ? 844 : 712, noGPU)
+  const { page } = state
+  const stage = page.locator('.landing .figure-stage')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.locator(noGPU ? '.no-model .body-poster' : '.figure-stage canvas:not(.preparing)').waitFor()
+  const paint = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  const tap = async (x, y, zone) => {
+    const rect = await stage.boundingBox()
+    const dx = rect.x + rect.width * (rect.width < 540 ? 0.5 : 0.46) + x * rect.height / 18.45
+    const dy = rect.y + rect.height * (0.5 - (y + 0.12) / 18.45)
+    if (mobile) await page.touchscreen.tap(dx, dy)
+    else await page.mouse.click(dx, dy)
+    await page.locator('.figure-stage[data-zone="' + zone + '"]').waitFor()
+    await paint()
+  }
+  await paint()
+  await tap(0.1, 7.44, 'head')
+  if (!mobile) {
+    const pins = await stage.locator('.site-pin:visible span').evaluateAll(elements =>
+      elements.map(el => el.getBoundingClientRect().toJSON())
+    )
+    assert.equal(pins.length, 6)
+    const bounds = await stage.boundingBox()
+    assert.ok(pins.every(rect => rect.y >= bounds.y && rect.bottom <= bounds.y + bounds.height &&
+      rect.x >= bounds.x && rect.right <= bounds.x + bounds.width), '头部标签应随镜头重排')
+    assert.ok(pins.every((rect, i) => pins.slice(i + 1).every(other =>
+      rect.top >= other.bottom || rect.bottom <= other.top || rect.left >= other.right || rect.right <= other.left
+    )), '头部标签不应重叠')
+  }
+  // 放大后直接点击眼睛。点击左侧标签可退一级，Escape 返回全身。
+  const box = await stage.boundingBox()
+  const scale = Math.min(box.height / 3.12, box.width / (mobile ? 3.06 : 3.65))
+  const eyeX = box.x + box.width * (mobile ? 0.5 : 0.46) + 0.56 * scale
+  const eyeY = box.y + box.height / 2 - 0.40 * scale
+  if (mobile) await page.touchscreen.tap(eyeX, eyeY)
+  else await page.mouse.click(eyeX, eyeY)
+  await page.locator('.figure-stage[data-zone="eye"]').waitFor()
+  assert.equal(await button('眼部').getAttribute('aria-pressed'), 'true')
+  if (!mobile) {
+    await button('定位嘴唇').click()
+    assert.equal(await stage.getAttribute('data-zone'), 'mouth')
+  }
+  await button('返回头部').click()
+  await page.keyboard.press('Escape')
+  await button('选择脚部').waitFor()
+  await paint()
+  await tap(-1.24, -8.37, 'foot')
+  await button('全部部位').click()
+  await paint()
+  await tap(1.49, -8.37, 'foot')
+  if (mobile) await button('脚趾').click()
+  else await button('定位脚趾').click()
+  assert.equal(await stage.getAttribute('data-zone'), 'toes')
+  assert.deepEqual(state.calls, [])
+  await page.getByRole('banner').getByRole('link', { name: '预约挂号' }).click()
+  await page.locator('.p-login[open]').waitFor()
+  assert.match(await page.locator('.gate-lead').innerText(), /脚趾/)
+  await signIn(page)
+  assert.equal(await page.locator('.p-composer__input').inputValue(), '脚趾不舒服。')
+  assert.equal(state.message, undefined)
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/chat/message')),
+    page.locator('.p-composer__send').click()
+  ])
+  assert.deepEqual(state.message, { content: '脚趾不舒服。', parts: ['脚'] })
   await endCase(state)
 }
 
@@ -539,7 +617,7 @@ async function motion(browser, url) {
   // 竖屏平板上，手部等靠近边缘的标注也必须完整显示。
   await page.setViewportSize({ width: 834, height: 1112 })
   await page.locator('.figure-stage canvas:not(.preparing)').waitFor()
-  for (const label of ['手臂', '头部', '腿部', '腰背']) {
+  for (const label of ['手臂', '头部', '腿部', '脚部', '腰背']) {
     await button('选择' + label).click()
     await page.waitForFunction(() => {
       const stage = document.querySelector('.figure-stage').getBoundingClientRect()
@@ -939,9 +1017,13 @@ try {
   const url = server.resolvedUrls.local[0]
   browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' })
   await adminEntry(browser, url)
+  for (const mobile of [false, true]) {
+    for (const noGPU of [false, true]) await figureZoom(browser, url, mobile, noGPU)
+  }
+  console.log('✓ 正常渲染与无 WebGL、桌面与触控、头部放大、眼部拾取、双脚近景及细分草稿')
   await patientSignup(browser, url)
   await workspace(browser, url)
-  console.log('✓ 管理端专用登录、患者注册、双向角色隔离、跨标签页登录与退出、七种尺寸、部位带入及纯文本发送')
+  console.log('✓ 统一登录、患者注册、按角色分流、跨标签页登录与退出、七种尺寸、部位带入及纯文本发送')
   await visit(browser, url, false)
   await visit(browser, url, true)
   console.log('✓ 首页选区、症状连线、草稿、档案开关、图集、急诊楼、真实目录覆盖、记录鉴权及回放')

@@ -54,7 +54,7 @@ const patient = { role: 'patient', isAdmin: false }
 const admin = { role: 'admin', isAdmin: true }
 const consult = { meta: { workspace: true }, fullPath: '/chat', query: {} }
 const backend = { meta: { requiresAdmin: true }, fullPath: '/admin/kb?tab=doc', query: {} }
-for (const name of ['home', 'departments', 'clinic', 'preview', 'login', 'admin-login']) {
+for (const name of ['home', 'departments', 'clinic', 'preview', 'login']) {
   const route = { name, meta: { public: true }, query: {} }
   assert.equal(accessRedirect(route, guest), undefined)
   assert.deepEqual(accessRedirect(route, patient), { path: '/chat', replace: true })
@@ -63,7 +63,7 @@ for (const name of ['home', 'departments', 'clinic', 'preview', 'login', 'admin-
 assert.equal(accessRedirect(consult, patient), undefined)
 assert.equal(accessRedirect(backend, admin), undefined)
 assert.deepEqual(accessRedirect(consult, guest), { path: '/login', query: { redirect: '/chat' }, replace: true })
-assert.deepEqual(accessRedirect(backend, guest), { path: '/admin/login', query: { redirect: backend.fullPath }, replace: true })
+assert.deepEqual(accessRedirect(backend, guest), { path: '/login', query: { redirect: backend.fullPath }, replace: true })
 assert.deepEqual(accessRedirect(backend, patient), { path: '/chat', replace: true })
 assert.deepEqual(accessRedirect(consult, admin), { path: dashboard, replace: true })
 console.log('登录与注册请求、角色隔离、登录回跳与导航页拦截校验通过')

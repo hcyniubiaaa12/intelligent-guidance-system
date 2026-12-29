@@ -10,13 +10,12 @@ export function onUnauthorized(authorization) {
   // 旧请求迟到时不能注销刚刚登录的新账号。
   if (authorization && authorization !== 'Bearer ' + user.token) return
   if (route.meta.public && user.isGuest) return
-  const loginPath = route.meta.requiresAdmin ? '/admin/login' : '/login'
   const chat = useChatStore()
   chat.reset()
   chat.clearSessionParts()
   chat.consumeReplay()
   user.logout()
-  if (route.name !== 'login' && route.name !== 'admin-login') {
-    router.replace({ path: loginPath, query: { redirect: route.fullPath.split('#', 1)[0] } })
+  if (route.name !== 'login') {
+    router.replace({ path: '/login', query: { redirect: route.fullPath.split('#', 1)[0] } })
   }
 }

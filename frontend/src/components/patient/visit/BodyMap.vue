@@ -6,21 +6,22 @@ import FigureStage from './FigureStage.vue'
 const props = defineProps({ active: String })
 const emit = defineEmits(['pick', 'static'])
 const stage = ref(null)
+const fixed = ref(false)
 const focus = computed(() => focusOf(props.active))
 const face = ref(focus.value === 'back' ? 'back' : 'front')
-const fixed = ref(false)
 const anchors = [...parts, ...detailParts, { id: 'torso', name: bodyName('torso') }]
 const visible = computed(() => {
-  if (!focus.value) return ['head', 'neck', face.value === 'back' ? 'back' : 'torso', 'leg']
+  if (!focus.value) return ['head', 'neck', face.value === 'back' ? 'back' : 'torso', 'leg', 'foot']
   return detailOf(focus.value)
     .filter((p) => p.id !== 'back')
     .map((p) => p.id)
 })
-const labels = ['head', 'neck', 'arm', 'chest', 'belly', 'leg', 'back']
+const labels = ['head', 'neck', 'arm', 'chest', 'belly', 'leg', 'foot', 'back']
 function shade(id = '') {
   // 切换路由时，焦点有可能在画布卸载之后才离开部位按钮。
-  stage.value?.shade(focusOf(id))
+  stage.value?.shade(id)
 }
+defineExpose({ shade })
 function select(id) {
   emit('pick', id)
 }
@@ -56,7 +57,7 @@ watch(focus, (id) => {
     <FigureStage
       ref="stage"
       :face="face"
-      :active="focus"
+      :active="active"
       :data-zone="active"
       @pick="select"
       @orientation="face = $event"
@@ -69,7 +70,7 @@ watch(focus, (id) => {
         type="button"
         class="site-pin"
         :data-joint="p.id"
-        :aria-label="(fixed ? '点选' : '放大') + p.name"
+        :aria-label="(p.parent ? '定位' : '放大') + p.name"
         :aria-pressed="active === p.id"
         @click="select(p.id)"
         @pointerenter="shade(p.id)"
@@ -118,29 +119,36 @@ watch(focus, (id) => {
   align-items: center;
   position: absolute;
   top: var(--row);
-  left: var(--pin);
+  left: calc(var(--pin) + var(--reach));
   transform: translateY(-50%);
   min-height: 40px;
+  cursor: pointer;
   white-space: nowrap;
   letter-spacing: 0.12em;
   font-weight: 450;
   font-size: 14px;
-  animation: pin-in 0.6s 0.1s var(--ease) both;
+  animation: pin-in 0.45s 0.2s var(--ease) both;
 }
 .site-pin.pin-left {
-  flex-direction: row-reverse;
+  left: calc(var(--pin) - var(--reach));
   transform: translate(-100%, -50%);
 }
 .site-pin i,
 .site-pin i::after {
   height: 1px;
   background: color-mix(in srgb, var(--ivory) 33%, transparent);
-  position: relative;
+  position: absolute;
+  right: 100%;
   display: block;
   width: var(--reach);
   pointer-events: none;
 }
+.pin-left i {
+  left: 100%;
+  right: auto;
+}
 .site-pin i:before {
+  pointer-events: auto;
   content: '';
   position: absolute;
   width: 8px;
@@ -154,7 +162,6 @@ watch(focus, (id) => {
 }
 .site-pin i::after {
   content: '';
-  position: absolute;
   height: abs(var(--lift));
   width: 1px;
   top: min(0px, calc(0px - var(--lift)));
@@ -222,7 +229,7 @@ watch(focus, (id) => {
   letter-spacing: 0.14em;
   white-space: nowrap;
   min-height: 36px;
-  padding: 0 clamp(13px, 1.02vw, 20px);
+  padding: 0 clamp(9px, 0.87vw, 17px);
   border-radius: 30px;
   background: color-mix(in srgb, var(--ivory) 8%, transparent);
   transition:
@@ -233,6 +240,12 @@ watch(focus, (id) => {
   color: var(--navy);
   background: var(--ivory);
 }
+.closeup .site-pin {
+  animation-delay: 0.38s;
+}
+.figure-stage[data-view="head"] :is(.site-pin, .site-pin span) {
+  z-index: 1;
+}
 @keyframes pin-in {
   from {
     opacity: 0;
@@ -241,8 +254,8 @@ watch(focus, (id) => {
 }
 @media (min-width: 821px) {
   .closeup .face-controls {
-    left: 2%;
-    top: 4%;
+    left: 1%;
+    top: 1%;
     bottom: auto;
   }
 }
@@ -259,7 +272,7 @@ watch(focus, (id) => {
 }
 @media (max-width: 960px) {
   .part-nav button {
-    padding-inline: 8px;
+    padding-inline: 6px;
     letter-spacing: 0.03em;
   }
 }

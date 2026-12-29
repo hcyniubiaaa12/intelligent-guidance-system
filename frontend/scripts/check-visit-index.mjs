@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createZoom, framing, refineRegion, hitRegion, projectedRegions } from '../src/components/patient/visit/projection.js'
 import { stateFromLocations, replaceDeclaredSentence } from '../src/utils/bodyMap.js'
 import { previewDepartments, mapDepartments, matchCandidates } from '../src/utils/hospitalLocation.js'
 import {
@@ -21,6 +22,46 @@ import {
   guideFor
 } from '../src/utils/visitIndex.js'
 
+// 同一组模型坐标在横屏、竖屏及 WebGL 降级时应落到同一细分部位。
+for (const ratio of [0.52, 0.93, 1.42]) {
+  const pose = framing('', ratio)
+  const head = framing('head', ratio)
+  const foot = framing('foot', ratio)
+  assert.ok(pose.span > head.span && pose.span > foot.span)
+  assert.equal(framing('foot', ratio, { poster: true }).pitch, 0)
+  assert.ok(foot.pitch > 0)
+  const zoom = createZoom(pose)
+  zoom.move(head)
+  zoom.tick(performance.now(), true)
+  assert.deepEqual(pose, head)
+  zoom.move(foot)
+  const start = performance.now()
+  assert.ok(zoom.tick(start + 425))
+  assert.ok(pose.span > Math.max(head.span, foot.span), '头脚切换中途应拉远')
+  assert.ok(pose.y < head.y && pose.y > foot.y)
+  zoom.resize(framing('foot', 1.42))
+  assert.ok(zoom.tick(start + 460), '切换布局不应提前结束动画')
+  assert.equal(zoom.tick(start + 910), false)
+  assert.deepEqual(pose, framing('foot', 1.42))
+}
+assert.equal(refineRegion('head', 0.34, 7.48, 1), 'eye')
+assert.equal(refineRegion('head', -0.87, 7.17, 0.14), 'ear')
+assert.equal(refineRegion('foot', 1.38, -7.75, 0), 'ankle')
+assert.equal(refineRegion('foot', -1.56, -8.09, 0.77), 'instep')
+assert.equal(refineRegion('foot', 1.64, -8.46, 1.35), 'toes')
+
+// 独立取自 figure.bin 正面渲染帧的像素基准。头略向右侧转，眼睛不能以人体原点镜像。
+const faceCenter = [
+  ['eye', 0, 417, 249], ['eye', 1, 552, 253], ['nose', 0, 495, 308],
+  ['mouth', 0, 486, 400], ['ear', 0, 268, 315], ['forehead', 0, 461, 147]
+]
+for (const [key, index, cx, cy] of faceCenter) {
+  const x = (cx - 409.44) * 2.91 / 630
+  const y = 7.17 + (315 - cy) * 2.91 / 630
+  const center = projectedRegions(key)[index]
+  assert.ok(Math.hypot(center.x - x, center.y - y) * 630 / 2.91 < 2, key + ' 高亮应紧贴部位中心')
+  assert.equal(hitRegion('head', x, y), key)
+}
 const guest = directoryRows(null)
 const names = new Set(indexDepts)
 assert.equal(guest.length, previewDepartments().length)

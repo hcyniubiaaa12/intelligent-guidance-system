@@ -369,7 +369,7 @@ check('预约入口在挂载对话前弹出登录，取消清理临时选择，�
   assert.doesNotMatch(login, /care_demo|演示账号|localStorage/)
 })
 
-check('访客被保护路由拦截，登录过期清理会话，管理端和患者端分别回到各自入口', () => {
+check('访客被保护路由拦截，登录过期清理会话，管理端和患者端回到同一登录入口', () => {
   const chat = readFileSync(join(FRONTEND_DIR, 'src/views/patient/Chat.vue'), 'utf8')
   const router = readFileSync(join(FRONTEND_DIR, 'src/router/index.js'), 'utf8')
   assert.match(router, /path: 'chat'.*meta: \{ workspace: true \}/)
@@ -393,7 +393,7 @@ check('访客被保护路由拦截，登录过期清理会话，管理端和患�
     { name: 'auth+guest', pub: false, guest: true, path: '/register', fullPath: '/register?recordId=9', expectReset: 1, expectPush: { path: '/login', query: { redirect: '/register?recordId=9' } } },
     { name: 'auth+expired', pub: false, guest: false, path: '/register', fullPath: '/register', expectReset: 1, expectPush: { path: '/login', query: { redirect: '/register' } } },
     { name: 'tour+expired', pub: false, guest: false, path: '/chat', fullPath: '/chat#hospital', expectReset: 1, expectPush: { path: '/login', query: { redirect: '/chat' } } },
-    { name: 'admin+expired', admin: true, pub: false, guest: false, path: '/admin/kb', fullPath: '/admin/kb', expectReset: 1, expectPush: { path: '/admin/login', query: { redirect: '/admin/kb' } } },
+    { name: 'admin+expired', admin: true, pub: false, guest: false, path: '/admin/kb', fullPath: '/admin/kb', expectReset: 1, expectPush: { path: '/login', query: { redirect: '/admin/kb' } } },
     { name: 'on-login', pub: false, guest: false, path: '/login', fullPath: '/login', expectReset: 1, expectPush: null }
   ]
   for (const c of cases) {

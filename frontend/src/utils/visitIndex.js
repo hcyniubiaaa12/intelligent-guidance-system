@@ -9,19 +9,25 @@ export const parts = [
   { id: 'belly', name: '腹部', words: ['腹部'] },
   { id: 'arm', name: '手臂', words: ['上肢'] },
   { id: 'leg', name: '腿部', words: ['腿'] },
+  { id: 'foot', name: '脚部', words: ['脚'] },
   { id: 'back', name: '腰背', words: ['腰', '背'] }
 ]
 // “躯干”只是放大的入口，必须再点胸部或腹部才有部位声明。
 export const detailParts = [
+  // 细分位置保留在患者可编辑的文字中，parts 使用原有人体图能够回显的部位词。
+  { id: 'forehead', name: '额头', parent: 'head', words: ['头'], specific: true },
   { id: 'eye', name: '眼部', parent: 'head', words: ['眼'] },
   { id: 'nose', name: '鼻部', parent: 'head', words: ['鼻'] },
   { id: 'ear', name: '耳部', parent: 'head', words: ['耳'] },
+  { id: 'mouth', name: '嘴唇', parent: 'head', words: ['头'], specific: true },
   { id: 'throat', name: '咽喉', parent: 'head', words: ['咽', '喉'] },
   { id: 'nape', name: '颈部', parent: 'neck', words: ['颈'] },
   { id: 'shoulder', name: '肩部', parent: 'neck', words: ['肩'] },
   { id: 'hand', name: '手部', parent: 'arm', words: ['手'] },
   { id: 'knee', name: '膝盖', parent: 'leg', words: ['膝'] },
-  { id: 'foot', name: '脚部', parent: 'leg', words: ['脚'] },
+  { id: 'ankle', name: '脚踝', parent: 'foot', words: ['脚'], specific: true },
+  { id: 'instep', name: '脚背', parent: 'foot', words: ['脚'], specific: true },
+  { id: 'toes', name: '脚趾', parent: 'foot', words: ['脚'], specific: true },
   { id: 'upper', name: '上腹', parent: 'belly', words: ['上腹'] },
   { id: 'lower', name: '下腹', parent: 'belly', words: ['下腹'] },
   { id: 'waist', name: '腰部', parent: 'back', words: ['腰'] },
@@ -34,7 +40,7 @@ export const focusOf = (id) => regionOf(id)?.parent || id
 export function detailOf(id) {
   const group = focusOf(id)
   if (group === 'torso') return parts.filter((p) => ['chest', 'belly', 'back'].includes(p.id))
-  if (group === 'chest') return []
+  if (group === 'leg') return [regionOf('knee'), regionOf('foot')]
   return detailParts.filter((p) => p.parent === group)
 }
 
@@ -77,8 +83,9 @@ export function visitDraft({ area = '', sample = '', department = '' } = {}) {
   const item = Object.hasOwn(symptoms, sample) ? symptoms[sample] : null
   const part = regionOf(area)
   const locations = [...(item?.words || part?.words || [])]
-  const sentence = item ? sample : buildGuidedSentence(locations)
-  return { locations, sentence, sample: item ? sample : '', department }
+  const specific = !item && part?.specific ? part.name : ''
+  const sentence = item ? sample : buildGuidedSentence(specific ? [specific] : locations)
+  return { locations, sentence, sample: item ? sample : '', department, ...(specific ? { specific } : {}) }
 }
 
 // 选了时长也保留患者原本点选的症状，不把「膝盖疼」改写成重复的「膝不舒服。膝盖疼」。

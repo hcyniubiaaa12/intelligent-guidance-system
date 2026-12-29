@@ -25,10 +25,13 @@ function updateDraft(draft, previous, parts, sample) {
 export function changeChoice(draft, previous, choice, sample = '') {
   const { locations = [], feelings = [], duration = previous.duration } = choice
   const source = sample || previous.source || ''
-  const sentence = visitSentence(source, { locations, feelings, sentence: buildGuidedSentence(locations, feelings) })
+  const specific = locations.length === 1 && locations[0] === previous.locations[0] ? previous.specific : ''
+  const description = buildGuidedSentence(specific ? [specific] : locations, feelings)
+  const sentence = visitSentence(source, { locations, feelings, sentence: description })
   const parts = { locations, feelings, sentence, duration }
   // 继续细化同一位置时保留「饭后」等信息。改到无关位置时 visitSentence 会丢弃原症状。
   if (source && sentence.includes(source)) parts.source = source
+  if (specific) parts.specific = specific
   return updateDraft(draft, previous, parts, '')
 }
 

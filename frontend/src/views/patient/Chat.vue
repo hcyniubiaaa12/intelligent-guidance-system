@@ -136,7 +136,7 @@
         <footer v-else-if="!opening && !isReplay" class="p-composer" :class="{ 'center-start first-act': isEmpty }">
           <div v-if="isEmpty" class="opening">
             <ConsultMark />
-            <h1 v-if="hasBody">{{ parts.locations.join('、') }}<strong>有什么感觉？</strong></h1>
+            <h1 v-if="hasBody">{{ parts.specific || parts.locations.join('、') }}<strong>有什么感觉？</strong></h1>
             <h1 v-else-if="sample">还想<strong>补充些什么？</strong></h1>
             <h1 v-else>您好，<strong>今天哪里不舒服？</strong></h1>
           </div>
@@ -175,7 +175,7 @@
                 已选部位
               </span>
               <span v-for="(loc, idx) in parts.locations" :key="`${loc}-${idx}`" class="p-composer__ctxchip">
-                <span>{{ loc }}</span>
+                <span>{{ parts.specific || loc }}</span>
               </span>
               <span class="p-composer__ctxnote">本次咨询已锁定</span>
             </div>
@@ -1480,7 +1480,7 @@ function restoreEntry() {
     preferred.value = incoming.department
     if (preferred.value) visit.load()
     putChoice({ sample: incoming.sample, text: incoming.sentence,
-      parts: { ...emptyParts(), locations: incoming.locations, sentence: incoming.sentence } })
+      parts: { ...emptyParts(), locations: incoming.locations, specific: incoming.specific, sentence: incoming.sentence } })
     return
   }
   const active = chat.rememberedSession()

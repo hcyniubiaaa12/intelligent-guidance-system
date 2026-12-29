@@ -19,12 +19,8 @@ const routes = [
       { path: 'register', name: 'sim-register', component: () => import('../views/patient/SimRegister.vue'), meta: { workspace: true } }
     ]
   },
-  {
-    path: '/admin/login',
-    name: 'admin-login',
-    component: () => import('../views/admin/AdminLogin.vue'),
-    meta: { public: true }
-  },
+  // 兼容旧收藏链接。redirect 由公共登录页按服务端返回的角色校验。
+  { path: '/admin/login', redirect: '/login' },
   // —— 管理端（Element Plus，PC，校验 ROLE_ADMIN）——
   {
     path: '/admin',

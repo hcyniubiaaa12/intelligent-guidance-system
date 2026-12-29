@@ -14,7 +14,7 @@ const app = createApp(App)
 app.use(createPinia())
 // router 模块中的鉴权守卫先注册；安装 router 前加后续守卫，首次直达管理端也能等到组件库。
 router.beforeEach(async to => {
-  if (to.meta.requiresAdmin || to.name === 'admin-login') await ensureElement(app)
+  if (to.meta.requiresAdmin) await ensureElement(app)
 })
 app.use(router)
 app.mount('#app')
@@ -26,8 +26,7 @@ function reconcileSession() {
   const chat = useChatStore()
   chat.reset()
   chat.clearSessionParts()
-  const route = router.currentRoute.value
-  window.location.replace(route.meta.requiresAdmin || route.name === 'admin-login' ? '/admin' : '/')
+  window.location.replace('/')
 }
 window.addEventListener('storage', event => {
   if (event.key === 'token' || event.key === null) reconcileSession()

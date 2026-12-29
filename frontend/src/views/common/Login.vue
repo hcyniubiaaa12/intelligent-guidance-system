@@ -15,10 +15,10 @@
           <Icon name="X" size="22" />
         </button>
         <form :aria-busy="loading" novalidate @input="clearError" @submit.prevent="submit">
-          <div class="gate-kicker">{{ signup ? '患者注册' : '预约挂号' }}</div>
-          <h1 id="gate-heading" ref="heading" tabindex="-1" autofocus>{{ signup ? '注册患者账号' : '登录后继续导诊' }}</h1>
+          <div class="gate-kicker">{{ signup ? '患者注册' : '账号登录' }}</div>
+          <h1 id="gate-heading" ref="heading" tabindex="-1" autofocus>{{ signup ? '注册患者账号' : '登录智能导诊' }}</h1>
           <p v-if="summary" class="gate-lead">将为您保留所选的「{{ summary }}」</p>
-          <p v-else class="gate-lead">{{ signup ? '注册后可直接进入导诊对话。' : '使用患者账号登录，继续您的就诊流程。' }}</p>
+          <p v-else class="gate-lead">{{ signup ? '注册后可直接进入导诊对话。' : '患者和管理员都可以使用账号登录。' }}</p>
           <div class="p-login__field">
             <label for="u">用户名</label>
             <div class="gate-field">
@@ -76,7 +76,7 @@
           </button>
           <p class="gate-switch">
             {{ signup ? '已有账号？' : '第一次使用？' }}
-            <button type="button" :disabled="loading" @click="switchMode">{{ signup ? '返回登录' : '立即注册' }}</button>
+            <button type="button" :disabled="loading" @click="switchMode">{{ signup ? '返回登录' : '注册患者账号' }}</button>
           </p>
         </form>
         <small class="gate-note"><Icon name="ShieldCheck" size="15" />请在个人设备上使用，完成后退出登录</small>

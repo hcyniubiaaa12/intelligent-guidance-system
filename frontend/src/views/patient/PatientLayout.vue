@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
     />
     <LoginDialog
       v-if="loginOpen"
-      :summary="state.incoming?.sample || state.incoming?.locations.join('、') || state.incoming?.department"
+      :summary="state.incoming?.sample || state.incoming?.specific || state.incoming?.locations.join('、') || state.incoming?.department"
       @close="dismissLogin"
       @authenticated="authenticated"
     />

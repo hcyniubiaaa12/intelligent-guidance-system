@@ -17,16 +17,16 @@
 
 ### 公开导航与功能页
 
-- 游客可浏览首页 `/`、院区详情 `/clinic`、科室导航 `/departments` 和人体图预览 `/preview`。公开页面只使用示意目录。点「预约挂号」在原页登录或注册，取消后保留原页选择。直达受保护的患者页面会在 `/login` 打开同一弹窗。
+- 游客可浏览首页 `/`、院区详情 `/clinic`、科室导航 `/departments` 和人体图预览 `/preview`。公开页面只使用示意目录。患者和管理员点「预约挂号」或菜单的「登录 / 注册」使用同一账号登录窗口，无需手动选择身份。取消后保留原页选择，注册只创建患者账号。直达任一受保护页面会在 `/login` 打开同一窗口，旧链接 `/admin/login` 也会跳转到此处。
 - 患者登录后进入 `/chat`。首页的主动选择仅用于当前页面的草稿，登录成功不会自动发起问诊。侧栏提供历史对话、挂号记录、档案和手动 3D 导览。原 `/records` 链接打开导诊页的历史记录，`/register` 负责确认挂号和改科。
 - 登录期间，患者访问公开页或管理端会回到导诊页。路由守卫同样处理浏览器前进、后退和刷新。功能页不渲染公共导航。跨标签页切换账号或退出后，旧标签页清理当前会话并重新判断角色。未发送的对话草稿仅在当前导诊页内存中保留。
-- 管理端入口为 `/admin`。游客访问管理页面转到 `/admin/login`，仅允许管理员登录，不提供注册。两端共用后端鉴权接口，账号角色与入口不符时撤销本次签发的凭证。管理接口继续由服务端验证角色。登录回跳由 [loginDestination](../../frontend/src/utils/loginForm.js) 校验站内目标，管理员默认进入 `/admin/dashboard`。
+- 登录成功后以服务端返回的角色分流。[loginDestination](../../frontend/src/utils/loginForm.js) 只接受与当前角色相符的站内功能页。患者不能跳到管理页，管理员默认进入 `/admin/dashboard`，不带入首页选择。管理端深链接可恢复到对应功能页，管理接口继续由服务端验证角色。
 
 ### 登录过期与登出
 
-JSON 请求和 SSE 共用 [onUnauthorized](../../frontend/src/utils/authRedirect.js) 处理 401 或业务码 `2000`。公开页的游客保留当前页面。请求使用的凭证与当前账号不同时，忽略旧请求的过期通知。登录过期时清理会话，按角色转回登录页，保留目标路径和查询参数，移除导览等临时浮层的锚点。
+JSON 请求和 SSE 共用 [onUnauthorized](../../frontend/src/utils/authRedirect.js) 处理 401 或业务码 `2000`。公开页的游客保留当前页面。请求使用的凭证与当前账号不同时，忽略旧请求的过期通知。登录过期时清理会话，转回统一登录页 `/login`，保留目标路径和查询参数，移除导览等临时浮层的锚点。
 
-主动退出时先携带凭证调用 `POST /api/auth/logout`，服务端据此删除 Redis 登录态。请求使用 `skipAuthRedirect`，在 `finally` 清除本地身份。患者回到公开首页，管理员回到管理登录页。
+主动退出时先携带凭证调用 `POST /api/auth/logout`，服务端据此删除 Redis 登录态。请求使用 `skipAuthRedirect`，在 `finally` 清除本地身份。患者回到公开首页，管理员回到统一登录页 `/login`。
 
 路由和登录由[表单检查](../../frontend/scripts/check-login-form.mjs)与[界面检查](../../frontend/scripts/check-patient-ui.mjs)覆盖，另有[草稿检查](../../frontend/scripts/check-guest-draft.mjs)和[浏览器回归](../../frontend/scripts/test-patient-guide.mjs)。
 

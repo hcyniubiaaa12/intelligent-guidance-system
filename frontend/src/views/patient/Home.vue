@@ -3,7 +3,7 @@ import { vReveal } from '../../components/patient/visit/scrollMotion'
 import { Icon } from '../../components/patient/visit/Icon'
 import { useVisit } from '../../components/patient/visit/portal'
 import { computed, ref, nextTick, onMounted, toRef } from 'vue'
-import { bodyName, detailOf } from '../../utils/visitIndex'
+import { bodyName, detailOf, focusOf } from '../../utils/visitIndex'
 import VisitJourney from '../../components/patient/visit/VisitJourney.vue'
 import ClinicIntro from '../../components/patient/visit/ClinicIntro.vue'
 import BodyMap from '../../components/patient/visit/BodyMap.vue'
@@ -15,6 +15,8 @@ import { visitCards } from '../../components/patient/visit/content'
 const { state, load, book, go } = useVisit()
 const area = toRef(state, 'area')
 const stillFigure = ref(false)
+const bodyMap = ref(null)
+const group = computed(() => focusOf(area.value))
 const chosen = computed(() => bodyName(area.value))
 const landing = ref(null)
 async function pick(id) {
@@ -40,10 +42,10 @@ const details = computed(() => detailOf(area.value))
       <div v-if="!area" class="intro-copy">
         <TitleReveal :rows="['您今天', '哪里不舒服？']" />
         <p v-if="stillFigure" class="lead">
-          点选部位标签，切换正面或背面，<br class="desktop-break" />查看您想了解的部位。
+          点选人体图或标签放大部位，<br class="desktop-break" />可以切换正面或背面。
         </p>
         <p v-else class="lead">
-          在人体图上点选不舒服的部位，<br class="desktop-break" />左右拖动可以查看背面。
+          点击人体图，放大不舒服的部位，<br class="desktop-break" />左右拖动可以查看背面。
         </p>
         <div class="under-links">
           <a class="line-link light" href="/chat" @click.prevent="go('chat')"
@@ -55,18 +57,28 @@ const details = computed(() => detailOf(area.value))
         </div>
       </div>
       <div v-else class="intro-copy focus-copy" aria-live="polite">
-        <button class="part-back" @click="pick('')">
-          <span><Icon name="ArrowLeft" size="17" /></span> 全部部位
-        </button>
+        <div class="part-trail">
+          <button class="part-back" @click="pick('')">
+            <span><Icon name="ArrowLeft" size="17" /></span> 全部部位
+          </button>
+          <template v-if="group !== area">
+            <span aria-hidden="true">/</span>
+            <button :aria-label="'返回' + bodyName(group)" @click="pick(group)">{{ bodyName(group) }}</button>
+          </template>
+        </div>
         <TitleReveal :key="area" :rows="[chosen]" />
         <p class="lead">
-          {{ area === 'torso' ? '选择一个具体部位。' : '在预约挂号对话中，您可以补充具体情况。' }}
+          {{ area === 'torso' ? '选择一个具体部位。' : group !== area ? '预约挂号时将带入已选部位，您可以继续补充。' : details.length ? '点选图中或下方的部位，进一步定位。' : '预约挂号时，您可以补充具体情况。' }}
         </p>
         <div class="detail-parts" v-if="details.length" role="group" aria-label="细分部位">
           <button
             v-for="part in details"
             :key="part.id"
             :aria-pressed="part.id === area"
+            @pointerenter="bodyMap?.shade(part.id)"
+            @pointerleave="bodyMap?.shade()"
+            @focus="bodyMap?.shade(part.id)"
+            @blur="bodyMap?.shade()"
             @click="pick(part.id)"
           >
             {{ part.name }} <Icon name="ArrowRight" size="16" />
@@ -88,7 +100,7 @@ const details = computed(() => detailOf(area.value))
             />
           </svg>
         </div>
-        <BodyMap :active="area" @pick="pick" @static="stillFigure = true" />
+        <BodyMap ref="bodyMap" :active="area" @pick="pick" @static="stillFigure = true" />
       </div>
     </div>
     <div class="next-strip">
@@ -174,11 +186,23 @@ const details = computed(() => detailOf(area.value))
   font-size: 17px;
   margin: 12px 0 19px;
 }
+.part-trail {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  font-size: 14px;
+}
+.part-trail > span {
+  color: var(--gold);
+}
+.part-trail > button:hover {
+  color: var(--gold);
+}
 .part-back {
   display: inline-flex;
   gap: 12px;
   align-items: center;
-  margin-bottom: 18px;
   min-height: 42px;
   font-size: 14px;
   letter-spacing: 0.13em;
@@ -356,8 +380,8 @@ const details = computed(() => detailOf(area.value))
     transform: scaleX(-1) rotate(-20deg);
     order: -1;
   }
+  .part-trail,
   .part-back {
-    margin-bottom: 6px;
     font-size: 13px;
     gap: 8px;
   }
@@ -399,7 +423,7 @@ const details = computed(() => detailOf(area.value))
     border-top: 1px solid color-mix(in srgb, var(--ivory) 22%, transparent);
     padding-top: 10px;
   }
-  .focus-copy .part-back {
+  .focus-copy .part-trail {
     grid-area: 1/2;
     margin: 0;
   }
