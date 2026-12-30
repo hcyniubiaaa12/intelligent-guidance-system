@@ -1,219 +1,123 @@
-/* ============================================================
-   Element Plus 主题覆盖 —— 映射到管理端「曜石清瓷」色板
-   挂 :root：EP 弹层（dialog/drawer/select 下拉/Message）teleport 到 body，
-   挂 .admin-root 覆盖不到；患者端不使用 EP 组件，全局变量无影响。
-   ============================================================ */
-
+/* 由 ensureElement 在默认样式后加载。对话框、抽屉与菜单挂到 body 也需继承管理端变量。 */
 :root {
-  /* 主色 → 临床青靛（与患者端松石青绿同源，偏冷静分析调性） */
-  --el-color-primary: #0E7490;
-  --el-color-primary-dark-2: #0B5D73;
-  --el-color-primary-light-3: #3B93AA;
-  --el-color-primary-light-5: #6FB3C4;
-  --el-color-primary-light-7: #A5D1DC;
-  --el-color-primary-light-8: #C7E3EA;
-  --el-color-primary-light-9: #EDF6F8;
-  --el-color-primary-lighter: #94A3B8;
-
-  /* 语义色 → 成功(翠绿) / 警示(琥珀) / 危险(正红) 三档拉清层次 */
-  --el-color-success: #15803D;
-  --el-color-success-light-9: #ECFDF3;
-  --el-color-warning: #D97706;
-  --el-color-warning-light-9: #FEF3C7;
-  --el-color-danger: #DC2626;
-  --el-color-danger-light-9: #FEE2E2;
-  --el-color-error: #DC2626;
-
-  /* 中性色 → 曜石清瓷中性阶 */
-  --el-text-color-primary: #0F172A;
-  --el-text-color-regular: #0F172A;
-  --el-text-color-secondary: #475569;
-  --el-text-color-placeholder: #94A3B8;
-  --el-text-color-disabled: #94A3B8;
-  --el-border-color: #E2E8F0;
-  --el-border-color-light: #E2E8F0;
-  --el-border-color-lighter: #F1F5F9;
-  --el-fill-color-light: #F1F5F9;
-  --el-fill-color-blank: #FFFFFF;
-  --el-bg-color: #FFFFFF;
-  --el-bg-color-overlay: #FFFFFF;
-  --el-mask-color: rgba(15, 23, 42, .48);
-
-  /* 统一几何尺度：控件 6px、小角标 4px、无衬线字体 */
-  --el-border-radius-base: 6px;
-  --el-border-radius-small: 4px;
-  --el-font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
-
-  /* 供 teleported 弹层（el-dialog / el-drawer / el-upload）继承的令牌 */
-  --bg: #F4F6F9;
-  --card: #FFFFFF;
-  --ink: #0F172A;
-  --ink-2: #475569;
-  --ink-3: #94A3B8;
-  --line: #E2E8F0;
-  --line-strong: #CBD5E1;
-  --blue: #0E7490;
-  --accent: #0E7490;
-  --blue-deep: #0B5D73;
-  --blue-side: #155E75;
-  --wash: #F1F5F9;
-  --wash-accent: #EDF6F8;
-  --coral: #D97706;
-  --warn: #D97706;
-  --coral-soft: #FEF3C7;
-  --moss: #15803D;
-  --moss-soft: #ECFDF3;
-  --err: #DC2626;
-  --err-soft: #FEE2E2;
-  --err-bg: #FEE2E2;
-  --dis-text: #94A3B8;
-  --dis-bg: #F1F5F9;
+  --bg: #f2f5f9;
+  --card: #fff;
+  --ink: #172033;
+  --ink-2: #465367;
+  --ink-3: #627086;
+  --line: #e1e7ef;
+  --line-strong: #cbd4df;
+  --accent: #2478ee;
+  --blue: #1264d7;
+  --blue-deep: #1155b7;
+  --wash: #f1f4f8;
+  --wash-accent: #edf5ff;
+  --warn: #a95509;
+  --coral: #a95509;
+  --coral-soft: #fff6e6;
+  --moss: #11805b;
+  --err: #c53434;
+  --dis-text: #8995a6;
   --r-sm: 4px;
-  --r-md: 8px;
-  --r-lg: 10px;
-  --sans: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
-  --mono: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
-}
+  --r-md: 6px;
+  --r-lg: 8px;
+  --a-text-size: 14px;
+  --sans: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 
-/* 表格：浅灰蓝表头 + 清晰行界 + 等宽数字 */
-.admin-root .el-table {
-  --el-table-header-bg-color: var(--wash);
-  --el-table-header-text-color: var(--ink-2);
-  --el-table-row-hover-bg-color: #F8FAFC;
+  --el-color-primary: var(--accent);
+  --el-color-primary-dark-2: var(--blue);
+  --el-color-primary-light-3: #599af3;
+  --el-color-primary-light-5: #86b6f8;
+  --el-color-primary-light-7: #b3d3fb;
+  --el-color-primary-light-8: #d3e6ff;
+  --el-color-primary-light-9: var(--wash-accent);
+  --el-color-success: var(--moss);
+  --el-color-warning: var(--warn);
+  --el-color-danger: var(--err);
+  --el-color-error: var(--err);
+  --el-text-color-primary: var(--ink);
+  --el-text-color-regular: var(--ink-2);
+  --el-text-color-secondary: var(--ink-3);
+  --el-text-color-placeholder: #778498;
+  --el-text-color-disabled: var(--dis-text);
+  --el-border-color: var(--line-strong);
+  --el-border-color-light: var(--line);
+  --el-border-color-lighter: var(--line);
+  --el-fill-color-light: var(--wash);
+  --el-fill-color-blank: var(--card);
+  --el-mask-color: #12213a66;
+  --el-border-radius-base: var(--r-sm);
+  --el-font-size-base: var(--a-text-size);
+  --el-font-family: var(--sans);
+  --el-component-size: 34px;
+}
+.el-table.el-table {
+  --el-table-header-bg-color: #eff3f8;
+  --el-table-header-text-color: #233248;
+  --el-table-row-hover-bg-color: #f3f8fe;
   --el-table-border-color: var(--line);
-  font-size: 12.5px;
+  --el-table-text-color: #263449;
+  font-size: var(--a-text-size);
   font-variant-numeric: tabular-nums;
+  border-radius: var(--r-sm);
 }
-.admin-root .el-table th.el-table__cell {
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: .02em;
-}
-
-/* 按钮：统一 32px 高、6px 圆角 */
-.admin-root .el-button {
-  font-weight: 500;
-  height: 32px;
-  padding: 0 14px;
-  border-radius: 6px;
-}
-.admin-root .el-button--small {
-  height: 32px;
-  padding: 0 12px;
-  font-size: 12.5px;
-}
-.admin-root .el-button.is-link {
+.el-table th.el-table__cell { font-size: var(--a-text-size); font-weight: 600; }
+.el-table .el-table__cell { padding: 10px 0; }
+.dashboard-records .el-table__cell { padding: 7px 0; }
+.el-table .cell { line-height: 24px; word-break: break-word; }
+.el-table .el-button.is-link {
   height: auto;
-  padding: 2px 4px;
-  font-weight: 500;
+  padding: 3px 0;
+  font-size: var(--a-text-size);
+  font-weight: 400;
 }
-
-/* 输入框：6px 圆角 + 柔和聚焦环 */
-.admin-root .el-input__wrapper,
-.admin-root .el-textarea__inner {
-  background-color: var(--card);
-  border-radius: 6px;
-  box-shadow: 0 0 0 1px var(--line) inset;
-  transition: box-shadow .18s ease;
+.el-table .el-button.is-link:not(.el-button--danger, .el-button--warning, .el-button--success) {
+  color: var(--blue);
 }
-.admin-root .el-input__wrapper:hover,
-.admin-root .el-textarea__inner:hover {
-  box-shadow: 0 0 0 1px var(--line-strong) inset;
-}
-.admin-root .el-input__wrapper.is-focus,
-.admin-root .el-textarea__inner:focus {
-  box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 3px rgba(14, 116, 144, .12);
-}
-.admin-root .el-input__inner::placeholder,
-.admin-root .el-textarea__inner::placeholder {
-  color: var(--dis-text);
-  opacity: 1;
-}
-.admin-root .el-input.is-disabled .el-input__wrapper,
-.admin-root .el-textarea.is-disabled .el-textarea__inner {
-  background-color: var(--dis-bg);
-  box-shadow: 0 0 0 1px var(--line) inset;
-}
-
-/* 弹层统一圆角与标题分隔 */
-.el-dialog {
-  border-radius: 10px;
-  overflow: hidden;
-}
-.el-dialog__header {
-  padding: 16px 20px 14px;
-  margin-right: 0;
-  border-bottom: 1px solid var(--line);
-}
-.el-dialog__title {
-  font-size: 14.5px;
-  font-weight: 700;
-  color: var(--ink);
-}
-.el-dialog__body {
-  padding: 18px 20px;
-}
-.el-dialog__footer {
-  padding: 12px 20px 16px;
-  border-top: 1px solid var(--line);
-}
-
-.el-drawer__header {
-  margin-bottom: 0;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--line);
-  color: var(--ink);
-  font-weight: 700;
-}
-.el-drawer__body {
-  padding: 18px 20px;
-}
-
-/* 分页器靠右 */
-.admin-root .el-pagination {
+.el-table .el-button.is-link:hover { text-decoration: underline; }
+.el-table .el-button + .el-button { margin-left: 14px; }
+.el-table .el-button .a-icon { margin-right: 4px; }
+.el-button, .el-form-item__label, .el-select, .el-input, .el-textarea { font-family: var(--sans); }
+.el-pagination {
   justify-content: flex-end;
-  margin-top: 14px;
-  color: var(--ink-2);
+  flex-wrap: wrap;
+  gap: 8px 0;
+  padding: 0;
+  margin-top: 18px;
+  --el-pagination-font-size: var(--a-text-size);
   font-variant-numeric: tabular-nums;
 }
-
-/* 上传（拖拽区）：不加 .admin-root 前缀（dialog teleport 到 body） */
-.a-upload .el-upload-dragger {
-  border: 1.5px dashed var(--line-strong);
-  border-radius: 10px;
-  background-color: #FAFBFD;
-  padding: 22px 16px;
-  transition: border-color .18s ease, background-color .18s ease;
+.el-pagination.is-background :is(.btn-prev, .btn-next, .el-pager li) { font-size: var(--a-text-size); }
+.el-pagination.is-background .el-pager li.is-active { font-weight: 500; }
+.el-pagination .el-select { width: 120px; }
+.el-dialog {
+  --el-dialog-padding-primary: 0px;
+  --el-dialog-border-radius: 8px;
+  max-width: calc(100vw - 24px);
+  font-family: var(--sans);
 }
-.a-upload .el-upload-dragger:hover,
-.a-upload .el-upload-dragger.is-dragover {
-  border-color: var(--accent);
-  background-color: var(--wash-accent);
+.el-dialog__header, .el-drawer__header {
+  margin: 0;
+  padding: 17px 52px 17px 22px;
+  border-bottom: 1px solid var(--line);
 }
-.a-upload .el-icon--upload {
-  color: var(--dis-text);
-  font-size: 40px;
-  margin-bottom: 6px;
-}
-.a-upload .el-upload__text {
+.el-dialog__headerbtn { height: 58px; width: 52px; }
+.el-dialog__title, .el-drawer__title { font-size: 16px; font-weight: 600; color: var(--ink); }
+.el-dialog__body, .el-drawer__body {
+  padding: 22px;
+  font: var(--a-text-size)/1.65 var(--sans);
   color: var(--ink-2);
-  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
-.a-upload .el-upload__text em {
-  color: var(--accent);
-  font-style: normal;
-  font-weight: 600;
-}
-.a-upload .el-upload__tip {
-  color: var(--ink-2);
-  font-size: 11.5px;
-  line-height: 1.65;
-  margin-top: 8px;
-}
-.a-upload .el-upload-list__item {
-  height: 32px;
-  line-height: 32px;
-  font-size: 12.5px;
-  color: var(--ink);
-  border-radius: 6px;
-}
+.el-dialog__footer { padding: 14px 22px 18px; border-top: 1px solid var(--line); }
+.el-dialog__body .el-form-item:last-child { margin-bottom: 0; }
+.el-dialog .el-input__inner, .el-dialog .el-select__wrapper, .el-dialog .el-textarea__inner { font-size: var(--a-text-size); }
+.el-drawer { max-width: 100vw; }
+.el-drawer__header { padding-right: 18px; gap: 10px; }
+.el-drawer__close-btn { color: var(--ink-2); }
+.el-message-box { max-width: calc(100vw - 24px); padding: 20px; }
+.el-message-box__title { font-size: 16px; }
+.el-message-box__message { overflow-wrap: anywhere; }
+.el-message-box__message, .el-message__content, .el-popover.el-popper { font-size: var(--a-text-size); }
+.el-popper.is-dark { font: var(--a-text-size)/1.6 var(--sans); max-width: min(390px, calc(100vw - 24px)); }

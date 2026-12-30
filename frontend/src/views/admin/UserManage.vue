@@ -1,202 +1,111 @@
 <template>
-  <section class="a-panel">
-    <div class="a-table__ops" style="margin-bottom: 12px">
-      <el-input
-        v-model="userQuery"
-        placeholder="搜索用户名 / 昵称"
-        clearable
-        style="width: 240px"
-        @keyup.enter="loadUsers(1)"
-        @clear="loadUsers(1)"
-      >
-        <template #prefix>
-          <el-icon><Search /></el-icon>
-        </template>
-      </el-input>
-      <el-button type="primary" size="small" @click="loadUsers(1)">搜索</el-button>
-      <el-button size="small" :icon="Refresh" :loading="userLoading" @click="loadUsers()">刷新</el-button>
-    </div>
-
-    <div class="a-strip">
-      <span class="a-strip__title">判定口径</span>
-      <span class="a-strip__desc">{{ ruleHint }}</span>
-      <div class="a-strip__ops">
-        <button type="button" class="a-btn a-btn--soft a-btn--sm" @click="goSensitiveConfig">
-          <el-icon><Setting /></el-icon>
-          前往配置
-        </button>
+  <ListPanel :loading="userLoading" @search="search" @reset="reset" @refresh="refresh">
+    <template #filters>
+      <div class="a-query__field">
+        <label for="user-keyword">用户</label>
+        <el-input id="user-keyword" v-model="userQuery" placeholder="请输入用户名或昵称" clearable @clear="search" />
       </div>
-    </div>
-
-    <el-table :data="users" v-loading="userLoading" empty-text="无匹配账号">
-      <el-table-column prop="username" label="用户名" min-width="110" />
-      <el-table-column prop="nickname" label="昵称" min-width="90" />
-      <el-table-column label="角色" width="80">
+    </template>
+    <template #actions>
+      <RiskActions :rules="rules" :loading="ruleLoading" />
+    </template>
+    <el-table :data="users" v-loading="userLoading" row-key="id" :empty-text="userError || '无匹配账号'">
+      <el-table-column prop="username" label="用户名" min-width="112" show-overflow-tooltip />
+      <el-table-column prop="nickname" label="昵称" min-width="100" show-overflow-tooltip />
+      <el-table-column label="角色" width="85">
+        <template #default="{ row }">{{ roles[row.role] || row.role || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="82">
         <template #default="{ row }">
-          <el-tag :type="row.role === 'admin' ? 'primary' : 'info'" effect="plain" size="small">
-            {{ row.role }}
-          </el-tag>
+          <span :class="row.status === 'normal' ? 'a-success' : 'a-danger'">{{ row.status === 'normal' ? '正常' : '已封禁' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="90">
+      <el-table-column :label="hitWindow ? '近 ' + hitWindow + ' 分钟触发' : '触发次数'" min-width="155">
         <template #default="{ row }">
-          <el-tag :type="row.status === 'normal' ? 'success' : 'warning'" size="small">
-            {{ row.status === 'normal' ? '正常' : '已封禁' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column :label="`近 ${hitWindow} 分钟触发`" width="160">
-        <template #default="{ row }">
-          <template v-if="row.hits">
-            <el-tag :type="row.hits.bannedHits ? 'danger' : 'info'" effect="plain" size="small">
-              禁止 {{ row.hits.bannedHits }}
-            </el-tag>
-            <el-tag :type="row.hits.watchHits ? 'warning' : 'info'" effect="plain" size="small">
-              观察 {{ row.hits.watchHits }}
-            </el-tag>
-          </template>
+          <div v-if="row.hits" class="um-hits">
+            <span :class="{ 'a-danger': row.hits.bannedHits }">禁止 {{ row.hits.bannedHits ?? '—' }}</span>
+            <span :class="{ 'a-warning': row.hits.watchHits }">观察 {{ row.hits.watchHits ?? '—' }}</span>
+          </div>
           <span v-else>—</span>
         </template>
       </el-table-column>
-      <el-table-column label="处置" width="150">
+      <el-table-column label="处置" min-width="128">
         <template #default="{ row }">
-          <el-tag v-if="row.muteUntil" type="danger" size="small">
-            禁言至 {{ fmtTime(row.muteUntil) }}
-          </el-tag>
-          <el-tag v-else-if="row.hits && row.hits.warnCount" type="warning" effect="plain" size="small">
-            已警告 {{ row.hits.warnCount }} 次
-          </el-tag>
+          <span v-if="row.muteUntil" class="a-danger" :title="fmtDateTime(row.muteUntil)">禁言至 {{ fmtTime(row.muteUntil) }}</span>
+          <span v-else-if="row.hits?.warnCount" class="a-warning">已警告 {{ row.hits.warnCount }} 次</span>
           <span v-else>—</span>
         </template>
       </el-table-column>
-      <el-table-column label="注册时间" width="105">
-        <template #default="{ row }">{{ fmtDate(row.createdAt) }}</template>
+      <el-table-column label="注册时间" width="122">
+        <template #default="{ row }">{{ fmtDate(row.createdAt) || '—' }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="200">
+      <el-table-column label="操作" width="186" fixed="right">
         <template #default="{ row }">
-          <el-button link size="small" @click="openDetail(row)">明细</el-button>
-          <el-button
-            v-if="row.muteUntil"
-            link
-            type="warning"
-            size="small"
-            @click="unmute(row)"
-          >
-            解除禁言
-          </el-button>
-          <el-button
-            :type="row.status === 'normal' ? 'danger' : 'primary'"
-            link
-            size="small"
-            @click="toggleBan(row)"
-          >
+          <el-button type="primary" link @click="openDetail(row)">明细</el-button>
+          <el-button v-if="row.muteUntil" :disabled="busy.has(row.id)" link type="warning" @click="unmute(row)">解除禁言</el-button>
+          <el-button :disabled="busy.has(row.id)" :type="row.status === 'normal' ? 'danger' : 'primary'" link @click="toggleBan(row)">
             {{ row.status === 'normal' ? '封禁' : '解封' }}
           </el-button>
         </template>
       </el-table-column>
     </el-table>
+    <Pager :page="state.page" @go="loadUsers" />
 
-    <el-pagination
-      v-model:current-page="userPage.current"
-      :page-size="userPage.size"
-      :page-sizes="PAGE_SIZES"
-      :total="userPage.total"
-      :layout="PAGE_LAYOUT"
-      background
-      @current-change="loadUsers"
-      @size-change="onUserSize"
-    />
-
-    <!-- 违规明细抽屉：窗口内触发了哪些词（各几次）+ 被处置过什么 -->
-    <el-drawer v-model="detailVisible" :title="detailTitle" size="640px" destroy-on-close>
+    <el-drawer v-model="detailVisible" :title="detailTitle" size="680px" destroy-on-close>
       <div v-if="detail" v-loading="detailLoading">
-        <div class="a-strip">
-          <span class="a-strip__title">近 {{ detail.windowMinutes }} 分钟</span>
-          <span class="a-strip__desc">
-            禁止词 {{ detail.bannedHits }} 次 · 观察词 {{ detail.watchHits }} 次
-            <template v-if="detail.muteUntil"> · 禁言至 {{ fmtDateTime(detail.muteUntil) }}</template>
-          </span>
-        </div>
-
-        <div class="um-sub">触发的词</div>
-        <el-table :data="detail.words" size="small" empty-text="窗口内没有触发记录">
+        <p class="um-hits">
+          <strong>近 {{ detail.windowMinutes }} 分钟</strong>
+          <span>禁止词 {{ detail.bannedHits }} 次</span>
+          <span>观察词 {{ detail.watchHits }} 次</span>
+          <span v-if="detail.muteUntil" class="a-danger">禁言至 {{ fmtDateTime(detail.muteUntil) }}</span>
+        </p>
+        <h3>触发的词</h3>
+        <el-table :data="detail.words" empty-text="窗口内没有触发记录">
           <el-table-column prop="word" label="词" min-width="140" />
-          <el-table-column label="类型" width="90">
-            <template #default="{ row }">
-              <el-tag :type="row.type === 'banned' ? 'warning' : 'info'" size="small">
-                {{ row.type === 'banned' ? '禁止词' : '观察词' }}
-              </el-tag>
-            </template>
+          <el-table-column label="类型" width="96">
+            <template #default="{ row }">{{ row.type === 'banned' ? '禁止词' : '观察词' }}</template>
           </el-table-column>
           <el-table-column prop="count" label="词次" width="80" />
-          <el-table-column label="最近命中" width="150">
+          <el-table-column label="最近命中" width="165">
             <template #default="{ row }">{{ fmtDateTime(row.lastAt) }}</template>
           </el-table-column>
         </el-table>
-
-        <div class="um-sub">处置记录</div>
-        <el-table :data="detail.records" size="small" empty-text="窗口内没有处置记录">
-          <el-table-column label="处置" width="90">
+        <h3>处置记录</h3>
+        <el-table :data="detail.records" empty-text="窗口内没有处置记录">
+          <el-table-column label="处置" width="85">
             <template #default="{ row }">
-              <el-tag :type="row.level === 'mute' ? 'danger' : 'warning'" size="small">
-                {{ row.level === 'mute' ? '禁言' : '警告' }}
-              </el-tag>
+              <span :class="row.level === 'mute' ? 'a-danger' : 'a-warning'">{{ row.level === 'mute' ? '禁言' : '警告' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="触发类型" width="90">
+          <el-table-column label="触发类型" width="100">
             <template #default="{ row }">{{ row.hitType === 'banned' ? '禁止词' : '观察词' }}</template>
           </el-table-column>
-          <el-table-column label="命中/阈值" width="110">
+          <el-table-column label="命中/阈值" width="120">
             <template #default="{ row }">{{ row.hitCount }} / {{ row.threshold }}</template>
           </el-table-column>
-          <el-table-column label="窗口" width="80">
+          <el-table-column label="窗口" width="104">
             <template #default="{ row }">{{ row.windowMinutes }} 分钟</template>
           </el-table-column>
-          <el-table-column label="时间" min-width="150">
+          <el-table-column label="时间" min-width="156">
             <template #default="{ row }">{{ fmtDateTime(row.occurredAt) }}</template>
           </el-table-column>
         </el-table>
       </div>
-      <div v-else-if="detailLoading" class="a-empty">加载中…</div>
-      <div v-else class="a-empty">加载失败</div>
+      <div v-else class="a-empty">{{ detailLoading ? '加载中…' : '加载失败' }}</div>
     </el-drawer>
-  </section>
+  </ListPanel>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, Search, Setting } from '@element-plus/icons-vue'
-import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
-import {
-  pageUsers, banUser, unbanUser, unmuteUser, getUserViolations, getSensitiveRules
-} from '../../api/admin'
+import { ElMessage, ElMessageBox } from '../../plugins/adminElements'
+import { pageUsers, banUser, unbanUser, unmuteUser, getUserViolations, getSensitiveRules } from '../../api/admin'
+import { errText, useLatestRequest, useListState } from './adminView'
+import ListPanel from './ListPanel.vue'
+import RiskActions from './RiskActions.vue'
+import Pager from './Pager.vue'
 
-const router = useRouter()
-
-function goSensitiveConfig() {
-  router.push('/admin/config/sensitive')
-}
-
-function useLatestRequest(request, apply) {
-  const loading = ref(false)
-  let sequence = 0
-  async function load(...args) {
-    const seq = ++sequence
-    loading.value = true
-    try {
-      const data = await request(...args)
-      if (seq === sequence) apply(data)
-    } catch (e) {
-      if (seq === sequence) ElMessage.error(errText(e))
-    } finally {
-      if (seq === sequence) loading.value = false
-    }
-  }
-  return { loading, load }
-}
-
+const roles = { admin: '管理员', patient: '患者' }
 function fmtDate(s) {
   return s ? String(s).slice(0, 10) : ''
 }
@@ -209,78 +118,62 @@ function fmtTime(s) {
   return s ? String(s).replace('T', ' ').slice(11, 16) : ''
 }
 
-function errText(e) {
-  return e?.message || '操作失败，请稍后重试'
-}
-
-// —— 判定口径（只读展示，在系统配置页修改） ——
 const rules = ref([])
-const hitWindow = ref(60)
+const { load: loadRules, loading: ruleLoading } = useLatestRequest(getSensitiveRules, data => { rules.value = data })
+const hitWindow = computed(() => users.value.find(u => u.hits)?.hits.windowMinutes
+  ?? rules.value.find(r => r.key === 'sensitive.window.minutes')?.value)
 
-function ruleValue(key, fallback) {
-  const rule = rules.value.find((r) => r.key === key)
-  return rule ? Number(rule.value) : fallback
-}
-
-async function loadRules() {
-  try {
-    rules.value = await getSensitiveRules()
-    hitWindow.value = ruleValue('sensitive.window.minutes', 60)
-  } catch {
-    rules.value = []
-  }
-}
-
-const ruleHint = computed(() => {
-  const w = ruleValue('sensitive.window.minutes', hitWindow.value)
-  if (!rules.value.length) {
-    return `按近 ${w} 分钟统计`
-  }
-  return `近 ${w} 分钟：禁止词 ${ruleValue('sensitive.banned.warn.count', 10)} 次警告 / `
-    + `${ruleValue('sensitive.banned.mute.count', 30)} 次禁言；观察词 `
-    + `${ruleValue('sensitive.watch.warn.count', 25)} 次警告`
-})
-
-// —— 账号管理 ——
+const state = useListState({ page: { current: 1, size: 10, total: 0 }, keyword: '' })
+const userQuery = ref(state.keyword)
 const users = ref([])
-const userPage = reactive({ current: 1, size: 10, total: 0 })
-const userQuery = ref('')
-const { loading: userLoading, load: loadUsers } = useLatestRequest(
-  (current = userPage.current) => pageUsers({ current, size: userPage.size, keyword: userQuery.value || undefined }),
-  (data) => {
+const { loading: userLoading, error: userError, load: loadUsers } = useLatestRequest(
+  (current = state.page.current) => pageUsers({ current, size: state.page.size, keyword: state.keyword || undefined }),
+  data => {
     users.value = data.records
-    userPage.current = data.current
-    userPage.total = data.total
+    state.page.current = data.current
+    state.page.total = data.total
   }
 )
-
-function onUserSize(size) {
-  applySizeChange(userPage, size, () => loadUsers(1))
+function search() {
+  users.value = []
+  state.page.current = 1
+  state.keyword = userQuery.value.trim()
+  loadUsers(1)
+}
+function reset() {
+  userQuery.value = ''
+  search()
 }
 
+const busy = reactive(new Set())
 async function toggleBan(u) {
+  if (busy.has(u.id)) return
+  busy.add(u.id)
   const banning = u.status === 'normal'
   try {
     if (banning) {
-      await ElMessageBox.confirm(`封禁后该账号将无法登录，确认封禁「${u.username}」？`, '封禁账号', {
+      await ElMessageBox.confirm(`封禁后「${u.username}」将无法登录，可在用户管理中解封。确认封禁？`, '封禁账号', {
         confirmButtonText: '封禁',
         cancelButtonText: '取消',
         type: 'warning'
       })
       await banUser(u.id)
-      u.status = 'banned'
       ElMessage.success(`已封禁 ${u.username}`)
     } else {
       await unbanUser(u.id)
-      u.status = 'normal'
       ElMessage.success(`已解封 ${u.username}`)
     }
+    await loadUsers()
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(errText(e))
+  } finally {
+    busy.delete(u.id)
   }
 }
 
 async function unmute(u) {
+  if (busy.has(u.id)) return
+  busy.add(u.id)
   try {
     await ElMessageBox.confirm(
       `确认立即解除「${u.username}」的禁言？`,
@@ -288,10 +181,12 @@ async function unmute(u) {
       { confirmButtonText: '解除', cancelButtonText: '取消', type: 'warning' }
     )
     const muted = await unmuteUser(u.id)
-    u.muteUntil = null
     ElMessage.success(muted ? '已解除禁言' : '该用户当前不在禁言中')
+    await loadUsers()
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(errText(e))
+  } finally {
+    busy.delete(u.id)
   }
 }
 
@@ -310,27 +205,24 @@ function openDetail(u, { preserve = false } = {}) {
   detailUser.value = u
   if (!sameUser || !preserve) detail.value = null
   detailVisible.value = true
-  loadDetail(u.id)
+  return loadDetail(u.id)
 }
 
-function refreshActive() {
-  loadRules()
-  loadUsers()
-  if (detailVisible.value && detailUser.value) openDetail(detailUser.value, { preserve: true })
+function refresh() {
+  const tasks = [loadRules(), loadUsers()]
+  if (detailVisible.value && detailUser.value) tasks.push(openDetail(detailUser.value, { preserve: true }))
+  return Promise.all(tasks)
 }
 
 onMounted(() => {
-  refreshActive()
-  window.addEventListener('focus', refreshActive)
+  refresh()
+  window.addEventListener('focus', refresh)
 })
-
-onBeforeUnmount(() => window.removeEventListener('focus', refreshActive))
+onBeforeUnmount(() => window.removeEventListener('focus', refresh))
+defineExpose({ refresh })
 </script>
 
 <style scoped>
-.um-sub {
-  font-size: 12.5px;
-  color: var(--ink-2);
-  margin: 14px 0 6px;
-}
+.um-hits { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+h3 { margin: 20px 0 10px; font-size: var(--a-text-size); color: var(--ink); }
 </style>

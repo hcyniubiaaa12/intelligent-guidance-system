@@ -1,106 +1,134 @@
 <template>
-  <section class="a-panel">
-    <div class="dm-toolbar">
-      <span class="a-panel__hint">共 {{ depts.length }} 个科室</span>
-      <button class="a-btn a-btn--ghost" style="margin-left: auto" @click="loadDepts">刷新</button>
-      <button class="a-btn" @click="openDeptCreate">新增科室</button>
-    </div>
+  <ListPanel toolbar-class="dm-toolbar" :loading="deptLoading" @search="search" @reset="reset" @refresh="loadDepts">
+    <template #filters>
+      <div class="a-query__field">
+        <label for="dept-name">科室名称</label>
+        <el-input id="dept-name" v-model="filters.name" placeholder="请输入科室名称" clearable @clear="search" />
+      </div>
+      <div class="a-query__field">
+        <label for="dept-status">状态</label>
+        <el-select id="dept-status" v-model="filters.status" placeholder="全部状态" clearable @change="search">
+          <el-option label="启用中" value="1" />
+          <el-option label="已停用" value="0" />
+        </el-select>
+      </div>
+    </template>
+    <template #actions>
+      <Button class="a-btn a-btn--soft" type="button" @click="openDeptCreate">
+        <AdminIcon :icon="Plus" />新增科室
+      </Button>
+    </template>
 
-    <el-table v-loading="deptLoading" :data="deptRows" empty-text="暂无科室">
-      <el-table-column prop="name" label="科室" min-width="140" />
-      <el-table-column prop="location" label="位置" min-width="150">
+    <el-table v-loading="deptLoading" :data="deptRows" row-key="id" :empty-text="emptyText">
+      <el-table-column prop="name" label="科室名称" min-width="168" />
+      <el-table-column label="位置" min-width="175">
         <template #default="{ row }">{{ row.location || '—' }}</template>
       </el-table-column>
-      <el-table-column label="切片数" width="90">
+      <el-table-column label="文档数" min-width="95">
+        <template #default="{ row }">{{ row.docCount ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column label="切片数" min-width="95">
+        <template #default="{ row }">{{ row.chunkCount ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column label="状态" min-width="94">
         <template #default="{ row }">
-          <span :title="`${row.docCount} 份文档`">{{ row.chunkCount }}</span>
+          <span :class="row.enabled ? 'a-success' : 'a-muted'">{{ row.enabled ? '启用中' : '已停用' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="90">
+      <el-table-column label="操作" width="226">
         <template #default="{ row }">
-          <el-tag :type="row.enabled ? 'success' : 'info'" effect="plain" size="small">
-            {{ row.enabled ? '启用中' : '已停用' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="170">
-        <template #default="{ row }">
-          <el-button link size="small" @click="openDeptEdit(row)">编辑</el-button>
-          <el-button link size="small" @click="toggleDept(row)">
-            {{ row.enabled ? '停用' : '启用' }}
+          <el-button link type="primary" @click="openDeptEdit(row)"><AdminIcon :icon="SquarePen" :size="16" />编辑</el-button>
+          <el-button link type="primary" @click="router.push({ path: '/admin/kb', query: { deptId: row.id } })">
+            <AdminIcon :icon="FileText" :size="16" />文档
+          </el-button>
+          <el-button link :type="row.enabled ? 'warning' : 'success'" :disabled="busy.has(row.id)" @click="toggleDept(row)">
+            <AdminIcon :icon="row.enabled ? CirclePause : CirclePlay" :size="16" />{{ row.enabled ? '停用' : '启用' }}
           </el-button>
         </template>
       </el-table-column>
     </el-table>
+    <Pager :page="deptPage" :total="filtered.length" @go="deptPage.current = $event" />
 
-    <!-- 科室是全量拉取（列表体量很小），此处只做前端分页 -->
-    <el-pagination
-      v-model:current-page="deptPage.current"
-      :page-size="deptPage.size"
-      :page-sizes="PAGE_SIZES"
-      :total="depts.length"
-      :layout="PAGE_LAYOUT"
-      background
-      @size-change="onDeptSize"
-    />
-
-    <!-- 科室编辑/新增弹窗 -->
-    <el-dialog v-model="deptEditVisible" :title="deptForm.id ? '编辑科室' : '新增科室'" width="460px">
-      <el-form label-width="80px">
-        <el-form-item label="科室名">
-          <!-- 下拉给常见科室，但允许手输（allow-create）：硬编码列表是快捷方式不是白名单 -->
+    <el-dialog v-model="deptEditVisible" :title="deptForm.id ? '编辑科室' : '新增科室'" width="480px" :close-on-click-modal="false">
+      <el-form label-width="76px" :disabled="deptSaving" @submit.prevent="submitDept">
+        <el-form-item label="科室名" required>
           <el-select
             v-model="deptForm.name"
             filterable
             allow-create
             default-first-option
             placeholder="选择常见科室，或直接输入"
-            style="width: 100%"
           >
             <el-option v-for="n in COMMON_DEPTS" :key="n" :label="n" :value="n" />
           </el-select>
         </el-form-item>
         <el-form-item label="位置">
-          <el-select
-            v-model="deptForm.location"
-            filterable
-            allow-create
-            default-first-option
-            clearable
-            placeholder="选择常见位置，或直接输入（选填）"
-            style="width: 100%"
-          >
+          <el-select v-model="deptForm.location" filterable allow-create default-first-option clearable placeholder="选择或输入位置">
             <el-option v-for="n in COMMON_LOCATIONS" :key="n" :label="n" :value="n" />
           </el-select>
         </el-form-item>
         <el-form-item label="简介">
-          <el-input v-model="deptForm.intro" type="textarea" :rows="3" placeholder="选填" />
+          <el-input v-model="deptForm.intro" type="textarea" :rows="3" placeholder="请输入科室简介" />
         </el-form-item>
         <el-form-item label="状态">
-          <el-switch v-model="deptForm.enabled" active-text="启用" inactive-text="停用" />
+          <AdminSwitch v-model="deptForm.enabled" label="启用科室" :disabled="deptSaving" />
         </el-form-item>
       </el-form>
-      <div class="a-field__hint">科室名不可重复；停用后不再向患者推荐。</div>
       <template #footer>
-        <el-button @click="deptEditVisible = false">取消</el-button>
-        <el-button type="primary" :loading="deptSaving" @click="submitDept">保存</el-button>
+        <el-button :disabled="deptSaving" @click="deptEditVisible = false">取消</el-button>
+        <el-button type="primary" :loading="deptSaving" :disabled="!deptForm.name.trim()" @click="submitDept">保存</el-button>
       </template>
     </el-dialog>
-  </section>
+  </ListPanel>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { PAGE_LAYOUT, PAGE_SIZES } from '../../utils/pager'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from '../../plugins/adminElements'
+import { Button } from '@animate-ui/vue/primitives/buttons/button'
+import { CirclePause, CirclePlay, FileText, Plus, SquarePen } from 'lucide'
 import { listKbDepts, updateKbDept, createKbDept } from '../../api/admin'
+import { errText, useLatestRequest, useListState } from './adminView'
+import AdminIcon from './AdminIcon'
+import AdminSwitch from './AdminSwitch.vue'
+import ListPanel from './ListPanel.vue'
+import Pager from './Pager.vue'
 
+const router = useRouter()
 const depts = ref([])
-const deptLoading = ref(false)
-const deptPage = reactive({ current: 1, size: 10 })
+const { deptPage, applied } = useListState({
+  deptPage: { current: 1, size: 10 },
+  applied: { name: '', status: '' }
+})
+const filters = reactive({ ...applied })
+const filtered = computed(() => depts.value.filter(d =>
+  (!applied.name || d.name.toLowerCase().includes(applied.name.toLowerCase())) &&
+  (!applied.status || String(d.enabled) === applied.status)
+))
 const deptRows = computed(() =>
-  depts.value.slice((deptPage.current - 1) * deptPage.size, deptPage.current * deptPage.size)
+  filtered.value.slice((deptPage.current - 1) * deptPage.size, deptPage.current * deptPage.size)
 )
+const { loading: deptLoading, error, load: loadDepts } = useLatestRequest(listKbDepts, data => {
+  depts.value = data
+  clampPage()
+})
+const emptyText = computed(() => error.value || (depts.value.length ? '未找到匹配的科室' : '暂无科室'))
+function clampPage() {
+  deptPage.current = Math.min(deptPage.current, Math.max(1, Math.ceil(filtered.value.length / deptPage.size)))
+}
+function search() {
+  applied.name = filters.name.trim()
+  applied.status = filters.status || ''
+  deptPage.current = 1
+}
+function reset() {
+  filters.name = ''
+  filters.status = ''
+  search()
+}
+
+const busy = reactive(new Set())
 const deptEditVisible = ref(false)
 const deptSaving = ref(false)
 const deptForm = reactive({ id: '', name: '', location: '', intro: '', enabled: true })
@@ -118,26 +146,6 @@ const COMMON_LOCATIONS = [
   '急诊楼 1F', '医技楼 1F'
 ]
 
-function errText(e) {
-  return e?.message || '操作失败，请稍后重试'
-}
-
-function onDeptSize(size) {
-  deptPage.size = size
-  deptPage.current = 1
-}
-
-async function loadDepts() {
-  deptLoading.value = true
-  try {
-    depts.value = await listKbDepts()
-  } catch (e) {
-    ElMessage.error(errText(e))
-  } finally {
-    deptLoading.value = false
-  }
-}
-
 function openDeptEdit(row) {
   Object.assign(deptForm, {
     id: row.id,
@@ -154,29 +162,33 @@ function openDeptCreate() {
   deptEditVisible.value = true
 }
 
+async function confirmDisable(name) {
+  try {
+    await ElMessageBox.confirm(
+      `停用「${name}」后将不再向患者推荐，已有文档和历史记录不受影响，可随时恢复。`,
+      '停用科室', { confirmButtonText: '停用', cancelButtonText: '取消', type: 'warning' }
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function submitDept() {
+  if (deptSaving.value || !deptForm.name.trim()) return
+  const { id, name, location, intro, enabled } = deptForm
+  const previous = depts.value.find(d => d.id === id)
+  if (previous?.enabled && !enabled && !(await confirmDisable(previous.name))) return
   deptSaving.value = true
   try {
-    const payload = {
-      name: deptForm.name,
-      location: deptForm.location,
-      intro: deptForm.intro,
-      enabled: deptForm.enabled
-    }
-    if (deptForm.id) {
-      await updateKbDept(deptForm.id, payload)
-      deptEditVisible.value = false
-      ElMessage.success('科室已保存')
-    } else {
-      await createKbDept(payload)
-      deptEditVisible.value = false
-      ElMessage.success(`已新增科室「${deptForm.name}」`)
-      await loadDepts()
-      // listAll 按 created_at 升序，新科室排在最后一页：翻过去让它露脸
-      deptPage.current = Math.max(1, Math.ceil(depts.value.length / deptPage.size))
-      return
-    }
+    const payload = { name: name.trim(), location: location || '', intro, enabled }
+    if (id) await updateKbDept(id, payload)
+    else await createKbDept(payload)
+    deptEditVisible.value = false
+    ElMessage.success(id ? '科室已保存' : `已新增科室「${payload.name}」`)
+    if (!id) reset()
     await loadDepts()
+    if (!id) deptPage.current = Math.max(1, Math.ceil(depts.value.length / deptPage.size))
   } catch (e) {
     ElMessage.error(errText(e))
   } finally {
@@ -185,40 +197,21 @@ async function submitDept() {
 }
 
 async function toggleDept(row) {
-  const off = row.enabled === 1
-  if (off) {
-    try {
-      await ElMessageBox.confirm(
-        `停用「${row.name}」后将不再向患者推荐，已有文档和历史记录不受影响，可随时恢复。`,
-        '停用科室',
-        { confirmButtonText: '停用', cancelButtonText: '取消', type: 'warning' }
-      )
-    } catch {
-      return
-    }
-  }
+  if (busy.has(row.id) || (row.enabled && !(await confirmDisable(row.name)))) return
+  busy.add(row.id)
   try {
     await updateKbDept(row.id, {
-      name: row.name,
-      location: row.location,
-      intro: row.intro,
-      enabled: !off
+      name: row.name, location: row.location, intro: row.intro, enabled: !row.enabled
     })
-    ElMessage.success(off ? `已停用 ${row.name}` : `已启用 ${row.name}`)
+    ElMessage.success(row.enabled ? `已停用 ${row.name}` : `已启用 ${row.name}`)
     await loadDepts()
   } catch (e) {
     ElMessage.error(errText(e))
+  } finally {
+    busy.delete(row.id)
   }
 }
 
 onMounted(loadDepts)
+defineExpose({ refresh: loadDepts })
 </script>
-
-<style scoped>
-.dm-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-</style>

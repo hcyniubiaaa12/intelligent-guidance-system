@@ -5,9 +5,8 @@ export async function ensureElement(app) {
   if (!installPromise) {
     installPromise = (async () => {
       const [element, locale] = await Promise.all([
-        import('element-plus'),
-        import('element-plus/es/locale/lang/zh-cn'),
-        import('element-plus/dist/index.css')
+        import('./adminElements'),
+        import('element-plus/es/locale/lang/zh-cn')
       ])
       // 覆盖样式后加载，避免网络完成顺序让 Element 默认主题反盖管理端主题。
       await import('../styles/element-override.css')

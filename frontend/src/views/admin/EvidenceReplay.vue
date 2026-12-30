@@ -3,7 +3,7 @@
     <template v-if="parsed.ok">
       <!-- 结论行放最上面：先知道"答了什么、引用了谁"，再看依据 -->
       <p v-if="parsed.model" class="ev__model">
-        <span v-if="parsed.model.verdict" class="a-tag">{{ parsed.model.verdict }}</span>
+        <span v-if="parsed.model.verdict" class="a-emphasis">{{ parsed.model.verdict }}</span>
         <span v-if="parsed.model.dept" class="ev__dept">{{ parsed.model.dept }}</span>
         <span v-if="parsed.model.confidence !== null" class="ev__conf">
           置信度 {{ fmtScore(parsed.model.confidence) }}
@@ -14,28 +14,22 @@
       <p v-if="hint" class="ev__hint" :class="'ev__hint--' + hint.level">{{ hint.text }}</p>
 
       <template v-if="parsed.retrieved.length">
-        <div class="ev__label">召回证据 · Top{{ parsed.retrieved.length }}</div>
-        <template v-for="item in parsed.retrieved" :key="item.index">
-          <button
-            class="ev__row"
-            :class="{
-              'ev__row--cited': isCited(parsed, item),
-              'ev__row--open': isOpen(item.index)
-            }"
-            @click="toggleRow(item.index)"
-          >
-            <span class="ev__chev">{{ isOpen(item.index) ? '▾' : '▸' }}</span>
+        <div class="ev__label">参考证据（{{ parsed.retrieved.length }}）</div>
+        <CollapsibleRoot v-for="item in parsed.retrieved" :key="item.index">
+          <CollapsibleTrigger class="ev__row" :class="{ 'ev__row--cited': isCited(parsed, item) }">
+            <AdminIcon class="ev__chev" :icon="ChevronRight" :size="16" />
             <span class="ev__no">{{ item.rank === null ? '注?' : '注' + item.rank }}</span>
             <span class="ev__title">{{ item.title || '（无标题）' }}</span>
             <span v-if="isCited(parsed, item)" class="ev__cited">已引用</span>
             <span class="ev__score">{{ fmtScore(item.score) }}</span>
-          </button>
-          <!-- 点哪条就在哪条下面展开，不把正文挪到整个列表底下 -->
-          <div v-if="isOpen(item.index)" class="ev__body">
-            <pre class="ev__pre">{{ item.content || '（无正文）' }}</pre>
-            <p class="ev__note">节选（≤400 字）· chunk_id：{{ item.chunkId || '—' }}</p>
-          </div>
-        </template>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div class="ev__body">
+              <pre class="ev__pre">{{ item.content || '（无正文）' }}</pre>
+              <p>片段编号　{{ item.chunkId || '—' }}</p>
+            </div>
+          </CollapsibleContent>
+        </CollapsibleRoot>
       </template>
 
       <p v-if="parsed.profile" class="ev__profile">
@@ -43,19 +37,16 @@
       </p>
 
       <div class="ev__folds">
-        <button class="ev__fold" :class="{ 'ev__fold--on': open.query }" @click="open.query = !open.query">
-          检索用串
-        </button>
-        <button class="ev__fold" :class="{ 'ev__fold--on': open.raw }" @click="open.raw = !open.raw">
-          模型原始输出
-        </button>
-        <button class="ev__fold" :class="{ 'ev__fold--on': open.snapshot }" @click="open.snapshot = !open.snapshot">
-          原始快照
-        </button>
+        <CollapsibleRoot v-for="section in sections" :key="section.title">
+          <CollapsibleTrigger class="ev__row">
+            <AdminIcon class="ev__chev" :icon="ChevronRight" :size="16" />
+            {{ section.title }}
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <pre class="ev__pre">{{ section.text || '（空）' }}</pre>
+          </CollapsibleContent>
+        </CollapsibleRoot>
       </div>
-      <pre v-if="open.query" class="ev__pre">{{ parsed.retrievedQuery || '（空）' }}</pre>
-      <pre v-if="open.raw" class="ev__pre">{{ parsed.modelOutputRaw || '（空）' }}</pre>
-      <pre v-if="open.snapshot" class="ev__pre">{{ snapshotText }}</pre>
     </template>
 
     <!-- 解析不了就原样摊开，不猜结构。老记录、坏 JSON 都走这条路 -->
@@ -67,7 +58,10 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed } from 'vue'
+import { ChevronRight } from 'lucide'
+import { CollapsibleRoot, CollapsibleContent, CollapsibleTrigger } from '@animate-ui/vue/primitives/reka-ui/collapsible'
+import AdminIcon from './AdminIcon'
 import { evidenceHint, fmtScore, isCited, parseEvidence, prettySnapshot } from '../../utils/evidenceReplay'
 
 const props = defineProps({
@@ -76,26 +70,17 @@ const props = defineProps({
 
 const parsed = computed(() => parseEvidence(props.evidence))
 const hint = computed(() => evidenceHint(parsed.value))
-const snapshotText = computed(() => prettySnapshot(parsed.value))
+const sections = computed(() => [
+  { title: '检索内容', text: parsed.value.retrievedQuery },
+  { title: '模型原始输出', text: parsed.value.modelOutputRaw },
+  { title: '原始快照', get text() { return prettySnapshot(parsed.value) } }
+])
 
 const citedSummary = computed(() => {
   if (!parsed.value.cited.length) return '未引用'
   return '引用 ' + parsed.value.cited.map((no) => `注${no}`).join('、')
 })
 
-// 每条召回独立开合：点哪条看哪条，互不影响
-const openIndexes = ref([])
-const open = reactive({ query: false, raw: false, snapshot: false })
-
-function isOpen(index) {
-  return openIndexes.value.includes(index)
-}
-
-function toggleRow(index) {
-  const pos = openIndexes.value.indexOf(index)
-  if (pos >= 0) openIndexes.value.splice(pos, 1)
-  else openIndexes.value.push(index)
-}
 </script>
 
 <style scoped>
@@ -104,14 +89,12 @@ function toggleRow(index) {
   flex-direction: column;
   gap: 8px;
 }
-/* 结论行：verdict 用既有药丸 tag（.a-tag 在 admin.css，10px 圆角） */
 .ev__model {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   margin: 0;
-  font-size: 13px;
   color: var(--ink);
 }
 .ev__dept {
@@ -119,14 +102,12 @@ function toggleRow(index) {
 }
 .ev__conf,
 .ev__citedsum {
-  font-size: 11px;
   color: var(--ink-2);
 }
 .ev__hint {
   margin: 0;
   padding: 5px 9px;
   border-left: 2px solid var(--line);
-  font-size: 11px;
   line-height: 1.7;
   color: var(--ink-2);
 }
@@ -141,7 +122,6 @@ function toggleRow(index) {
 }
 .ev__label {
   margin-top: 4px;
-  font-size: 11px;
   font-weight: 700;
   color: var(--ink);
 }
@@ -150,12 +130,11 @@ function toggleRow(index) {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 9px;
+  padding: 8px 9px;
   border: 0;
   border-left: 2px solid transparent;
   background: transparent;
-  font-family: var(--sans);
-  font-size: 13px;
+  font: inherit;
   color: var(--ink-2);
   text-align: left;
   cursor: pointer;
@@ -168,21 +147,16 @@ function toggleRow(index) {
   border-left-color: var(--accent);
   color: var(--ink);
 }
-.ev__row--open {
+.ev__row[aria-expanded="true"] {
   background: var(--wash-accent);
   color: var(--ink);
   border-radius: 6px;
 }
-.ev__chev {
-  flex: none;
-  width: 12px;
-  font-size: 10px;
-  color: var(--ink-2);
-}
+.ev__chev { transition: transform .18s; }
+.ev__row[aria-expanded="true"] .ev__chev { transform: rotate(90deg); }
 .ev__no {
   flex: none;
-  width: 28px;
-  font-size: 11px;
+  min-width: 32px;
 }
 .ev__row--cited .ev__no {
   color: var(--blue);
@@ -196,17 +170,14 @@ function toggleRow(index) {
 }
 .ev__cited {
   flex: none;
-  font-size: 11px;
   color: var(--blue);
 }
 .ev__score {
   flex: none;
-  width: 34px;
+  min-width: 54px;
   text-align: right;
-  font-size: 11px;
   color: var(--ink-2);
 }
-/* 展开的正文贴着它的条目，左侧同一条 2px 蓝线连起来 */
 .ev__body {
   display: flex;
   flex-direction: column;
@@ -217,7 +188,6 @@ function toggleRow(index) {
 }
 .ev__profile {
   margin: 0;
-  font-size: 11px;
   line-height: 1.7;
   color: var(--ink-2);
 }
@@ -226,36 +196,11 @@ function toggleRow(index) {
   color: var(--ink);
   margin-right: 8px;
 }
-.ev__note {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--ink-2);
-}
+
 .ev__folds {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
-.ev__fold {
-  padding: 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--card);
-  font-family: var(--sans);
-  font-size: 11px;
-  color: var(--ink-2);
-  cursor: pointer;
-}
-.ev__fold:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.ev__fold--on {
-  border-color: var(--accent);
-  background: var(--wash-accent);
-  color: var(--accent);
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
 }
 .ev__pre {
   margin: 0;
@@ -263,7 +208,6 @@ function toggleRow(index) {
   background: var(--wash);
   border-radius: 6px;
   font-family: var(--mono);
-  font-size: 11.5px;
   line-height: 1.65;
   color: var(--ink-2);
   white-space: pre-wrap;
