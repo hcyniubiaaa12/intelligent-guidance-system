@@ -114,7 +114,7 @@ public class ChatService {
 
     /** 显式暂停当前会话的流式导诊轮次 */
     public boolean pause(String userId, String sessionId) {
-        if (!StringUtils.hasText(userId) || !StringUtils.hasText(sessionId)) {
+        if (!agentProperties.isEnabled() || !StringUtils.hasText(userId) || !StringUtils.hasText(sessionId)) {
             return false;
         }
         ChatSession session = sessionMapper.selectById(sessionId);
@@ -183,6 +183,7 @@ public class ChatService {
     private void handle(String userId, ChatDTO.MessageReq request, SseEmitter emitter) {
         String sessionId = null;
         boolean paused = false;
+        boolean busy = false;
         long start = System.currentTimeMillis();
         try {
             String content = request.getContent() == null ? "" : request.getContent().trim();
@@ -201,22 +202,23 @@ public class ChatService {
             boolean firstTurn = isFirstTurn(session);
             log.info("会话{}：askRound={} hasResult={} status={} 首轮={}", resolution.created() ? "新建" : "续聊",
                     session.getAskRound(), session.getHasResult(), session.getStatus(), firstTurn);
-            boolean completed = handleTurn(userId, session, firstTurn, content,
-                    resolveParts(firstTurn, request.getParts()), explicitResume, emitter);
+            boolean completed = activeTurnRegistry.withTurn(sessionId, userId,
+                    turn -> handleTurn(turn, session, firstTurn, content,
+                            resolveParts(firstTurn, request.getParts()), explicitResume, emitter));
             paused = !completed;
         } catch (BizException e) {
+            busy = e.getCode() == ErrorCode.CHAT_TURN_BUSY.getCode();
             log.warn("导诊流业务异常：{}", e.getMessage());
             emitError(emitter, sessionId, patientMessage(e));
         } catch (Exception e) {
             log.error("导诊流异常", e);
             emitError(emitter, sessionId, "系统繁忙，请稍后重试；您也可以重新描述一次症状。");
         } finally {
-            AgentLoopService.clearLastOutcome();
             log.info("本轮结束：总耗时 {} ms｜已暂停={}", System.currentTimeMillis() - start, paused);
             // 轮次完成是**旁路信号**（memory 的抽取入口）：发布失败绝不能影响本轮的 SSE 与落库。
             // 暂停未收尾的轮次不发布该事件，避免提前消耗会话的长期记忆抽取配额。
             try {
-                if (sessionId != null && !paused) {
+                if (sessionId != null && !paused && !busy) {
                     eventPublisher.publishEvent(new TurnCompletedEvent(userId, sessionId));
                 }
             } catch (Exception e) {
@@ -269,9 +271,16 @@ public class ChatService {
     }
 
     /** 单轮编排主体：会话落定后执行；返回 true 表示本轮正常完成，false 表示以暂停断点收尾 */
-    private boolean handleTurn(String userId, ChatSession session, boolean firstTurn, String content,
-                               List<String> parts, ChatCheckpoint explicitResume, SseEmitter emitter) {
+    private boolean handleTurn(ActiveTurnRegistry.ActiveTurn turn, ChatSession session, boolean firstTurn,
+                               String content, List<String> parts, ChatCheckpoint explicitResume, SseEmitter emitter) {
+        String userId = turn.userId();
         String sessionId = session.getId();
+        // 真正接收续聊或断点恢复后才取回归档会话，拒绝的并发请求不写业务状态。
+        if (Integer.valueOf(1).equals(session.getArchived())) {
+            sessionMapper.setArchived(sessionId, userId, 0);
+            session.setArchived(0);
+            log.info("归档会话续聊，已自动取回主区：sessionId={}", sessionId);
+        }
         log.info("患者输入：{}", ChatText.abbreviate(content, 120));
         turnSupport.send(emitter, SseEvents.SESSION, new SseEvents.SessionEvent(sessionId, firstTurn));
 
@@ -313,14 +322,14 @@ public class ChatService {
             if (explicitResume != null) {
                 log.info("断点续跑（显式按钮）：checkpointId={}", explicitResume.getId());
                 emitNotice(emitter, sessionId, guard.notice());
-                return executeResume(userId, session, explicitResume, emitter);
+                return executeResume(turn, session, explicitResume, emitter);
             }
             ChatCheckpoint paused = checkpointService.findLatestPaused(sessionId);
             if (paused != null) {
                 if (checkpointService.isPureResumeIntent(content)) {
                     log.info("断点续跑（自然语言指令）：checkpointId={}", paused.getId());
                     emitNotice(emitter, sessionId, guard.notice());
-                    return executeResume(userId, session, paused, emitter);
+                    return executeResume(turn, session, paused, emitter);
                 }
                 if (checkpointService.tryDiscardPaused(paused.getId(), sessionId)
                         && StringUtils.hasText(paused.getPartialReply())) {
@@ -348,41 +357,36 @@ public class ChatService {
             log.info("规则门槛：{}｜追问轮次 {}/{}，模板追问（未调模型/未检索，{}）",
                     gateHit.reason(), askRound, askMaxRounds,
                     gateHit.consumesRound() ? "计入追问轮次" : "**不计入**追问轮次");
-            turnSupport.saveMessage(sessionId, MessageRole.QUESTION, question);
-            if (gateHit.consumesRound()) {
-                turnSupport.ask(emitter, session, question);
-            } else {
-                turnSupport.askWithoutBudget(emitter, session, question, askRound);
-            }
+            turnSupport.saveQuestion(session, question, gateHit.consumesRound(), askMaxRounds);
+            turnSupport.emitQuestion(emitter, session, question);
             return true;
         }
 
         // ③④⑤⑥ 检索 → 流式生成 → 解析 → verdict 分流。
         if (agentProperties.isEnabled()) {
             boolean mustRetrieve = !parts.isEmpty();
-            AgentLoopService.clearLastOutcome();
-            agentLoopService.run(userId, session, content, parts, userMessage.getId(),
-                    mustRetrieve, emitter);
-            return AgentLoopService.consumeLastOutcome() != AgentLoopService.TurnOutcome.PAUSED;
+            return agentLoopService.runReserved(turn, session, content, parts, userMessage.getId(),
+                    mustRetrieve, emitter) != AgentLoopService.TurnOutcome.PAUSED;
         }
         legacyGuidePipeline.run(userId, session, content, parts, emitter);
         return true;
     }
 
-    private boolean executeResume(String userId, ChatSession session, ChatCheckpoint checkpoint, SseEmitter emitter) {
+    private boolean executeResume(ActiveTurnRegistry.ActiveTurn turn, ChatSession session,
+                                  ChatCheckpoint checkpoint, SseEmitter emitter) {
         String sessionId = session.getId();
         if (!checkpointService.tryClaimForResume(checkpoint.getId(), sessionId)) {
             throw new BizException(ErrorCode.CHECKPOINT_CONFLICT);
         }
         boolean settled = false;
         try {
-            boolean completed = agentLoopService.resume(userId, session, checkpoint, emitter)
+            boolean completed = agentLoopService.resumeReserved(turn, session, checkpoint, emitter)
                     != AgentLoopService.TurnOutcome.PAUSED;
             settled = true;
             return completed;
         } finally {
             if (!settled) {
-                // 若因并发活跃流互斥、SSE 断连或未捕获异常提前退出，释放 resuming 回 paused
+                // 已领取的断点若因 SSE 断连或异常提前退出，释放 resuming 回 paused
                 checkpointService.releaseResumingToPaused(checkpoint.getId(), sessionId);
             }
         }
@@ -396,11 +400,6 @@ public class ChatService {
         ChatSession existing = sessionMapper.selectById(sessionId);
         if (existing == null || !userId.equals(existing.getUserId()) || !existing.continuable()) {
             throw new BizException(ErrorCode.CHECKPOINT_NOT_FOUND);
-        }
-        if (existing.getArchived() != null && existing.getArchived() == 1) {
-            existing.setArchived(0);
-            sessionMapper.updateById(existing);
-            log.info("归档会话断点续聊，已自动取回主区：sessionId={}", existing.getId());
         }
         return new SessionResolution(existing, false);
     }
@@ -416,13 +415,6 @@ public class ChatService {
         if (StringUtils.hasText(sessionId)) {
             ChatSession existing = sessionMapper.selectById(sessionId);
             if (existing != null && userId.equals(existing.getUserId()) && existing.continuable()) {
-                if (existing.getArchived() != null && existing.getArchived() == 1) {
-                    // 患者又在归档会话里说话了：它立刻不该待在收纳区，自动取回主区。
-                    // 只点开回放不会触发（那条路走 sessionDetail，不发消息），所以「看一眼」不会把归档打散
-                    existing.setArchived(0);
-                    sessionMapper.updateById(existing);
-                    log.info("归档会话续聊，已自动取回主区：sessionId={}", existing.getId());
-                }
                 return new SessionResolution(existing, false);
             }
         }
@@ -539,7 +531,8 @@ public class ChatService {
     private String patientMessage(BizException e) {
         return switch (e.getCode()) {
             case 4000 -> e.getMessage();                       // RAG_EMPTY：知识库暂无相关内容
-            case 3001, 3003, 3004, 3005 -> e.getMessage();     // SENSITIVE_BLOCKED / 并发或断点提示
+            case 3001, 3004, 3005 -> e.getMessage();           // SENSITIVE_BLOCKED / 断点提示
+            case 3003 -> agentProperties.isEnabled() ? e.getMessage() : "当前对话正在处理中，请稍后重试。";
             default -> "服务暂时不可用，请稍后重试；您也可以重新描述一次症状。";
         };
     }

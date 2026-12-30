@@ -8,10 +8,13 @@ import com.guide.chat.entity.ChatCheckpoint;
 import com.guide.chat.enums.CheckpointStatus;
 import com.guide.chat.mapper.ChatCheckpointMapper;
 import com.guide.chat.support.EvidenceBudget;
+import com.guide.common.api.ErrorCode;
+import com.guide.common.exception.BizException;
 import com.guide.llm.client.ToolCall;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Locale;
@@ -91,10 +94,13 @@ public class CheckpointService {
      * 保存新暂停断点或原地更新恢复过程中再次暂停的断点。
      * 新建前自动废弃同一会话下的历史残留活跃断点。
      */
+    @Transactional
     public ChatCheckpoint saveOrUpdatePaused(ChatCheckpoint checkpoint) {
         checkpoint.setStatus(CheckpointStatus.PAUSED);
         if (checkpoint.getId() != null && !checkpoint.getId().isBlank()) {
-            checkpointMapper.updateById(checkpoint);
+            if (checkpointMapper.pauseResuming(checkpoint) == 0) {
+                throw new BizException(ErrorCode.CHECKPOINT_CONFLICT);
+            }
             return checkpoint;
         }
         checkpointMapper.discardActiveBySession(checkpoint.getSessionId());

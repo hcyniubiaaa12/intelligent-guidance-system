@@ -75,7 +75,7 @@ class RagServiceTest {
         when(pgVectorUtil.searchChunks(any(), anyInt())).thenReturn(List.of());
         when(esChunkUtil.searchChunks(anyString(), anyInt())).thenReturn(List.of());
         // 正文回填：召回命中的 id 都当作在库（正文由回填端口给，rag 不依赖业务库）
-        when(chunkTextProvider.loadTexts(any())).thenAnswer(invocation -> {
+        when(chunkTextProvider.loadRetrievableTexts(any())).thenAnswer(invocation -> {
             Collection<String> ids = invocation.getArgument(0);
             if (ids == null) {
                 return Map.of();
@@ -249,7 +249,7 @@ class RagServiceTest {
         // p2 仅命中 1 个子块且单路：best = 1/61, score = (1/61) * 1.0 ≈ 0.016393
         when(pgVectorUtil.searchChunks(any(), anyInt())).thenReturn(List.of(hit("c3"), hit("c1")));
         when(esChunkUtil.searchChunks(anyString(), anyInt())).thenReturn(List.of(hit("c4"), hit("c2")));
-        when(chunkTextProvider.loadTexts(any())).thenReturn(Map.of(
+        when(chunkTextProvider.loadRetrievableTexts(any())).thenReturn(Map.of(
                 "c1", new ChunkTextProvider.ChunkText("胸痛表", "表上半段", "p1"),
                 "c2", new ChunkTextProvider.ChunkText("胸痛表", "表下半段", "p1"),
                 "c3", new ChunkTextProvider.ChunkText("其他", "单子块较高排名", "p2"),
@@ -295,7 +295,7 @@ class RagServiceTest {
         texts.put("c-ok2", new ChunkTextProvider.ChunkText("节2", "节2部分", "p-ok2"));
         texts.put("c-ok3", new ChunkTextProvider.ChunkText("节3", "节3部分", "p-ok3"));
         texts.put("c-ok4", new ChunkTextProvider.ChunkText("节4", "节4部分", "p-ok4"));
-        when(chunkTextProvider.loadTexts(any())).thenReturn(texts);
+        when(chunkTextProvider.loadRetrievableTexts(any())).thenReturn(texts);
 
         Map<String, ChunkTextProvider.ParentBlockText> parents = new HashMap<>();
         parents.put("p-single", new ChunkTextProvider.ParentBlockText("p-single", "d1", "单", "单正文", 1));
@@ -317,6 +317,20 @@ class RagServiceTest {
     }
 
     @Test
+    void bothRecallChannelsDiscardUnavailableChunksBeforeRerankAndParentSelection() {
+        when(pgVectorUtil.searchChunks(any(), anyInt())).thenReturn(List.of(hit("pending")));
+        when(esChunkUtil.searchChunks(anyString(), anyInt())).thenReturn(List.of(hit("pending"), hit("live")));
+        when(chunkTextProvider.loadRetrievableTexts(any())).thenReturn(Map.of(
+                "live", new ChunkTextProvider.ChunkText("已完成", "可用正文")));
+
+        RagContext context = ragService.retrieve(request(MAIN));
+
+        assertThat(context.chunks()).extracting(ChunkHit::chunkId).containsExactly("live");
+        verify(chunkTextProvider, never()).loadTexts(any());
+        verify(chunkTextProvider, never()).loadParentTexts(any());
+    }
+
+    @Test
     @DisplayName("老切片与种子语料 parentId 为 null 时不触发父块查询，上下文父块列表为空")
     void legacyChunksWithoutParentIdSkipParentLookup() {
         when(pgVectorUtil.searchChunks(any(), anyInt())).thenReturn(List.of(hit("v1")));
@@ -331,7 +345,7 @@ class RagServiceTest {
     @DisplayName("管道开关关闭（includeParentContexts=false）时不查父块、父块列表为空（用于 A/B 对比）")
     void retrieveSkipsParentLookupWhenIncludeParentContextsIsDisabled() {
         when(pgVectorUtil.searchChunks(any(), anyInt())).thenReturn(List.of(hit("c1")));
-        when(chunkTextProvider.loadTexts(any())).thenReturn(Map.of(
+        when(chunkTextProvider.loadRetrievableTexts(any())).thenReturn(Map.of(
                 "c1", new ChunkTextProvider.ChunkText("标题", "正文", "p1")));
 
         RagContext context = ragService.retrieve(request(MAIN).withIncludeParentContexts(false));

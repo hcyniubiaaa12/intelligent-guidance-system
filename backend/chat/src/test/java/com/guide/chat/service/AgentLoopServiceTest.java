@@ -340,7 +340,7 @@ class AgentLoopServiceTest {
 
         assertThat(emitter.eventNames()).containsSubsequence("meta", "question", "done");
         assertEquals(1, session.getAskRound());
-        verify(sessionMapper).updateById(session);
+        verify(sessionMapper).incrementAskRound(session.getId());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any(), any());
         assertThat(messagesOf(MessageRole.QUESTION)).hasSize(1);

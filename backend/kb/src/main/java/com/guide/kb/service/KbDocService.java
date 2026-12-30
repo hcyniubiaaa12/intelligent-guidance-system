@@ -22,6 +22,7 @@ import com.guide.kb.parse.DocFormat;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.InputStream;
@@ -29,6 +30,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -95,6 +97,12 @@ public class KbDocService {
             throw new BizException(ErrorCode.DOC_NOT_FOUND);
         }
         return doc;
+    }
+
+    /** 在调用者的事务内锁定文档。启动、写批次、终态和删除统一先锁文档，再锁任务。 */
+    public KbDoc lock(String docId) {
+        return kbDocMapper.selectOne(Wrappers.<KbDoc>lambdaQuery()
+                .eq(KbDoc::getId, docId).last("FOR UPDATE"));
     }
 
     /** 文档是否还在（删除后为 false）：入库流水线写完前用它做防线①的校验 */
@@ -187,6 +195,11 @@ public class KbDocService {
                 .collect(Collectors.groupingBy(KbDoc::getDeptId, Collectors.counting()));
     }
 
+    /** 仅已完成的文档可供推荐。后台切片统计仍含处理中或失败后保留的切片。 */
+    public Set<String> deptIdsWithCompletedChunks() {
+        return kbDocMapper.deptIdsWithChunks(DocStatus.DONE.getCode());
+    }
+
     /**
      * 每个科室的**切片数**（科室蓝本 tab 的「切片数」列）。
      *
@@ -216,73 +229,58 @@ public class KbDocService {
 
     // ---------- 状态机 ----------
 
-    /** 重新处理开始时重置：进度与失败原因都清掉，否则页面上还挂着上一次的失败 */
+    /** 进度和错误属于某一次运行，重试时必须显式清空上一轮的值。 */
     public void markParsing(String docId) {
-        update(docId, doc -> {
-            doc.setStatus(DocStatus.PARSING);
-            doc.setFailReason(null);
-            doc.setFailType(null);
-            doc.setChunkTotal(null);
-            doc.setChunkDone(null);
-        });
+        writeState(docId, DocStatus.PARSING, null);
     }
 
-    /** 全部切片写入成功（三处都写完）才置完成 */
     public void markDone(String docId, int chunkTotal) {
-        update(docId, doc -> {
-            doc.setStatus(DocStatus.DONE);
-            doc.setFailReason(null);
-            doc.setFailType(null);
-            doc.setChunkTotal(chunkTotal);
-            doc.setChunkDone(chunkTotal);
-        });
+        writeState(docId, DocStatus.DONE, chunkTotal);
+    }
+
+    private void writeState(String docId, DocStatus status, Integer chunks) {
+        kbDocMapper.update(null, Wrappers.<KbDoc>lambdaUpdate()
+                .set(KbDoc::getStatus, status)
+                .set(KbDoc::getFailReason, null)
+                .set(KbDoc::getFailType, null)
+                .set(KbDoc::getChunkTotal, chunks)
+                .set(KbDoc::getChunkDone, chunks)
+                .eq(KbDoc::getId, docId));
     }
 
     public void markFailed(String docId, String reason, DocFailType failType) {
-        update(docId, doc -> {
-            doc.setStatus(DocStatus.FAILED);
-            doc.setFailReason(reason);
-            doc.setFailType(failType);
-        });
+        kbDocMapper.update(null, Wrappers.<KbDoc>lambdaUpdate()
+                .set(KbDoc::getStatus, DocStatus.FAILED)
+                .set(KbDoc::getFailReason, reason)
+                .set(KbDoc::getFailType, failType)
+                .eq(KbDoc::getId, docId));
     }
 
-    /** 写入进度（管理端列表直接读 kb_doc，进度也让它看得见） */
     public void markChunkProgress(String docId, int total, int done) {
-        update(docId, doc -> {
-            doc.setChunkTotal(total);
-            doc.setChunkDone(done);
-        });
+        kbDocMapper.update(null, Wrappers.<KbDoc>lambdaUpdate()
+                .set(KbDoc::getChunkTotal, total)
+                .set(KbDoc::getChunkDone, done)
+                .eq(KbDoc::getId, docId));
     }
 
-    private void update(String docId, java.util.function.Consumer<KbDoc> mutator) {
-        KbDoc doc = require(docId);
-        mutator.accept(doc);
-        kbDocMapper.updateById(doc);
+    /** 与切片批次相同，写父块前须在本事务内确认任务仍有写入资格。 */
+    @Transactional
+    public void saveParentBlocks(List<KbParentBlock> parents, Runnable lockForWrite) {
+        lockForWrite.run();
+        parents.forEach(kbParentBlockMapper::insert);
     }
 
     // ---------- 删除与重新处理 ----------
 
     /**
-     * 删除文档（删除补偿的完整顺序）：先删 ES → 再删向量 → 再删元数据 → 再删 MinIO 文件。
-     *
-     * <p>注意：调用方**要先终止该文档在飞的任务**（async 层），否则一次解析跑完才发现文档没了
-     * ——防线①（入库前查文档是否仍有效）拦得住写脏数据，拦不住那次**按量计费的解析**白跑一趟。
-     *
-     * <p><b>为什么整段仍然裹在事务里</b>（看着与"顺序保证"矛盾，其实不是）：
-     * 顺序本身是按"失败时倒向哪一边"选的——ES/向量先删，万一停在中间，留下的是
-     * 「MySQL 有、检索没有」，表现为"这份文档召回不出来"，看得见；反过来留下的是
-     * 「检索有、MySQL 没有」，那才是**静默**少召回。
-     * 而事务在这里的作用是**让这个动作可以重来**：末段（MinIO）失败时 MySQL 一并回滚，
-     * 文档行还在，管理员再点一次删除即可收敛（ES 与向量的删除都是幂等的）。
-     * 若去掉事务，元数据会先落地删除——文档行没了，MinIO 里的对象就再也没有入口清理，
-     * 变成永远查不出来、也删不掉的残留。
-     *
-     * <p>已知缺口：失败到重试之间那段窗口里，库里是"文档在、切片在、检索副本没了"的半拉状态，
-     * 页面上看不出来（没有"待重试"标记的载体）。见 进度.md 待办。
+     * 外层已锁住文档。在同一连接的保存点内终止运行中任务、清理切片和原件。
+     * 失败时撤销「文档已删除」和元数据变更，留给外层记录真实的中止原因。
+     * ES、pgvector 和 MinIO 不参与 MySQL 回滚，后续按原有顺序幂等重试。
      */
-    @Transactional(rollbackFor = Exception.class)
-    public void delete(String docId) {
+    @Transactional(propagation = Propagation.NESTED, rollbackFor = Exception.class)
+    public void delete(String docId, Runnable terminateRunning) {
         KbDoc doc = require(docId);
+        terminateRunning.run();
         deleteChunks(docId);
         if (isMinioObject(doc.getFileUrl())) {
             minioUtil.remove(doc.getFileUrl());

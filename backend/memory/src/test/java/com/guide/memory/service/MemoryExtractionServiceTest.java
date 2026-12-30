@@ -151,7 +151,12 @@ class MemoryExtractionServiceTest {
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
 
         verify(memoryExtractor, times(1)).reconcile(anyString(), anyList(), eq(snapshot));
-        verify(memoryMapper, times(2)).insert(any(Memory.class));
+        ArgumentCaptor<Memory> added = ArgumentCaptor.forClass(Memory.class);
+        verify(memoryMapper, times(2)).insert(added.capture());
+        assertThat(added.getAllValues()).filteredOn(row -> row.getType() == MemoryType.PREFERENCE)
+                .singleElement().satisfies(row -> assertThat(row.getRetrievalText()).isNull());
+        assertThat(added.getAllValues()).filteredOn(row -> row.getType() == MemoryType.BACKGROUND_OTHER)
+                .singleElement().satisfies(row -> assertThat(row.getRetrievalText()).isEqualTo("长期夜班"));
         verify(memoryMapper, times(3)).update(isNull(), any());
         verify(vectorIndexer).delete("m-bg-exp");
         verify(vectorIndexer).refreshBackgroundValue(eq(oldBgUpdate), eq("2型糖尿病"), any());
@@ -221,12 +226,15 @@ class MemoryExtractionServiceTest {
         verify(memorySettingService, never()).markExtractFailed(anyString());
         verify(memorySettingService, never()).clearExtractFailed(anyString());
 
-        // 空闲兜底跳过预筛
-        when(sessionActivityPort.tryIncrementExtractCount(SESSION, 3)).thenReturn(true);
+        // 空闲兜底跳过预筛，仍需取得这条消息的兜底资格
+        var idle = new IdleSession(SESSION, USER, "m1", LocalDateTime.now().minusMinutes(30));
+        when(sessionActivityPort.tryClaimIdleExtract(idle, 3)).thenReturn(true, false);
         when(memoryExtractor.reconcile(anyString(), anyList(), any()))
                 .thenReturn(MemoryReconcileResult.empty());
-        service.extractIdleSession(new IdleSession(SESSION, USER));
-        verify(memoryExtractor).reconcile(anyString(), anyList(), any());
+        service.extractIdleSession(idle);
+        service.extractIdleSession(idle);
+        verify(memoryExtractor, times(1)).reconcile(anyString(), anyList(), any());
+        verify(sessionActivityPort, never()).tryIncrementExtractCount(SESSION, 3);
     }
 
     @Test
@@ -241,12 +249,44 @@ class MemoryExtractionServiceTest {
         service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
 
         verifyNoInteractions(memoryExtractor);
-        verify(memoryMapper).updateById(bg);
+        verify(memoryMapper).update(isNull(), any());
+        verify(memoryMapper, never()).updateById(bg);
         assertThat(bg.getStatus()).isEqualTo(MemoryStatus.EXPIRED);
         verify(vectorIndexer).delete("m-bg");
         verify(memoryLogService).append("m-bg", USER, MemoryOp.DELETE, "2型糖尿病", null, MemoryActor.EXTRACT);
         verify(memorySettingService, never()).markExtractFailed(anyString());
         verify(memorySettingService, never()).clearExtractFailed(anyString());
+    }
+
+    @Test
+    @DisplayName("扫描后已有新发言或暂停，失去申领资格的空闲任务不能撤销记忆")
+    void staleIdleScanCannotRetractTheNewTurnsBackground() {
+        var idle = new IdleSession(SESSION, USER, "old", LocalDateTime.now().minusMinutes(30));
+        Memory bg = row("m-bg", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病");
+        when(sessionActivityPort.recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT))
+                .thenReturn(List.of(new DialogueTurn("user", "说错了，我没有2型糖尿病", LocalDateTime.now())));
+        when(memoryMapper.selectList(any())).thenReturn(List.of(bg));
+        when(sessionActivityPort.tryClaimIdleExtract(idle, 3)).thenReturn(false);
+
+        service.extractIdleSession(idle);
+
+        assertThat(bg.getStatus()).isEqualTo(MemoryStatus.ACTIVE);
+        verify(memoryMapper, never()).update(isNull(), any());
+        verifyNoInteractions(memoryExtractor, memoryLogService, vectorIndexer);
+    }
+
+    @Test
+    void correctionCannotDeleteNewerBackground() {
+        Memory bg = row("m-bg", MemoryType.BACKGROUND_HEALTH, "慢病", "2型糖尿病");
+        when(memorySettingService.isEnabled(USER)).thenReturn(false);
+        when(sessionActivityPort.recentDialogue(SESSION, MemoryExtractionService.DIALOGUE_LIMIT))
+                .thenReturn(List.of(new DialogueTurn("user", "说错了，我没有2型糖尿病", LocalDateTime.now())));
+        when(memoryMapper.selectList(any())).thenReturn(List.of(bg));
+        when(memoryMapper.update(isNull(), any())).thenReturn(0);
+        service.onTurnCompleted(new TurnCompletedEvent(USER, SESSION));
+        verify(memoryMapper).update(isNull(), any());
+        verifyNoInteractions(memoryLogService, vectorIndexer, memoryExtractor);
+        assertThat(bg.getStatus()).isEqualTo(MemoryStatus.ACTIVE);
     }
 
     @Test

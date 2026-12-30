@@ -57,10 +57,10 @@ public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
      * （已归档会话不再参与复诊参考，取回主区后恢复可见）。用户标识由工具从服务端上下文注入，
      * **不是模型参数**；SQL 里也不接收任何客户端传入的 userId 之外的过滤条件。
      *
-     * <p>只取工具需要的列：推荐科室 / 实际科室 / 是否采纳（top1_hit）/ 时间。
+     * <p>只取工具需要的列：历史会话 id / 推荐科室 / 实际科室 / 是否采纳（top1_hit）/ 时间。
      * 医生、号源、时段不在这张表，也刻意不扩展。
      */
-    @Select("SELECT gr.rec_dept_id AS rec_dept_id, gr.actual_dept_id AS actual_dept_id, "
+    @Select("SELECT gr.session_id AS session_id, gr.rec_dept_id AS rec_dept_id, gr.actual_dept_id AS actual_dept_id, "
             + "gr.top1_hit AS top1_hit, gr.created_at AS created_at "
             + "FROM guide_record gr "
             + "JOIN chat_session cs ON cs.id = gr.session_id "

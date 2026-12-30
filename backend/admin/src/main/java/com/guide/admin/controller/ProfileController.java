@@ -45,9 +45,8 @@ public class ProfileController {
      * 标签超条数 / 自由文本超字数时后端拒绝并返回可展示错误（前端硬限只是提示，不构成约束）。
      */
     @PutMapping
-    public Result<Void> save(@RequestBody HealthProfileDTO.ProfileSaveReq request) {
-        healthProfileService.saveProfile(currentUserId(), request);
-        return Result.ok();
+    public Result<HealthProfileDTO.Saved> save(@RequestBody HealthProfileDTO.ProfileSaveReq request) {
+        return Result.ok(new HealthProfileDTO.Saved(healthProfileService.saveProfile(currentUserId(), request)));
     }
 
     /** 标签词表（仅启用项）：患者端选项加载用，只读 */

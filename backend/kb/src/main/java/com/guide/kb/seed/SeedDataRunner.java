@@ -15,6 +15,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -42,6 +43,7 @@ public class SeedDataRunner implements ApplicationRunner {
     private final ChunkIndexService chunkIndexService;
     private final EsChunkUtil esChunkUtil;
     private final DeptService deptService;
+    private final TransactionOperations transactions;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -59,7 +61,8 @@ public class SeedDataRunner implements ApplicationRunner {
                 esChunkUtil.ensureIndex();
                 indexEnsured = true;
             }
-            insertDept(seedDept);
+            // 按科室提交。切片失败时连同新科室和文档回滚，否则下次启动会按科室名跳过补建。
+            transactions.executeWithoutResult(status -> insertDept(seedDept));
             created.add(seedDept.name());
         }
 

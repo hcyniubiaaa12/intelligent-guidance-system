@@ -14,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
@@ -39,7 +40,12 @@ public class GuideTurnSupport {
      *
      * @return 已回填 id 的消息行——agent 工具轨迹用它的 id 挂到轮次（{@code chat_tool_trace.message_id}）
      */
+    @Transactional
     public ChatMessage saveMessage(String sessionId, MessageRole role, String content) {
+        // 挂号后仍有合法的代挂终答。只对新发言做进行中校验。
+        if (role == MessageRole.USER) {
+            requireOngoingRound(sessionId);
+        }
         ChatMessage message = new ChatMessage();
         message.setSessionId(sessionId);
         message.setRole(role);
@@ -48,30 +54,34 @@ public class GuideTurnSupport {
         return message;
     }
 
-    /**
-     * 追问分支：轮次 +1 + question/done 事件（消息落库由调用方负责）。
-     * 注意追问文本在 ASK 轮已随 delta 流过——question 事件是「这条气泡属追问」的权威标记，
-     * 前端据此把流式气泡定性为追问，而不是再渲染一遍。
-     */
-    public void ask(SseEmitter emitter, ChatSession session, String question) {
-        int nextRound = (session.getAskRound() == null ? 0 : session.getAskRound()) + 1;
-        log.info("追问发出：轮次 {} → {}｜内容：{}", session.getAskRound(), nextRound,
-                ChatText.abbreviate(question, 120));
-        session.setAskRound(nextRound);
-        sessionMapper.updateById(session);
-        send(emitter, SseEvents.QUESTION, new SseEvents.QuestionEvent(session.getId(), question, nextRound));
-        send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(session.getId(), false));
+    /** 追问与预算同事务。无效输入也要确认会话仍在进行，但不消耗预算。 */
+    @Transactional
+    public void saveQuestion(ChatSession session, String question, boolean consumesRound, int askMaxRounds) {
+        int round = requireOngoingRound(session.getId());
+        if (consumesRound) {
+            // 多实例可能同时生成追问。锁内沿用首张卡前的预算，不能用旧轮次越过上限。
+            if (!Integer.valueOf(1).equals(session.getHasResult()) && round >= askMaxRounds) {
+                throw new BizException(ErrorCode.CHAT_TURN_BUSY);
+            }
+            sessionMapper.incrementAskRound(session.getId());
+            round++;
+        }
+        saveMessage(session.getId(), MessageRole.QUESTION, question);
+        session.setAskRound(round);
     }
 
-    /**
-     * 不计入追问预算的追问（规则门槛的**无效输入**专用）：只发事件、只落库，**不动 ask_round**。
-     *
-     * <p>存在的理由：让通用话术吃光预算，末轮就会触发 forceConclusion，而对"患者从未描述过症状"
-     * 的会话强制出结论只能是编造。不计预算 ⇒ 预算永远推不动 ⇒ 永远走不到那一步。
-     */
-    public void askWithoutBudget(SseEmitter emitter, ChatSession session, String question, int askRound) {
-        log.info("追问发出（不计预算）：轮次保持 {}｜内容：{}", askRound, ChatText.abbreviate(question, 120));
-        send(emitter, SseEvents.QUESTION, new SseEvents.QuestionEvent(session.getId(), question, askRound));
+    private int requireOngoingRound(String sessionId) {
+        Integer round = sessionMapper.lockOngoingRound(sessionId);
+        if (round == null) {
+            throw new BizException(ErrorCode.SESSION_CLOSED);
+        }
+        return round;
+    }
+
+    /** 事务提交后再发事件，避免客户端慢读占用会话行锁。 */
+    public void emitQuestion(SseEmitter emitter, ChatSession session, String question) {
+        log.info("追问发出：当前轮次 {}｜内容：{}", session.getAskRound(), ChatText.abbreviate(question, 120));
+        send(emitter, SseEvents.QUESTION, new SseEvents.QuestionEvent(session.getId(), question, session.getAskRound()));
         send(emitter, SseEvents.DONE, new SseEvents.DoneEvent(session.getId(), false));
     }
 

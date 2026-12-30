@@ -37,7 +37,7 @@ class DeptServiceTest {
         service.update("d1", "  心血管内科（本部） ", "  ", " 冠心病、高血压诊治 ", false);
 
         ArgumentCaptor<Dept> captor = ArgumentCaptor.forClass(Dept.class);
-        verify(deptMapper).updateById(captor.capture());
+        verify(deptMapper).updateDetails(captor.capture());
         Dept saved = captor.getValue();
         assertThat(saved.getName()).isEqualTo("心血管内科（本部）");
         assertThat(saved.getLocation()).isNull();
@@ -55,7 +55,7 @@ class DeptServiceTest {
                 .isInstanceOf(BizException.class)
                 .extracting(e -> ((BizException) e).getCode())
                 .isEqualTo(ErrorCode.DEPT_NAME_EXISTS.getCode());
-        verify(deptMapper, never()).updateById(any());
+        verify(deptMapper, never()).updateDetails(any());
     }
 
     @Test
@@ -66,7 +66,7 @@ class DeptServiceTest {
 
         service.update("d1", "骨科", "门诊楼 2F", null, true);
 
-        verify(deptMapper).updateById(any());
+        verify(deptMapper).updateDetails(any());
     }
 
     @Test
@@ -82,7 +82,7 @@ class DeptServiceTest {
         assertThatThrownBy(() -> service.update("d1", "   ", null, null, true))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("科室名不能为空");
-        verify(deptMapper, never()).updateById(any());
+        verify(deptMapper, never()).updateDetails(any());
     }
 
     // ---------------------------------------------------------------- 新增科室
@@ -101,7 +101,7 @@ class DeptServiceTest {
         assertThat(saved.getLocation()).isNull();
         assertThat(saved.getIntro()).isEqualTo("贫血、白血病诊治");
         assertThat(saved.getEnabled()).isEqualTo(1);
-        verify(deptMapper, never()).updateById(any());
+        verify(deptMapper, never()).updateDetails(any());
     }
 
     @Test

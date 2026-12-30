@@ -8,7 +8,7 @@ import http from './http'
 /**
  * 读自己那份健康档案（未建档即返回空档案）。
  * resolve = {
- *   gender, birthYear, ageRange（只读兜底）,
+ *   revision, gender, birthYear, ageRange（只读兜底）,
  *   allergyTags, allergyOther,
  *   medicationEntries: [{ value, startedOn, endedOn }], medicationOther,
  *   surgeryEntries: [{ value, occurredOn }], surgeryOther,
@@ -25,7 +25,7 @@ export function getHealthProfile() {
 }
 
 /**
- * 整份覆盖写：一次提交全部**可编辑**字段，未填即清空。
+ * 整份覆盖写需带读回的 revision。成功返回 { revision }，过期表单返回 2011，保留草稿。
  * 不提交 ageRange / history_*（保留库中原值，作迁移与回滚依据）。
  * 用药 / 手术提交对象数组；时间 YYYY-MM 且不得是未来月份，endedOn 不得早于 startedOn。
  * 标签超条数 / 自由文本超字数 / 出生年或时间越界时后端拒绝（reject 携带可展示 message）。

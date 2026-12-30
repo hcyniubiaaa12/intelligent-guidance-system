@@ -110,9 +110,6 @@ public class AgentLoopService {
     private final CheckpointService checkpointService;
     private final LongSupplier clock;
 
-    /** 本轮在当前线程上的结束形态（兼容既有 void run() 签名供 ChatService 读取） */
-    private static final ThreadLocal<TurnOutcome> LAST_OUTCOME = new ThreadLocal<>();
-
     /** 漏协议补判指令：来自 prompts.yml（{@code prompts.agent.repair-instruction}），改措辞不用改代码 */
     private final String repairInstruction;
 
@@ -178,17 +175,14 @@ public class AgentLoopService {
         PAUSED
     }
 
-    static void clearLastOutcome() {
-        LAST_OUTCOME.remove();
-    }
-
-    static TurnOutcome consumeLastOutcome() {
-        TurnOutcome outcome = LAST_OUTCOME.get();
-        LAST_OUTCOME.remove();
-        return outcome == null ? TurnOutcome.COMPLETED : outcome;
-    }
-
     public TurnOutcome resume(String userId, ChatSession session, ChatCheckpoint checkpoint, SseEmitter emitter) {
+        return activeTurnRegistry.withTurn(session.getId(), userId,
+                turn -> resumeReserved(turn, session, checkpoint, emitter));
+    }
+
+    TurnOutcome resumeReserved(ActiveTurnRegistry.ActiveTurn turn, ChatSession session,
+                               ChatCheckpoint checkpoint, SseEmitter emitter) {
+        String userId = turn.userId();
         String sessionId = session.getId();
         boolean terminalToolMode = checkpoint.getTerminalToolMode() != null
                 ? checkpoint.getTerminalToolMode() == 1 : properties.isTerminalToolMode();
@@ -291,11 +285,18 @@ public class AgentLoopService {
             ctx.emptyRetried = tsSnap.emptyRetried();
             ctx.callRetried = tsSnap.callRetried();
         }
-        return executeLoop(ctx, executedBatchCalls, pendingStartIndex, !pendingToolCalls.isEmpty(), emitter);
+        return executeLoop(turn, ctx, executedBatchCalls, pendingStartIndex, !pendingToolCalls.isEmpty(), emitter);
     }
 
     public TurnOutcome runTurn(String userId, ChatSession session, String content, List<String> parts,
                                String userMessageId, boolean mustRetrieve, SseEmitter emitter) {
+        return activeTurnRegistry.withTurn(session.getId(), userId,
+                turn -> runReserved(turn, session, content, parts, userMessageId, mustRetrieve, emitter));
+    }
+
+    TurnOutcome runReserved(ActiveTurnRegistry.ActiveTurn turn, ChatSession session, String content,
+                            List<String> parts, String userMessageId, boolean mustRetrieve, SseEmitter emitter) {
+        String userId = turn.userId();
         String sessionId = session.getId();
         boolean terminalToolMode = properties.isTerminalToolMode();
         LegacyGuidePipeline.Prepared prepared = legacyPipeline.prepare(userId, session, content, parts);
@@ -315,7 +316,7 @@ public class AgentLoopService {
                 userId, session, content, parts, userMessageId, mustRetrieve,
                 terminalToolMode, prepared, messages, toolContext, evidence, traces, state,
                 new LinkedHashMap<>(), new LinkedHashMap<>(), null);
-        return executeLoop(ctx, List.of(), 0, false, emitter);
+        return executeLoop(turn, ctx, List.of(), 0, false, emitter);
     }
 
     /**
@@ -330,22 +331,15 @@ public class AgentLoopService {
 
     public void run(String userId, ChatSession session, String content, List<String> parts,
                     String userMessageId, boolean mustRetrieve, SseEmitter emitter) {
-        TurnOutcome outcome = runTurn(userId, session, content, parts, userMessageId, mustRetrieve, emitter);
-        LAST_OUTCOME.set(outcome);
+        runTurn(userId, session, content, parts, userMessageId, mustRetrieve, emitter);
     }
 
-    private TurnOutcome executeLoop(LoopContext ctx, List<ToolCall> initialBatchCalls, int initialBatchStart,
+    private TurnOutcome executeLoop(ActiveTurnRegistry.ActiveTurn turn, LoopContext ctx,
+                                    List<ToolCall> initialBatchCalls, int initialBatchStart,
                                     boolean hasPendingTools, SseEmitter emitter) {
-        String sessionId = ctx.session.getId();
-        ActiveTurnRegistry.ActiveTurn activeTurn = activeTurnRegistry.register(sessionId, ctx.userId);
-        ctx.activeTurnId = activeTurn.turnId();
-        CancelToken cancelToken = activeTurn.cancelToken();
-        try {
-            return executeLoopWithToken(ctx, initialBatchCalls, initialBatchStart, hasPendingTools,
-                    emitter, cancelToken);
-        } finally {
-            activeTurnRegistry.unregister(sessionId, activeTurn.turnId());
-        }
+        ctx.activeTurnId = turn.turnId();
+        return executeLoopWithToken(ctx, initialBatchCalls, initialBatchStart, hasPendingTools,
+                emitter, activeTurnRegistry.enablePause(turn));
     }
 
     private TurnOutcome executeLoopWithToken(LoopContext ctx, List<ToolCall> initialBatchCalls,

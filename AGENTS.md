@@ -50,7 +50,7 @@ backend/
 - `rag` 不感知业务状态；稳定背景召回经 common `MemoryRecallPort` 由 chat 构造闭包传入，复用已算好的 query 向量。
 - 运行时参数统一经 `auth` 的 `SysConfigService` 读（8 个 `memory.*` 与 2 个 `ingest.*` 不进管理端白名单，改库即生效）。
 - `chat` 不直连向量库/ES；模型调用只经 `llm`（`ChatModel`）；检索只经 `rag`（`RagService.retrieve`）。
-- `kb` 是唯一写 pgvector 与 ES chunk 索引入口（MySQL 在事务内，pgvector/ES 不在，写入失败走写时补偿回删向量）；`user_memory_vec` 是唯一写入例外（归 `memory` 直写、不建 HNSW、失败靠回填任务收敛）。
+- `kb` 是唯一写 pgvector 与 ES chunk 索引入口（MySQL 在事务内，pgvector/ES 不在，ES 批量写入及删除须逐条确认，写入失败按本批新 ID 补偿 ES 和向量，清理失败中止后续删除）。删除若打断入库且外部清理失败，须保留重试所需数据并终止原任务。新问诊仅回填未删除且已完成文档的正文和父块，推荐及兜底均限启用且有此类切片的科室。`user_memory_vec` 是唯一写入例外（归 `memory` 直写、不建 HNSW、失败靠回填任务收敛）。
 - 健康档案（`user_health_profile`）**已退出检索层**：只注入生成提示词与证据快照，是硬警报唯一来源；未确认候选不进 prompt、不预警。
 - 文档解析：`pdf`/`docx`/`png` 只经 `llm` 调 DocumentMind（不降级）；`html` 走 Tika、`txt`/`md` 原生读；Tika 不得接 `pdf`/`docx`。
 - `feedback` 只做敏感词过滤日志旁路落库与滑动窗口计数；`async` 线程池与在线导诊隔离；历史导诊记录只读不改；JWT 登录态存 Redis，其余业务状态一律落库。
@@ -76,7 +76,8 @@ MySQL（事实）、PostgreSQL + pgvector（语义）、Elasticsearch（全文�
   - 后端：运行全量单测 `mvn -o -f backend/pom.xml -B test "-Dstdout.encoding=UTF-8"`（含 `EnumConventionTest`、`SchemaContractTest`、`AgentPromptLayoutTest` 等离线契约测试），并实测链路真实接口。
 - **手检与同步**：chunk 改动须同步 MySQL / pgvector / ES 三处与写时/删除补偿；涉及链路对齐点、参数、边界时同步更新《总体架构与链路设计.md》及对应 `docs/architecture/` 分册，并复核 `.claude/rules/` 与本文件是否过时。
 - **链路 A（agent 循环与代挂写工具）**：
-  - `register_dept` 五层防线：① 单库 ACID 关会话+写记录；② CAS=0 经 `LOCK IN SHARE MODE` 当前读区分幂等与手动抢占（绝不覆盖）；③ `committedBooking` 置位后撤写工具、禁重试/降级、豁免零检索出口闸、终答失败走确定性文案（必含原卡硬警报、禁弹 `error`）；④ 写前预检 `agent.write-tool-min-remaining-ms`（默认 `2000ms`），轨迹失败不回滚挂号；⑤ 前端 SSE 断连静默对账并原地只读收尾。
+  - Agent 与旧链路在取回归档、写发言或领取断点前共用 `ActiveTurnRegistry` 做进程内互斥。被拒绝的请求不写消息、不发轮次完成事件。进入 Agent 循环后才允许暂停。
+  - `register_dept` 五层防线：① 同一事务先锁本人会话再查最新卡，关会话与写记录原子提交；② CAS=0 经 `LOCK IN SHARE MODE` 当前读区分幂等与手动抢占（绝不覆盖）；③ `committedBooking` 置位后撤写工具、禁重试/降级、豁免零检索出口闸、终答失败走确定性文案（必含原卡硬警报、禁弹 `error`）；④ 写前预检 `agent.write-tool-min-remaining-ms`（默认 `2000ms`），轨迹失败不回滚挂号；⑤ 前端 SSE 断连静默对账并原地只读收尾。
   - 双证据桶（5k 主证据 + 8k 父块背景，各自尾部截断且父块不置位主 `truncated`、不进 `alertChunks()`；历史工具结果原样回放不计入）；仅未发 `delta` 且未提交写副作用时允许降级旧链路（`meta` 单点恰好一次）；`retrievals` 计检索尝试次数；静态 system 禁动态占位符；行为改动后跑 `eval/run.mjs`（对照用 `--agent.enabled=false`）。
 
 ## 7. 长期工程铁律

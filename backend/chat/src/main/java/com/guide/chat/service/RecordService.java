@@ -165,8 +165,7 @@ public class RecordService {
         if (current != null && current == target) {
             return; // 幂等：已经是这个状态就不再写一次 updated_at
         }
-        session.setArchived(target);
-        sessionMapper.updateById(session);
+        sessionMapper.setArchived(sessionId, userId, target);
         log.info("会话归档状态变更：sessionId={} archived={}", sessionId, target);
     }
 

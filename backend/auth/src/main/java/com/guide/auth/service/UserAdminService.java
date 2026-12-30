@@ -65,8 +65,7 @@ public class UserAdminService {
         if (user == null) {
             throw new BizException(ErrorCode.USER_NOT_FOUND);
         }
-        user.setStatus(target);
-        userMapper.updateById(user);
+        userMapper.changeStatus(userId, target);
     }
 
     private UserAdminDTO.UserVO toVO(User user) {

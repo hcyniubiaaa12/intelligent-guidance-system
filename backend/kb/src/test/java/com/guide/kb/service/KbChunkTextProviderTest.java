@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -23,7 +24,7 @@ class KbChunkTextProviderTest {
     private final KbChunkTextProvider provider = new KbChunkTextProvider(chunkMapper, parentBlockMapper);
 
     @Test
-    @DisplayName("loadTexts 批量回填子块正文与 parentId")
+    @DisplayName("历史证据按切片 ID 回填正文与 parentId")
     void loadTextsIncludesParentId() {
         KbChunk c1 = new KbChunk();
         c1.setId("c1");
@@ -46,6 +47,27 @@ class KbChunkTextProviderTest {
     }
 
     @Test
+    void onlineRetrievalCannotFallBackToUnfilteredHistory() {
+        assertThat(provider.loadRetrievableTexts(List.of())).isEmpty();
+        verifyNoInteractions(chunkMapper);
+
+        KbChunk pending = new KbChunk();
+        pending.setId("pending");
+        pending.setContent("未完整入库的文档");
+        KbChunk live = new KbChunk();
+        live.setId("live");
+        live.setContent("可检索正文");
+        live.setParentId("p1");
+        List<String> ids = List.of("pending", "live");
+        when(chunkMapper.selectBatchIds(ids)).thenReturn(List.of(pending, live));
+        when(chunkMapper.selectList(any())).thenReturn(List.of(live));
+
+        assertThat(provider.loadRetrievableTexts(ids))
+                .containsExactlyEntriesOf(Map.of("live", new ChunkTextProvider.ChunkText(null, "可检索正文", "p1")));
+        assertThat(provider.loadTexts(ids)).containsOnlyKeys("pending", "live");
+    }
+
+    @Test
     @DisplayName("loadParentTexts 批量回填父块正文与 childCount，空集合不查库")
     void loadParentTextsReturnsParentBlocksAndSkipsEmpty() {
         assertThat(provider.loadParentTexts(List.of())).isEmpty();
@@ -57,7 +79,7 @@ class KbChunkTextProviderTest {
         parent.setTitle("三、胸痛跨科室鉴别决策表");
         parent.setContent("完整表格聚合正文");
         parent.setChildCount(3);
-        when(parentBlockMapper.selectBatchIds(List.of("p1"))).thenReturn(List.of(parent));
+        when(parentBlockMapper.selectList(any())).thenReturn(List.of(parent));
 
         Map<String, ChunkTextProvider.ParentBlockText> result = provider.loadParentTexts(List.of("p1"));
 

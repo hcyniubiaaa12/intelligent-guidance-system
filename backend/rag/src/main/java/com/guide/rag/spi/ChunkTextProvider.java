@@ -13,12 +13,15 @@ import java.util.Map;
 public interface ChunkTextProvider {
 
     /**
-     * 批量读取切片正文。
+     * 为历史证据补齐缺失的切片原文，沿用原记录可读取的内容。
      *
      * @param chunkIds 切片 id 集合
-     * @return chunkId → 切片正文；已删除或不存在的 id 不出现在结果里（rag 侧据此丢弃脏向量）
+     * @return chunkId → 切片正文，跳过已删除或不存在的切片
      */
     Map<String, ChunkText> loadTexts(Collection<String> chunkIds);
+
+    /** 只返回当前可用于新问诊的切片，具体可见性规则由知识库维护。 */
+    Map<String, ChunkText> loadRetrievableTexts(Collection<String> chunkIds);
 
     /**
      * 批量读取父块正文与下属可检索子块数。

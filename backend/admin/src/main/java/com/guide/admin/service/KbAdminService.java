@@ -12,12 +12,14 @@ import com.guide.kb.entity.Dept;
 import com.guide.kb.entity.KbChunk;
 import com.guide.kb.entity.KbDoc;
 import com.guide.kb.entity.KbParentBlock;
+import com.guide.kb.enums.DocFailType;
 import com.guide.kb.enums.DocStatus;
 import com.guide.kb.service.DeptService;
 import com.guide.kb.service.KbDocService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -46,6 +48,7 @@ public class KbAdminService {
     private final DeptService deptService;
     private final IngestPipeline ingestPipeline;
     private final IngestTaskService ingestTaskService;
+    private final TransactionOperations transactions;
 
     /**
      * 上传并开始入库。**同步落 MinIO 与建文档，异步入库**——上传接口不能等解析完才返回。
@@ -77,18 +80,7 @@ public class KbAdminService {
      * 这是明知的取舍，不要顺手加"失败回滚到旧切片"。
      */
     public KbAdminDTO.IngestVO reprocess(String docId) {
-        KbDoc doc = kbDocService.require(docId);
-        if (!kbDocService.hasSourceFile(doc)) {
-            throw new BizException(ErrorCode.DOC_HAS_NO_SOURCE);
-        }
-        // 这道检查与 IngestPipeline.start 里那道是**两回事**，不能删：规则本身归 async（那道才是权威），
-        // 但这里挡在**删除动作之前**——顺序反了会把一个正在写入的任务的切片删掉，然后自己也起不来
-        if (ingestTaskService.hasRunning(docId)) {
-            throw new BizException(ErrorCode.DOC_INGESTING);
-        }
-        kbDocService.deleteChunks(docId);
-        kbDocService.markParsing(docId);
-        String taskId = ingestPipeline.start(docId);
+        String taskId = ingestPipeline.reprocess(docId);
         log.info("重新入库已提交：docId={} taskId={}", docId, taskId);
         KbAdminDTO.IngestVO vo = new KbAdminDTO.IngestVO();
         vo.setDocId(docId);
@@ -104,10 +96,28 @@ public class KbAdminService {
      * 把切片又写回来。
      */
     public void delete(String docId) {
-        KbDoc doc = kbDocService.require(docId);
-        ingestTaskService.terminateRunning(docId, "文档已删除");
-        kbDocService.delete(docId);
-        log.info("文档已删除并终止在飞任务：docId={} title={}", docId, doc.getTitle());
+        RuntimeException failure = transactions.execute(status -> {
+            KbDoc doc = kbDocService.lock(docId);
+            if (doc == null) {
+                throw new BizException(ErrorCode.DOC_NOT_FOUND);
+            }
+            try {
+                kbDocService.delete(docId, () -> ingestTaskService.terminateRunning(docId, "文档已删除"));
+            } catch (RuntimeException e) {
+                // 删除已回滚到保存点，外层仍持有文档锁。部分 ES 删除无法回滚，不能让原任务继续报成功。
+                String reason = "删除文档时清理失败，入库已中止，请重试删除或重新处理";
+                if (ingestTaskService.terminateRunning(docId, reason) == 0) {
+                    throw e; // 没有被打断的任务，保留原有终态。
+                }
+                kbDocService.markFailed(docId, reason, DocFailType.RETRYABLE);
+                return e;
+            }
+            return null;
+        });
+        // 失败终态提交后再向客户端返回原始错误码。
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     /** 文档分页（含最近一次运行的阶段与真实进度量） */

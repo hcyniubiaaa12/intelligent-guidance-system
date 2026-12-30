@@ -215,8 +215,9 @@ public class LegacyGuidePipeline {
                 throw new BizException(ErrorCode.LLM_CALL_FAILED, "模型未返回可展示内容");
             }
             if (answer.verdict() == RagAnswer.Verdict.ASK) {
-                turnSupport.saveMessage(sessionId, MessageRole.QUESTION, answer.reply());
-                turnSupport.ask(emitter, session, answer.reply());
+                turnSupport.saveQuestion(session, answer.reply(), true,
+                        sysConfigService.getInt(SysConfigService.KEY_ASK_MAX_ROUNDS, 3));
+                turnSupport.emitQuestion(emitter, session, answer.reply());
                 return;
             }
             if (answer.verdict() == RagAnswer.Verdict.INFO) {

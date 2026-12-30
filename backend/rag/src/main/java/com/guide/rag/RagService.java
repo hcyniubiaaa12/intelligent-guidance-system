@@ -222,14 +222,14 @@ public class RagService {
 
     /**
      * 回填切片正文与所属父块 id（MySQL 事实源）。向量路只回 id，正文必须现取；
-     * 顺带丢弃「向量在库、元数据已删」的脏命中，保证 Prompt 里的片段与父块提权都基于有效切片。
+     * 两个通道统一按知识库可见性过滤，避免已删除或尚未就绪的片段进入精排和父块提权。
      */
     private List<FilledChild> fillTexts(List<RrfFuser.FusedHit> fused) {
         if (fused.isEmpty()) {
             return List.of();
         }
         Set<String> chunkIds = fused.stream().map(fh -> fh.hit().chunkId()).collect(Collectors.toSet());
-        Map<String, ChunkTextProvider.ChunkText> texts = chunkTextProvider.loadTexts(chunkIds);
+        Map<String, ChunkTextProvider.ChunkText> texts = chunkTextProvider.loadRetrievableTexts(chunkIds);
         List<FilledChild> filled = new ArrayList<>(fused.size());
         for (RrfFuser.FusedHit fh : fused) {
             ChunkHit hit = fh.hit();
@@ -238,7 +238,7 @@ public class RagService {
                 ChunkHit populated = new ChunkHit(hit.chunkId(), hit.deptId(), text.title(), text.content(), hit.score());
                 filled.add(new FilledChild(populated, text.parentId(), fh.channelMask()));
             } else {
-                log.warn("命中片段在 MySQL 已不存在，已丢弃：chunkId={}", hit.chunkId());
+                log.debug("命中片段当前不可用于检索，已跳过：chunkId={}", hit.chunkId());
             }
         }
         return filled;

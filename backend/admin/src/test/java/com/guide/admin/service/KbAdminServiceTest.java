@@ -9,12 +9,15 @@ import com.guide.common.exception.BizException;
 import com.guide.common.model.LayoutBlock;
 import com.guide.kb.entity.Dept;
 import com.guide.kb.entity.KbChunk;
+import com.guide.kb.entity.KbDoc;
+import com.guide.kb.enums.DocFailType;
 import com.guide.kb.entity.KbParentBlock;
 import com.guide.kb.service.DeptService;
 import com.guide.kb.service.KbDocService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.util.List;
 import java.util.Map;
@@ -24,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -40,7 +44,33 @@ class KbAdminServiceTest {
     private final IngestTaskService ingestTaskService = mock(IngestTaskService.class);
 
     private final KbAdminService service = new KbAdminService(kbDocService, deptService,
-            ingestPipeline, ingestTaskService);
+            ingestPipeline, ingestTaskService, TransactionOperations.withoutTransaction());
+
+    @Test
+    @DisplayName("删除清理失败时中止正在运行的入库，返回原错误供管理员重试")
+    void failedDeleteStopsRunningIngest() {
+        when(kbDocService.lock("d")).thenReturn(new KbDoc());
+        var failed = new BizException(ErrorCode.CHUNK_INDEX_DELETE_FAILED);
+        doThrow(failed).when(kbDocService).delete(eq("d"), any());
+        when(ingestTaskService.terminateRunning(eq("d"), any())).thenReturn(1);
+
+        assertThatThrownBy(() -> service.delete("d")).isSameAs(failed);
+        var reason = ArgumentCaptor.forClass(String.class);
+        verify(kbDocService).markFailed(eq("d"), reason.capture(), eq(DocFailType.RETRYABLE));
+        assertThat(reason.getValue()).contains("删除", "中止");
+        verify(ingestTaskService).terminateRunning("d", reason.getValue());
+    }
+
+    @Test
+    @DisplayName("删除清理失败时已结束的入库保留原终态")
+    void failedDeleteDoesNotRewriteFinishedTasks() {
+        when(kbDocService.lock("d")).thenReturn(new KbDoc());
+        var failed = new BizException(ErrorCode.CHUNK_INDEX_DELETE_FAILED);
+        doThrow(failed).when(kbDocService).delete(eq("d"), any());
+
+        assertThatThrownBy(() -> service.delete("d")).isSameAs(failed);
+        verify(kbDocService, never()).markFailed(any(), any(), any());
+    }
 
     @Test
     @DisplayName("科室蓝本：文档数与切片数分别来自两处统计，缺的补 0（不是 null）")

@@ -24,8 +24,11 @@ public interface SessionActivityPort {
      */
     boolean tryIncrementExtractCount(String sessionId, int max);
 
+    /** 按扫描时最后一条患者消息申领一次兜底。对话重新活跃、已处理或配额用尽时返回 false。 */
+    boolean tryClaimIdleExtract(IdleSession idle, int max);
+
     /**
-     * 找出「最后一条消息时间早于 now-idleFor」且抽取次数未达上限的会话（按最后消息时间升序）。
+     * 找出静默且有新患者消息、仍有配额的会话，按最后消息时间升序。
      *
      * @param idleFor         空闲时长（如 30 分钟）
      * @param maxExtractCount 每会话抽取次数上限
@@ -37,7 +40,7 @@ public interface SessionActivityPort {
     record DialogueTurn(String role, String content, LocalDateTime createdAt) {
     }
 
-    /** 一条空闲会话（推送抽取所需的两个归属键） */
-    record IdleSession(String sessionId, String userId) {
+    /** 携带扫描时看到的患者消息和静默截止时间，申领时需要重新核对。 */
+    record IdleSession(String sessionId, String userId, String messageId, LocalDateTime idleBefore) {
     }
 }

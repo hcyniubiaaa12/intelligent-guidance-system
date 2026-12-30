@@ -9,6 +9,17 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface ChatCheckpointMapper extends BaseMapper<ChatCheckpoint> {
 
+    /** 只有正在恢复的同一轮可以再次暂停。替换整份快照时空队列和空正文也要落库。 */
+    @Update("UPDATE chat_checkpoint SET status = 'paused', stage = #{stage}, "
+            + "parts_json = #{partsJson}, must_retrieve = COALESCE(#{mustRetrieve}, must_retrieve), "
+            + "terminal_tool_mode = COALESCE(#{terminalToolMode}, terminal_tool_mode), "
+            + "partial_reply = #{partialReply}, pending_tool_calls_json = #{pendingToolCallsJson}, "
+            + "executed_batch_calls_json = #{executedBatchCallsJson}, evidence_state_json = #{evidenceStateJson}, "
+            + "turn_state_json = #{turnStateJson}, updated_at = NOW() WHERE id = #{id} "
+            + "AND session_id = #{sessionId} AND user_id = #{userId} AND user_message_id = #{userMessageId} "
+            + "AND status = 'resuming' AND deleted = 0")
+    int pauseResuming(ChatCheckpoint checkpoint);
+
     /**
      * 断点状态单条 CAS 原子流转（如 paused → resuming / paused → discarded）。
      *

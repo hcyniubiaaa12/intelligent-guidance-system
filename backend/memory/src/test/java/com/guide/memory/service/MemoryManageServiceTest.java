@@ -41,7 +41,7 @@ import static org.mockito.Mockito.when;
  * <p>只测服务对外的行为：给定库里的行（mock 返回），断言「写了什么、没写什么、日志留了什么」。
  * 三条口径在这里钉死：
  * <ul>
- *   <li><b>编辑只改 mvalue</b>：出处、观察时间、类型、有效期都不动——患者改的是值，不是「这句话从哪来」。</li>
+ *   <li><b>编辑记忆值</b>时保留出处、观察时间、类型与截止日期。</li>
  *   <li><b>归属校验失败按「不存在」返回</b>：不泄露别人的记忆是否存在。</li>
  *   <li><b>删除是逻辑删除 + 审计留痕</b>：写 user_memory_log（actor=user），不物理抹掉。</li>
  * </ul>
@@ -74,22 +74,23 @@ class MemoryManageServiceTest {
     }
 
     @Test
-    @DisplayName("编辑只改 mvalue：SQL 里只有值这一列，出处与观察时间保留，并写 update 日志")
-    void updateOnlyChangesValue() {
+    @DisplayName("编辑偏好清除检索副本，保留出处、观察时间与截止日期，并写 update 日志")
+    void updatePreferencePreservesProvenanceAndExpiry() {
         Memory row = memory("m1", USER, MemoryType.PREFERENCE, "回答方式", "讲快一点");
         row.setSourceQuote("我希望你讲快一点");
+        row.setRetrievalText("讲快一点");
         when(memoryMapper.selectById("m1")).thenReturn(row);
 
         service.updateValue(USER, "m1", "  讲慢一点  ");
 
-        ArgumentCaptor<Wrapper<Memory>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        ArgumentCaptor<LambdaUpdateWrapper<Memory>> captor = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
         verify(memoryMapper).update(isNull(), captor.capture());
         String sqlSet = captor.getValue().getSqlSet();
-        assertThat(sqlSet).contains("mvalue").contains("updated_at");
+        assertThat(sqlSet).contains("mvalue", "retrieval_text", "updated_at");
+        assertThat(captor.getValue().getParamNameValuePairs()).containsValue(null);
         assertThat(sqlSet).doesNotContain("source_quote")
                 .doesNotContain("observed_at")
                 .doesNotContain("type")
-                .doesNotContain("valid_from")
                 .doesNotContain("valid_to");
         verify(memoryLogService).append("m1", USER, MemoryOp.UPDATE, "讲快一点", "讲慢一点", MemoryActor.USER);
         // 偏好不向量化：编辑不触发任何向量操作，也不生成检索扩写

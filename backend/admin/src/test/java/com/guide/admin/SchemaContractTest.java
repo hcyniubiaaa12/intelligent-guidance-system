@@ -1,6 +1,8 @@
 package com.guide.admin;
 
 import com.baomidou.mybatisplus.annotation.EnumValue;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.guide.async.enums.IngestStage;
 import com.guide.async.enums.IngestStatus;
 import com.guide.auth.dto.SysConfigAdminDTO;
@@ -11,10 +13,12 @@ import com.guide.chat.enums.CheckpointStatus;
 import com.guide.chat.enums.SessionStatus;
 import com.guide.common.model.LayoutBlock;
 import com.guide.kb.enums.DocStatus;
+import com.guide.memory.entity.Memory;
 import com.guide.memory.enums.CandidateOp;
 import com.guide.memory.enums.CandidateRelation;
 import com.guide.memory.enums.CandidateStatus;
 import com.guide.memory.enums.MemoryStatus;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -89,6 +93,20 @@ class SchemaContractTest {
                 assertTrue(table.columns().containsKey("updated_at"), table.name() + " 缺少公共字段 updated_at");
             }
         }
+    }
+
+    @Test
+    void memoryMappingMatchesTheInitializedTable() throws IOException {
+        var assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        var mapping = TableInfoHelper.initTableInfo(assistant, Memory.class);
+        Set<String> mapped = new HashSet<>();
+        mapped.add(mapping.getKeyColumn());
+        mapping.getFieldList().forEach(field -> mapped.add(field.getColumn()));
+
+        Set<String> columns = parseTables().get("user_memory").columns().keySet();
+        assertEquals(columns, mapped, "MyBatis 默认查询列必须与 user_memory 一致");
+        assertTrue(columns.containsAll(Set.of("observed_at", "valid_to", "status")));
+        assertFalse(columns.contains("valid_from"), "记忆没有独立的生效起始日");
     }
 
     @Test

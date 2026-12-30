@@ -25,7 +25,7 @@ import java.util.List;
  *
  * <p>三条口径：
  * <ul>
- *   <li><b>编辑只改值</b>：{@code mvalue} 之外一列不动（出处、观察时间、类型、有效期都保留）。
+ *   <li><b>编辑记忆值</b>时同步处理检索文本和更新时间，保留出处、观察时间、类型与截止日期。
  *       所以显式走 {@code LambdaUpdateWrapper.set}，不用 {@code updateById}——后者会把整份实体写回去。</li>
  *   <li><b>归属校验失败按「不存在」返回</b>：别人的记忆与不存在的记忆给同一个错误码，
  *       不泄露「这条记忆存不存在」。</li>
@@ -70,7 +70,7 @@ public class MemoryManageService {
                 || row.getType() == MemoryType.BACKGROUND_OTHER;
         LocalDateTime now = LocalDateTime.now();
 
-        // 内容列只写 mvalue：source_quote / observed_at / type / valid_* 一概不动。
+        // 保留 source_quote、observed_at、type 和 valid_to。
         // updated_at 是书签（不是内容）：背景记忆靠它被向量回填任务识别为「需要重算」，
         // 否则编辑后的值还在用旧文本的向量做召回。update(null, wrapper) 不会自动填充它。
         // retrieval_text 是 mvalue 的 embedding 派生列：不同步刷新会让重算出来的向量仍指向旧值。
@@ -80,9 +80,8 @@ public class MemoryManageService {
                 .eq(Memory::getId, id)
                 .eq(Memory::getUserId, userId)
                 .eq(Memory::getStatus, MemoryStatus.ACTIVE);
-        if (background) {
-            update.set(Memory::getRetrievalText, trimmed);
-        }
+        // 偏好直接注入 mvalue，不向量化。编辑旧偏好时一并清除历史副本。
+        update.set(Memory::getRetrievalText, background ? trimmed : null);
         // 条件更新命中 0 行 = 这一行在读取后被并发删除 / 置为失效：
         // 不能当成功——否则会写一条没发生的审计、给已删除的记忆补回向量、还白花一次扩写调用
         if (memoryMapper.update(null, update) <= 0) {

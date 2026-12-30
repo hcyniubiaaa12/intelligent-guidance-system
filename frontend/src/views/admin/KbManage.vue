@@ -523,10 +523,11 @@ async function onReprocess(row) {
   try {
     await reprocessKbDoc(row.id)
     ElMessage.success('已提交重新处理')
-    await loadDocs()
   } catch (e) {
     ElMessage.error(errText(e))
   }
+  // 先建任务再清理旧索引，清理失败的响应也会带来新的失败原因。
+  await loadDocs()
 }
 
 async function onDelete(row) {
@@ -542,10 +543,11 @@ async function onDelete(row) {
   try {
     await deleteKbDoc(row.id)
     ElMessage.success('已删除')
-    await loadDocs()
   } catch (e) {
     ElMessage.error(errText(e))
   }
+  // 即使清理失败，原先正在运行的任务也已终止。
+  await loadDocs()
 }
 
 // —— 查看切片 ——

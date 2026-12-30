@@ -1,6 +1,7 @@
 package com.guide.auth.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -80,6 +81,7 @@ public class HealthProfileService {
         UserHealthProfile row = loadRow(userId);
         HealthProfileAssembler.Profile profile = row == null ? emptyProfileInput() : toProfile(row);
         HealthProfileDTO.ProfileVO vo = new HealthProfileDTO.ProfileVO();
+        vo.setRevision(row == null ? 0 : row.getRevision());
         vo.setGender(profile.genderCode());
         vo.setBirthYear(profile.birthYear());
         // 月/日只给表单回填用，不进提示词组装（档案文本仍按出生年表述，避免把精确生日写进 prompt）
@@ -105,7 +107,7 @@ public class HealthProfileService {
      * 这三个旧列只作迁移与回滚依据（spec §2），整份覆盖会把它们清空。
      */
     @Transactional
-    public void saveProfile(String userId, HealthProfileDTO.ProfileSaveReq req) {
+    public long saveProfile(String userId, HealthProfileDTO.ProfileSaveReq req) {
         int tagMax = tagMax();
         int textMax = textMax();
 
@@ -119,8 +121,12 @@ public class HealthProfileService {
         String surgeryOther = normalizeText(req.getSurgeryOther(), HealthTagType.SURGERY.getLabel() + "补充", textMax);
         checkTextTotal(medicationOther, allergyOther, surgeryOther);
 
-        // 判存在按物理行判（唯一键认物理行，不认 deleted）；没建过档就插一行
-        if (profileMapper.countIncludingDeleted(userId) == 0) {
+        UserHealthProfile current = lockProfile(userId);
+        long expected = isVisible(current) ? current.getRevision() : 0;
+        if (req.getRevision() != expected) {
+            throw new BizException(ErrorCode.PROFILE_CONFLICT);
+        }
+        if (current == null) {
             UserHealthProfile row = new UserHealthProfile();
             row.setUserId(userId);
             row.setGender(gender);
@@ -134,11 +140,13 @@ public class HealthProfileService {
             row.setSurgeryTags(toJson(surgeryEntries));
             row.setSurgeryOther(surgeryOther);
             profileMapper.insert(row);
-            return;
+            return row.getRevision();
         }
 
-        profileMapper.revive(userId); // 幂等：没被删过时影响 0 行
-        profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
+        if (!isVisible(current)) {
+            profileMapper.revive(userId);
+        }
+        profileMapper.update(null, profileChange()
                 .set(UserHealthProfile::getGender, gender)
                 .set(UserHealthProfile::getBirthYear, birth.birthYear())
                 .set(UserHealthProfile::getBirthMonth, birth.birthMonth())
@@ -150,6 +158,7 @@ public class HealthProfileService {
                 .set(UserHealthProfile::getSurgeryTags, toJson(surgeryEntries))
                 .set(UserHealthProfile::getSurgeryOther, surgeryOther)
                 .eq(UserHealthProfile::getUserId, userId));
+        return current.getRevision() + 1;
     }
 
     /**
@@ -192,7 +201,7 @@ public class HealthProfileService {
             return;
         }
         profileMapper.revive(userId);
-        profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
+        profileMapper.update(null, profileChange()
                 .set(UserHealthProfile::getGender, gender)
                 .set(UserHealthProfile::getBirthYear, birth.birthYear())
                 .set(UserHealthProfile::getBirthMonth, birth.birthMonth())
@@ -232,7 +241,7 @@ public class HealthProfileService {
             throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "档案内容不能为空");
         }
 
-        UserHealthProfile row = loadPhysicalRow(userId);
+        UserHealthProfile row = lockProfile(userId);
         if (row == null) {
             UserHealthProfile created = new UserHealthProfile();
             created.setUserId(userId);
@@ -240,7 +249,16 @@ public class HealthProfileService {
             profileMapper.insert(created);
             return;
         }
-        applyFactToRow(userId, row, field, fact, occurredOn);
+        var change = profileChange().eq(UserHealthProfile::getUserId, userId);
+        boolean changed = appendFactChanges(row, field, fact, occurredOn, change);
+        boolean revive = !isVisible(row);
+        if (revive) {
+            profileMapper.revive(userId);
+        }
+        // 恢复可见性本身就是一次变更。即使内容已存在，删除前打开的表单也必须失效。
+        if (changed || revive) {
+            profileMapper.update(null, change);
+        }
     }
 
     /** 把一条事实写进新档案行（首次接受候选时建行）：只设目标列，其余留 null */
@@ -250,7 +268,9 @@ public class HealthProfileService {
                 if (isEnabledAllergyTag(fact)) {
                     row.setAllergyTags(toJson(List.of(fact)));
                 } else {
-                    row.setAllergyOther(appendIntoText(null, fact, "过敏史补充"));
+                    String updated = appendIntoText(null, fact, "过敏史补充");
+                    checkTextTotal(null, updated, null);
+                    row.setAllergyOther(updated);
                 }
             }
             case MEDICATION -> row.setMedicationTags(toJson(
@@ -261,29 +281,26 @@ public class HealthProfileService {
         }
     }
 
-    /** 把一条事实追加到已有档案行的目标列（其它列一律不动） */
-    private void applyFactToRow(String userId, UserHealthProfile row, HealthTagType field,
-                                String fact, String occurredOn) {
+    /** 只设置发生变化的目标列，已有相同事实时保留原值。 */
+    private boolean appendFactChanges(UserHealthProfile row, HealthTagType field, String fact,
+                                      String occurredOn, LambdaUpdateWrapper<UserHealthProfile> change) {
         switch (field) {
             case ALLERGY -> {
                 if (isEnabledAllergyTag(fact)) {
                     List<String> tags = new ArrayList<>(parseTags(row.getAllergyTags()));
                     if (tags.stream().anyMatch(fact::equals)) {
-                        return;
+                        return false;
                     }
                     tags.add(fact);
                     checkEntryCount(tags.size(), "过敏史", tagMax());
-                    profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
-                            .set(UserHealthProfile::getAllergyTags, toJson(tags))
-                            .eq(UserHealthProfile::getUserId, userId));
+                    change.set(UserHealthProfile::getAllergyTags, toJson(tags));
                 } else {
                     String updated = appendIntoText(row.getAllergyOther(), fact, "过敏史补充");
                     if (updated.equals(row.getAllergyOther())) {
-                        return;
+                        return false;
                     }
-                    profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
-                            .set(UserHealthProfile::getAllergyOther, updated)
-                            .eq(UserHealthProfile::getUserId, userId));
+                    checkTextTotal(row.getMedicationOther(), updated, row.getSurgeryOther());
+                    change.set(UserHealthProfile::getAllergyOther, updated);
                 }
             }
             case MEDICATION -> {
@@ -299,15 +316,13 @@ public class HealthProfileService {
                     } else if (old.startedOn() == null && startMonth != null) {
                         entries.set(matchIdx, new MedicationEntry(old.value(), startMonth, null));
                     } else {
-                        return;
+                        return false;
                     }
                 } else {
                     entries.add(new MedicationEntry(fact, startMonth, null));
                     checkEntryCount(entries.size(), "用药", tagMax());
                 }
-                profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
-                        .set(UserHealthProfile::getMedicationTags, toJson(entries))
-                        .eq(UserHealthProfile::getUserId, userId));
+                change.set(UserHealthProfile::getMedicationTags, toJson(entries));
             }
             case SURGERY -> {
                 String month = normalizeMonth(occurredOn, "手术发生时间");
@@ -318,18 +333,17 @@ public class HealthProfileService {
                     if (old.occurredOn() == null && month != null) {
                         entries.set(matchIdx, new SurgeryEntry(old.value(), month));
                     } else {
-                        return;
+                        return false;
                     }
                 } else {
                     entries.add(new SurgeryEntry(fact, month));
                     checkEntryCount(entries.size(), "手术", tagMax());
                 }
-                profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
-                        .set(UserHealthProfile::getSurgeryTags, toJson(entries))
-                        .eq(UserHealthProfile::getUserId, userId));
+                change.set(UserHealthProfile::getSurgeryTags, toJson(entries));
             }
             default -> throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "不支持追加该档案字段");
         }
+        return true;
     }
 
     private int findMedicationIndex(List<MedicationEntry> entries, String fact) {
@@ -371,11 +385,11 @@ public class HealthProfileService {
             throw new BizException(ErrorCode.PARAM_INVALID.getCode(), "档案内容不能为空");
         }
 
-        UserHealthProfile row = loadRow(userId);
-        if (row == null) {
+        UserHealthProfile row = lockProfile(userId);
+        if (!isVisible(row)) {
             return;
         }
-        var wrapper = Wrappers.<UserHealthProfile>lambdaUpdate()
+        var wrapper = profileChange()
                 .eq(UserHealthProfile::getUserId, userId);
         boolean changed = false;
 
@@ -492,14 +506,21 @@ public class HealthProfileService {
         return merged;
     }
 
-    /** 读物理行（存在但被逻辑删除时先复活）：唯一键认物理行，见《数据库设计.md》§0.1 */
-    private UserHealthProfile loadPhysicalRow(String userId) {
-        if (profileMapper.countIncludingDeleted(userId) == 0) {
-            return null;
+    /** 写入顺序固定为用户、档案。即使候选事务已建立快照，也必须看到刚提交的事实。 */
+    private UserHealthProfile lockProfile(String userId) {
+        if (profileMapper.lockOwner(userId) == null) {
+            throw new BizException(ErrorCode.USER_NOT_FOUND);
         }
-        profileMapper.revive(userId);
-        return profileMapper.selectOne(Wrappers.<UserHealthProfile>lambdaQuery()
-                .eq(UserHealthProfile::getUserId, userId).last("LIMIT 1"));
+        return profileMapper.lockIncludingDeleted(userId);
+    }
+
+    private static boolean isVisible(UserHealthProfile row) {
+        return row != null && !Integer.valueOf(1).equals(row.getDeleted());
+    }
+
+    /** 所有修改（含候选增删、旧格式迁移）共同推进表单版本，精度不依赖 updated_at。 */
+    private static LambdaUpdateWrapper<UserHealthProfile> profileChange() {
+        return Wrappers.<UserHealthProfile>lambdaUpdate().setSql("revision = revision + 1");
     }
 
     /**
@@ -591,8 +612,8 @@ public class HealthProfileService {
         if (userId == null || userId.isBlank()) {
             return false;
         }
-        UserHealthProfile row = loadRow(userId);
-        if (row == null) {
+        UserHealthProfile row = lockProfile(userId);
+        if (!isVisible(row)) {
             return false;
         }
         JsonNode array = readArray(row.getMedicationTags(), "用药");
@@ -623,7 +644,7 @@ public class HealthProfileService {
         if (!changed) {
             return false;
         }
-        profileMapper.update(null, Wrappers.<UserHealthProfile>lambdaUpdate()
+        profileMapper.update(null, profileChange()
                 .set(UserHealthProfile::getMedicationTags, toJson(rewritten))
                 .eq(UserHealthProfile::getUserId, userId));
         return true;

@@ -142,7 +142,7 @@ const patientCodeFiles = [
   ...walk(join(FRONTEND_DIR, 'src/components/patient/visit'), ['.js']),
   ...walk(join(FRONTEND_DIR, 'src/utils'), ['.js']).filter((f) =>
     ['agentBooking.js', 'agentCheckpoint.js', 'agentStatus.js', 'bodyMap.js',
-      'candidateMerge.js', 'chatBody.js', 'conclusion.js', 'datePicker.js',
+      'candidateMerge.js', 'profileForm.js', 'chatBody.js', 'conclusion.js', 'datePicker.js',
       'loginForm.js', 'consultDraft.js', 'recentVisits.js', 'registerState.js', 'scrollbar.js', 'sessionHistory.js', 'visitIndex.js'].some((n) => f.endsWith(n))
   )
 ]

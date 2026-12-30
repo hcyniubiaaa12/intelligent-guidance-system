@@ -2,7 +2,6 @@ package com.guide.chat.port;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.guide.chat.entity.ChatMessage;
-import com.guide.chat.entity.ChatSession;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatSessionMapper;
 import com.guide.common.port.SessionActivityPort;
@@ -64,17 +63,27 @@ public class ChatSessionActivityAdapter implements SessionActivityPort {
     }
 
     @Override
+    public boolean tryClaimIdleExtract(IdleSession idle, int max) {
+        if (idle == null || idle.sessionId() == null || idle.userId() == null
+                || idle.messageId() == null || idle.idleBefore() == null || max <= 0) {
+            return false;
+        }
+        return sessionMapper.tryClaimIdleExtract(idle.sessionId(), idle.userId(), idle.messageId(),
+                idle.idleBefore(), max) > 0;
+    }
+
+    @Override
     public List<IdleSession> findIdleSessions(Duration idleFor, int maxExtractCount, int limit) {
         if (idleFor == null || maxExtractCount <= 0 || limit <= 0) {
             return List.of();
         }
         LocalDateTime idleBefore = LocalDateTime.now().minus(idleFor);
-        List<ChatSession> rows = sessionMapper.findIdleSessions(idleBefore, maxExtractCount, limit);
+        var rows = sessionMapper.findIdleSessions(idleBefore, maxExtractCount, limit);
         if (rows == null || rows.isEmpty()) {
             return List.of();
         }
         return rows.stream()
-                .map(row -> new IdleSession(row.getId(), row.getUserId()))
+                .map(row -> new IdleSession(row.sessionId(), row.userId(), row.messageId(), idleBefore))
                 .toList();
     }
 }

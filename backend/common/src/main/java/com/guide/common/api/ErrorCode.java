@@ -22,6 +22,7 @@ public enum ErrorCode {
     CONFIG_KEY_UNKNOWN(2008, "不支持的配置项"),
     HEALTH_TAG_EXISTS(2009, "标签已存在"),
     HEALTH_TAG_NOT_FOUND(2010, "标签不存在"),
+    PROFILE_CONFLICT(2011, "档案已更新，本次改动未保存。请先记下改动，点击“撤销改动”读取最新档案后再编辑。"),
 
     // chat 3xxx
     SESSION_CLOSED(3000, "会话已结束，请重新描述症状"),
@@ -45,6 +46,8 @@ public enum ErrorCode {
     INGEST_TASK_NOT_FOUND(5007, "入库任务不存在"),
     FILE_TOO_LARGE(5008, "文件过大"),
     DEPT_NAME_EXISTS(5009, "科室名已存在"),
+    CHUNK_INDEX_WRITE_FAILED(5010, "全文索引写入失败，请稍后重新处理"),
+    CHUNK_INDEX_DELETE_FAILED(5011, "全文索引清理失败，请稍后重试"),
 
     // feedback 6xxx
     RECORD_NOT_FOUND(6000, "导诊记录不存在"),

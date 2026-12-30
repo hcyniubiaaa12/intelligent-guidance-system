@@ -1,5 +1,6 @@
 package com.guide.async.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.guide.async.entity.IngestTask;
 import com.guide.async.enums.IngestStage;
@@ -7,9 +8,15 @@ import com.guide.async.enums.IngestStatus;
 import com.guide.async.mapper.IngestTaskMapper;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
+import com.guide.kb.entity.KbDoc;
+import com.guide.kb.enums.DocFailType;
+import com.guide.kb.service.KbDocService;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -28,7 +35,6 @@ import java.util.List;
  * split 阶段没有进度——**切出多少片是切分的结果，解析阶段不可能知道**，
  * 任何形如「15 / 38 · 解析中」的显示都是编出来的。
  */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class IngestTaskService {
@@ -37,9 +43,23 @@ public class IngestTaskService {
     private static final int PARSE_PROGRESS_TOTAL = 100;
 
     private final IngestTaskMapper taskMapper;
+    private final KbDocService kbDocService;
 
-    /** 开一次运行：stage=parse、running，进度按外部服务的百分比口径初始化 */
+    /** 以文档行为互斥点。锁内检查和建任务，提交后才允许清理旧切片或投递线程池。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public IngestTask create(String docId) {
+        KbDoc doc = kbDocService.lock(docId);
+        if (doc == null) {
+            throw new BizException(ErrorCode.DOC_NOT_FOUND);
+        }
+        if (!kbDocService.hasSourceFile(doc)) {
+            throw new BizException(ErrorCode.DOC_HAS_NO_SOURCE);
+        }
+        if (taskMapper.selectCount(Wrappers.<IngestTask>lambdaQuery()
+                .eq(IngestTask::getDocId, docId)
+                .eq(IngestTask::getStatus, IngestStatus.RUNNING)) > 0) {
+            throw new BizException(ErrorCode.DOC_INGESTING);
+        }
         IngestTask task = new IngestTask();
         task.setDocId(docId);
         task.setStage(IngestStage.PARSE);
@@ -47,6 +67,7 @@ public class IngestTaskService {
         task.setTotal(PARSE_PROGRESS_TOTAL);
         task.setDone(0);
         taskMapper.insert(task);
+        kbDocService.markParsing(docId);
         return task;
     }
 
@@ -58,24 +79,43 @@ public class IngestTaskService {
         return task;
     }
 
-    /**
-     * 该文档有没有正在跑的任务。
-     *
-     * <p>这条比「以 taskId 为键的幂等」更强，而后者管不到它：两条任务各自的 taskId 不同、
-     * 各自都"幂等"，但合起来不幂等。放任两条并跑，按「先删旧再重建」的语义会交错删除与写入，
-     * 最终库里是哪一套取决于谁最后写完——而且**同一份文档付两次解析费**。
-     */
-    public boolean hasRunning(String docId) {
-        return taskMapper.selectCount(Wrappers.<IngestTask>lambdaQuery()
-                .eq(IngestTask::getDocId, docId)
-                .eq(IngestTask::getStatus, IngestStatus.RUNNING)) > 0;
+    /** 清理只允许由本次运行执行，与删除、超时处理串行。 */
+    @Transactional
+    public void cleanPreviousChunks(IngestRun run) {
+        lockActive(run, IngestStage.PARSE);
+        kbDocService.deleteChunks(run.docId());
+    }
+
+    /** 模型调用可能耗时很长，在写父块和每批向量之前重新确认归属，锁保持到该批提交。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockForBatch(IngestRun run) {
+        lockActive(run, IngestStage.EMBED);
+    }
+
+    private void lockActive(IngestRun run, IngestStage expected) {
+        if (kbDocService.lock(run.docId()) == null || taskMapper.selectOne(Wrappers.<IngestTask>lambdaQuery()
+                .select(IngestTask::getId)
+                .eq(IngestTask::getId, run.taskId())
+                .eq(IngestTask::getDocId, run.docId())
+                .eq(IngestTask::getStage, expected)
+                .eq(IngestTask::getStatus, IngestStatus.RUNNING)
+                .last("FOR UPDATE")) == null) {
+            throw new RunStopped();
+        }
+    }
+
+    /** 队列等待期间任务可能已被删除或判为中断，避免重复提交外部解析。 */
+    public boolean active(IngestRun run, IngestStage expected) {
+        IngestTask task = taskMapper.selectById(run.taskId());
+        return task != null && run.docId().equals(task.getDocId())
+                && task.getStage() == expected && task.getStatus() == IngestStatus.RUNNING;
     }
 
     /** 该文档最近一次运行（列表展示"正在做什么、上次为什么失败"读它） */
     public IngestTask latest(String docId) {
         List<IngestTask> tasks = taskMapper.selectList(Wrappers.<IngestTask>lambdaQuery()
                 .eq(IngestTask::getDocId, docId)
-                .orderByDesc(IngestTask::getCreatedAt)
+                .orderByDesc(IngestTask::getCreatedAt, IngestTask::getId)
                 .last("LIMIT 1"));
         return tasks.isEmpty() ? null : tasks.get(0);
     }
@@ -87,7 +127,7 @@ public class IngestTaskService {
         }
         return taskMapper.selectList(Wrappers.<IngestTask>lambdaQuery()
                 .in(IngestTask::getDocId, docIds)
-                .orderByDesc(IngestTask::getCreatedAt));
+                .orderByDesc(IngestTask::getCreatedAt, IngestTask::getId));
     }
 
     /**
@@ -110,101 +150,116 @@ public class IngestTaskService {
 
     // ---------- 阶段推进 ----------
 
-    /** 外部解析已提交：记下任务号——重启后接着轮询靠的就是它（这个值推不出来，丢了就真接不上） */
-    public void markSubmitted(String taskId, String externalJobId) {
-        update(taskId, task -> {
-            task.setExternalJobId(externalJobId);
-            task.setStage(IngestStage.PARSE);
-            task.setTotal(PARSE_PROGRESS_TOTAL);
-            task.setDone(0);
-        });
+    /** 每次写入都要匹配本次运行及当前阶段。即使百分比不变，也刷新上次轮询时间。 */
+    private LambdaUpdateWrapper<IngestTask> running(IngestRun run, IngestStage expected) {
+        return Wrappers.<IngestTask>lambdaUpdate()
+                .eq(IngestTask::getId, run.taskId())
+                .eq(IngestTask::getDocId, run.docId())
+                .eq(IngestTask::getStatus, IngestStatus.RUNNING)
+                .eq(IngestTask::getStage, expected)
+                .setSql("updated_at = NOW()");
     }
 
-    /** 解析进度：外部服务给的真百分比，不推算 */
-    public void updateParseProgress(String taskId, int processing) {
-        update(taskId, task -> {
-            task.setTotal(PARSE_PROGRESS_TOTAL);
-            task.setDone(Math.max(0, Math.min(PARSE_PROGRESS_TOTAL, processing)));
-        });
+    public boolean markSubmitted(IngestRun run, String externalJobId) {
+        return taskMapper.update(null, running(run, IngestStage.PARSE)
+                .isNull(IngestTask::getExternalJobId)
+                .set(IngestTask::getExternalJobId, externalJobId)) > 0;
     }
 
-    /**
-     * 进入切分：这一步没有进度可显示（本地瞬时），把计数器清空，免得页面显示上一阶段的数字。
-     *
-     * <p>**幂等**：轮询到解析完成时推一次（让扫描不再挑中它，这是"不重复投递第二段"的判据），
-     * 第二段起手再推一次（本地格式直接进第二段、以及重入时都要）。已在切分阶段就不重复写库。
-     */
-    public void moveToSplit(String taskId) {
-        IngestTask task = require(taskId);
-        if (task.getStage() == IngestStage.SPLIT) {
-            return;
+    public void updateParseProgress(IngestRun run, int processing) {
+        int done = Math.max(0, Math.min(PARSE_PROGRESS_TOTAL, processing));
+        taskMapper.update(null, running(run, IngestStage.PARSE)
+                .setSql("done = GREATEST(COALESCE(done, 0), {0})", done));
+    }
+
+    /** 仅首次完成 parse → split 的调用者投递第二段，同时清空解析百分比。 */
+    public boolean moveToSplit(IngestRun run) {
+        return taskMapper.update(null, running(run, IngestStage.PARSE)
+                .set(IngestTask::getStage, IngestStage.SPLIT)
+                .set(IngestTask::getTotal, null)
+                .set(IngestTask::getDone, null)) > 0;
+    }
+
+    @Transactional
+    public void startEmbed(IngestRun run, int total) {
+        if (kbDocService.lock(run.docId()) == null || taskMapper.update(null, running(run, IngestStage.SPLIT)
+                .set(IngestTask::getStage, IngestStage.EMBED)
+                .set(IngestTask::getTotal, total)
+                .set(IngestTask::getDone, 0)) == 0) {
+            throw new RunStopped();
         }
-        task.setStage(IngestStage.SPLIT);
-        task.setTotal(null);
-        task.setDone(null);
-        taskMapper.updateById(task);
+        kbDocService.markChunkProgress(run.docId(), total, 0);
     }
 
-    /** 进入写入：进度口径切换成「已写入 x / 共 y 片」 */
-    public void startEmbed(String taskId, int chunkTotal) {
-        update(taskId, task -> {
-            task.setStage(IngestStage.EMBED);
-            task.setTotal(chunkTotal);
-            task.setDone(0);
-        });
+    @Transactional
+    public void updateEmbedProgress(IngestRun run, int total, int done) {
+        if (kbDocService.lock(run.docId()) == null || taskMapper.update(null, running(run, IngestStage.EMBED)
+                .eq(IngestTask::getTotal, total)
+                .lt(IngestTask::getDone, done)
+                .set(IngestTask::getDone, done)) == 0) {
+            throw new RunStopped();
+        }
+        kbDocService.markChunkProgress(run.docId(), total, done);
     }
 
-    public void updateEmbedProgress(String taskId, int done) {
-        update(taskId, task -> task.setDone(done));
+    @Transactional
+    public boolean success(IngestRun run, int total) {
+        if (kbDocService.lock(run.docId()) == null || taskMapper.update(null, running(run, IngestStage.EMBED)
+                .eq(IngestTask::getTotal, total)
+                .eq(IngestTask::getDone, total)
+                .set(IngestTask::getStage, IngestStage.DONE)
+                .set(IngestTask::getStatus, IngestStatus.SUCCESS)
+                .set(IngestTask::getError, null)) == 0) {
+            return false;
+        }
+        kbDocService.markDone(run.docId(), total);
+        return true;
     }
 
-    public void success(String taskId) {
-        update(taskId, task -> {
-            task.setStage(IngestStage.DONE);
-            task.setStatus(IngestStatus.SUCCESS);
-            task.setError(null);
-        });
+    @Transactional
+    public boolean fail(IngestRun run, IngestStage expected, String reason, DocFailType type) {
+        return finishFailure(run, running(run, expected), reason, type);
     }
 
-    public void fail(String taskId, String reason) {
-        update(taskId, task -> {
-            task.setStatus(IngestStatus.FAILED);
-            task.setError(reason);
-        });
+    /** 扫描得到的对象可能已过时。外部解析按总耗时，其余阶段按最后活动时间再判一次。 */
+    @Transactional
+    public boolean timeout(IngestTask observed, LocalDateTime cutoff, String reason) {
+        IngestRun run = IngestRun.of(observed);
+        var condition = running(run, observed.getStage());
+        if (observed.getStage() == IngestStage.PARSE && StringUtils.hasText(observed.getExternalJobId())) {
+            condition.eq(IngestTask::getExternalJobId, observed.getExternalJobId())
+                    .lt(IngestTask::getCreatedAt, cutoff);
+        } else {
+            condition.lt(IngestTask::getUpdatedAt, cutoff);
+        }
+        return finishFailure(run, condition, reason, DocFailType.RETRYABLE);
     }
 
-    /**
-     * 终止该文档在飞的任务（删除文档时调用）。
-     *
-     * <p>置 `failed` 而不是 `success`：success 会让人以为处理完成了，而它并没有。
-     * 定时任务扫到 failed 后自然跳过。
-     *
-     * @return 终止了几条
-     */
+    private boolean finishFailure(IngestRun run, LambdaUpdateWrapper<IngestTask> condition,
+                                  String reason, DocFailType type) {
+        KbDoc doc = kbDocService.lock(run.docId());
+        if (taskMapper.update(null, condition.set(IngestTask::getStatus, IngestStatus.FAILED)
+                .set(IngestTask::getError, reason)) == 0) {
+            return false;
+        }
+        if (doc != null) {
+            kbDocService.markFailed(run.docId(), reason, type);
+        }
+        return true;
+    }
+
+    /** 删除文档的事务已锁住文档行。只终止仍在运行的任务，保留全部历史终态。 */
     public int terminateRunning(String docId, String reason) {
-        List<IngestTask> running = taskMapper.selectList(Wrappers.<IngestTask>lambdaQuery()
+        return taskMapper.update(null, Wrappers.<IngestTask>lambdaUpdate()
                 .eq(IngestTask::getDocId, docId)
-                .eq(IngestTask::getStatus, IngestStatus.RUNNING));
-        for (IngestTask task : running) {
-            task.setStatus(IngestStatus.FAILED);
-            task.setError(reason);
-            taskMapper.updateById(task);
-        }
-        if (!running.isEmpty()) {
-            log.info("已终止在飞任务：docId={} 条数={} 原因={}", docId, running.size(), reason);
-        }
-        return running.size();
+                .eq(IngestTask::getStatus, IngestStatus.RUNNING)
+                .set(IngestTask::getStatus, IngestStatus.FAILED)
+                .set(IngestTask::getError, reason)
+                .setSql("updated_at = NOW()"));
     }
 
-    /**
-     * 时间戳兜底写入。**不用 LambdaUpdateWrapper**：`Update.set` 调用当刻就解析列名，
-     * 纯单测里没有 Spring 注册 TableInfo 会直接抛（见进度.md 记的那个坑）。
-     */
-    private void update(String taskId, java.util.function.Consumer<IngestTask> mutator) {
-        IngestTask task = require(taskId);
-        mutator.accept(task);
-        taskMapper.updateById(task);
-    }
+    /** 正常的并发退出信号。此前的终态和失败原因由赢得更新的事务负责。 */
+    static final class RunStopped extends RuntimeException {}
 
     /** 超时判定的时间点（早于它说明这份任务已经等太久了） */
     public static LocalDateTime staleBefore(int minutes) {

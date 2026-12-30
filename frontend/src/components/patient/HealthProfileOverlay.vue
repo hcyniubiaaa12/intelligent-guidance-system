@@ -92,7 +92,7 @@
                 <template v-else>
                   <!-- 有待确认的候选：第一页顶部先提一句，点进第三页 -->
                   <button
-                    v-if="candidates.length"
+                    v-if="memoryState === 'ready' && candidates.length"
                     type="button"
                     class="p-hp__banner"
                     @click="active = 'candidates'"
@@ -425,6 +425,7 @@ import PatientBirthInput from './PatientBirthInput.vue'
 import PatientDatePicker from './PatientDatePicker.vue'
 import TagInput from './TagInput.vue'
 import { mergeAcceptedCandidate } from '../../utils/candidateMerge'
+import { readIntoForm } from '../../utils/profileForm'
 import { ageFromBirthParts, parseBirthParts, todayMonth } from '../../utils/datePicker'
 
 /**
@@ -540,7 +541,11 @@ const surgPicker = ref(false)
 
 /** 第一页相对读回体是否有改动（决定底栏是"安静的一行"还是"有按钮"） */
 const dirty = ref(false)
-const baseline = ref('')
+// 编辑基线单独保存。确认候选时只合并该事实，不能用新版本替一整份旧表单背书。
+const baseline = ref(emptyProfile())
+let profileRevision = 0
+let profileReadId = 0
+let memoryReadId = 0
 const saving = ref(false)
 /** 第一页的即时错误：额度到顶 / 保存校验失败。显示在底部保存条上方，始终可见。 */
 const formError = ref('')
@@ -562,20 +567,6 @@ function emptyProfile() {
     medicationEntries: [],
     surgeryEntries: []
   }
-}
-
-/**
- * 自由文本按顿号/逗号/分号拆成多项（与后端 appendProfileFact 的判重口径一致）。
- *
- * <p>三张 `*_other` 列在新版面上**没有独立输入框**：它们不是第三个入口，只是旧数据的
- * 形状。读回体里带出来的自由文本必须在界面上看得见——患者写过「皮肤过敏、荨麻疹」，
- * 界面却显示一片空白的过敏史，等于把他的档案藏起来了。
- */
-function splitOther(raw) {
-  return String(raw || '')
-    .split(/[、,，;；]/)
-    .map((part) => part.trim())
-    .filter(Boolean)
 }
 
 // 词表按类别过滤（只列启用项；前端不写死任何词条）
@@ -637,11 +628,12 @@ async function openLoad() {
 
 async function loadProfile() {
   const current = openId
+  const readId = ++profileReadId
   profileState.value = 'loading'
   profileError.value = ''
   try {
     const [data, tagList] = await Promise.all([getHealthProfile(), listHealthTags()])
-    if (current !== openId) return
+    if (current !== openId || readId !== profileReadId) return
     tags.value = tagList || []
     limits.value = { tagMax: data.limits?.tagMax ?? 10 }
     options.value = data.options || { genders: [], ageRanges: [] }
@@ -649,48 +641,14 @@ async function loadProfile() {
     form.value = readIntoForm(data)
     medPicker.value = false
     surgPicker.value = false
-    baseline.value = snapshot(form.value)
+    baseline.value = readIntoForm(data)
+    profileRevision = data.revision
     dirty.value = false
     profileState.value = 'ready'
   } catch (e) {
-    if (current !== openId) return
+    if (current !== openId || readId !== profileReadId) return
     profileError.value = e.code ? e.message : '档案加载失败，请检查网络后重试。'
     profileState.value = 'failed'
-  }
-}
-
-/** 读回体 → 表单。旧自由文本在这一步拆成普通标签 / 条目，不能在界面上隐形。 */
-function readIntoForm(data) {
-  const mergeUnique = (list) => [...new Set(list.map((v) => String(v || '').trim()).filter(Boolean))]
-  return {
-    gender: data.gender || '',
-    birthYear: data.birthYear == null ? '' : String(data.birthYear),
-    birthMonth: data.birthMonth == null ? '' : String(data.birthMonth),
-    birthDay: data.birthDay == null ? '' : String(data.birthDay),
-    allergyTags: mergeUnique([...(data.allergyTags || []), ...splitOther(data.allergyOther)]),
-    medicationEntries: [
-      ...(data.medicationEntries || []).map((e) => ({
-        value: e.value || '',
-        startedOn: e.startedOn || '',
-        endedOn: e.endedOn || ''
-      })),
-      ...splitOther(data.medicationOther).map((value) => ({
-        value,
-        startedOn: '',
-        endedOn: ''
-      }))
-    ].filter((entry, i, all) =>
-      all.findIndex((other) => (other.value || '').trim() === (entry.value || '').trim()) === i
-    ),
-    surgeryEntries: [
-      ...(data.surgeryEntries || []).map((e) => ({
-        value: e.value || '',
-        occurredOn: e.occurredOn || ''
-      })),
-      ...splitOther(data.surgeryOther).map((value) => ({ value, occurredOn: '' }))
-    ].filter((entry, i, all) =>
-      all.findIndex((other) => (other.value || '').trim() === (entry.value || '').trim()) === i
-    )
   }
 }
 
@@ -701,13 +659,14 @@ async function loadMemory() {
 
 async function refreshMemory() {
   const current = openId
+  const readId = ++memoryReadId
   try {
     const data = await getMemory()
-    if (current !== openId) return
+    if (current !== openId || readId !== memoryReadId) return
     memoryData.value = data
     memoryState.value = 'ready'
   } catch {
-    if (current !== openId) return
+    if (current !== openId || readId !== memoryReadId) return
     memoryData.value = null
     memoryState.value = 'failed'
   }
@@ -739,8 +698,9 @@ function snapshot(f) {
 }
 
 watch(form, () => {
+  clearSavedTip()
   formError.value = ''
-  dirty.value = profileState.value === 'ready' && snapshot(form.value) !== baseline.value
+  dirty.value = profileState.value === 'ready' && snapshot(form.value) !== snapshot(baseline.value)
 }, { deep: true })
 
 /* ---------------- 关闭 ---------------- */
@@ -763,11 +723,12 @@ function requestClose() {
   closeNow()
 }
 
-/** 放弃改动 = 重拉一次读回体（顺带把 baseline 复位、清掉成功提示） */
+/** 其他页面可能刚接受候选，重读档案时也要刷新待确认列表。 */
 async function discard() {
   closing.value = false
+  formError.value = ''
   clearSavedTip()
-  await loadProfile()
+  await Promise.all([loadProfile(), loadMemory()])
 }
 
 function discardAndClose() {
@@ -776,20 +737,32 @@ function discardAndClose() {
 
 /* ---------------- 候选接受 ---------------- */
 
-/**
- * 候选接受后把事实并回「您填写的」表单缓存。
- *
- * <p>为什么必须并回：接受是后端直接写档案，而本表单是**整份覆盖写**——如果表单不知道
- * 刚写进去的值，患者随后点「保存」就会把它覆盖掉。这里只做本地合并、不重拉表单，
- * 以免冲掉患者正在填写但尚未保存的其它内容。
- *
- * <p>**前提没改动时顺手把 baseline 也推进**：候选已被后端写进档案，不该再把底栏
- * 点亮成"有内容没保存"。若此前已有未保存改动，baseline 保持不动——那些改动确实还没存。
- */
-function onCandidateAccepted(fact) {
-  const wasDirty = dirty.value
+/** 本地草稿和基线同时合并候选。只有基线与服务器相符，才能安全沿用新版本。 */
+async function onCandidateAccepted(fact) {
+  if (profileState.value !== 'ready') return loadProfile()
   mergeAcceptedCandidate(form.value, fact)
-  if (!wasDirty) baseline.value = snapshot(form.value)
+  mergeAcceptedCandidate(baseline.value, fact)
+  dirty.value = snapshot(form.value) !== snapshot(baseline.value)
+  const current = openId
+  const readId = ++profileReadId
+  try {
+    const data = await getHealthProfile()
+    if (current !== openId || readId !== profileReadId || data.revision < profileRevision) return
+    const latest = readIntoForm(data)
+    if (!dirty.value) {
+      form.value = readIntoForm(data)
+    } else if (snapshot(latest) !== snapshot(baseline.value)) {
+      formError.value = '档案还有其他更新。请先记下改动，点击“撤销改动”读取最新档案。'
+      return
+    }
+    baseline.value = latest
+    profileRevision = data.revision
+  } catch {
+    // 保留草稿和旧版本。网络恢复后保存仍有服务端版本校验。
+    if (current === openId && readId === profileReadId) {
+      formError.value = '候选已确认，暂时无法读取最新档案。请稍后重新打开档案核对。'
+    }
+  }
 }
 
 /* ---------------- 第一页字段操作 ---------------- */
@@ -941,26 +914,31 @@ async function save({ andClose = false } = {}) {
   if (medicationEntries === null) return false
   const surgeryEntries = buildSurgeryEntries()
   if (surgeryEntries === null) return false
+  const current = openId
   saving.value = true
   try {
     // 只提交缩表后的可编辑字段：旧年龄段与既往病史留在库里，不由前端回写。
     // 三张 `*_other` 列一律写空串——旧自由文本已在读回时拆成普通标签 / 条目（splitOther），
     // 组装口径（标签 ∪ 补充）完全相同，不会丢内容。
-    await saveHealthProfile({
-      gender: form.value.gender || null,
+    const submitted = JSON.parse(JSON.stringify(form.value))
+    const saved = await saveHealthProfile({
+      revision: profileRevision,
+      gender: submitted.gender || null,
       birthYear: birth.year,
       birthMonth: birth.month,
       birthDay: birth.day,
-      allergyTags: form.value.allergyTags,
+      allergyTags: submitted.allergyTags,
       allergyOther: '',
       medicationEntries,
       medicationOther: '',
       surgeryEntries,
       surgeryOther: ''
     })
-    // 服务端已经收下这份提交体：推进 baseline，底栏不再说"有未保存的改动"
-    baseline.value = snapshot(form.value)
-    dirty.value = false
+    if (current !== openId || saved.revision < profileRevision) return false
+    profileRevision = saved.revision
+    baseline.value = submitted
+    dirty.value = snapshot(form.value) !== snapshot(submitted)
+    if (dirty.value) return false
     if (andClose) {
       closeNow()
     } else {
@@ -968,7 +946,11 @@ async function save({ andClose = false } = {}) {
     }
     return true
   } catch (e) {
-    // 后端二次校验拒绝（超条数/超字数/时间越界）会给可展示的 message
+    if (current !== openId) return false
+    if (e.code === 2011) {
+      closing.value = false
+      void loadMemory()
+    }
     formError.value = e.message || '保存失败，请稍后重试'
     return false
   } finally {

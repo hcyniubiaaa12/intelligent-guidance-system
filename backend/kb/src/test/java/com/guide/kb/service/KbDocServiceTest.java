@@ -1,5 +1,7 @@
 package com.guide.kb.service;
 
+import com.guide.common.api.ErrorCode;
+import com.guide.common.exception.BizException;
 import com.guide.common.util.EsChunkUtil;
 import com.guide.common.util.MinioUtil;
 import com.guide.common.util.PgVectorUtil;
@@ -16,13 +18,16 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -67,7 +72,7 @@ class KbDocServiceTest {
         when(kbDocMapper.selectById(DOC_ID)).thenReturn(doc("kb/" + DOC_ID + "/心内科.pdf"));
         when(kbChunkMapper.selectList(any())).thenReturn(List.of(chunk("c1"), chunk("c2")));
 
-        service.delete(DOC_ID);
+        service.delete(DOC_ID, () -> {});
 
         InOrder order = inOrder(esChunkUtil, pgVectorUtil, kbChunkMapper, kbParentBlockMapper, minioUtil, kbDocMapper);
         order.verify(esChunkUtil).deleteChunks(List.of("c1", "c2"));
@@ -79,12 +84,26 @@ class KbDocServiceTest {
     }
 
     @Test
+    void failedEsDeletePreservesVectorsMetadataAndSourceForRetry() {
+        when(kbDocMapper.selectById(DOC_ID)).thenReturn(doc("kb/1001/心内科.pdf"));
+        when(kbChunkMapper.selectList(any())).thenReturn(List.of(chunk("c1"), chunk("c2")));
+        doThrow(new BizException(ErrorCode.CHUNK_INDEX_DELETE_FAILED))
+                .when(esChunkUtil).deleteChunks(List.of("c1", "c2"));
+
+        assertThatThrownBy(() -> service.delete(DOC_ID, () -> {})).isInstanceOf(BizException.class);
+
+        verifyNoInteractions(pgVectorUtil, kbParentBlockMapper, minioUtil);
+        verify(kbChunkMapper, never()).delete(any());
+        verify(kbDocMapper, never()).deleteById(anyString());
+    }
+
+    @Test
     @DisplayName("种子语料与回流容器不是 MinIO 里的文件，不能去 MinIO 删")
     void deleteSkipsMinioForBuiltinContainers() {
         when(kbDocMapper.selectById(DOC_ID)).thenReturn(doc("feedback://synthetic"));
         when(kbChunkMapper.selectList(any())).thenReturn(List.of(chunk("c1")));
 
-        service.delete(DOC_ID);
+        service.delete(DOC_ID, () -> {});
 
         verify(minioUtil, never()).remove(anyString());
         verify(kbDocMapper).deleteById(DOC_ID);

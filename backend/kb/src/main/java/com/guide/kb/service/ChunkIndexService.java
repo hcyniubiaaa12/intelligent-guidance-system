@@ -19,8 +19,7 @@ import java.util.List;
  *
  * <p>写入边界：MySQL 事实 + pgvector 向量（含正文副本）+ ES 全文，**同一方法内顺序写入，
  * 不是同一事务**——MySQL 在事务里，pgvector 走独立连接、ES 走 HTTP，两者都吃不到事务。
- * 因此失败分两条路收敛：MySQL 由 {@code @Transactional} 自己回滚，已写入的向量由
- * {@link #compensateWrittenVectors} 主动回删（见 `docs/architecture/链路B-知识库入库.md` 对齐点·写时补偿）；
+ * 本批失败时 MySQL 事务回滚，按本批新生成的 ID 回删可能已经写入的 ES 副本和已写向量。
  * 删文档时的补偿顺序则是 先删 ES → 再删向量 → 再删元数据（见 {@link #deleteChunk}）。
  *
  * <p>写进 pgvector 的 title / content 是 MySQL 切片的**副本，只作人工排查用**——检索不读它们。
@@ -43,6 +42,12 @@ public class ChunkIndexService {
      */
     @Transactional(rollbackFor = Exception.class)
     public List<KbChunk> indexChunks(String docId, String deptId, List<ChunkInput> inputs) {
+        return indexChunks(docId, deptId, inputs, () -> {});
+    }
+
+    /** 先完成耗时的向量化，随后在本批事务内确认任务仍有效，锁定到三处写完。 */
+    @Transactional(rollbackFor = Exception.class)
+    public List<KbChunk> indexChunks(String docId, String deptId, List<ChunkInput> inputs, Runnable lockForWrite) {
         if (inputs == null || inputs.isEmpty()) {
             return List.of();
         }
@@ -52,6 +57,7 @@ public class ChunkIndexService {
             throw new IllegalStateException("向量条数与切片数不一致：" + vectors.size() + "/" + inputs.size());
         }
 
+        lockForWrite.run();
         List<KbChunk> saved = new ArrayList<>(inputs.size());
         List<EsChunkUtil.ChunkDoc> docs = new ArrayList<>(inputs.size());
         List<String> writtenVectorIds = new ArrayList<>(inputs.size());
@@ -77,6 +83,9 @@ public class ChunkIndexService {
             }
             esChunkUtil.indexChunks(docs);
         } catch (RuntimeException e) {
+            if (e instanceof EsChunkUtil.IndexWriteException failed) {
+                compensateIndexedChunks(failed.possibleWrites());
+            }
             compensateWrittenVectors(writtenVectorIds);
             throw e;
         }
@@ -84,14 +93,18 @@ public class ChunkIndexService {
         return saved;
     }
 
-    /**
-     * 写时补偿：**MySQL 在事务里，pgvector 与 ES 不在**——任一路写失败时 MySQL 会回滚，
-     * 但已写入的向量不会跟着消失，必须用本次内存里记下的 chunk_id 主动回删。
-     *
-     * <p>只补向量、不补 ES：ES 残留同样是「命中在库、元数据已删」，由 rag 回填时按 MySQL
-     * 存在性丢弃（不进 Prompt）；而这里的失败原因往往正是 ES 不可用，再去调它多半也是白费。
-     * 补偿自身失败不能盖住原始异常，只留 ERROR 与 chunkId 供人工清理。
-     */
+    /** 仅清理本批新 ID。清理出错时继续补偿向量，并让原始写入异常触发 MySQL 回滚。 */
+    private void compensateIndexedChunks(List<String> ids) {
+        if (ids.isEmpty()) {
+            return;
+        }
+        try {
+            esChunkUtil.deleteChunks(ids);
+        } catch (RuntimeException e) {
+            log.error("写时补偿失败，ES 副本待核对：chunkIds={}", ids, e);
+        }
+    }
+
     private void compensateWrittenVectors(List<String> writtenVectorIds) {
         if (writtenVectorIds.isEmpty()) {
             return;

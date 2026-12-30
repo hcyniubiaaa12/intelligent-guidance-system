@@ -221,6 +221,33 @@ class GuideServiceTest {
     }
 
     @Test
+    @DisplayName("没有已完成文档的科室即使启用且曾被检索到，也不能在低置信度兜底中重新入选")
+    void fallbackCannotBypassRecommendableDepts() {
+        when(recommendableDepts.list()).thenReturn(List.of());
+        when(deptService.getById("d-cardio")).thenReturn(dept("d-cardio", "心血管内科"));
+
+        for (RagContext evidence : List.of(contextWithCardioChunk(), context())) {
+            assertThatThrownBy(() -> service.saveConclusion(session("s1"), answer(), evidence, "raw",
+                    new GuideService.ProfileSnapshot(null, null)))
+                    .isInstanceOfSatisfying(BizException.class,
+                            e -> assertThat(e.getCode()).isEqualTo(ErrorCode.RAG_EMPTY.getCode()));
+        }
+        verify(guideRecordMapper, never()).insert(any(GuideRecord.class));
+    }
+
+    @Test
+    void lateConclusionCannotWriteAfterBooking() {
+        when(sessionMapper.lockOngoingRound("s1")).thenReturn(null);
+        assertThatThrownBy(() -> service.saveConclusion(session("s1"), answer(), context(), "raw",
+                new GuideService.ProfileSnapshot(null, null)))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode())
+                .isEqualTo(ErrorCode.SESSION_CLOSED.getCode());
+        verify(guideRecordMapper, never()).insert(any(GuideRecord.class));
+        verify(sessionMapper, never()).markConclusion(any());
+    }
+
+    @Test
     @DisplayName("出卡即归零追问预算：ask_round 语义重定义为「距最近一张结论卡已追问几轮」（工单 05 ②）")
     void conclusionResetsAskRound() {
         ChatSession asked = session("s1");
@@ -229,11 +256,10 @@ class GuideServiceTest {
         service.saveConclusion(asked, answer(), context(), "raw-output",
                 new GuideService.ProfileSnapshot(null, null));
 
-        // 同一个 updateById 里两个事实一起落：has_result=1 与 ask_round=0
-        ArgumentCaptor<ChatSession> captor = ArgumentCaptor.forClass(ChatSession.class);
-        verify(sessionMapper).updateById(captor.capture());
-        assertThat(captor.getValue().getHasResult()).isEqualTo(1);
-        assertThat(captor.getValue().getAskRound()).isZero();
+        verify(sessionMapper).lockOngoingRound("s1");
+        verify(sessionMapper).markConclusion("s1");
+        verify(sessionMapper, never()).updateById(any(ChatSession.class));
+        assertThat(asked.getHasResult()).isEqualTo(1);
         assertThat(asked.getAskRound()).isZero();
     }
 
@@ -808,7 +834,7 @@ class GuideServiceTest {
         Dept cardio = dept("d-cardio", "心血管内科");
         cardio.setLocation("门诊楼 2 层");
 
-        when(sessionMapper.selectById("s1")).thenReturn(ongoing);
+        when(sessionMapper.lockForAgentRegister("s1", "u1")).thenReturn(ongoing);
         when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing("s1")).thenReturn(1);
@@ -837,7 +863,7 @@ class GuideServiceTest {
         Dept resp = dept("d-resp", "呼吸内科");
         resp.setLocation("门诊楼 3 层");
 
-        when(sessionMapper.selectById("s1")).thenReturn(ongoing);
+        when(sessionMapper.lockForAgentRegister("s1", "u1")).thenReturn(ongoing);
         when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(latest);
         when(deptService.getById("d-resp")).thenReturn(resp);
         when(sessionMapper.tryCloseOngoing("s1")).thenReturn(1);
@@ -858,7 +884,7 @@ class GuideServiceTest {
     @DisplayName("对话代挂硬拒绝：无结论卡 / 低置信度 / 超出 Top3 / 科室停用 / 会话已关闭或越权")
     void confirmAgentRegisterHardRejectsInvalidStates() {
         // 1. 越权或会话不存在
-        when(sessionMapper.selectById("s-other")).thenReturn(session("s-other"));
+        when(sessionMapper.lockForAgentRegister("s-other", "u2")).thenReturn(null);
         GuideService.AgentRegisterResult wrongUser = service.confirmAgentRegister("u2", "s-other", null);
         assertThat(wrongUser.ok()).isFalse();
         assertThat(wrongUser.errorCode()).isEqualTo("SESSION_NOT_FOUND");
@@ -866,13 +892,13 @@ class GuideServiceTest {
         // 2. 会话已关闭
         ChatSession closed = session("s-closed");
         closed.setStatus(SessionStatus.CLOSED);
-        when(sessionMapper.selectById("s-closed")).thenReturn(closed);
+        when(sessionMapper.lockForAgentRegister("s-closed", "u1")).thenReturn(closed);
         GuideService.AgentRegisterResult closedRes = service.confirmAgentRegister("u1", "s-closed", null);
         assertThat(closedRes.ok()).isFalse();
         assertThat(closedRes.errorCode()).isEqualTo("SESSION_CLOSED");
 
         // 3. 无结论卡
-        when(sessionMapper.selectById("s1")).thenReturn(session("s1"));
+        when(sessionMapper.lockForAgentRegister("s1", "u1")).thenReturn(session("s1"));
         when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(null);
         GuideService.AgentRegisterResult noCard = service.confirmAgentRegister("u1", "s1", null);
         assertThat(noCard.ok()).isFalse();
@@ -920,7 +946,7 @@ class GuideServiceTest {
         Dept cardio = dept("d-cardio", "心血管内科");
         cardio.setLocation("门诊楼 2 层");
 
-        when(sessionMapper.selectById("s1")).thenReturn(ongoing);
+        when(sessionMapper.lockForAgentRegister("s1", "u1")).thenReturn(ongoing);
         when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing("s1")).thenReturn(0);
@@ -954,7 +980,7 @@ class GuideServiceTest {
         Dept resp = dept("d-resp", "呼吸内科");
         resp.setLocation("门诊楼 3 层");
 
-        when(sessionMapper.selectById("s1")).thenReturn(ongoing);
+        when(sessionMapper.lockForAgentRegister("s1", "u1")).thenReturn(ongoing);
         when(guideRecordMapper.findLatestBySessionId("s1")).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(deptService.getById("d-resp")).thenReturn(resp);
@@ -983,7 +1009,7 @@ class GuideServiceTest {
         Dept gi = dept("d-gi", "消化内科");
         gi.setLocation("门诊楼 4 层");
 
-        when(sessionMapper.selectById("s-closed-manual")).thenReturn(closed);
+        when(sessionMapper.lockForAgentRegister("s-closed-manual", "u1")).thenReturn(closed);
         when(guideRecordMapper.findBookedBySessionId("s-closed-manual")).thenReturn(modifiedBooked);
         when(deptService.getById("d-gi")).thenReturn(gi);
 
