@@ -1,316 +1,250 @@
 <template>
-  <section class="a-panel">
-    <div class="sw-toolbar">
-      <span class="a-panel__hint">共 {{ wordPage.total }} 条敏感词</span>
-      <div class="a-table__ops" style="margin-left: auto">
-        <el-button type="primary" size="small" @click="openAdd">添加词条</el-button>
-        <el-button size="small" @click="openImport">批量导入</el-button>
-        <el-button size="small" @click="exportWords">导出备份</el-button>
-        <el-button size="small" :icon="Refresh" :loading="wordLoading" @click="loadWords()">刷新</el-button>
-      </div>
-    </div>
+  <ListPanel :loading="wordLoading" @refresh="refresh">
+    <template #quick-filter>
+      <el-select
+        id="word-type"
+        v-model="type"
+        class="word-type"
+        aria-label="词条类型"
+        :empty-values="[null, undefined]"
+        @change="search"
+      >
+        <el-option label="全部类型" value="" />
+        <el-option label="禁止词" value="banned" />
+        <el-option label="观察词" value="watch" />
+      </el-select>
+    </template>
+    <template #actions>
+      <Button type="button" class="a-btn" @click="openEditor(false)"><AdminIcon :icon="Plus" />添加词条</Button>
+    </template>
+    <template #tools>
+      <RiskActions :rules="rules" :loading="ruleLoading" :items="moreItems" @select="onMoreAction" />
+    </template>
 
-    <!-- 当前风控规则只读摘要 + 跳转到统一配置页 -->
-    <div class="a-strip">
-      <span class="a-strip__title">处置规则</span>
-      <span class="a-strip__desc">
-        <template v-if="ruleLoading">加载中…</template>
-        <template v-else-if="!rules.length">按默认风控阈值执行</template>
-        <template v-else>{{ ruleHint }}</template>
-      </span>
-      <div class="a-strip__ops">
-        <button type="button" class="a-btn a-btn--soft a-btn--sm" @click="goSensitiveConfig">
-          <el-icon><Setting /></el-icon>
-          前往配置
-        </button>
-      </div>
-    </div>
-
-    <el-table :data="words" v-loading="wordLoading" empty-text="词库为空">
-      <el-table-column prop="word" label="词" min-width="140" />
-      <el-table-column label="类型" width="90">
+    <el-table :data="words" v-loading="wordLoading" :empty-text="wordError || '暂无词条'" row-key="id">
+      <el-table-column prop="word" label="敏感词" min-width="170" />
+      <el-table-column label="类型" min-width="100">
+        <template #default="{ row }">{{ row.type === 'banned' ? '禁止词' : '观察词' }}</template>
+      </el-table-column>
+      <el-table-column label="全站累计命中" min-width="140">
+        <template #default="{ row }">{{ row.hitCount ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column label="状态" min-width="90">
         <template #default="{ row }">
-          <el-tag :type="row.type === 'banned' ? 'warning' : 'info'" size="small">
-            {{ row.type === 'banned' ? '禁止词' : '观察词' }}
-          </el-tag>
+          <span :class="row.enabled ? 'a-success' : 'a-muted'">{{ row.enabled ? '启用中' : '已停用' }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="hitCount" label="全站累计命中" width="126" />
-      <el-table-column label="状态" width="90">
+      <el-table-column label="操作" width="232" fixed="right">
         <template #default="{ row }">
-          <el-tag :type="row.enabled ? 'success' : 'info'" effect="plain" size="small">
-            {{ row.enabled ? '启用中' : '已停用' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" min-width="180">
-        <template #default="{ row }">
-          <el-button link size="small" @click="onToggle(row)">
-            {{ row.enabled ? '停用' : '启用' }}
+          <el-button link :type="row.enabled ? 'warning' : 'success'" :disabled="busy.has(row.id)" @click="change(row, 'toggle')">
+            <AdminIcon :icon="row.enabled ? CirclePause : CirclePlay" :size="16" />{{ row.enabled ? '停用' : '启用' }}
           </el-button>
-          <el-button v-if="row.type === 'watch'" type="primary" link size="small" @click="onConvert(row)">
+          <el-button v-if="row.type === 'watch'" type="primary" link :disabled="busy.has(row.id)" @click="change(row, 'convert')">
             转禁止词
           </el-button>
-          <el-button type="danger" link size="small" @click="onDelete(row)">删除</el-button>
+          <el-button type="danger" link :disabled="busy.has(row.id)" @click="change(row, 'remove')">
+            <AdminIcon :icon="Trash2" :size="16" />删除
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
+    <Pager :page="state.page" @go="loadWords" />
 
-    <el-pagination
-      v-model:current-page="wordPage.current"
-      :page-size="wordPage.size"
-      :page-sizes="PAGE_SIZES"
-      :total="wordPage.total"
-      :layout="PAGE_LAYOUT"
-      background
-      @current-change="loadWords"
-      @size-change="onWordSize"
-    />
-
-    <!-- 添加词条弹窗 -->
-    <el-dialog v-model="addVisible" title="添加词条" width="420px">
-      <el-form label-width="72px">
-        <el-form-item label="敏感词">
-          <el-input v-model="wordForm.word" placeholder="输入敏感词" @keyup.enter="submitAdd" />
+    <el-dialog
+      v-model="editVisible"
+      :title="batch ? '批量导入' : '添加词条'"
+      width="480px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!saving"
+      :show-close="!saving"
+      @open-auto-focus="focusEditor"
+    >
+      <el-form label-width="78px" :disabled="saving" @submit.prevent="submit">
+        <el-form-item label="敏感词" required>
+          <el-input
+            ref="editor"
+            v-model="form.text"
+            :type="batch ? 'textarea' : 'text'"
+            :rows="7"
+            :placeholder="batch ? '每行一个词，自动跳过重复词条' : '输入敏感词'"
+          />
         </el-form-item>
         <el-form-item label="类型">
-          <el-select v-model="wordForm.type" style="width: 100%">
+          <el-select v-model="form.type">
             <el-option label="禁止词（命中即拦截）" value="banned" />
-            <el-option label="观察词（命中只记录）" value="watch" />
+            <el-option label="观察词（达到阈值时警告）" value="watch" />
           </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="addVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitAdd">保存</el-button>
+        <el-button :disabled="saving" @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!form.text.trim()" :loading="saving" @click="submit">
+          {{ batch ? '导入' : '保存' }}
+        </el-button>
       </template>
     </el-dialog>
-
-    <!-- 批量导入弹窗 -->
-    <el-dialog v-model="importVisible" title="批量导入" width="480px">
-      <el-input
-        v-model="importText"
-        type="textarea"
-        :rows="7"
-        placeholder="每行一个词，自动去重并跳过已有词条"
-      />
-      <el-form label-width="72px" style="margin-top: 12px">
-        <el-form-item label="导入类型">
-          <el-select v-model="importType" style="width: 100%">
-            <el-option label="禁止词（命中即拦截）" value="banned" />
-            <el-option label="观察词（命中只记录）" value="watch" />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="importVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitImport">导入</el-button>
-      </template>
-    </el-dialog>
-  </section>
+  </ListPanel>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, Setting } from '@element-plus/icons-vue'
-import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
+import { ElMessage, ElMessageBox } from '../../plugins/adminElements'
+import { Button } from '@animate-ui/vue/primitives/buttons/button'
+import { CirclePause, CirclePlay, Download, Plus, Trash2, Upload } from 'lucide'
 import {
   pageWords, addWord, importWords, toggleWord, convertWordToBanned, deleteWord, getSensitiveRules
 } from '../../api/admin'
+import AdminIcon from './AdminIcon'
+import ListPanel from './ListPanel.vue'
+import Pager from './Pager.vue'
+import RiskActions from './RiskActions.vue'
+import { errText, useLatestRequest, useListState } from './adminView'
 
-const router = useRouter()
-
-function errText(e) {
-  return e?.message || '操作失败，请稍后重试'
-}
-
-function goSensitiveConfig() {
-  router.push('/admin/config/sensitive')
-}
-
-// 聚焦、翻页和手动刷新可能同时发起请求，只接收最后一次响应
-function useLatestRequest(request, apply) {
-  const loading = ref(false)
-  let sequence = 0
-  async function load(...args) {
-    const seq = ++sequence
-    loading.value = true
-    try {
-      const data = await request(...args)
-      if (seq === sequence) apply(data)
-    } catch (e) {
-      if (seq === sequence) ElMessage.error(errText(e))
-    } finally {
-      if (seq === sequence) loading.value = false
-    }
-  }
-  return { loading, load }
-}
-
-// —— 处置规则（只读展示，配置在系统配置页） ——
 const rules = ref([])
-const ruleLoading = ref(false)
-
-function ruleValue(key, fallback) {
-  const rule = rules.value.find((r) => r.key === key)
-  return rule ? Number(rule.value) : fallback
-}
-
-const ruleHint = computed(() => {
-  const w = ruleValue('sensitive.window.minutes', 60)
-  if (!rules.value.length) return `按近 ${w} 分钟统计`
-  return `近 ${w} 分钟：禁止词 ${ruleValue('sensitive.banned.warn.count', 10)} 次警告 / `
-    + `${ruleValue('sensitive.banned.mute.count', 30)} 次禁言（禁言 ${ruleValue('sensitive.mute.minutes', 60)} 分钟）；`
-    + `观察词 ${ruleValue('sensitive.watch.warn.count', 25)} 次警告`
-})
-
-async function loadRules() {
-  ruleLoading.value = true
-  try {
-    rules.value = await getSensitiveRules()
-  } catch {
-    rules.value = []
-  } finally {
-    ruleLoading.value = false
-  }
-}
-
-// —— 敏感词库 ——
+const { load: loadRules, loading: ruleLoading } = useLatestRequest(getSensitiveRules, data => { rules.value = data })
+const state = useListState({ page: { current: 1, size: 10, total: 0 }, type: '' })
+const type = ref(state.type)
 const words = ref([])
-const wordPage = reactive({ current: 1, size: 10, total: 0 })
-const { loading: wordLoading, load: loadWords } = useLatestRequest(
-  (current = wordPage.current) => pageWords({ current, size: wordPage.size }),
-  (data) => {
+const { loading: wordLoading, error: wordError, load: loadWords } = useLatestRequest(
+  (current = state.page.current) => pageWords({ current, size: state.page.size, type: state.type || undefined }),
+  data => {
     words.value = data.records
-    wordPage.current = data.current
-    wordPage.total = data.total
+    state.page.current = data.current
+    state.page.total = data.total
   }
 )
-
-const addVisible = ref(false)
-const importVisible = ref(false)
-const wordForm = reactive({ word: '', type: 'banned' })
-const importText = ref('')
-const importType = ref('banned')
-
-function openAdd() {
-  wordForm.word = ''
-  wordForm.type = 'banned'
-  addVisible.value = true
+function search() {
+  words.value = []
+  state.page.current = 1
+  state.type = type.value || ''
+  loadWords(1)
+}
+function reset() {
+  type.value = ''
+  search()
+}
+function refresh() {
+  return Promise.all([loadWords(), loadRules()])
 }
 
-function openImport() {
-  importText.value = ''
-  importType.value = 'banned'
-  importVisible.value = true
+const editVisible = ref(false)
+const editor = ref(null)
+const saving = ref(false)
+const batch = ref(false)
+const form = reactive({ text: '', type: 'banned' })
+function focusEditor() {
+  requestAnimationFrame(() => editor.value?.focus())
+}
+function openEditor(multiple) {
+  batch.value = multiple
+  form.text = ''
+  form.type = state.type || 'banned'
+  editVisible.value = true
 }
 
-function onWordSize(size) {
-  applySizeChange(wordPage, size, () => loadWords(1))
-}
-
-async function submitAdd() {
-  if (!wordForm.word.trim()) {
-    ElMessage.warning('请输入敏感词')
-    return
-  }
+async function submit() {
+  if (saving.value || !form.text.trim()) return
+  saving.value = true
   try {
-    await addWord({ word: wordForm.word.trim(), type: wordForm.type })
-    ElMessage.success('词条已添加')
-    addVisible.value = false
-    loadWords(1)
+    if (batch.value) {
+      const result = await importWords({ text: form.text, type: form.type })
+      ElMessage.success(`导入 ${result.imported} 条，跳过重复 ${result.skipped} 条`)
+    } else {
+      await addWord({ word: form.text.trim(), type: form.type })
+      ElMessage.success('词条已添加')
+    }
+    editVisible.value = false
+    if (state.type && state.type !== form.type) reset()
+    else loadWords(1)
   } catch (e) {
     ElMessage.error(errText(e))
+  } finally {
+    saving.value = false
   }
 }
 
-async function submitImport() {
-  if (!importText.value.trim()) {
-    ElMessage.warning('请粘贴要导入的内容')
-    return
+const busy = reactive(new Set())
+async function change(row, action) {
+  if (busy.has(row.id)) return
+  const targets = {
+    toggle: {
+      title: row.enabled ? '停用' : '启用', request: toggleWord,
+      message: row.enabled ? `停用「${row.word}」后将不再检查该词，可随时重新启用。` : ''
+    },
+    convert: {
+      title: '转为禁止词', request: convertWordToBanned,
+      message: `「${row.word}」转为禁止词后，启用时将拦截命中的发言。此处不能直接转回观察词。`
+    },
+    remove: {
+      title: '删除', request: deleteWord,
+      message: `删除「${row.word}」后将停止检查该词，重新添加可恢复词条并保留原命中计数。`
+    }
   }
+  const { title, request, message } = targets[action]
+  busy.add(row.id)
   try {
-    const r = await importWords({ text: importText.value, type: importType.value })
-    ElMessage.success(`导入 ${r.imported} 条，跳过重复 ${r.skipped} 条`)
-    importVisible.value = false
-    loadWords(1)
-  } catch (e) {
-    ElMessage.error(errText(e))
-  }
-}
-
-async function onToggle(w) {
-  try {
-    await toggleWord(w.id)
-    w.enabled = w.enabled ? 0 : 1
-    ElMessage.success(w.enabled ? '已启用' : '已停用')
-  } catch (e) {
-    ElMessage.error(errText(e))
-  }
-}
-
-async function onConvert(w) {
-  try {
-    await convertWordToBanned(w.id)
-    w.type = 'banned'
-    ElMessage.success('已转为禁止词')
-  } catch (e) {
-    ElMessage.error(errText(e))
-  }
-}
-
-async function onDelete(w) {
-  try {
-    await ElMessageBox.confirm(`删除敏感词「${w.word}」？`, '删除词条', {
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
-    await deleteWord(w.id)
-    ElMessage.success('已删除')
-    loadWords(wordPage.current)
+    if (message) {
+      await ElMessageBox.confirm(message, action === 'convert' ? title : title + '词条', {
+        confirmButtonText: title, cancelButtonText: '取消', type: 'warning'
+      })
+    }
+    await request(row.id)
+    ElMessage.success('已' + title)
+    const leavesList = action === 'remove' || (action === 'convert' && state.type === 'watch')
+    const previous = leavesList && words.value.length === 1 && state.page.current > 1
+    await loadWords(previous ? state.page.current - 1 : state.page.current)
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(errText(e))
+  } finally {
+    busy.delete(row.id)
   }
 }
 
+const exporting = ref(false)
+const moreItems = computed(() => [
+  { key: 'import', label: '批量导入', icon: Upload },
+  { key: 'export', label: exporting.value ? '导出中…' : '导出备份', icon: Download, disabled: exporting.value }
+])
+function onMoreAction(key) {
+  if (key === 'import') openEditor(true)
+  if (key === 'export') exportWords()
+}
 async function exportWords() {
+  if (exporting.value) return
+  exporting.value = true
   try {
-    const data = await pageWords({ current: 1, size: 9999 })
-    const lines = data.records.map((w) => w.word).join('\n')
-    const blob = new Blob([lines], { type: 'text/plain;charset=utf-8' })
+    // 备份覆盖整个词库，不因当前列表筛选或单页条数而截断。
+    const lines = []
+    let current = 1
+    let pages
+    do {
+      const data = await pageWords({ current, size: 500 })
+      lines.push(...data.records.map(w => w.word))
+      pages = data.pages ?? Math.ceil(data.total / 500)
+      current++
+    } while (current <= pages)
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = 'sensitive-words-backup.txt'
     a.click()
     URL.revokeObjectURL(a.href)
-    ElMessage.success(`已导出 ${data.records.length} 条`)
+    ElMessage.success(`已导出 ${lines.length} 条`)
   } catch (e) {
     ElMessage.error(errText(e))
+  } finally {
+    exporting.value = false
   }
 }
 
-function onFocusRefresh() {
-  loadWords()
-  loadRules()
-}
-
 onMounted(() => {
-  loadRules()
-  loadWords()
-  window.addEventListener('focus', onFocusRefresh)
+  refresh()
+  window.addEventListener('focus', refresh)
 })
-
-onBeforeUnmount(() => window.removeEventListener('focus', onFocusRefresh))
+onBeforeUnmount(() => window.removeEventListener('focus', refresh))
+defineExpose({ refresh })
 </script>
 
 <style scoped>
-.sw-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
+.word-type { width: 144px; }
 </style>

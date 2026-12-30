@@ -1,16 +1,28 @@
 <template>
-  <nav v-if="pages > 1" class="a-pager">
-    <span>第 {{ current }} / {{ pages }} 页</span>
-    <button class="a-pager__btn" :disabled="current <= 1" @click="$emit('go', current - 1)">上一页</button>
-    <button class="a-pager__btn" :disabled="current >= pages" @click="$emit('go', current + 1)">下一页</button>
-  </nav>
+  <el-pagination
+    :layout="PAGE_LAYOUT"
+    :current-page="page.current"
+    :page-size="page.size"
+    :page-sizes="PAGE_SIZES"
+    :pager-count="5"
+    :total="total ?? page.total"
+    background
+    @current-change="$emit('go', $event)"
+    @size-change="changeSize"
+  />
 </template>
 
 <script setup>
-// 通用分页器：父组件传 current/pages，@go(pageNo) 触发加载
-defineProps({
-  current: { type: Number, default: 1 },
-  pages: { type: Number, default: 1 }
+import { PAGE_LAYOUT, PAGE_SIZES, applySizeChange } from '../../utils/pager'
+
+const props = defineProps({
+  page: { type: Object, required: true },
+  total: { type: Number, default: undefined }
 })
-defineEmits(['go'])
+const emit = defineEmits(['go'])
+
+// 先回到首页再加载，避免组件自动修正页码时发起第二次请求。
+function changeSize(size) {
+  applySizeChange(props.page, size, () => emit('go', 1))
+}
 </script>

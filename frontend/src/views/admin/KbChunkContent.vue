@@ -47,7 +47,7 @@ defineProps({
   width: 100%;
   border-collapse: collapse;
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: var(--a-text-size);
   line-height: 1.6;
   color: var(--ink);
 }
@@ -70,7 +70,7 @@ defineProps({
 .kb-mdtable thead th {
   background: var(--wash);
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--a-text-size);
   font-weight: 600;
 }
 .kb-mdtable tbody tr:hover td {
@@ -79,7 +79,7 @@ defineProps({
 .kb-chunk__body {
   margin: 0;
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: var(--a-text-size);
   line-height: 1.7;
   color: var(--ink-2);
   white-space: pre-wrap;
