@@ -199,6 +199,15 @@ try {
     await confirmation.waitFor({ state: 'hidden' })
     assert.ok(calls.slice(start).every(c => c.verb === 'GET'), title + ' 取消后不应写入')
   }
+  async function checkSettingsLink(name, href) {
+    const link = page.getByRole('link', { name, exact: true })
+    assert.equal(await link.getAttribute('href'), href)
+    assert.equal(await link.locator('a, button').count(), 0)
+    const { width, height } = await link.boundingBox()
+    assert.ok(width >= 110 && height >= 34, name + ' 点击区域过小')
+    assert.equal(await link.evaluate(n => getComputedStyle(n).fontSize), '14px')
+    return link
+  }
   async function screenshot(name) {
     if (!process.env.ADMIN_SHOTS) return
     await page.mouse.move(1, 1)
@@ -275,6 +284,7 @@ try {
   await rows.nth(5).waitFor()
   assert.equal(last('kb/docs').get('deptId'), '1')
   await verify('知识库管理', 'knowledge')
+  await checkSettingsLink('入库设置', '/admin/config/kb')
   assert.equal(await button('重新处理').count(), 1)
   assert.equal(await page.getByRole('progressbar').first().getAttribute('aria-valuenow'), '42')
   await cancelAction(button('重新处理'), '重新处理')
@@ -376,6 +386,7 @@ try {
   await page.keyboard.press('Enter')
   await rows.getByText('春风').waitFor()
   await verify('用户管理', 'users')
+  await checkSettingsLink('前往配置', '/admin/config/sensitive')
   await page.setViewportSize({ width: 1920, height: 920 })
   await cancelAction(button('封禁').first(), '封禁账号')
   await page.setViewportSize({ width: 1024, height: 640 })
@@ -408,7 +419,8 @@ try {
   await dialog.locator('textarea').fill('示例词')
   await checkLayer(dialog, 480)
   await dismiss(dialog)
-  await page.getByRole('link', { name: '前往配置' }).click()
+  const settingsLink = await checkSettingsLink('前往配置', '/admin/config/sensitive')
+  await settingsLink.press('Enter')
   await page.locator('.param').nth(4).waitFor()
   await verify('敏感词风控', 'sensitive')
   console.log('✓ 快捷菜单、用户筛选与明细、规则弹层、词条类型、批量导入窗口、风控配置')

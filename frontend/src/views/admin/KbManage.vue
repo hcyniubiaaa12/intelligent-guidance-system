@@ -22,9 +22,7 @@
       <Button type="button" class="a-btn a-btn--soft" @click="upload.open()">
         <AdminIcon :icon="Upload" />上传文档
       </Button>
-      <router-link class="a-btn a-btn--ghost" to="/admin/config/kb">
-        <AdminIcon :icon="Settings" />入库设置
-      </router-link>
+      <SettingsLink to="/admin/config/kb">入库设置</SettingsLink>
     </template>
 
     <el-table v-loading="docLoading && !polling" :data="docs" row-key="id" :empty-text="docError || '暂无文档'">
@@ -87,7 +85,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from '../../plugins/adminElements'
 import { Button } from '@animate-ui/vue/primitives/buttons/button'
 import { ProgressIndicator, ProgressRoot } from '@animate-ui/vue/primitives/reka-ui/progress'
-import { Settings, Upload } from 'lucide'
+import { Upload } from 'lucide'
 import { deleteKbDoc, listKbDepts, pageKbDocs, reprocessKbDoc } from '../../api/admin'
 import { errText, useLatestRequest, useListState } from './adminView'
 import AdminIcon from './AdminIcon'
@@ -95,6 +93,7 @@ import KbChunks from './KbChunks.vue'
 import KbUpload from './KbUpload.vue'
 import ListPanel from './ListPanel.vue'
 import Pager from './Pager.vue'
+import SettingsLink from './SettingsLink.vue'
 
 const statuses = { parsing: '入库中', done: '已完成', failed: '失败' }
 const statusColors = { parsing: 'a-emphasis', done: 'a-success', failed: 'a-danger' }

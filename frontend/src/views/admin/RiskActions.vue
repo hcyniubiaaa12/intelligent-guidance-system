@@ -10,12 +10,13 @@
     </dl>
     <div v-else>{{ loading ? '正在加载规则…' : '暂时无法读取规则' }}</div>
   </el-popover>
-  <router-link class="a-btn a-btn--ghost" to="/admin/config/sensitive"><AdminIcon :icon="Settings" />前往配置</router-link>
+  <SettingsLink to="/admin/config/sensitive">前往配置</SettingsLink>
 </template>
 
 <script setup>
-import { ListChecks, Settings } from 'lucide'
+import { ListChecks } from 'lucide'
 import AdminIcon from './AdminIcon'
+import SettingsLink from './SettingsLink.vue'
 defineProps({ rules: { type: Array, required: true }, loading: Boolean })
 </script>
 
