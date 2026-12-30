@@ -70,7 +70,8 @@ class UserAdminServiceTest {
     void banSetsStatusBanned() {
         when(userMapper.selectById("u002")).thenReturn(user("u002", UserStatus.NORMAL));
         service.ban("u002");
-        verify(userMapper).updateById(any(User.class));
+        verify(userMapper).changeStatus("u002", UserStatus.BANNED);
+        verify(userMapper, never()).updateById(any(User.class));
     }
 
     @Test
@@ -83,7 +84,8 @@ class UserAdminServiceTest {
     void unbanSetsStatusNormal() {
         when(userMapper.selectById("u003")).thenReturn(user("u003", UserStatus.BANNED));
         service.unban("u003");
-        verify(userMapper).updateById(any(User.class));
+        verify(userMapper).changeStatus("u003", UserStatus.NORMAL);
+        verify(userMapper, never()).updateById(any(User.class));
     }
 
     @Test
@@ -98,7 +100,8 @@ class UserAdminServiceTest {
         // 解封不受"不能封禁自己"约束（解封自己无意义但无害，规则只拦封禁方向）
         when(userMapper.selectById("u001")).thenReturn(user("u001", UserStatus.NORMAL));
         service.unban("u001");
-        verify(userMapper).updateById(any(User.class));
+        verify(userMapper).changeStatus("u001", UserStatus.NORMAL);
+        verify(userMapper, never()).updateById(any(User.class));
     }
 
     @Test

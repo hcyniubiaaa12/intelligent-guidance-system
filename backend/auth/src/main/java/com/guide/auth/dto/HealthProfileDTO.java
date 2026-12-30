@@ -28,6 +28,8 @@ public final class HealthProfileDTO {
     @Getter
     @Setter
     public static class ProfileVO {
+        /** 编辑基线。0 表示尚未建档。 */
+        private long revision;
         /** male / female / null（未填） */
         private String gender;
         /** 出生年（1900–当前年）/ null（未填） */
@@ -58,6 +60,8 @@ public final class HealthProfileDTO {
     @Getter
     @Setter
     public static class ProfileSaveReq {
+        /** 回传打开表单时的版本，不能用旧表单覆盖新确认的事实。 */
+        private long revision;
         private String gender;
         private Integer birthYear;
         /** 出生月（可空；填了日就必须填月） */
@@ -73,6 +77,9 @@ public final class HealthProfileDTO {
         private List<SurgeryEntry> surgeryEntries;
         private String surgeryOther;
     }
+
+    /** 只返回本次提交产生的版本，避免把别人后续写入的版本误当成本次提交结果。 */
+    public record Saved(long revision) {}
 
     /** 编辑期上限（受管参数，改完立即生效） */
     @Getter

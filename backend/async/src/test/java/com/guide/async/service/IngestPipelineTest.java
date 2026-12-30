@@ -7,7 +7,6 @@ import com.guide.auth.service.SysConfigService;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
 import com.guide.common.model.LayoutBlock;
-import com.guide.kb.entity.KbDoc;
 import com.guide.kb.enums.DocFailType;
 import com.guide.kb.parse.ParseSession;
 import com.guide.kb.service.DocIngestService;
@@ -31,7 +30,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -47,6 +46,7 @@ class IngestPipelineTest {
 
     private static final String DOC_ID = "1001";
     private static final String TASK_ID = "9001";
+    private static final IngestRun RUN = new IngestRun(TASK_ID, DOC_ID);
     private static final String JOB_ID = "docmind-job-1";
 
     private IngestTaskService taskService;
@@ -70,8 +70,8 @@ class IngestPipelineTest {
 
         pipeline = new IngestPipeline(taskService, kbDocService, docIngestService, sysConfigService, executor);
         when(kbDocService.exists(DOC_ID)).thenReturn(true);
-        when(kbDocService.require(DOC_ID)).thenReturn(doc());
-        when(kbDocService.hasSourceFile(any())).thenReturn(true);
+        when(taskService.active(eq(RUN), any())).thenReturn(true);
+        when(taskService.moveToSplit(RUN)).thenReturn(true);
         when(taskService.create(DOC_ID)).thenReturn(task(IngestStage.PARSE, IngestStatus.RUNNING));
         // 第二段重入时按 taskId 取任务号（重启后接着跑靠的就是它）
         IngestTask persisted = task(IngestStage.SPLIT, IngestStatus.RUNNING);
@@ -88,12 +88,11 @@ class IngestPipelineTest {
         String taskId = pipeline.start(DOC_ID);
 
         assertThat(taskId).isEqualTo(TASK_ID);
-        verify(taskService, never()).markSubmitted(anyString(), anyString());
-        verify(taskService).startEmbed(TASK_ID, 3);
-        verify(taskService).updateEmbedProgress(TASK_ID, 1);
-        verify(taskService).updateEmbedProgress(TASK_ID, 3);
-        verify(taskService).success(TASK_ID);
-        verify(kbDocService).markDone(DOC_ID, 3);
+        verify(taskService, never()).markSubmitted(any(), anyString());
+        verify(taskService).startEmbed(RUN, 3);
+        verify(taskService).updateEmbedProgress(RUN, 3, 1);
+        verify(taskService).updateEmbedProgress(RUN, 3, 3);
+        verify(taskService).success(RUN, 3);
     }
 
     @Test
@@ -106,23 +105,21 @@ class IngestPipelineTest {
 
         pipeline.start(DOC_ID);
 
-        verify(taskService).success(TASK_ID);
-        verify(kbDocService).markDone(DOC_ID, 2);
-        verify(taskService, never()).fail(anyString(), anyString());
+        verify(taskService).success(RUN, 2);
+        verify(taskService, never()).fail(any(), any(), anyString(), any());
     }
 
     @Test
     @DisplayName("第二段真抛异常（没被吞掉）→ 任务标失败，绝不静默成功")
     void uncaughtSplitFailureIsMarkedFailed() {
         when(docIngestService.beginParse(DOC_ID)).thenReturn(new ParseSession.Parsed(blocks()));
-        when(docIngestService.splitAndIndex(eq(DOC_ID), any(), any(), any()))
+        when(docIngestService.splitAndIndex(eq(DOC_ID), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("数据库忙"));
 
         pipeline.start(DOC_ID);
 
-        verify(taskService).fail(eq(TASK_ID), eq("入库过程出现异常，请重新处理"));
-        verify(kbDocService).markFailed(eq(DOC_ID), eq("入库过程出现异常，请重新处理"), eq(DocFailType.RETRYABLE));
-        verify(taskService, never()).success(anyString());
+        verify(taskService).fail(RUN, IngestStage.SPLIT, "入库过程出现异常，请重新处理", DocFailType.RETRYABLE);
+        verify(taskService, never()).success(any(), anyInt());
     }
 
     @Test
@@ -132,8 +129,8 @@ class IngestPipelineTest {
 
         pipeline.start(DOC_ID);
 
-        verify(taskService).markSubmitted(TASK_ID, JOB_ID);
-        verify(docIngestService, never()).splitAndIndex(anyString(), any(), any(), any());
+        verify(taskService).markSubmitted(RUN, JOB_ID);
+        verify(docIngestService, never()).splitAndIndex(anyString(), any(), any(), any(), any());
         verify(kbDocService, never()).markDone(anyString(), anyInt());
     }
 
@@ -145,8 +142,7 @@ class IngestPipelineTest {
 
         pipeline.start(DOC_ID);
 
-        verify(taskService).fail(eq(TASK_ID), eq("文件无法打开，请确认不是加密件或损坏文件"));
-        verify(kbDocService).markFailed(DOC_ID, "文件无法打开，请确认不是加密件或损坏文件", DocFailType.FATAL);
+        verify(taskService).fail(RUN, IngestStage.PARSE, "文件无法打开，请确认不是加密件或损坏文件", DocFailType.FATAL);
     }
 
     @Test
@@ -158,7 +154,7 @@ class IngestPipelineTest {
         pipeline.start(DOC_ID);
 
         ArgumentCaptor<DocFailType> type = ArgumentCaptor.forClass(DocFailType.class);
-        verify(kbDocService).markFailed(eq(DOC_ID), anyString(), type.capture());
+        verify(taskService).fail(eq(RUN), eq(IngestStage.PARSE), anyString(), type.capture());
         assertThat(type.getValue()).isEqualTo(DocFailType.RETRYABLE);
     }
 
@@ -170,28 +166,49 @@ class IngestPipelineTest {
         pipeline.start(DOC_ID);
 
         verify(docIngestService, never()).beginParse(anyString());
-        verify(kbDocService).markFailed(eq(DOC_ID), eq("文档已删除"), eq(DocFailType.RETRYABLE));
+        verify(taskService).fail(RUN, IngestStage.PARSE, "文档已删除", DocFailType.RETRYABLE);
     }
 
     @Test
-    @DisplayName("同一文档同时最多一个 running 任务；没有原文件的（回流容器）不给重新处理")
-    void rejectsConcurrentAndSourcelessRuns() {
-        when(kbDocService.hasSourceFile(any())).thenReturn(true);
-        when(taskService.hasRunning(DOC_ID)).thenReturn(true);
-        assertThatThrownBy(() -> pipeline.start(DOC_ID))
+    @DisplayName("未取得任务的重试不会清理切片，也不提交解析")
+    void losingReprocessDoesNotCleanOrSubmit() {
+        when(taskService.create(DOC_ID)).thenThrow(new BizException(ErrorCode.DOC_INGESTING));
+        assertThatThrownBy(() -> pipeline.reprocess(DOC_ID))
                 .isInstanceOf(BizException.class)
                 .extracting(e -> ((BizException) e).getCode())
                 .isEqualTo(ErrorCode.DOC_INGESTING.getCode());
+        verify(taskService, never()).cleanPreviousChunks(any());
+        verify(docIngestService, never()).beginParse(anyString());
+    }
 
-        when(taskService.hasRunning(DOC_ID)).thenReturn(false);
-        when(kbDocService.hasSourceFile(any())).thenReturn(false);
-        assertThatThrownBy(() -> pipeline.start(DOC_ID))
-                .isInstanceOf(BizException.class)
-                .extracting(e -> ((BizException) e).getCode())
-                .isEqualTo(ErrorCode.DOC_HAS_NO_SOURCE.getCode());
+    @Test
+    void reprocessReservesBeforeCleanupAndDispatch() {
+        when(docIngestService.beginParse(DOC_ID)).thenReturn(new ParseSession.Submitted(JOB_ID));
+        pipeline.reprocess(DOC_ID);
+        var order = inOrder(taskService, docIngestService);
+        order.verify(taskService).create(DOC_ID);
+        order.verify(taskService).cleanPreviousChunks(RUN);
+        order.verify(docIngestService).beginParse(DOC_ID);
+    }
 
-        // 恢复默认，避免影响后续断言（本条只验证两个拒绝分支各自的错误码）
-        when(kbDocService.hasSourceFile(any())).thenReturn(true);
+    @Test
+    void onlyWinnerOfSplitTransitionCanDispatch() {
+        IngestTask scanned = task(IngestStage.PARSE, IngestStatus.RUNNING);
+        scanned.setExternalJobId(JOB_ID);
+        stubScan(List.of(scanned));
+        when(docIngestService.pollParse(JOB_ID)).thenReturn(
+                new DocParseModel.ParseStatus(DocParseModel.ParseState.SUCCESS, 100, "解析完成"));
+        when(taskService.moveToSplit(RUN)).thenReturn(false);
+        pipeline.pollRunning();
+        verify(docIngestService, never()).loadBlocks(anyString(), anyString());
+    }
+
+    @Test
+    void queuedTaskCannotSubmitAfterItsTimeout() {
+        when(taskService.active(RUN, IngestStage.PARSE)).thenReturn(false);
+        pipeline.start(DOC_ID);
+        verify(docIngestService, never()).beginParse(anyString());
+        verify(taskService, never()).fail(any(), any(), anyString(), any());
     }
 
     @Test
@@ -205,8 +222,8 @@ class IngestPipelineTest {
 
         pipeline.pollRunning();
 
-        verify(taskService).updateParseProgress(TASK_ID, 37);
-        verify(taskService, never()).moveToSplit(anyString());
+        verify(taskService).updateParseProgress(RUN, 37);
+        verify(taskService, never()).moveToSplit(any());
     }
 
     @Test
@@ -222,10 +239,9 @@ class IngestPipelineTest {
 
         pipeline.pollRunning();
 
-        // 轮询推一次阶段（让扫描不再挑中它，避免第二段被重复投递），第二段起手再推一次（幂等）
-        verify(taskService, atLeastOnce()).moveToSplit(TASK_ID);
+        verify(taskService).moveToSplit(RUN);
         verify(docIngestService).loadBlocks(DOC_ID, JOB_ID);
-        verify(kbDocService).markDone(DOC_ID, 2);
+        verify(taskService).success(RUN, 2);
     }
 
     @Test
@@ -238,8 +254,7 @@ class IngestPipelineTest {
 
         pipeline.pollRunning();
 
-        verify(taskService).fail(eq(TASK_ID), eq("解析超时（已等待 30 分钟），请重新处理"));
-        verify(kbDocService).markFailed(eq(DOC_ID), anyString(), eq(DocFailType.RETRYABLE));
+        verify(taskService).timeout(eq(running), any(), eq("解析超时（已等待 30 分钟），请重新处理"));
         verify(docIngestService, never()).pollParse(anyString());
     }
 
@@ -265,7 +280,7 @@ class IngestPipelineTest {
 
         pipeline.pollRunning();
 
-        verify(taskService).fail(TASK_ID, "入库中断（服务重启或超时），请重新处理");
+        verify(taskService).timeout(eq(stuck), any(), eq("入库中断（服务重启或超时），请重新处理"));
         verify(docIngestService, never()).pollParse(anyString());
     }
 
@@ -279,7 +294,7 @@ class IngestPipelineTest {
 
         pipeline.pollRunning();
 
-        verify(taskService).fail(TASK_ID, "入库中断（服务重启或超时），请重新处理");
+        verify(taskService).timeout(eq(orphan), any(), eq("入库中断（服务重启或超时），请重新处理"));
     }
 
     @Test
@@ -292,7 +307,7 @@ class IngestPipelineTest {
 
         pipeline.pollRunning();
 
-        verify(taskService, never()).fail(anyString(), anyString());
+        verify(taskService, never()).timeout(any(), any(), anyString());
     }
 
     @Test
@@ -307,14 +322,14 @@ class IngestPipelineTest {
 
         pipeline.pollRunning();
 
-        verify(kbDocService).markFailed(DOC_ID, "文件无法打开，请确认不是加密件或损坏文件", DocFailType.FATAL);
+        verify(taskService).fail(RUN, IngestStage.PARSE, "文件无法打开，请确认不是加密件或损坏文件", DocFailType.FATAL);
     }
 
     // ---------- 桩 ----------
 
     /** 让 splitAndIndex 按给定总数回调 onTotal 与逐批 onProgress，并返回总数 */
     private void stubSplitAndIndex(int chunkTotal) {
-        when(docIngestService.splitAndIndex(eq(DOC_ID), any(), any(), any())).thenAnswer(invocation -> {
+        when(docIngestService.splitAndIndex(eq(DOC_ID), any(), any(), any(), any())).thenAnswer(invocation -> {
             IntConsumer onTotal = invocation.getArgument(2);
             IntConsumer onProgress = invocation.getArgument(3);
             onTotal.accept(chunkTotal);
@@ -343,15 +358,6 @@ class IngestPipelineTest {
         task.setUpdatedAt(null);
         task.setCreatedAt(LocalDateTime.now());
         return task;
-    }
-
-    private KbDoc doc() {
-        KbDoc doc = new KbDoc();
-        doc.setId(DOC_ID);
-        doc.setDeptId("dept-1");
-        doc.setTitle("心血管内科分诊知识");
-        doc.setFileUrl("kb/" + DOC_ID + "/心内科.txt");
-        return doc;
     }
 
     private List<LayoutBlock> blocks() {

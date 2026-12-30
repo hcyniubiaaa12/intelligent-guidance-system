@@ -81,22 +81,31 @@ class ChatSessionActivityAdapterTest {
     }
 
     @Test
-    @DisplayName("空闲扫描：截断时间约为 now-30min，并把行映射成 (sessionId,userId)")
+    @DisplayName("空闲扫描：截断时间约为 now-30min，并传递同一轮的患者消息和截断时间")
     void idleScanPassesCutoffAndMapsRows() {
         LocalDateTime before = LocalDateTime.now();
-        ChatSession row = new ChatSession();
-        row.setId("s1");
-        row.setUserId("u1");
+        var row = new ChatSessionMapper.IdleCandidate("s1", "u1", "m1");
         when(sessionMapper.findIdleSessions(any(), eq(3), eq(50))).thenReturn(List.of(row));
 
         List<IdleSession> sessions = adapter.findIdleSessions(Duration.ofMinutes(30), 3, 50);
 
-        assertThat(sessions).containsExactly(new IdleSession("s1", "u1"));
         ArgumentCaptor<LocalDateTime> cutoff = ArgumentCaptor.forClass(LocalDateTime.class);
         verify(sessionMapper).findIdleSessions(cutoff.capture(), eq(3), eq(50));
         assertThat(cutoff.getValue())
                 .isBetween(before.minusMinutes(30).minusSeconds(5), LocalDateTime.now().minusMinutes(30).plusSeconds(5));
+        assertThat(sessions).containsExactly(new IdleSession("s1", "u1", "m1", cutoff.getValue()));
         // 纯读：扫描不该顺手写任何会话
+        verify(sessionMapper, never()).tryIncrementMemoryExtractCount(anyString(), anyInt());
+    }
+
+    @Test
+    void idleClaimPinsMessageOwnerAndCutoff() {
+        var cutoff = LocalDateTime.now().minusMinutes(30);
+        var idle = new IdleSession(SESSION, "u1", "m1", cutoff);
+        when(sessionMapper.tryClaimIdleExtract(SESSION, "u1", "m1", cutoff, 3)).thenReturn(1, 0);
+        assertThat(adapter.tryClaimIdleExtract(idle, 3)).isTrue();
+        assertThat(adapter.tryClaimIdleExtract(idle, 3)).isFalse();
+        assertThat(adapter.tryClaimIdleExtract(null, 3)).isFalse();
         verify(sessionMapper, never()).tryIncrementMemoryExtractCount(anyString(), anyInt());
     }
 

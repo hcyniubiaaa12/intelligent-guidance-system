@@ -75,7 +75,7 @@ public class MemoryExtractionService {
             return;
         }
         try {
-            extract(event.userId(), event.sessionId(), true);
+            extract(event.userId(), event.sessionId(), null);
         } catch (RuntimeException e) {
             log.warn("记忆对账失败（不影响对话）：sessionId={}｜原因={}", event.sessionId(), e.getMessage());
         }
@@ -87,13 +87,13 @@ public class MemoryExtractionService {
             return;
         }
         try {
-            extract(session.userId(), session.sessionId(), false);
+            extract(session.userId(), session.sessionId(), session);
         } catch (RuntimeException e) {
             log.warn("记忆空闲兜底对账失败：sessionId={}｜原因={}", session.sessionId(), e.getMessage());
         }
     }
 
-    private void extract(String userId, String sessionId, boolean applyPrefilter) {
+    private void extract(String userId, String sessionId, IdleSession idle) {
         if (userId == null || userId.isBlank() || sessionId == null || sessionId.isBlank()) {
             return;
         }
@@ -101,24 +101,33 @@ public class MemoryExtractionService {
         if (turns == null || turns.isEmpty()) {
             return;
         }
-        // 规则级背景收回兜底：不调模型、不占配额，开关关闭时同样执行
-        retractCorrectedBackgrounds(userId, turns);
+        // 正常完成的轮次允许随时纠正旧记忆，即使关闭自动抽取或配额已用尽。
+        if (idle == null) {
+            retractCorrectedBackgrounds(userId, turns);
+        }
 
         if (!memorySettingService.isEnabled(userId)) {
             log.debug("自动记忆已关闭，跳过对账：userId={} sessionId={}", userId, sessionId);
             return;
         }
-        if (applyPrefilter && !shouldExtract(turns)) {
+        if (idle == null && !shouldExtract(turns)) {
             log.debug("规则预筛未命中，跳过对账：sessionId={}", sessionId);
             return;
         }
         int sessionMax = sysConfigService.getInt(SysConfigService.KEY_MEMORY_EXTRACT_SESSION_MAX,
                 SysConfigService.DEFAULT_MEMORY_EXTRACT_SESSION_MAX);
-        if (!sessionActivityPort.tryIncrementExtractCount(sessionId, sessionMax)) {
-            log.info("会话抽取次数已用尽（上限 {} 次），跳过：sessionId={}", sessionMax, sessionId);
+        boolean claimed = idle == null
+                ? sessionActivityPort.tryIncrementExtractCount(sessionId, sessionMax)
+                : sessionActivityPort.tryClaimIdleExtract(idle, sessionMax);
+        if (!claimed) {
+            log.debug("本轮未取得抽取配额，跳过：sessionId={} idle={}", sessionId, idle != null);
             return;
         }
 
+        // 空闲任务可能已过期，先确认没有新发言、暂停或重复申领，再允许任何写入。
+        if (idle != null) {
+            retractCorrectedBackgrounds(userId, turns);
+        }
         String dialogue = dialogueText(turns);
         List<Memory> remembered = rememberedRows(userId);
 
@@ -164,42 +173,47 @@ public class MemoryExtractionService {
             if (row == null || row.getStatus() != MemoryStatus.ACTIVE) {
                 continue;
             }
-            String oldValue = row.getMvalue();
-            int affected;
-            try {
-                var wrapper = Wrappers.<Memory>lambdaUpdate()
-                        .set(Memory::getStatus, MemoryStatus.EXPIRED)
-                        .set(Memory::getValidTo, today)
-                        .set(Memory::getUpdatedAt, now)
-                        .eq(Memory::getId, row.getId())
-                        .eq(Memory::getUserId, userId)
-                        .eq(Memory::getStatus, MemoryStatus.ACTIVE);
-                applyCasGuards(wrapper, oldValue, row.getUpdatedAt());
-                affected = memoryMapper.update(null, wrapper);
-            } catch (RuntimeException e) {
-                log.warn("记忆主动收回失败，跳过本条：userId={} memoryId={}｜原因={}",
-                        userId, row.getId(), e.getMessage());
-                continue;
-            }
-            if (affected <= 0) {
-                log.warn("记忆主动收回 CAS 未命中（可能已失效或并发改值），跳过本条：userId={} memoryId={}",
-                        userId, row.getId());
-                continue;
-            }
-            row.setStatus(MemoryStatus.EXPIRED);
-            row.setValidTo(today);
-            row.setUpdatedAt(now);
-            if (row.getType() != MemoryType.PREFERENCE) {
-                try {
-                    vectorIndexer.delete(row.getId());
-                } catch (RuntimeException e) {
-                    log.warn("记忆收回后删除向量失败（记忆本身已失效）：userId={} memoryId={}｜原因={}",
-                            userId, row.getId(), e.getMessage());
-                }
-            }
-            auditDelete(row.getId(), userId, oldValue);
-            log.info("对账收回旧记忆：userId={} memoryId={} value={}", userId, row.getId(), oldValue);
+            expireIfUnchanged(userId, row, today, now);
         }
+    }
+
+    /** 规则收回与模型收回复用版本校验，避免覆盖患者刚修改的背景或重复删除向量。 */
+    private void expireIfUnchanged(String userId, Memory row, LocalDate today, LocalDateTime now) {
+        String oldValue = row.getMvalue();
+        int affected;
+        try {
+            var wrapper = Wrappers.<Memory>lambdaUpdate()
+                    .set(Memory::getStatus, MemoryStatus.EXPIRED)
+                    .set(Memory::getValidTo, today)
+                    .set(Memory::getUpdatedAt, now)
+                    .eq(Memory::getId, row.getId())
+                    .eq(Memory::getUserId, userId)
+                    .eq(Memory::getStatus, MemoryStatus.ACTIVE);
+            applyCasGuards(wrapper, oldValue, row.getUpdatedAt());
+            affected = memoryMapper.update(null, wrapper);
+        } catch (RuntimeException e) {
+            log.warn("记忆主动收回失败，跳过本条：userId={} memoryId={}｜原因={}",
+                    userId, row.getId(), e.getMessage());
+            return;
+        }
+        if (affected <= 0) {
+            log.warn("记忆主动收回 CAS 未命中（可能已失效或并发改值），跳过本条：userId={} memoryId={}",
+                    userId, row.getId());
+            return;
+        }
+        row.setStatus(MemoryStatus.EXPIRED);
+        row.setValidTo(today);
+        row.setUpdatedAt(now);
+        if (row.getType() != MemoryType.PREFERENCE) {
+            try {
+                vectorIndexer.delete(row.getId());
+            } catch (RuntimeException e) {
+                log.warn("记忆收回后删除向量失败（记忆本身已失效）：userId={} memoryId={}｜原因={}",
+                        userId, row.getId(), e.getMessage());
+            }
+        }
+        auditDelete(row.getId(), userId, oldValue);
+        log.info("对账收回旧记忆：userId={} memoryId={} value={}", userId, row.getId(), oldValue);
     }
 
     // ---------------- 记忆更新（update） ----------------
@@ -233,6 +247,7 @@ public class MemoryExtractionService {
             var wrapper = Wrappers.<Memory>lambdaUpdate()
                     .set(Memory::getMkey, update.key())
                     .set(Memory::getMvalue, update.value())
+                    .set(Memory::getRetrievalText, null)
                     .set(Memory::getSourceQuote, update.quote())
                     .set(Memory::getConfidence, update.confidence())
                     .set(Memory::getObservedAt, now)
@@ -253,6 +268,7 @@ public class MemoryExtractionService {
         }
         row.setMkey(update.key());
         row.setMvalue(update.value());
+        row.setRetrievalText(null);
         row.setSourceQuote(update.quote());
         row.setConfidence(update.confidence());
         row.setObservedAt(now);
@@ -466,14 +482,7 @@ public class MemoryExtractionService {
                 if (row.getMvalue() == null || !MemoryNegation.retracted(message, row.getMvalue())) {
                     continue;
                 }
-                row.setStatus(MemoryStatus.EXPIRED);
-                row.setValidTo(LocalDate.now());
-                memoryMapper.updateById(row);
-                vectorIndexer.delete(row.getId());
-                memoryLogService.append(row.getId(), userId, MemoryOp.DELETE,
-                        row.getMvalue(), null, MemoryActor.EXTRACT);
-                log.info("患者更正了长期背景，已标记失效：userId={} memoryId={} value={}",
-                        userId, row.getId(), row.getMvalue());
+                expireIfUnchanged(userId, row, LocalDate.now(), LocalDateTime.now());
             }
         } catch (RuntimeException e) {
             log.warn("背景更正处理失败（不影响对话）：userId={}｜原因={}", userId, e.getMessage());
@@ -555,7 +564,9 @@ public class MemoryExtractionService {
         memory.setType(type);
         memory.setMkey(key);
         memory.setMvalue(value);
-        memory.setRetrievalText(value);
+        if (type != MemoryType.PREFERENCE) {
+            memory.setRetrievalText(value);
+        }
         memory.setSourceQuote(quote);
         memory.setConfidence(confidence);
         memory.setObservedAt(now);

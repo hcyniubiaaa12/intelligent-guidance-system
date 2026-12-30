@@ -7,10 +7,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 
 /**
- * 可推荐科室 = **启用（{@code enabled=1}）且已有切片（切片数 ≥ 1）**。
+ * 可推荐科室 = **启用（{@code enabled=1}）且至少有一份已完成文档含有效切片**。
  *
  * <p>这是链路 A 的候选科室不变式：候选清单 = 推荐校验白名单，两者必须同源
  * （白名单摆在 prompt 里，模型只能抄）——{@link com.guide.chat.service.ChatService}
@@ -20,7 +20,7 @@ import java.util.Map;
  * （{@code chunk_total=0} 的合法中间态）。这种科室知识库里零内容，模型对它的全部认知来自自身先验、
  * 不来自本项目数据——推荐它天然拿不出任何判断依据。把它留在候选清单里，实测会让模型推荐
  * 一个知识库中根本不存在的科室（2026-10-03 实测：老年医学科，切片为空仍被推荐）。
- * 语料上传后它自动进入候选（无需人工开关）。
+ * 语料入库完成后它自动进入候选（无需人工开关）。
  *
  * <p><b>为什么放在 chat 而不是 kb 的 {@code DeptService}</b>：本类依赖 {@code KbDocService}，
  * 而 {@code KbDocService} 已经注入 {@code DeptService}——若把 {@code listRecommendable()} 加进
@@ -45,9 +45,9 @@ public class RecommendableDepts {
      */
     public Snapshot snapshot() {
         List<Dept> enabled = deptService.listEnabled();
-        Map<String, Long> chunkCounts = kbDocService.countChunksByDept();
+        Set<String> available = kbDocService.deptIdsWithCompletedChunks();
         List<Dept> recommendable = enabled.stream()
-                .filter(dept -> chunkCounts.getOrDefault(dept.getId(), 0L) >= 1)
+                .filter(dept -> available.contains(dept.getId()))
                 .toList();
         return new Snapshot(recommendable, enabled.size());
     }

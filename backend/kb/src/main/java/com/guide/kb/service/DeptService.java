@@ -111,7 +111,7 @@ public class DeptService {
         dept.setLocation(blankToNull(location));
         dept.setIntro(blankToNull(intro));
         dept.setEnabled(enabled ? 1 : 0);
-        deptMapper.updateById(dept);
+        deptMapper.updateDetails(dept);
         return dept;
     }
 

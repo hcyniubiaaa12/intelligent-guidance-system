@@ -9,7 +9,6 @@ import com.guide.common.util.MinioUtil;
 import com.guide.kb.dto.ChunkInput;
 import com.guide.kb.entity.KbDoc;
 import com.guide.kb.entity.KbParentBlock;
-import com.guide.kb.mapper.KbParentBlockMapper;
 import com.guide.kb.parse.DocFormat;
 import com.guide.kb.parse.HtmlLayoutParser;
 import com.guide.kb.parse.LayoutParser;
@@ -62,7 +61,6 @@ public class DocIngestService {
     private final DocParseModel docParseModel;
     private final MinioUtil minioUtil;
     private final SysConfigService sysConfigService;
-    private final KbParentBlockMapper kbParentBlockMapper;
 
     // ---------- 第一段：起手 ----------
 
@@ -126,9 +124,11 @@ public class DocIngestService {
      *
      * @param onTotal    切分完成、开始写入前回调一次：切片总数
      * @param onProgress 每批入库后回调：已写入的切片数
+     * @param lockForWrite 在每批写事务内核对本次运行，已超时或被删除时立即中断
      * @return 切片总数
      */
-    public int splitAndIndex(String docId, List<LayoutBlock> blocks, IntConsumer onTotal, IntConsumer onProgress) {
+    public int splitAndIndex(String docId, List<LayoutBlock> blocks, IntConsumer onTotal,
+                             IntConsumer onProgress, Runnable lockForWrite) {
         KbDoc doc = kbDocService.require(docId);
         SplitParams params = SplitParams.from(sysConfigService);
         DocSplitter.SplitOutput splitOutput = docSplitter.splitWithParents(blocks, params, doc.getTitle());
@@ -136,8 +136,8 @@ public class DocIngestService {
         if (rawChunks.isEmpty()) {
             throw new SplitValidationException("切分结果为空：这份文档没有可用的文字内容，请检查原件");
         }
-        List<ChunkInput> indexed = bindParentBlocks(docId, splitOutput);
-        onTotal.accept(indexed.size());
+        onTotal.accept(rawChunks.size());
+        List<ChunkInput> indexed = bindParentBlocks(docId, splitOutput, lockForWrite);
         int done = 0;
         for (int from = 0; from < indexed.size(); from += INDEX_BATCH_SIZE) {
             // 防线①**每批复查一次**：写入是分批的，中途被删的文档不能再往下写。
@@ -145,7 +145,7 @@ public class DocIngestService {
             // 检索也命中，而文档行已经没了，页面上再也找不到它们，也没地方清理
             requireDocAlive(docId);
             List<ChunkInput> batch = indexed.subList(from, Math.min(from + INDEX_BATCH_SIZE, indexed.size()));
-            chunkIndexService.indexChunks(docId, doc.getDeptId(), batch);
+            chunkIndexService.indexChunks(docId, doc.getDeptId(), batch, lockForWrite);
             done += batch.size();
             onProgress.accept(done);
         }
@@ -156,7 +156,8 @@ public class DocIngestService {
     }
 
     /** 先校验文档仍存在，再落库父块并将生成的主键绑定回对应子块 */
-    private List<ChunkInput> bindParentBlocks(String docId, DocSplitter.SplitOutput splitOutput) {
+    private List<ChunkInput> bindParentBlocks(String docId, DocSplitter.SplitOutput splitOutput,
+                                               Runnable lockForWrite) {
         List<DocSplitter.ParentDraft> parents = splitOutput.parents();
         List<ChunkInput> chunks = splitOutput.chunks();
         if (parents == null || parents.isEmpty()) {
@@ -164,6 +165,7 @@ public class DocIngestService {
         }
         requireDocAlive(docId);
         Map<Integer, String> parentIdBySeq = new HashMap<>(parents.size());
+        List<KbParentBlock> rows = new ArrayList<>(parents.size());
         for (DocSplitter.ParentDraft draft : parents) {
             String parentId = IdWorker.getIdStr();
             KbParentBlock entity = new KbParentBlock();
@@ -173,9 +175,10 @@ public class DocIngestService {
             entity.setTitle(draft.title());
             entity.setContent(draft.content());
             entity.setChildCount(draft.childCount());
-            kbParentBlockMapper.insert(entity);
+            rows.add(entity);
             parentIdBySeq.put(draft.seq(), parentId);
         }
+        kbDocService.saveParentBlocks(rows, lockForWrite);
         List<Integer> parentSeqs = splitOutput.chunkParentSeqs();
         List<ChunkInput> bound = new ArrayList<>(chunks.size());
         for (int i = 0; i < chunks.size(); i++) {

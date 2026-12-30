@@ -42,8 +42,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
@@ -159,6 +161,28 @@ class ChatServiceTest {
     }
 
     @Test
+    @DisplayName("旧链路并发续聊只接收一轮，忙碌请求不插消息、不触发记忆，结束后可再次发送")
+    void legacyTurnRejectsOverlapAndReleasesSessionAfterwards() {
+        String id = "s1234567890";
+        when(sessionMapper.selectById(id)).thenReturn(ongoingSession(2));
+        when(sessionMapper.lockOngoingRound(id)).thenReturn(2);
+        when(ragService.streamAnswer(any(), any(), any())).thenAnswer(invocation -> {
+            chatService.stream("u1", req("重复发送", id));
+            invocation.getArgument(2, Consumer.class).accept(RAW_ASK);
+            return RAW_ASK;
+        }).thenReturn(RAW_INFO);
+
+        chatService.stream("u1", req("胸口闷了两天", id));
+
+        assertEquals(MessageRole.QUESTION, lastMessage().getRole());
+        verify(sessionMapper).incrementAskRound(id);
+        verify(eventPublisher).publishEvent(any(TurnCompletedEvent.class));
+        chatService.stream("u1", req("再问一下流程", id));
+        verify(ragService, times(2)).streamAnswer(any(), any(), any());
+        verify(eventPublisher, times(2)).publishEvent(any(TurnCompletedEvent.class));
+    }
+
+    @Test
     @DisplayName("声明 ASK：落 question 消息、追问轮次 +1、不出结论")
     void askVerdictAdvancesRound() {
         modelReturns(RAW_ASK);
@@ -166,9 +190,8 @@ class ChatServiceTest {
         chatService.stream("u1", req("胸口闷"));
 
         assertEquals(MessageRole.QUESTION, lastMessage().getRole());
-        ArgumentCaptor<ChatSession> session = ArgumentCaptor.forClass(ChatSession.class);
-        verify(sessionMapper).updateById(session.capture());
-        assertEquals(1, session.getValue().getAskRound(), "追问必须推进轮次");
+        verify(sessionMapper).incrementAskRound("s1234567890");
+        verify(sessionMapper, never()).updateById(any(ChatSession.class));
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
     }
 
@@ -182,7 +205,7 @@ class ChatServiceTest {
         ChatMessage saved = lastMessage();
         assertEquals(MessageRole.INFO, saved.getRole());
         assertTrue(saved.getContent().contains("P1 事故必须记录"), "资料回答的正文要完整落库");
-        verify(sessionMapper, never()).updateById(any());
+        verify(sessionMapper, never()).incrementAskRound(any());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
     }
 
@@ -194,7 +217,7 @@ class ChatServiceTest {
         chatService.stream("u1", req("P1事故要记录什么"));
 
         assertEquals(MessageRole.AI, lastMessage().getRole());
-        verify(sessionMapper, never()).updateById(any());
+        verify(sessionMapper, never()).incrementAskRound(any());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
     }
 
@@ -325,7 +348,7 @@ class ChatServiceTest {
         }
 
         // 轮次一次都不许动（动了就会走到 forceConclusion）
-        verify(sessionMapper, never()).updateById(any());
+        verify(sessionMapper, never()).incrementAskRound(any());
         // 更硬的断言：5 轮下来一个结论都不许产生
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
         verify(ragService, never()).retrieve(any());
@@ -345,9 +368,8 @@ class ChatServiceTest {
 
         chatService.stream("u1", req("我不舒服", "s1234567890"));
 
-        ArgumentCaptor<ChatSession> session = ArgumentCaptor.forClass(ChatSession.class);
-        verify(sessionMapper).updateById(session.capture());
-        assertEquals(1, session.getValue().getAskRound());
+        verify(sessionMapper).incrementAskRound("s1234567890");
+        verify(sessionMapper, never()).updateById(any(ChatSession.class));
         assertEquals(TEMPLATE, questions().get(0));
     }
 
@@ -457,9 +479,9 @@ class ChatServiceTest {
 
         chatService.stream("u1", req("P1事故要记录什么", "s1234567890"));
 
-        ArgumentCaptor<ChatSession> captor = ArgumentCaptor.forClass(ChatSession.class);
-        verify(sessionMapper).updateById(captor.capture());
-        assertEquals(0, captor.getValue().getArchived(), "续聊必须把归档标记清掉");
+        verify(sessionMapper).setArchived("s1234567890", "u1", 0);
+        verify(sessionMapper, never()).updateById(any(ChatSession.class));
+        assertEquals(0, archived.getArchived(), "续聊必须把归档标记清掉");
     }
 
     @Test
@@ -683,7 +705,7 @@ class ChatServiceTest {
 
         chatService.stream("u1", req("P1事故要记录什么"));
 
-        verify(agentLoopService, never()).run(anyString(), any(), anyString(), any(), any(), any());
+        verify(agentLoopService, never()).runReserved(any(), any(), anyString(), any(), any(), anyBoolean(), any());
         verify(ragService).streamAnswer(any(), any(), any());
         assertEquals(MessageRole.INFO, lastMessage().getRole());
     }
@@ -695,7 +717,8 @@ class ChatServiceTest {
 
         chatService.stream("u1", req("胸口闷三天，活动后加重"));
 
-        verify(agentLoopService).run(eq("u1"), any(), eq("胸口闷三天，活动后加重"), any(), any(),
+        verify(agentLoopService).runReserved(argThat(turn -> "u1".equals(turn.userId())), any(),
+                eq("胸口闷三天，活动后加重"), any(), any(),
                 eq(false), any());
         verify(ragService, never()).streamAnswer(any(), any(), any());
     }
@@ -707,7 +730,8 @@ class ChatServiceTest {
 
         chatService.stream("u1", req("腰疼好几天了", null, List.of("腰部")));
 
-        verify(agentLoopService).run(eq("u1"), any(), eq("腰疼好几天了"), eq(List.of("腰部")), any(),
+        verify(agentLoopService).runReserved(argThat(turn -> "u1".equals(turn.userId())), any(),
+                eq("腰疼好几天了"), eq(List.of("腰部")), any(),
                 eq(true), any());
     }
 
@@ -720,7 +744,8 @@ class ChatServiceTest {
 
         chatService.stream("u1", req("两天了，一阵一阵", "s1234567890", List.of("腰部")));
 
-        verify(agentLoopService).run(eq("u1"), any(), eq("两天了，一阵一阵"), eq(List.of()), any(),
+        verify(agentLoopService).runReserved(argThat(turn -> "u1".equals(turn.userId())), any(),
+                eq("两天了，一阵一阵"), eq(List.of()), any(),
                 eq(false), any());
     }
 
@@ -751,8 +776,9 @@ class ChatServiceTest {
 
         serviceWithRealRule.stream("u1", req("帮我挂号"));
 
-        verify(agentLoopService).run(eq("u1"), any(), eq("帮我挂号"), eq(List.of()), any(), eq(false), any());
-        verify(sessionMapper, never()).updateById(any());
+        verify(agentLoopService).runReserved(argThat(turn -> "u1".equals(turn.userId())), any(),
+                eq("帮我挂号"), eq(List.of()), any(), eq(false), any());
+        verify(sessionMapper, never()).incrementAskRound(any());
         ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
         verify(messageMapper, times(1)).insert(saved.capture());
         assertEquals(MessageRole.USER, saved.getValue().getRole());

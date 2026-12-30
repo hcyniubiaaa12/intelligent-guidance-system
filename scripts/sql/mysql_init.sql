@@ -1,6 +1,6 @@
 -- ============================================================
 -- 智能导诊系统 MySQL 初始化脚本（管理事实数据）
--- 对应《数据库设计.md》v1.9；库字符集 utf8mb4
+-- 对应《数据库设计.md》v1.10；库字符集 utf8mb4
 -- 公共字段：id varchar(32) 雪花主键 / deleted 逻辑删除 / created_at / updated_at
 -- 枚举字段：一律存英文小写编码值，列宽统一 varchar(32)（见数据库设计 §0）
 -- ============================================================
@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS `user_health_profile` (
     `birth_year`       SMALLINT     NULL COMMENT '出生年（1900–当前年；选填；NULL=未填）',
     `birth_month`      TINYINT      NULL COMMENT '出生月 1–12（选填；填了日必须有月；NULL=未填）',
     `birth_day`        TINYINT      NULL COMMENT '出生日（按当月天数含闰年；选填；不得晚于今天）',
-    `age_range`        VARCHAR(32)  NULL COMMENT '旧年龄段区间：0-3/4-6/7-14/15-44/45-59/60+（只读出生存量，不再写）',
+    `age_range`        VARCHAR(32)  NULL COMMENT '旧年龄段区间：0-3/4-6/7-14/15-44/45-59/60+（缺出生年时只读兜底）',
     `history_tags`     JSON         NULL COMMENT '旧既往病史标签数组（只作迁移与回滚依据，不再写/展示/注入）',
     `history_other`    VARCHAR(512) NULL COMMENT '旧既往病史自由文本（保留不回写）',
     `medication_tags`  JSON         NULL COMMENT '近期用药标签数组',
@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS `user_health_profile` (
     `allergy_other`    VARCHAR(512) NULL COMMENT '过敏史自由文本补充（具体药名等）',
     `surgery_tags`     JSON         NULL COMMENT '近期手术标签数组',
     `surgery_other`    VARCHAR(512) NULL COMMENT '近期手术自由文本补充',
+    `revision`         BIGINT       NOT NULL DEFAULT 1 COMMENT '档案编辑版本，变更时递增',
     `deleted`          TINYINT      NOT NULL DEFAULT 0,
     `created_at`       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at`       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -121,15 +122,16 @@ CREATE TABLE IF NOT EXISTS `chat_session` (
     `user_id`    VARCHAR(32) NOT NULL COMMENT '用户 id',
     `status`     VARCHAR(32) NOT NULL DEFAULT 'ongoing' COMMENT '枚举：ongoing/closed；register_success 即置 closed',
     `ask_round`  INT         NOT NULL DEFAULT 0 COMMENT '追问轮次 0–3',
-    `has_result` TINYINT     NOT NULL DEFAULT 0 COMMENT '0/1 已出导诊结论（新主诉判定双信号之一）',
+    `has_result` TINYINT     NOT NULL DEFAULT 0 COMMENT '0/1 已出导诊结论（仍可续聊）',
     `archived`   TINYINT     NOT NULL DEFAULT 0 COMMENT '0/1 患者把这条会话收进「已归档」（只是收纳，非删除；不参与列表主区，可随时取回）',
     `memory_extract_count` INT NOT NULL DEFAULT 0 COMMENT '本会话已被长期记忆抽取消费的次数（每会话上限 memory.extract.session.max，原子递增）',
+    `memory_idle_message_id` VARCHAR(32) NULL COMMENT '最近一次空闲兜底申领对应的患者消息 id',
     `deleted`    TINYINT     NOT NULL DEFAULT 0,
     `created_at` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     KEY `idx_cs_user` (`user_id`)
-) ENGINE=InnoDB COMMENT='会话表：一条主诉一个会话；同聊天页新输入=开新会话（判定双信号：has_result=1 或 status=closed）';
+) ENGINE=InnoDB COMMENT='会话表：挂号关闭后继续发言才新开会话，出卡和归档不关闭会话';
 
 CREATE TABLE IF NOT EXISTS `chat_message` (
     `id`         VARCHAR(32) NOT NULL,
@@ -171,7 +173,7 @@ CREATE TABLE IF NOT EXISTS `chat_tool_trace` (
     `tool_call_id` VARCHAR(64)  NULL COMMENT '模型返回的 tool_call id',
     `tool_name`    VARCHAR(64)  NOT NULL COMMENT 'rag_search / recent_visits',
     `arguments`    JSON         NULL COMMENT '工具入参',
-    `result`       JSON         NULL COMMENT '工具完整结果（不受当前轮 7k 证据截断影响）',
+    `result`       JSON         NULL COMMENT '工具完整结果（不受本轮主证据与父块预算截断影响）',
     `status`       VARCHAR(32)  NOT NULL COMMENT '枚举：ok / error / budget',
     `error_msg`    VARCHAR(512) NULL,
     `latency_ms`   INT          NULL,
@@ -320,7 +322,6 @@ CREATE TABLE IF NOT EXISTS `user_memory` (
     `source_quote`   VARCHAR(512) NULL COMMENT '患者原话出处',
     `confidence`     DECIMAL(4,3) NULL COMMENT '抽取置信度 0–1',
     `observed_at`    DATETIME     NOT NULL COMMENT '观察时间：这条事实从哪一刻起被记住',
-    `valid_from`     DATE         NULL COMMENT '有效期起（空=无期限）',
     `valid_to`       DATE         NULL COMMENT '有效期止（空=无期限）',
     `status`         VARCHAR(32)  NOT NULL DEFAULT 'active' COMMENT '枚举：active/expired',
     `deleted`        TINYINT      NOT NULL DEFAULT 0,

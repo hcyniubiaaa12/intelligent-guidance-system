@@ -153,7 +153,7 @@ class RegisterDeptLoopTest {
         GuideRecord latest = latestRecord("r-1", 0, null);
         Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -217,7 +217,7 @@ class RegisterDeptLoopTest {
         GuideRecord latest = latestRecord("r-real", 0, null);
         Dept resp = dept("d-resp", "呼吸内科", "门诊楼 3 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-resp")).thenReturn(resp);
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -266,7 +266,7 @@ class RegisterDeptLoopTest {
         GuideRecord latest = latestRecord("r-alert", 0, evidence);
         Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -323,7 +323,7 @@ class RegisterDeptLoopTest {
         ChatToolTraceMapper localTraceMapper = mock(ChatToolTraceMapper.class);
 
         ChatSession session = session();
-        when(localSessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(localSessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(localRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         if (dept != null) {
             when(localDeptService.getById(dept.getId())).thenReturn(dept);
@@ -383,7 +383,7 @@ class RegisterDeptLoopTest {
     void rejectsWriteToolAndShortCircuitsWhenRemainingHardTimeoutBelowThreshold() {
         ChatSession session = session();
         GuideRecord latest = latestRecord("r-1", 0, null);
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
 
         FakeModel model = new FakeModel();
@@ -439,7 +439,7 @@ class RegisterDeptLoopTest {
         GuideRecord latest = latestRecord("r-dup", 0, null);
         Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -499,7 +499,7 @@ class RegisterDeptLoopTest {
         GuideRecord latest = latestRecord("r-m1", 0, null);
         Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -537,7 +537,7 @@ class RegisterDeptLoopTest {
         Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
         Dept resp = dept("d-resp", "呼吸内科", "门诊楼 3 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(deptService.getById("d-resp")).thenReturn(resp);
@@ -591,7 +591,7 @@ class RegisterDeptLoopTest {
         GuideRecord latest = latestRecord("r-ex", 0, evidence);
         Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -642,7 +642,7 @@ class RegisterDeptLoopTest {
         GuideRecord latest = latestRecord("r-to", 0, null);
         Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -685,7 +685,7 @@ class RegisterDeptLoopTest {
             ChatSession session = session();
             GuideRecord latest = latestRecord("r-blank", 0, null);
             Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
-            when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+            when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
             when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
             when(deptService.getById("d-cardio")).thenReturn(cardio);
             when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -717,7 +717,7 @@ class RegisterDeptLoopTest {
             ChatSession session = session();
             GuideRecord latest = latestRecord("r-badjson", 0, null);
             Dept cardio = dept("d-cardio", "心血管内科", null, 1);
-            when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+            when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
             when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
             when(deptService.getById("d-cardio")).thenReturn(cardio);
             when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -762,7 +762,7 @@ class RegisterDeptLoopTest {
         GuideRecord latest = latestRecord("r-mr", 0, null);
         Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -808,7 +808,7 @@ class RegisterDeptLoopTest {
         GuideRecord latest = latestRecord("r-rec", 0, null);
         Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
@@ -850,7 +850,7 @@ class RegisterDeptLoopTest {
         GuideRecord latest = latestRecord("r-trace-fail", 0, null);
         Dept cardio = dept("d-cardio", "心血管内科", "门诊楼 2 层", 1);
 
-        when(sessionMapper.selectById(SESSION_ID)).thenReturn(session);
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenReturn(session);
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latest);
         when(deptService.getById("d-cardio")).thenReturn(cardio);
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);

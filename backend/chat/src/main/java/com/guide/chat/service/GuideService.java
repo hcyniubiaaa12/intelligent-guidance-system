@@ -32,6 +32,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,7 +44,7 @@ import java.util.stream.IntStream;
 
 /**
  * 导诊记录服务（链路 A 第 ⑥⑦ 步 + 链路 C 前半的挂号确认）。
- * 职责：科室校验（只接受可推荐科室：启用且有切片）→ 导诊记录落库（rec_top3 / evidence 只写快照）→
+ * 职责：科室校验（只接受启用且有已完成文档切片的科室）→ 导诊记录落库（rec_top3 / evidence 只写快照）→
  * 挂号确认时同事务写入 actual_dept 与 top1_hit / top3_hit 并置会话 closed。
  * 历史不回改：结论一旦落库即为事实，回流只前向修正知识库。
  */
@@ -122,7 +123,7 @@ public class GuideService {
                                      String rawOutput, ProfileSnapshot profile,
                                      List<AgentTraceNode> agentTrace,
                                      List<ChunkHit> alertChunks) {
-        // 校验白名单 = 可推荐科室（启用且有切片），与 ChatService 的候选清单同源：
+        // 校验白名单 = 可推荐科室（启用且有已完成文档切片），与 ChatService 的候选清单同源：
         // 模型能推荐的 ⇔ 能通过校验的。零切片科室即便被模型写出也会在此被过滤。
         Map<String, Dept> byName = new LinkedHashMap<>();
         for (Dept dept : recommendableDepts.list()) {
@@ -147,7 +148,7 @@ public class GuideService {
         if (kept.isEmpty()) {
             // 全被拦：取检索片段的所属科室兜底，走低置信度分流（进盲区榜）
             fallback = true;
-            Dept dept = fallbackDept(context, deptService.listEnabled());
+            Dept dept = fallbackDept(context, byName.values());
             if (dept == null) {
                 throw new BizException(ErrorCode.RAG_EMPTY, "知识库暂无可用科室内容");
             }
@@ -170,9 +171,13 @@ public class GuideService {
         record.setRecTop3(top3Json(kept));
         record.setLowConfidence(lowConfidence ? 1 : 0);
         record.setEvidence(evidenceJson(context, answer, rawOutput, profile, alerts, agentTrace));
+        // 生成期间患者可能在另一页挂了号。先锁会话，再写记录，锁顺序与挂号一致。
+        if (sessionMapper.lockOngoingRound(session.getId()) == null) {
+            throw new BizException(ErrorCode.SESSION_CLOSED);
+        }
         guideRecordMapper.insert(record);
 
-        // 出卡即归零追问预算，并标记"这条会话已经出过结论"（同一次 updateById，两个事实一起落）。
+        // 出卡即归零追问预算，并标记"这条会话已经出过结论"。连续出卡时这两列可以不变。
         //
         // ask_round 的语义由此重定义为「**距最近一张结论卡，已追问几轮**」：
         // 出卡归零之后，结论后继续追问时日志里的"追问轮次 1/N"读起来就是"这张卡之后问了几轮"，
@@ -183,7 +188,7 @@ public class GuideService {
         // （误判会让声明被重新采纳、模板追问回来）。两处是咬合的。
         session.setHasResult(1);
         session.setAskRound(0);
-        sessionMapper.updateById(session);
+        sessionMapper.markConclusion(session.getId());
 
         log.info("结论落库：recordId={} 科室={} 置信度={} 低置信度={}（阈值 {}）Top3={} 条 证据片段={} 条",
                 record.getId(), kept.get(0).dept().getName(), confidence, lowConfidence, threshold,
@@ -436,7 +441,8 @@ public class GuideService {
         if (isBlank(userId) || isBlank(sessionId)) {
             return AgentRegisterResult.rejected("SESSION_NOT_FOUND", "无法确定当前患者或会话，暂不能办理代挂");
         }
-        ChatSession session = sessionMapper.selectById(sessionId);
+        // 首次读就锁定会话，避免先建立旧快照，再等待并发出卡提交后仍按旧卡代挂。
+        ChatSession session = sessionMapper.lockForAgentRegister(sessionId, userId);
         if (session == null || !userId.equals(session.getUserId())) {
             return AgentRegisterResult.rejected("SESSION_NOT_FOUND", "当前会话不存在或无权操作，暂不能办理代挂");
         }
@@ -594,15 +600,16 @@ public class GuideService {
         }
     }
 
-    /** 检索片段所属科室兜底（取第一个启用科室；片段科室可能已停用） */
-    private Dept fallbackDept(RagContext context, List<Dept> enabledDepts) {
+    /** 优先取检索片段的所属科室，兜底也只从本轮校验通过的科室范围中选择。 */
+    private Dept fallbackDept(RagContext context, Collection<Dept> available) {
         for (ChunkHit chunk : context.chunks()) {
-            Dept dept = deptService.getById(chunk.deptId());
-            if (dept != null && dept.getEnabled() != null && dept.getEnabled() == 1) {
-                return dept;
+            for (Dept dept : available) {
+                if (dept.getId().equals(chunk.deptId())) {
+                    return dept;
+                }
             }
         }
-        return enabledDepts.isEmpty() ? null : enabledDepts.get(0);
+        return available.stream().findFirst().orElse(null);
     }
 
     /** Top3 快照（含 deptId：看板排序精度聚合与 top3_hit 比对都依赖它） */

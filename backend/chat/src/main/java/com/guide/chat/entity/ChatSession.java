@@ -46,6 +46,9 @@ public class ChatSession extends BaseEntity {
      */
     private Integer memoryExtractCount;
 
+    /** 最后一次已申领空闲抽取的患者消息。新发言才允许再次兜底。 */
+    private String memoryIdleMessageId;
+
     /**
      * 是否可续聊：**只看 status==ONGOING**（挂号置 CLOSED 是唯一的结束信号）。
      *

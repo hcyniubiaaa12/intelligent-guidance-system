@@ -7,7 +7,6 @@ import com.guide.auth.service.SysConfigService;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.exception.BizException;
 import com.guide.common.model.LayoutBlock;
-import com.guide.kb.entity.KbDoc;
 import com.guide.kb.enums.DocFailType;
 import com.guide.kb.parse.ParseSession;
 import com.guide.kb.service.DocIngestService;
@@ -23,7 +22,6 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.function.IntConsumer;
 
 /**
  * 入库流水线的**两段式编排**：解析是外部服务、一份件可能几分钟，不能让线程池干等。
@@ -71,16 +69,25 @@ public class IngestPipeline {
      * @return taskId（上传接口立刻返回它，前端据此轮询进度）
      */
     public String start(String docId) {
-        KbDoc doc = kbDocService.require(docId);
-        if (!kbDocService.hasSourceFile(doc)) {
-            throw new BizException(ErrorCode.DOC_HAS_NO_SOURCE);
+        return start(docId, false);
+    }
+
+    public String reprocess(String docId) {
+        return start(docId, true);
+    }
+
+    private String start(String docId, boolean reprocess) {
+        IngestRun run = IngestRun.of(taskService.create(docId));
+        if (reprocess) {
+            try {
+                taskService.cleanPreviousChunks(run);
+            } catch (RuntimeException e) {
+                fail(run, IngestStage.PARSE, reasonOf(e), failTypeOf(e));
+                throw e;
+            }
         }
-        if (taskService.hasRunning(docId)) {
-            throw new BizException(ErrorCode.DOC_INGESTING);
-        }
-        IngestTask task = taskService.create(docId);
-        dispatchSubmit(IngestRun.of(task));
-        return task.getId();
+        dispatchSubmit(run);
+        return run.taskId();
     }
 
     // ---------- 第一段：提交 ----------
@@ -91,24 +98,28 @@ public class IngestPipeline {
             executor.execute(() -> submitStage(run));
         } catch (RuntimeException e) {
             log.warn("入库线程池拒绝新任务：{} {}", run, e.getMessage());
-            fail(run, "当前入库任务过多，请稍后重新处理", DocFailType.RETRYABLE);
+            fail(run, IngestStage.PARSE, "当前入库任务过多，请稍后重新处理", DocFailType.RETRYABLE);
         }
     }
 
     private void submitStage(IngestRun run) {
         try {
-            // 防线①的早退：文档在处理中被删了就不必再解析（那次解析是按量计费的）
+            if (!taskService.active(run, IngestStage.PARSE)) {
+                return;
+            }
             requireDocAlive(run.docId());
             ParseSession session = docIngestService.beginParse(run.docId());
             if (session instanceof ParseSession.Submitted submitted) {
-                taskService.markSubmitted(run.taskId(), submitted.jobId());
-                log.info("解析已提交，等待轮询：{} jobId={}", run, submitted.jobId());
+                if (taskService.markSubmitted(run, submitted.jobId())) {
+                    log.info("解析已提交，等待轮询：{} jobId={}", run, submitted.jobId());
+                }
                 return;
             }
-            // 本地格式解析是瞬时的：块已在手上，直接进第二段（这一段自己会推进阶段）
-            resumeStage(run, ((ParseSession.Parsed) session).blocks());
+            if (taskService.moveToSplit(run)) {
+                resumeStage(run, ((ParseSession.Parsed) session).blocks());
+            }
         } catch (Exception e) {
-            fail(run, reasonOf(e), failTypeOf(e));
+            fail(run, IngestStage.PARSE, reasonOf(e), failTypeOf(e));
         }
     }
 
@@ -137,9 +148,10 @@ public class IngestPipeline {
                 if (task.getStage() == IngestStage.PARSE && StringUtils.hasText(task.getExternalJobId())) {
                     pollOne(task, run, interval, timeoutMinutes);
                 } else if (isStale(task, timeoutMinutes)) {
-                    log.warn("任务长时间无进展，判定中断：taskId={} stage={} jobId={}",
-                            run.taskId(), task.getStage(), task.getExternalJobId());
-                    fail(run, "入库中断（服务重启或超时），请重新处理", DocFailType.RETRYABLE);
+                    if (taskService.timeout(task, IngestTaskService.staleBefore(timeoutMinutes),
+                            "入库中断（服务重启或超时），请重新处理")) {
+                        log.warn("任务长时间无进展，判定中断：{} stage={}", run, task.getStage());
+                    }
                 }
             } catch (Exception e) {
                 // 单次轮询失败（网络抖动这类）不判死：只记一条，下一轮再来。
@@ -155,23 +167,24 @@ public class IngestPipeline {
             return;
         }
         if (isTimedOut(task, timeoutMinutes)) {
-            log.warn("解析超时：{} jobId={} 已等 {} 分钟", run, task.getExternalJobId(), timeoutMinutes);
-            fail(run, "解析超时（已等待 " + timeoutMinutes + " 分钟），请重新处理", DocFailType.RETRYABLE);
+            if (taskService.timeout(task, IngestTaskService.staleBefore(timeoutMinutes),
+                    "解析超时（已等待 " + timeoutMinutes + " 分钟），请重新处理")) {
+                log.warn("解析超时：{} jobId={} 已等 {} 分钟", run, task.getExternalJobId(), timeoutMinutes);
+            }
             return;
         }
         DocParseModel.ParseStatus status = docIngestService.pollParse(task.getExternalJobId());
         if (status.running()) {
-            taskService.updateParseProgress(run.taskId(), status.processing());
+            taskService.updateParseProgress(run, status.processing());
             return;
         }
         if (status.failed()) {
             // 失败分类由解析层给：加密件/损坏件是**输入问题**（fatal，重跑也没用），
             // 服务端抖动是依赖问题（retryable）。这里不再一律当 retryable
-            fail(run, status.message(), failTypeOf(status.failureKind()));
+            fail(run, IngestStage.PARSE, status.message(), failTypeOf(status.failureKind()));
             return;
         }
-        if (status.succeeded()) {
-            taskService.moveToSplit(run.taskId());
+        if (status.succeeded() && taskService.moveToSplit(run)) {
             // 第二段投回线程池：读结果（读接口，不重复计费）→ 切分 → 入库
             dispatchResume(run);
         }
@@ -201,7 +214,7 @@ public class IngestPipeline {
             executor.execute(() -> resumeStage(run, null));
         } catch (RuntimeException e) {
             log.warn("入库线程池拒绝续跑：{} {}", run, e.getMessage());
-            fail(run, "当前入库任务过多，请稍后重新处理", DocFailType.RETRYABLE);
+            fail(run, IngestStage.SPLIT, "当前入库任务过多，请稍后重新处理", DocFailType.RETRYABLE);
         }
     }
 
@@ -212,31 +225,30 @@ public class IngestPipeline {
      * 所以这一段是**可重入的**：只依赖 docId 与任务号。
      */
     private void resumeStage(IngestRun run, List<LayoutBlock> blocks) {
+        WriteProgress progress = new WriteProgress();
         try {
-            // 防线①：投回线程池后可能已经排在队列里一会儿了，写库前再确认一次文档还在
+            if (!taskService.active(run, IngestStage.SPLIT)) {
+                return;
+            }
             requireDocAlive(run.docId());
             List<LayoutBlock> ready = blocks != null ? blocks
                     : docIngestService.loadBlocks(run.docId(), jobIdOf(run));
-            taskService.moveToSplit(run.taskId());
 
-            // 切片总数要等切完才知道，所以「写入 x / 共 y」的 y 由 onTotal 给，不推算
-            WriteProgress progress = new WriteProgress();
             docIngestService.splitAndIndex(run.docId(), ready,
                     total -> {
+                        taskService.startEmbed(run, total);
                         progress.total = total;
-                        taskService.startEmbed(run.taskId(), total);
-                        kbDocService.markChunkProgress(run.docId(), total, 0);
                     },
-                    done -> {
-                        taskService.updateEmbedProgress(run.taskId(), done);
-                        kbDocService.markChunkProgress(run.docId(), progress.total, done);
-                    });
+                    done -> taskService.updateEmbedProgress(run, progress.total, done),
+                    () -> taskService.lockForBatch(run));
 
-            taskService.success(run.taskId());
-            kbDocService.markDone(run.docId(), progress.total);
-            log.info("文档入库完成：docId={} 切片 {} 条", run.docId(), progress.total);
+            if (taskService.success(run, progress.total)) {
+                log.info("文档入库完成：docId={} 切片 {} 条", run.docId(), progress.total);
+            }
+        } catch (IngestTaskService.RunStopped stopped) {
+            log.info("任务已终止，停止写入：{}", run);
         } catch (Exception e) {
-            fail(run, reasonOf(e), failTypeOf(e));
+            fail(run, progress.total > 0 ? IngestStage.EMBED : IngestStage.SPLIT, reasonOf(e), failTypeOf(e));
         }
     }
 
@@ -249,14 +261,9 @@ public class IngestPipeline {
      * <p>分类判据压成一句「再跑一次可能就好了」；偏向可重试——判成 fatal 会把文档
      * 卡死在只能删了重传的死路上，而「重新处理」本来就是给人用的决策入口。
      */
-    private void fail(IngestRun run, String reason, DocFailType failType) {
-        log.warn("入库失败：{} 类型={} 原因={}", run, failType, reason);
-        taskService.fail(run.taskId(), reason);
-        try {
-            kbDocService.markFailed(run.docId(), reason, failType);
-        } catch (RuntimeException e) {
-            // 文档被删掉了（失败本就可能因此而来），标记失败失败不算新问题
-            log.warn("标记文档失败状态时出错（文档可能已删除）：docId={} {}", run.docId(), e.getMessage());
+    private void fail(IngestRun run, IngestStage stage, String reason, DocFailType failType) {
+        if (taskService.fail(run, stage, reason, failType)) {
+            log.warn("入库失败：{} 阶段={} 类型={} 原因={}", run, stage, failType, reason);
         }
     }
 
@@ -304,24 +311,6 @@ public class IngestPipeline {
     private String jobIdOf(IngestRun run) {
         IngestTask task = taskService.require(run.taskId());
         return task.getExternalJobId();
-    }
-
-    /**
-     * 一次运行的标识：任务号 + 文档 id。
-     *
-     * <p>这两个值从建任务到收敛全程成对出现（提交、轮询、续跑、失败留痕都要它们），
-     * 绑成一个类型，免得每个方法都摊开传两个 String——同型参数多了迟早会串位。
-     */
-    private record IngestRun(String taskId, String docId) {
-
-        static IngestRun of(IngestTask task) {
-            return new IngestRun(task.getId(), task.getDocId());
-        }
-
-        @Override
-        public String toString() {
-            return "taskId=" + taskId + " docId=" + docId;
-        }
     }
 
     /**

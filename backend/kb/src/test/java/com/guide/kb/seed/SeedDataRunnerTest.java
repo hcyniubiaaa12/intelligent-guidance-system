@@ -1,5 +1,7 @@
 package com.guide.kb.seed;
 
+import com.guide.common.api.ErrorCode;
+import com.guide.common.exception.BizException;
 import com.guide.common.util.EsChunkUtil;
 import com.guide.kb.dto.ChunkInput;
 import com.guide.kb.entity.Dept;
@@ -11,10 +13,17 @@ import com.guide.kb.service.DeptService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -41,7 +50,7 @@ class SeedDataRunnerTest {
     private final DeptService deptService = mock(DeptService.class);
 
     private final SeedDataRunner runner = new SeedDataRunner(deptMapper, kbDocMapper,
-            chunkIndexService, esChunkUtil, deptService);
+            chunkIndexService, esChunkUtil, deptService, TransactionOperations.withoutTransaction());
 
     @Test
     @DisplayName("科室表非空但缺新科室：只有缺失的那个被补建并建文档（整表判存在会把它漏掉）")
@@ -96,6 +105,25 @@ class SeedDataRunnerTest {
         verify(chunkIndexService, times(SeedCorpus.DEPTS.size())).indexChunks(any(), any(), captor.capture());
         long nonEmpty = captor.getAllValues().stream().filter(l -> !l.isEmpty()).count();
         assertThat(nonEmpty).isEqualTo(7);
+    }
+
+    @Test
+    void failedIndexRollsBackOnlyTheAffectedDepartmentAndItsDocument() throws SQLException {
+        DataSource source = mock(DataSource.class);
+        Connection first = mock(Connection.class);
+        Connection second = mock(Connection.class);
+        when(source.getConnection()).thenReturn(first, second);
+        var transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
+        var loader = new SeedDataRunner(deptMapper, kbDocMapper, chunkIndexService, esChunkUtil, deptService, transactions);
+        when(chunkIndexService.indexChunks(any(), any(), anyList())).thenReturn(List.of())
+                .thenThrow(new BizException(ErrorCode.CHUNK_INDEX_WRITE_FAILED));
+
+        assertThatThrownBy(() -> loader.run(null)).isInstanceOf(BizException.class);
+
+        verify(first).commit();
+        verify(second).rollback();
+        verify(second, never()).commit();
+        verify(kbDocMapper, times(2)).insert(any(KbDoc.class));
     }
 
     private Dept dept(String name) {

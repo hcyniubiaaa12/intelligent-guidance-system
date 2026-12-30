@@ -35,11 +35,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import org.mockito.ArgumentCaptor;
 
 /**
  * 就诊记录回放单测：按天分组与排序、用户问题编号、结论卡从快照重建、越权防护。
@@ -236,9 +234,8 @@ class RecordServiceTest {
 
         service.setArchived(ME, "s1", true);
 
-        ArgumentCaptor<ChatSession> captor = ArgumentCaptor.forClass(ChatSession.class);
-        verify(sessionMapper).updateById(captor.capture());
-        assertEquals(1, captor.getValue().getArchived());
+        verify(sessionMapper).setArchived("s1", ME, 1);
+        verify(sessionMapper, never()).updateById(any(ChatSession.class));
     }
 
     @Test
@@ -252,7 +249,8 @@ class RecordServiceTest {
         service.setArchived(ME, "s1", false);
 
         // 第一次是"从 0 到 1"的重复请求、第二次才真正落库——只允许写一次
-        verify(sessionMapper, times(1)).updateById(any());
+        verify(sessionMapper, never()).setArchived("s1", ME, 1);
+        verify(sessionMapper).setArchived("s1", ME, 0);
     }
 
     @Test
@@ -261,6 +259,7 @@ class RecordServiceTest {
         when(sessionMapper.selectById("s9")).thenReturn(session("s9", OTHER, at(20, 9, 0), SessionStatus.CLOSED, 0));
 
         assertThrows(BizException.class, () -> service.setArchived(ME, "s9", true));
+        verify(sessionMapper, never()).setArchived("s9", ME, 1);
         verify(sessionMapper, never()).updateById(any());
     }
 

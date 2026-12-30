@@ -163,7 +163,7 @@ class AgentCheckpointLoopTest {
             checkpointStore.put(cp.getId(), cp);
             return 1;
         });
-        when(checkpointMapper.updateById(any(ChatCheckpoint.class))).thenAnswer(inv -> {
+        when(checkpointMapper.pauseResuming(any(ChatCheckpoint.class))).thenAnswer(inv -> {
             ChatCheckpoint cp = inv.getArgument(0);
             checkpointStore.put(cp.getId(), cp);
             return 1;
@@ -487,7 +487,7 @@ class AgentCheckpointLoopTest {
         latestCard.setRecTop3("[{\"dept\":\"心血管内科\",\"confidence\":0.9}]");
         latestCard.setEvidence("{\"alerts\":[{\"level\":\"hard\",\"text\":\"患者对阿司匹林过敏\"}]}");
         when(guideRecordMapper.findLatestBySessionId(SESSION_ID)).thenReturn(latestCard);
-        when(sessionMapper.selectById(SESSION_ID)).thenAnswer(inv -> ongoingSession());
+        when(sessionMapper.lockForAgentRegister(SESSION_ID, USER_ID)).thenAnswer(inv -> ongoingSession());
         when(sessionMapper.tryCloseOngoing(SESSION_ID)).thenReturn(1);
         when(guideRecordMapper.tryConfirmRegister(anyString(), anyString(), anyInt(), anyInt(), anyString()))
                 .thenReturn(1);

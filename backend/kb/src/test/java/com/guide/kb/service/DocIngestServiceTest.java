@@ -8,7 +8,6 @@ import com.guide.common.util.MinioUtil;
 import com.guide.kb.dto.ChunkInput;
 import com.guide.kb.entity.KbDoc;
 import com.guide.kb.entity.KbParentBlock;
-import com.guide.kb.mapper.KbParentBlockMapper;
 import com.guide.kb.parse.HtmlLayoutParser;
 import com.guide.kb.parse.PlainTextLayoutParser;
 import com.guide.kb.split.DocSplitter;
@@ -50,11 +49,10 @@ class DocIngestServiceTest {
     private final DocParseModel docParseModel = mock(DocParseModel.class);
     private final MinioUtil minioUtil = mock(MinioUtil.class);
     private final SysConfigService sysConfigService = mock(SysConfigService.class);
-    private final KbParentBlockMapper kbParentBlockMapper = mock(KbParentBlockMapper.class);
+    private final Runnable lockForWrite = mock(Runnable.class);
 
     private final DocIngestService service = new DocIngestService(kbDocService, docSplitter, chunkIndexService,
-            plainTextLayoutParser, htmlLayoutParser, docParseModel, minioUtil, sysConfigService,
-            kbParentBlockMapper);
+            plainTextLayoutParser, htmlLayoutParser, docParseModel, minioUtil, sysConfigService);
 
     @BeforeEach
     void setUp() {
@@ -72,14 +70,14 @@ class DocIngestServiceTest {
 
         assertThatThrownBy(() -> service.splitAndIndex(DOC_ID, blocks(), total -> {
         }, done -> {
-        }))
+        }, lockForWrite))
                 .isInstanceOf(BizException.class)
                 .hasMessage("文档已删除")
                 .extracting(e -> ((BizException) e).getCode())
                 .isEqualTo(ErrorCode.DOC_NOT_FOUND.getCode());
 
         ArgumentCaptor<List<ChunkInput>> written = ArgumentCaptor.forClass(List.class);
-        verify(chunkIndexService, times(1)).indexChunks(eq(DOC_ID), anyString(), written.capture());
+        verify(chunkIndexService, times(1)).indexChunks(eq(DOC_ID), anyString(), written.capture(), eq(lockForWrite));
         assertThat(written.getValue()).hasSize(20);
     }
 
@@ -91,12 +89,12 @@ class DocIngestServiceTest {
         List<Integer> totals = new ArrayList<>();
         List<Integer> progress = new ArrayList<>();
 
-        int total = service.splitAndIndex(DOC_ID, blocks(), totals::add, progress::add);
+        int total = service.splitAndIndex(DOC_ID, blocks(), totals::add, progress::add, lockForWrite);
 
         assertThat(total).isEqualTo(25);
         assertThat(totals).containsExactly(25);
         assertThat(progress).containsExactly(20, 25);
-        verify(chunkIndexService, times(2)).indexChunks(eq(DOC_ID), anyString(), any());
+        verify(chunkIndexService, times(2)).indexChunks(eq(DOC_ID), anyString(), any(), eq(lockForWrite));
     }
 
     @Test
@@ -113,17 +111,17 @@ class DocIngestServiceTest {
                 .thenReturn(new DocSplitter.SplitOutput(parents, splitChunks, parentSeqs));
         when(kbDocService.exists(DOC_ID)).thenReturn(true);
 
-        service.splitAndIndex(DOC_ID, blocks(), t -> {}, d -> {});
+        service.splitAndIndex(DOC_ID, blocks(), t -> {}, d -> {}, lockForWrite);
 
-        ArgumentCaptor<KbParentBlock> parentCaptor = ArgumentCaptor.forClass(KbParentBlock.class);
-        verify(kbParentBlockMapper).insert(parentCaptor.capture());
-        KbParentBlock savedParent = parentCaptor.getValue();
+        ArgumentCaptor<List<KbParentBlock>> parentCaptor = ArgumentCaptor.forClass(List.class);
+        verify(kbDocService).saveParentBlocks(parentCaptor.capture(), eq(lockForWrite));
+        KbParentBlock savedParent = parentCaptor.getValue().get(0);
         assertThat(savedParent.getId()).isNotBlank();
         assertThat(savedParent.getDocId()).isEqualTo(DOC_ID);
         assertThat(savedParent.getChildCount()).isEqualTo(2);
 
         ArgumentCaptor<List<ChunkInput>> written = ArgumentCaptor.forClass(List.class);
-        verify(chunkIndexService).indexChunks(eq(DOC_ID), anyString(), written.capture());
+        verify(chunkIndexService).indexChunks(eq(DOC_ID), anyString(), written.capture(), eq(lockForWrite));
         List<ChunkInput> persisted = written.getValue();
         assertThat(persisted.get(0).parentId()).isNull();
         assertThat(persisted.get(1).parentId()).isEqualTo(savedParent.getId());

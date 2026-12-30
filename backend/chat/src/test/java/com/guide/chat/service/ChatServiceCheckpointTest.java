@@ -167,7 +167,7 @@ class ChatServiceCheckpointTest {
             checkpointStore.put(cp.getId(), cp);
             return 1;
         });
-        when(checkpointMapper.updateById(any(ChatCheckpoint.class))).thenAnswer(inv -> {
+        when(checkpointMapper.pauseResuming(any(ChatCheckpoint.class))).thenAnswer(inv -> {
             ChatCheckpoint cp = inv.getArgument(0);
             checkpointStore.put(cp.getId(), cp);
             return 1;
@@ -241,6 +241,28 @@ class ChatServiceCheckpointTest {
         chatService = new ChatService(sessionMapper, messageMapper, guideService, sensitiveGuard,
                 realRule, deptService, sysConfigService, executor, eventPublisher,
                 legacyPipeline, agentLoopService, props, turnSupport, activeTurnRegistry, checkpointService);
+    }
+
+    @Test
+    @DisplayName("Agent 正在回答时拒绝另一页的新消息与模板追问，不留孤立发言，原轮仍可暂停")
+    void busyTurnRejectsInputBeforeMessageInsertAndRuleGate() {
+        ChatSession archived = sessionMapper.selectById(SESSION_ID);
+        archived.setArchived(1);
+        ActiveTurnRegistry.ActiveTurn active = activeTurnRegistry.register(SESSION_ID, USER_ID);
+        try {
+            chatService.stream(USER_ID, req("另一个窗口补充头痛已经两天了", SESSION_ID));
+            chatService.stream(USER_ID, req("嗯", SESSION_ID));
+
+            assertThat(messageStore).isEmpty();
+            verify(sessionMapper, never()).setArchived(SESSION_ID, USER_ID, 0);
+            assertEquals(1, archived.getArchived());
+            assertEquals(0, scriptedModel.callCount);
+            verify(eventPublisher, never()).publishEvent(any());
+            assertTrue(chatService.pause(USER_ID, SESSION_ID));
+            assertTrue(active.cancelToken().isCancelled());
+        } finally {
+            activeTurnRegistry.unregister(SESSION_ID, active.turnId());
+        }
     }
 
     @Test
@@ -402,7 +424,7 @@ class ChatServiceCheckpointTest {
     }
 
     @Test
-    @DisplayName("恢复期间并发忙或异常中断：将 resuming 状态安全退回 paused，防止断点卡死")
+    @DisplayName("忙碌时不领取断点，恢复中异常则退回 paused 并释放会话")
     void resumeFailureReleasesResumingCheckpointBackToPaused() {
         ChatMessage userMsg = new ChatMessage();
         userMsg.setId("m-orig");
@@ -425,9 +447,22 @@ class ChatServiceCheckpointTest {
         try {
             chatService.stream(USER_ID, req("继续", SESSION_ID));
             assertEquals(CheckpointStatus.PAUSED, cp.getStatus());
+            verify(checkpointMapper, never()).tryTransitionStatus(anyString(), anyString(), anyString(), anyString());
         } finally {
             activeTurnRegistry.unregister(SESSION_ID, busyTurn.turnId());
         }
+
+        when(messageMapper.selectById("m-orig")).thenAnswer(invocation -> {
+            assertEquals(CheckpointStatus.RESUMING, cp.getStatus());
+            assertFalse(chatService.pause(USER_ID, SESSION_ID));
+            throw new IllegalStateException("模拟恢复上下文失败");
+        });
+        chatService.stream(USER_ID, req("继续", SESSION_ID));
+
+        verify(checkpointMapper).tryTransitionStatus("cp-busy", SESSION_ID, "resuming", "paused");
+        assertEquals(CheckpointStatus.PAUSED, cp.getStatus());
+        assertFalse(chatService.pause(USER_ID, SESSION_ID));
+        assertEquals(1, messageStore.size());
     }
 
     private ChatDTO.MessageReq req(String content, String sessionId) {

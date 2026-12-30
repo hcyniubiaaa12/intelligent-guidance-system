@@ -23,6 +23,7 @@ import com.guide.rag.support.AnswerParser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import com.guide.common.exception.BizException;
 import org.mockito.ArgumentCaptor;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -108,6 +110,44 @@ class LegacyGuidePipelineTest {
     }
 
     @Test
+    void blockedQuestionAndNewMessageCannotFollowBooking() {
+        GuideTurnSupport support = new GuideTurnSupport(sessionMapper, messageMapper, new ObjectMapper());
+        ChatSession session = session(1);
+        when(sessionMapper.lockOngoingRound(session.getId())).thenReturn(null);
+        assertThrows(BizException.class, () -> support.saveQuestion(session, "追问", true, 3));
+        assertThrows(BizException.class, () -> support.saveQuestion(session, "模板", false, 3));
+        assertThrows(BizException.class, () -> support.saveMessage(session.getId(), MessageRole.USER, "补充"));
+        verify(messageMapper, never()).insert(any(ChatMessage.class));
+        verify(sessionMapper, never()).incrementAskRound(any());
+        support.saveMessage(session.getId(), MessageRole.AI, "挂号完成");
+        verify(messageMapper).insert(any(ChatMessage.class));
+    }
+
+    @Test
+    @DisplayName("两轮都按 2/3 发起，后一轮获得锁时已到上限，不能再写第 4 次追问")
+    void competingQuestionCannotExceedBudget() {
+        GuideTurnSupport support = new GuideTurnSupport(sessionMapper, messageMapper, new ObjectMapper());
+        ChatSession session = session(2);
+        when(sessionMapper.lockOngoingRound(session.getId())).thenReturn(3);
+
+        BizException e = assertThrows(BizException.class,
+                () -> support.saveQuestion(session, "迟到的追问", true, 3));
+        assertEquals(3003, e.getCode());
+        verify(messageMapper, never()).insert(any(ChatMessage.class));
+        verify(sessionMapper, never()).incrementAskRound(any());
+    }
+
+    @Test
+    void questionUsesCurrentRoundInsteadOfOldSnapshot() {
+        GuideTurnSupport support = new GuideTurnSupport(sessionMapper, messageMapper, new ObjectMapper());
+        ChatSession session = session(0);
+        when(sessionMapper.lockOngoingRound(session.getId())).thenReturn(2);
+        support.saveQuestion(session, "补充", true, 3);
+        assertEquals(3, session.getAskRound());
+        verify(sessionMapper).incrementAskRound(session.getId());
+    }
+
+    @Test
     @DisplayName("ASK：流式下发正文、落 question、追问轮次 +1，事件序列 delta → question → done")
     void askVerdictStreamsQuestionAndAdvancesRound() {
         modelReturns(RAW_ASK);
@@ -128,9 +168,8 @@ class LegacyGuidePipelineTest {
         assertEquals(MessageRole.QUESTION, saved.getValue().getRole());
         assertEquals("胸闷大概持续多久了？有没有向左肩放射？", saved.getValue().getContent());
 
-        ArgumentCaptor<ChatSession> updated = ArgumentCaptor.forClass(ChatSession.class);
-        verify(sessionMapper).updateById(updated.capture());
-        assertEquals(1, updated.getValue().getAskRound(), "ASK 必须推进追问轮次");
+        verify(sessionMapper).incrementAskRound(session.getId());
+        assertEquals(1, session.getAskRound(), "ASK 必须推进追问轮次");
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
     }
 
@@ -146,7 +185,7 @@ class LegacyGuidePipelineTest {
         ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
         verify(messageMapper).insert(saved.capture());
         assertEquals(MessageRole.INFO, saved.getValue().getRole());
-        verify(sessionMapper, never()).updateById(any());
+        verify(sessionMapper, never()).incrementAskRound(any());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
     }
 
@@ -162,7 +201,7 @@ class LegacyGuidePipelineTest {
         ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
         verify(messageMapper).insert(saved.capture());
         assertEquals(MessageRole.AI, saved.getValue().getRole());
-        verify(sessionMapper, never()).updateById(any());
+        verify(sessionMapper, never()).incrementAskRound(any());
         verify(guideService, never()).saveConclusion(any(), any(), any(), any(), any());
     }
 

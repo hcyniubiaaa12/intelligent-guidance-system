@@ -308,6 +308,8 @@ async function showHistory(which = 'all') {
   if (!history.value || props.isGuest) return
   history.value.showModal()
   if (!props.phone) search.value?.focus()
+  // 其他标签页可能刚挂号或归档。复用进行中的加载，保留当前搜索、筛选和本地草稿。
+  if (!loading.value && !archiving.value) void loadSessions()
 }
 function restore(id) {
   history.value?.close()

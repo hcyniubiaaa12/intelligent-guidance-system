@@ -24,6 +24,9 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
   const state = { page, calls: [], writes: [], errors: [], unexpected: [], failDirectory: false }
+  state.profile = { revision: 0, allergyTags: [] }
+  state.profileWrites = []
+  state.candidates = []
   page.on('pageerror', e => state.errors.push(e.message))
   page.on('console', m => { if (m.type() === 'error') state.errors.push(m.text()) })
   if (noGPU) await page.addInitScript(() => {
@@ -50,9 +53,25 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
       case 'GET /api/profile/tags':
         return reply([])
       case 'GET /api/profile':
-        return reply({})
+        return reply({
+          ...state.profile,
+          options: { genders: [{ value: 'female', label: '女' }, { value: 'male', label: '男' }], ageRanges: [] }
+        })
+      case 'PUT /api/profile': {
+        const data = req.postDataJSON()
+        state.profileWrites.push(data)
+        if (data.revision !== state.profile.revision) {
+          return route.fulfill({ json: { code: 2011, message: '档案已更新，本次改动未保存。' } })
+        }
+        state.profile = { ...data, revision: data.revision + 1 }
+        return reply({ revision: state.profile.revision })
+      }
       case 'GET /api/memory':
-        return reply({ memoryEnabled: false, preferences: [], backgrounds: [], candidates: [], limits: {} })
+        return reply({ memoryEnabled: false, preferences: [], backgrounds: [], candidates: state.candidates, limits: {} })
+      case 'POST /api/memory/candidates/test-allergy/accept':
+        state.profile.allergyTags.push(state.candidates.shift().value)
+        state.profile.revision++
+        return reply(null)
       case 'GET /api/records/sessions':
         if (state.hasRecord) return reply({
           days: [{ date: '2026-01-01', sessions: [{
@@ -173,6 +192,80 @@ async function endCase({ page, unexpected, errors }) {
   assert.deepEqual(unexpected, [])
   assert.deepEqual(errors, [])
   await page.context().close()
+}
+
+async function profileHistory(browser, url) {
+  const state = await openPage(browser, url, 1440, 900, false, 'chat')
+  const { page } = state
+  const medications = [
+    { value: '药甲', startedOn: '2022-01', endedOn: '2022-03' },
+    { value: '药甲', startedOn: '2023-01', endedOn: null }
+  ]
+  const surgeries = [
+    { value: '手术甲', occurredOn: '2021-04' },
+    { value: '手术甲', occurredOn: '2023-04' }
+  ]
+  state.profile = {
+    revision: 1, allergyTags: [], medicationEntries: medications.slice(0, 1),
+    surgeryEntries: surgeries.slice(0, 1), medicationOther: '药甲', surgeryOther: '手术甲'
+  }
+  state.candidates = [{ id: 'test-allergy', op: 'add', field: 'allergy', value: '花粉' }]
+  await signIn(page)
+  await openRail(page)
+  await page.getByRole('button', { name: '健康档案', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '健康档案' })
+  const choice = name => dialog.getByRole('button', { name, exact: true })
+  await choice('女').click()
+  // 另一页补录同名、不同月份的条目。接受候选时不能顺带允许旧表单覆盖这两条。
+  Object.assign(state.profile, { revision: 2, medicationEntries: medications, surgeryEntries: surgeries })
+  await dialog.getByRole('tab', { name: /待确认/ }).click()
+  const refresh = page.waitForResponse(r => r.url().endsWith('/api/profile') && r.request().method() === 'GET')
+  await choice('接受').click()
+  await refresh
+  await dialog.getByRole('tab', { name: /我的资料/ }).click()
+  const save = page.waitForResponse(r => r.url().endsWith('/api/profile') && r.request().method() === 'PUT')
+  await choice('保存').click()
+  await save
+  assert.equal(state.profileWrites[0].revision, 1, '旧草稿不能采用含另一页新病史的版本')
+  assert.equal(state.profile.revision, 3)
+  await dialog.getByRole('alert').filter({ hasText: '档案已更新' }).waitFor()
+  await choice('撤销改动').click()
+  await dialog.locator('.p-hp__entry').nth(3).waitFor()
+  assert.equal(await dialog.locator('.p-hp__entry').count(), 4)
+  await choice('女').click()
+  await choice('保存').click()
+  await dialog.locator('.p-hp__saved').waitFor()
+  assert.deepEqual(state.profile.medicationEntries, medications)
+  assert.deepEqual(state.profile.surgeryEntries, surgeries)
+  assert.deepEqual(state.profile.allergyTags, ['花粉'])
+  await choice('关闭健康档案').click()
+  await dialog.waitFor({ state: 'hidden' })
+
+  // 打开时的记忆请求最后才返回。期间另一页已接受该候选，本页冲突后的读回应优先。
+  let capture
+  const slowRead = new Promise(resolve => { capture = resolve })
+  await page.route(url + 'api/memory', capture, { times: 1 })
+  await page.getByRole('button', { name: '健康档案', exact: true }).click()
+  const delayed = await slowRead
+  await choice('男').click()
+  state.profile.allergyTags.push('尘螨')
+  state.profile.revision++
+  const latest = page.waitForResponse(r => r.url().endsWith('/api/memory'))
+  await choice('保存').click()
+  await latest
+  await dialog.getByRole('tab', { name: /待确认/ }).click()
+  const empty = dialog.getByText('没有待确认的内容。')
+  await empty.waitFor()
+  const stale = page.waitForResponse(r => r.request() === delayed.request())
+  await delayed.fulfill({ json: { code: 200, data: {
+    memoryEnabled: false, preferences: [], backgrounds: [], limits: {},
+    candidates: [{ id: 'stale', op: 'add', field: 'allergy', value: '尘螨' }]
+  } } })
+  await (await stale).finished()
+  await dialog.getByRole('tab', { name: /我的资料/ }).click()
+  await dialog.getByRole('tab', { name: /待确认/ }).click()
+  assert.ok(await empty.isVisible(), '旧记忆请求不可恢复已确认的候选')
+  await endCase(state)
 }
 
 async function checkUprightFigure(page) {
@@ -354,7 +447,6 @@ async function visit(browser, url, mobile) {
   await checkGate('耳鼻咽喉科')
   assert.equal(await search.inputValue(), '耳鼻喉科')
   await button('耳鼻咽喉科预约挂号').click()
-  state.hasRecord = true
   await signIn(page)
   await page.waitForURL(url + 'chat')
   assert.equal(await draft.inputValue(), '', '只查科室不应自动带入示例症状')
@@ -402,17 +494,63 @@ async function visit(browser, url, mobile) {
   assert.equal(await draft.inputValue(), '左膝不舒服。额外的补充')
   assert.ok(await button('持续两三天').isVisible())
   await openRail(page)
+  state.candidates = [
+    { id: 'test-allergy', op: 'add', field: 'allergy', value: '花粉' },
+    { id: 'other-allergy', op: 'add', field: 'allergy', value: '尘螨' }
+  ]
   await button('健康档案').click()
   const profile = page.getByRole('dialog', { name: '健康档案' })
   await profile.locator('.p-hp__foot').waitFor()
+  const choice = name => profile.getByRole('button', { name, exact: true })
+  // 先留一项未保存的改动，再接受候选。回读新版本后两项要能一起保存。
+  await choice('女').click()
+  await profile.getByRole('tab', { name: /待确认/ }).click()
+  const refresh = page.waitForResponse(r => r.url().endsWith('/api/profile') && r.request().method() === 'GET')
+  await profile.getByRole('article').filter({ hasText: '花粉' }).getByRole('button', { name: '接受', exact: true }).click()
+  await refresh
+  await profile.getByRole('tab', { name: /我的资料/ }).click()
+  await choice('保存').click()
+  await profile.locator('.p-hp__saved').waitFor()
+  assert.equal(state.profileWrites[0].revision, 1)
+  assert.equal(state.profile.gender, 'female')
+  assert.deepEqual(state.profile.allergyTags, ['花粉'])
+
+  // 模拟另一页新增过敏项。旧页点保存并关闭时应保留草稿，不显示上一次的成功提示。
+  await profile.getByText('有 1 条健康信息待确认').waitFor()
+  state.profile.allergyTags.push(state.candidates.shift().value)
+  state.profile.revision++
+  await choice('男').click()
+  await choice('关闭健康档案').click()
+  await choice('保存并关闭').click()
+  await profile.getByRole('alert').filter({ hasText: '档案已更新' }).waitFor()
+  assert.equal(state.profileWrites[1].revision, 2)
+  assert.equal(await choice('男').getAttribute('aria-pressed'), 'true')
+  assert.equal(await profile.locator('.p-hp__saved').count(), 0)
+  assert.equal(state.profile.gender, 'female')
+  await choice('撤销改动').click()
+  await profile.getByText('尘螨', { exact: true }).waitFor()
+  assert.equal(await profile.getByText(/条健康信息待确认/).count(), 0)
+  await profile.getByRole('tab', { name: /待确认/ }).click()
+  await profile.getByText('没有待确认的内容。').waitFor()
+  await profile.getByRole('tab', { name: /我的资料/ }).click()
+  await choice('男').click()
+  await choice('保存').click()
+  await profile.locator('.p-hp__saved').waitFor()
+  assert.equal(state.profileWrites[2].revision, 3)
+  assert.deepEqual(state.profile.allergyTags, ['花粉', '尘螨'])
   await button('关闭健康档案').click()
   await profile.waitFor({ state: 'hidden' })
   assert.equal(await draft.inputValue(), '左膝不舒服。额外的补充')
   assert.ok(await button('持续两三天').isVisible())
   assert.equal(await page.locator('.mast,.site-menu,.foot').count(), 0)
   await openRail(page)
+  // 另一个标签页完成挂号。当前页初次加载时还没有这条记录，打开弹窗应主动读取。
+  state.hasRecord = true
   await button('我的挂号').click()
-  await page.locator('.consult-history .p-i').first().click()
+  const bookedRow = page.locator('.consult-history .p-i').filter({ hasText: '测试信息' })
+  await bookedRow.waitFor()
+  assert.equal(await bookedRow.count(), 1)
+  await bookedRow.click()
   await page.locator('.p-chat__lock').waitFor()
   assert.match(await page.locator('.p-chat__thread').innerText(), /测试信息/)
   await noOverflow()
@@ -1160,6 +1298,8 @@ let browser
 try {
   const url = server.resolvedUrls.local[0]
   browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' })
+  await profileHistory(browser, url)
+  console.log('✓ 同名不同月份的用药与手术、跨页确认、重读保存与旧记忆响应')
   await adminEntry(browser, url)
   for (const mobile of [false, true]) {
     for (const noGPU of [false, true]) await figureZoom(browser, url, mobile, noGPU)
@@ -1170,7 +1310,7 @@ try {
   console.log('✓ 登录焦点、患者注册、按角色分流、跨标签页登录与退出、七种尺寸、横屏选图与时间、首轮必选部位与手写草稿保留')
   await visit(browser, url, false)
   await visit(browser, url, true)
-  console.log('✓ 首页选区、症状连线、院区页直达、对话直立人体图、草稿、档案开关、图集、急诊楼、真实目录覆盖、记录鉴权及回放')
+  console.log('✓ 首页选区、症状连线、院区页直达、对话直立人体图、草稿、档案候选合并与旧版冲突、图集、急诊楼、真实目录覆盖、跨页挂号刷新、记录鉴权及回放')
   await motion(browser, url)
   console.log('✓ 人体旋转与细分部位、卡片轮播、双层着色回退、流程滚动与键盘跳过')
   await explore(browser, url, false)

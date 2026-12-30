@@ -9,6 +9,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -42,8 +43,9 @@ class MemoryIdleExtractionJobTest {
     void scansAndExtractsEachSession() {
         when(sysConfigService.getInt(SysConfigService.KEY_MEMORY_EXTRACT_SESSION_MAX,
                 SysConfigService.DEFAULT_MEMORY_EXTRACT_SESSION_MAX)).thenReturn(3);
-        IdleSession first = new IdleSession("s1", "u1");
-        IdleSession second = new IdleSession("s2", "u2");
+        var cutoff = LocalDateTime.now().minusMinutes(30);
+        IdleSession first = new IdleSession("s1", "u1", "m1", cutoff);
+        IdleSession second = new IdleSession("s2", "u2", "m2", cutoff);
         when(port.findIdleSessions(MemoryIdleExtractionJob.IDLE_FOR, 3, MemoryIdleExtractionJob.SCAN_LIMIT))
                 .thenReturn(List.of(first, second));
 

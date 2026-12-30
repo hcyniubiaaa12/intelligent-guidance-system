@@ -64,6 +64,7 @@ class HealthProfileServiceTest {
     @BeforeEach
     void setUp() {
         profileMapper = mock(UserHealthProfileMapper.class);
+        when(profileMapper.lockOwner(anyString())).thenAnswer(call -> call.getArgument(0));
         healthTagMapper = mock(HealthTagMapper.class);
         sysConfigService = mock(SysConfigService.class);
         // 库中缺值：回落默认（tagMax=10 / textMax=50 / textTotalMax=120），与代码侧默认值一致
@@ -168,7 +169,6 @@ class HealthProfileServiceTest {
     @Test
     @DisplayName("时间语义写入：空时间合法，落库为对象数组（null 时间）")
     void savesEntriesWithEmptyTimes() {
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
         HealthProfileDTO.ProfileSaveReq request = req();
         request.setMedicationEntries(List.of(new MedicationEntry(" 二甲双胍 ", " ", null)));
         request.setSurgeryEntries(List.of(new SurgeryEntry("阑尾切除术", "")));
@@ -243,7 +243,6 @@ class HealthProfileServiceTest {
     @Test
     @DisplayName("同值同时间只留一条；同值不同时间各留一条（去重后再判条数上限）")
     void deduplicatesSameValueAndTime() {
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
         HealthProfileDTO.ProfileSaveReq request = req();
         List<MedicationEntry> entries = new ArrayList<>();
         // 11 条完全相同的条目：去重后只剩 1 条，不应触发 10 条上限
@@ -310,7 +309,6 @@ class HealthProfileServiceTest {
     @Test
     @DisplayName("三框合计恰好等于上限：放行（合计闸是上界）")
     void acceptsTextAtTotalLimit() {
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
         HealthProfileDTO.ProfileSaveReq request = req();
         request.setMedicationOther("药".repeat(50));
         request.setAllergyOther("过".repeat(50));
@@ -341,7 +339,6 @@ class HealthProfileServiceTest {
     @Test
     @DisplayName("出生年边界：1900 与当前年都合法")
     void acceptsBirthYearBoundaries() {
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
         HealthProfileDTO.ProfileSaveReq request = req();
         request.setBirthYear(currentYear());
         service.saveProfile("u1", request);
@@ -354,7 +351,6 @@ class HealthProfileServiceTest {
     @Test
     @DisplayName("出生日期三格：完整年月日写入；月日可空；只有年时月日写 null")
     void savesBirthParts() {
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
         HealthProfileDTO.ProfileSaveReq full = req();
         full.setBirthYear(1980);
         full.setBirthMonth(8);
@@ -366,7 +362,6 @@ class HealthProfileServiceTest {
         assertThat(captor.getValue().getBirthMonth()).isEqualTo(8);
         assertThat(captor.getValue().getBirthDay()).isEqualTo(15);
 
-        when(profileMapper.countIncludingDeleted("u2")).thenReturn(0);
         HealthProfileDTO.ProfileSaveReq yearOnly = req();
         yearOnly.setBirthYear(1975);
         service.saveProfile("u2", yearOnly);
@@ -384,7 +379,6 @@ class HealthProfileServiceTest {
         leap.setBirthYear(2000);
         leap.setBirthMonth(2);
         leap.setBirthDay(29);
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
         service.saveProfile("u1", leap);
 
         HealthProfileDTO.ProfileSaveReq notLeap = req();
@@ -426,7 +420,6 @@ class HealthProfileServiceTest {
     @Test
     @DisplayName("首次保存：清洗标签（去空白/去重），插入一行，空文本归一为 null")
     void createsRowWithNormalizedValues() {
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
         HealthProfileDTO.ProfileSaveReq request = req();
         request.setGender("male");
         request.setBirthYear(1980);
@@ -454,21 +447,66 @@ class HealthProfileServiceTest {
     }
 
     @Test
+    void staleFormCannotOverwriteConfirmedFactsOrFirstCreation() {
+        UserHealthProfile row = new UserHealthProfile();
+        row.setRevision(2);
+        row.setAllergyTags("[\"青霉素\"]");
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
+        for (long stale : List.of(0L, 1L)) {
+            var form = req();
+            form.setRevision(stale);
+            BizException ex = assertThrows(BizException.class, () -> service.saveProfile("u1", form));
+            assertThat(ex.getCode()).isEqualTo(2011);
+        }
+        verify(profileMapper, never()).update(any(), any());
+        verify(profileMapper, never()).insert(any(UserHealthProfile.class));
+    }
+
+    @Test
+    void deletedProfileIsRevivedAndKeepsItsVersionSequence() {
+        UserHealthProfile row = new UserHealthProfile();
+        row.setDeleted(1);
+        row.setRevision(7);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
+        assertThat(service.saveProfile("u1", req())).isEqualTo(8);
+        verify(profileMapper).revive("u1");
+        verify(profileMapper, never()).insert(any(UserHealthProfile.class));
+    }
+
+    @Test
+    void candidateUsesLockedCurrentReadAndAdvancesFormRevision() {
+        UserHealthProfile latest = new UserHealthProfile();
+        latest.setAllergyOther("花粉");
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(latest);
+        service.appendProfileFact("u1", HealthTagType.ALLERGY, "药物甲", null);
+        var order = org.mockito.Mockito.inOrder(profileMapper);
+        order.verify(profileMapper).lockOwner("u1");
+        order.verify(profileMapper).lockIncludingDeleted("u1");
+        verify(profileMapper, never()).selectOne(any());
+        ArgumentCaptor<Wrapper<UserHealthProfile>> change = ArgumentCaptor.forClass(Wrapper.class);
+        verify(profileMapper).update(isNull(), change.capture());
+        var changed = (LambdaUpdateWrapper<UserHealthProfile>) change.getValue();
+        assertThat(changed.getSqlSet()).contains("revision = revision + 1");
+        assertThat(changed.getParamNameValuePairs().values()).contains("花粉、药物甲");
+    }
+
+    @Test
     @DisplayName("已有档案：整份覆盖写走显式 set（可清空字段），旧列不在 SET 里")
     void overwritesExistingRowWithoutTouchingLegacyColumns() {
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(new UserHealthProfile());
         HealthProfileDTO.ProfileSaveReq request = req();
+        request.setRevision(1);
         request.setMedicationEntries(List.of(new MedicationEntry("二甲双胍", "2024-03", null)));
         request.setBirthYear(1970);
 
-        service.saveProfile("u1", request);
+        assertThat(service.saveProfile("u1", request)).isEqualTo(2);
 
-        verify(profileMapper).revive("u1");
+        verify(profileMapper, never()).revive("u1");
         // null 字段也要写下去（整份覆盖 = 未填即清空）→ 必须走 LambdaUpdateWrapper.set，不能用 updateById
         ArgumentCaptor<Wrapper<UserHealthProfile>> captor = ArgumentCaptor.forClass(Wrapper.class);
         verify(profileMapper).update(isNull(), captor.capture());
         String sqlSet = ((LambdaUpdateWrapper<UserHealthProfile>) captor.getValue()).getSqlSet();
-        assertThat(sqlSet).contains("gender", "birth_year", "birth_month", "birth_day",
+        assertThat(sqlSet).contains("revision = revision + 1", "gender", "birth_year", "birth_month", "birth_day",
                 "medication_tags", "allergy_tags", "surgery_tags");
         assertThat(sqlSet).doesNotContain("age_range", "history_tags", "history_other");
         verify(profileMapper, never()).insert(any(UserHealthProfile.class));
@@ -599,8 +637,7 @@ class HealthProfileServiceTest {
     void appendsAllergyIntoVocabularyTags() {
         UserHealthProfile row = existingRow();
         row.setAllergyTags("[\"海鲜\"]");
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
         when(healthTagMapper.selectOne(any())).thenReturn(enabledAllergyTag("青霉素"));
 
         service.appendProfileFact("u1", HealthTagType.ALLERGY, " 青霉素 ", null);
@@ -617,8 +654,7 @@ class HealthProfileServiceTest {
         UserHealthProfile row = existingRow();
         row.setAllergyTags("[\"海鲜\"]");
         row.setAllergyOther("花粉");
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
         when(healthTagMapper.selectOne(any())).thenReturn(null);
 
         service.appendProfileFact("u1", HealthTagType.ALLERGY, "青霉素", null);
@@ -629,12 +665,30 @@ class HealthProfileServiceTest {
     }
 
     @Test
+    @DisplayName("确认词表外过敏候选也校验三栏总长，顿号占一字，恰好达上限可写入")
+    void allergyCandidateSharesTheProfileTextLimit() {
+        UserHealthProfile row = existingRow();
+        row.setMedicationOther("甲".repeat(50));
+        row.setSurgeryOther("乙".repeat(50));
+        row.setAllergyOther("丙".repeat(17));
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
+
+        BizException error = assertThrows(BizException.class,
+                () -> service.appendProfileFact("u1", HealthTagType.ALLERGY, "药物甲", null));
+        assertThat(error.getMessage()).contains("120", "121");
+        verify(profileMapper, never()).update(any(), any());
+
+        row.setAllergyOther("丙".repeat(16));
+        service.appendProfileFact("u1", HealthTagType.ALLERGY, "药物甲", null);
+        assertThat(capturedProfileUpdate().getParamNameValuePairs().values()).contains("丙".repeat(16) + "、药物甲");
+    }
+
+    @Test
     @DisplayName("接受用药候选：追加一条带开始月份的用药，保留原有条目")
     void appendsMedicationEntry() {
         UserHealthProfile row = existingRow();
         row.setMedicationTags("[{\"value\":\"布洛芬\",\"startedOn\":\"2023-01\",\"endedOn\":\"2023-02\"}]");
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         service.appendProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍", "2024-03");
 
@@ -650,8 +704,7 @@ class HealthProfileServiceTest {
     @DisplayName("接受手术候选：追加一条带发生月份的手术")
     void appendsSurgeryEntry() {
         UserHealthProfile row = existingRow();
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         service.appendProfileFact("u1", HealthTagType.SURGERY, "阑尾切除术", "2023-10");
 
@@ -664,7 +717,6 @@ class HealthProfileServiceTest {
     @Test
     @DisplayName("没有档案行时建行：只写对应的那一列，不凭空写空数组到其它类别")
     void createsRowForFirstAcceptedFact() {
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(0);
         when(healthTagMapper.selectOne(any())).thenReturn(null);
 
         service.appendProfileFact("u1", HealthTagType.ALLERGY, "青霉素", null);
@@ -681,12 +733,31 @@ class HealthProfileServiceTest {
     }
 
     @Test
+    @DisplayName("恢复已删除的档案时，即使候选内容相同，也要让删除前的表单失效")
+    void revivingAnUnchangedFactStillAdvancesRevision() {
+        UserHealthProfile row = existingRow();
+        row.setDeleted(1);
+        row.setAllergyOther("花粉");
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
+
+        service.appendProfileFact("u1", HealthTagType.ALLERGY, "花粉", null);
+
+        var order = org.mockito.Mockito.inOrder(profileMapper);
+        order.verify(profileMapper).revive("u1");
+        ArgumentCaptor<Wrapper<UserHealthProfile>> change = ArgumentCaptor.forClass(Wrapper.class);
+        order.verify(profileMapper).update(isNull(), change.capture());
+        var update = (LambdaUpdateWrapper<UserHealthProfile>) change.getValue();
+        assertThat(update.getSqlSet()).isEqualTo("revision = revision + 1");
+        assertThat(update.getSqlSegment()).contains("user_id");
+        verify(profileMapper, never()).insert(any(UserHealthProfile.class));
+    }
+
+    @Test
     @DisplayName("同值已在档案里：不重复写（同一事实只存一处）")
     void sameValueAlreadyPresentIsNoop() {
         UserHealthProfile row = existingRow();
         row.setAllergyTags("[\"青霉素\"]");
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
         when(healthTagMapper.selectOne(any())).thenReturn(enabledAllergyTag("青霉素"));
 
         service.appendProfileFact("u1", HealthTagType.ALLERGY, "青霉素", null);
@@ -700,8 +771,7 @@ class HealthProfileServiceTest {
     void reopensStoppedMedicationPreservingExistingStartMonth() {
         UserHealthProfile row = existingRow();
         row.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":\"2023-01\",\"endedOn\":\"2024-06\"}]");
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         service.appendProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍", "2024-09");
 
@@ -715,8 +785,7 @@ class HealthProfileServiceTest {
     void reopensStoppedMedicationAndBackfillsStartMonth() {
         UserHealthProfile row = existingRow();
         row.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":null,\"endedOn\":\"2024-06\"}]");
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         service.appendProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍", "2024-09");
 
@@ -730,8 +799,7 @@ class HealthProfileServiceTest {
     void backfillsMissingMedicationStartMonthOnlyWhenEmpty() {
         UserHealthProfile missingStart = existingRow();
         missingStart.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":null,\"endedOn\":null}]");
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(missingStart);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(missingStart);
 
         service.appendProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍", "2024-03");
 
@@ -739,11 +807,10 @@ class HealthProfileServiceTest {
         assertThat(wrapper.getParamNameValuePairs().values())
                 .contains("[{\"value\":\"二甲双胍\",\"startedOn\":\"2024-03\",\"endedOn\":null}]");
 
-        org.mockito.Mockito.reset(profileMapper);
+        org.mockito.Mockito.clearInvocations(profileMapper);
         UserHealthProfile hasStart = existingRow();
         hasStart.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":\"2023-01\",\"endedOn\":null}]");
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(hasStart);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(hasStart);
 
         service.appendProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍", "2024-03");
 
@@ -755,8 +822,7 @@ class HealthProfileServiceTest {
     void backfillsMissingSurgeryOccurredOnOnlyWhenEmpty() {
         UserHealthProfile missingMonth = existingRow();
         missingMonth.setSurgeryTags("[{\"value\":\"阑尾切除术\",\"occurredOn\":null}]");
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(missingMonth);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(missingMonth);
 
         service.appendProfileFact("u1", HealthTagType.SURGERY, "阑尾切除术", "2023-10");
 
@@ -764,11 +830,10 @@ class HealthProfileServiceTest {
         assertThat(wrapper.getParamNameValuePairs().values())
                 .contains("[{\"value\":\"阑尾切除术\",\"occurredOn\":\"2023-10\"}]");
 
-        org.mockito.Mockito.reset(profileMapper);
+        org.mockito.Mockito.clearInvocations(profileMapper);
         UserHealthProfile hasMonth = existingRow();
         hasMonth.setSurgeryTags("[{\"value\":\"阑尾切除术\",\"occurredOn\":\"2022-05\"}]");
-        when(profileMapper.countIncludingDeleted("u1")).thenReturn(1);
-        when(profileMapper.selectOne(any())).thenReturn(hasMonth);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(hasMonth);
 
         service.appendProfileFact("u1", HealthTagType.SURGERY, "阑尾切除术", "2023-10");
 
@@ -797,7 +862,7 @@ class HealthProfileServiceTest {
         row.setAllergyTags("[\"海鲜\",\"青霉素\"]");
         row.setAllergyOther("芒果、花生");
         row.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":\"2024-01\",\"endedOn\":null}]");
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         service.removeProfileFact("u1", HealthTagType.ALLERGY, "海鲜");
 
@@ -806,8 +871,8 @@ class HealthProfileServiceTest {
                 .doesNotContain("allergy_other", "medication_tags", "surgery_tags");
         assertThat(first.getParamNameValuePairs().values()).contains("[\"青霉素\"]");
 
-        org.mockito.Mockito.reset(profileMapper);
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        org.mockito.Mockito.clearInvocations(profileMapper);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         service.removeProfileFact("u1", HealthTagType.ALLERGY, "芒果");
 
@@ -821,7 +886,7 @@ class HealthProfileServiceTest {
     void removesLastFreeTextItemSetsNull() {
         UserHealthProfile row = existingRow();
         row.setAllergyOther("芒果");
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         service.removeProfileFact("u1", HealthTagType.ALLERGY, "芒果");
 
@@ -838,7 +903,7 @@ class HealthProfileServiceTest {
                 + "{\"value\":\"阿司匹林\",\"startedOn\":\"2023-05\",\"endedOn\":null}]");
         row.setSurgeryTags("[{\"value\":\"心脏手术\",\"occurredOn\":\"2020-04\"},"
                 + "{\"value\":\"阑尾切除术\",\"occurredOn\":\"2018-01\"}]");
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         service.removeProfileFact("u1", HealthTagType.MEDICATION, "二甲双胍");
 
@@ -847,8 +912,8 @@ class HealthProfileServiceTest {
         assertThat(medUpdate.getParamNameValuePairs().values())
                 .contains("[{\"value\":\"阿司匹林\",\"startedOn\":\"2023-05\",\"endedOn\":null}]");
 
-        org.mockito.Mockito.reset(profileMapper);
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        org.mockito.Mockito.clearInvocations(profileMapper);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         service.removeProfileFact("u1", HealthTagType.SURGERY, "心脏手术");
 
@@ -861,12 +926,12 @@ class HealthProfileServiceTest {
     @Test
     @DisplayName("精确移除无档案或待删项不存在：幂等返回、不写库")
     void removeProfileFactIsIdempotentWhenMissing() {
-        when(profileMapper.selectOne(any())).thenReturn(null);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(null);
         service.removeProfileFact("u1", HealthTagType.ALLERGY, "海鲜");
 
         UserHealthProfile row = existingRow();
         row.setAllergyTags("[\"青霉素\"]");
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
         service.removeProfileFact("u1", HealthTagType.ALLERGY, "海鲜");
 
         verify(profileMapper, never()).update(any(), any());
@@ -957,7 +1022,7 @@ class HealthProfileServiceTest {
         row.setUserId("u1");
         row.setMedicationTags("[\"二甲双胍\",\"胰岛素\"]");
         row.setAllergyTags("[\"青霉素类\"]");
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         boolean changed = service.rewriteMedicationTagsAsObjects("u1");
 
@@ -978,7 +1043,7 @@ class HealthProfileServiceTest {
         UserHealthProfile row = new UserHealthProfile();
         row.setUserId("u1");
         row.setMedicationTags("[{\"value\":\"二甲双胍\",\"startedOn\":\"2024-03\",\"endedOn\":null}]");
-        when(profileMapper.selectOne(any())).thenReturn(row);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(row);
 
         assertThat(service.rewriteMedicationTagsAsObjects("u1")).isFalse();
 
@@ -988,13 +1053,13 @@ class HealthProfileServiceTest {
     @Test
     @DisplayName("用药格式迁移：空 / 坏 JSON / 无档案不写库（读路径容错不反向改数据）")
     void rewriteMedicationSkipsEmptyOrUnreadable() {
-        when(profileMapper.selectOne(any())).thenReturn(null);
+        when(profileMapper.lockIncludingDeleted("u1")).thenReturn(null);
         assertThat(service.rewriteMedicationTagsAsObjects("u1")).isFalse();
 
         UserHealthProfile blank = new UserHealthProfile();
         blank.setUserId("u2");
         blank.setMedicationTags("not-json");
-        when(profileMapper.selectOne(any())).thenReturn(blank);
+        when(profileMapper.lockIncludingDeleted("u2")).thenReturn(blank);
         assertThat(service.rewriteMedicationTagsAsObjects("u2")).isFalse();
 
         verify(profileMapper, never()).update(any(), any());

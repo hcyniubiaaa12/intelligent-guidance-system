@@ -17,8 +17,8 @@ import java.time.LocalDateTime;
  * <p>来源是模型从对话里抽取（免确认、可删），每条都带 {@link #sourceQuote} 患者原话——
  * 「记错了还一直用」在医疗场景比「没记住」更危险，所以必须可追溯。
  *
- * <p>{@link #retrievalText} 只供 embedding 扩展，不注入 prompt；
- * {@link #validFrom} / {@link #validTo} 是有效期（空 = 无期限）。
+ * <p>{@link #retrievalText} 只供背景向量检索扩写，不注入 prompt。
+ * 记忆没有独立的生效起始日。{@link #validTo} 为空表示未设置截止日期。
  */
 @Getter
 @Setter
@@ -46,8 +46,6 @@ public class Memory extends BaseEntity {
 
     /** 观察时间：这条事实从哪一刻起被记住 */
     private LocalDateTime observedAt;
-
-    private LocalDate validFrom;
 
     private LocalDate validTo;
 

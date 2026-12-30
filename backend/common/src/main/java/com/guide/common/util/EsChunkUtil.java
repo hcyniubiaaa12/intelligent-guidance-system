@@ -2,12 +2,18 @@ package com.guide.common.util;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.BulkRequest;
+import co.elastic.clients.elasticsearch.core.BulkResponse;
+import co.elastic.clients.elasticsearch.core.bulk.BulkOperation;
+import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
+import co.elastic.clients.elasticsearch.core.bulk.OperationType;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.guide.common.api.ErrorCode;
 import com.guide.common.config.ElasticsearchProperties;
+import com.guide.common.exception.BizException;
 import com.guide.common.model.ChunkHit;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -20,7 +26,7 @@ import java.util.List;
  * ES chunk 索引读写工具（BM25 全文检索）。
  * 写入方：kb（唯一写入口，与 pgvector 双写）；读取方：rag（BM25 关键词召回）。
  * 中文分词用 analysis-ik（索引 ik_max_word / 检索 ik_smart）。
- * 可用性策略：ES 不可用时不抛异常打断主链路——召回退化为空列表（由 rag 侧融合兜底）。
+ * 召回失败退化为空列表，由 rag 融合兜底。入库和清理失败则必须通知调用方。
  */
 @Slf4j
 @Component
@@ -66,23 +72,95 @@ public class EsChunkUtil {
                 .properties("chunk_type", p -> p.keyword(k -> k)));
     }
 
-    /** 批量写入/覆盖 chunk（与 pgvector 同事务边界内的第二路） */
+    /** 批量写入或覆盖切片。只有全新切片才可以按异常中的 ID 做写入补偿。 */
     public void indexChunks(List<ChunkDoc> docs) {
         if (docs.isEmpty()) {
             return;
         }
         String index = properties.getChunkIndex();
+        BulkRequest.Builder builder = new BulkRequest.Builder();
+        for (ChunkDoc doc : docs) {
+            builder.operations(op -> op.index(idx -> idx.index(index).id(doc.chunkId()).document(doc)));
+        }
+        executeBulk(builder.build(), ErrorCode.CHUNK_INDEX_WRITE_FAILED);
+    }
+
+    /** HTTP 成功只代表收到批次响应。ES 按请求顺序返回逐项回执，缺项也不能算成功。 */
+    private void executeBulk(BulkRequest request, ErrorCode failure) {
+        BulkResponse response;
         try {
-            BulkRequest.Builder builder = new BulkRequest.Builder();
-            for (ChunkDoc doc : docs) {
-                builder.operations(op -> op.index(idx -> idx.index(index).id(doc.chunkId()).document(doc)));
-            }
-            var response = client.bulk(builder.build());
-            if (response.errors()) {
-                log.warn("ES 批量写入部分失败，index={}", index);
-            }
+            response = client.bulk(request);
         } catch (IOException | RuntimeException e) {
-            throw new IllegalStateException("ES 写入失败：" + e.getMessage(), e);
+            log.warn("ES 批量操作异常，index={} code={} 异常类型={}",
+                    properties.getChunkIndex(), failure.getCode(), e.getClass().getSimpleName());
+            throw bulkFailure(failure, request, null);
+        }
+        List<BulkOperation> operations = request.operations();
+        if (response.items().size() != operations.size()) {
+            log.warn("ES 批量操作回执数不符，index={} code={} 请求数={} 回执数={}",
+                    properties.getChunkIndex(), failure.getCode(), operations.size(), response.items().size());
+            throw bulkFailure(failure, request, response);
+        }
+        for (int i = 0; i < operations.size(); i++) {
+            BulkResponseItem item = response.items().get(i);
+            if (!confirmed(operations.get(i), item)) {
+                log.warn("ES 批量操作未确认，index={} code={} 序号={} status={} errorType={}",
+                        properties.getChunkIndex(), failure.getCode(), i, item.status(),
+                        item.error() == null ? null : item.error().type());
+                throw bulkFailure(failure, request, response);
+            }
+        }
+        if (response.errors()) {
+            log.warn("ES 批量操作汇总报错，index={} code={}", properties.getChunkIndex(), failure.getCode());
+            throw bulkFailure(failure, request, response);
+        }
+    }
+
+    private static boolean confirmed(BulkOperation operation, BulkResponseItem item) {
+        if (item.error() != null) {
+            return false;
+        }
+        if (operation.isDelete()) {
+            // 重试时同批中已删的切片会返回 404。索引不存在等 404 带 error，不能放行。
+            return item.operationType() == OperationType.Delete && operation.delete().id().equals(item.id())
+                    && ((item.status() == 200 && "deleted".equals(item.result()))
+                    || (item.status() == 404 && "not_found".equals(item.result())));
+        }
+        return item.operationType() == OperationType.Index && operation.index().id().equals(item.id())
+                && ((item.status() == 201 && "created".equals(item.result()))
+                || (item.status() == 200 && "updated".equals(item.result())));
+    }
+
+    /** 回执丢失时写入结果未知。只从本次请求取 ID，跳过能明确确认被拒绝的写入。 */
+    private static BizException bulkFailure(ErrorCode failure, BulkRequest request, BulkResponse response) {
+        if (failure != ErrorCode.CHUNK_INDEX_WRITE_FAILED) {
+            return new BizException(failure);
+        }
+        List<String> possibleWrites = new ArrayList<>();
+        for (int i = 0; i < request.operations().size(); i++) {
+            String id = request.operations().get(i).index().id();
+            if (response != null && i < response.items().size()) {
+                BulkResponseItem item = response.items().get(i);
+                if (item.operationType() == OperationType.Index && id.equals(item.id()) && item.error() != null) {
+                    continue;
+                }
+            }
+            possibleWrites.add(id);
+        }
+        return new IndexWriteException(possibleWrites);
+    }
+
+    /** 已写入或结果未知的切片 ID 仅供入库层补偿，不进入任务失败文案。 */
+    public static final class IndexWriteException extends BizException {
+        private final List<String> possibleWrites;
+
+        private IndexWriteException(List<String> possibleWrites) {
+            super(ErrorCode.CHUNK_INDEX_WRITE_FAILED);
+            this.possibleWrites = List.copyOf(possibleWrites);
+        }
+
+        public List<String> possibleWrites() {
+            return possibleWrites;
         }
     }
 
@@ -95,34 +173,17 @@ public class EsChunkUtil {
         }
     }
 
-    /**
-     * 批量删除 chunk（删文档 / 重新入库「先删旧切片」走这条）。
-     *
-     * <p>用 bulk 而不是逐条 delete：一份文档的切片数在几十到几百，重新入库时逐条发
-     * HTTP 会把「先删旧再重建」的删除段拖成分钟级。
-     *
-     * <p>失败分两种：**传输层失败（连不上 / 超时 / 非 2xx）直接抛**——删除补偿的顺序保证
-     * （先删 ES → 再删向量 → 再删元数据）不能靠「删不掉就算了」推进，抛出去让调用方停在这一步；
-     * **bulk 内部的逐条错误只记 WARN**（与 {@link #indexChunks} 同形）——残留在 ES 的切片
-     * 同样是"命中在库、元数据已删"，读时由回填按 MySQL 存在性丢弃，不会进 Prompt。
-     */
+    /** 删除文档和重新处理共用。任一项清理失败都要中止，保留向量、元数据和原件以供重试。 */
     public void deleteChunks(List<String> chunkIds) {
         if (chunkIds == null || chunkIds.isEmpty()) {
             return;
         }
         String index = properties.getChunkIndex();
-        try {
-            BulkRequest.Builder builder = new BulkRequest.Builder();
-            for (String chunkId : chunkIds) {
-                builder.operations(op -> op.delete(d -> d.index(index).id(chunkId)));
-            }
-            var response = client.bulk(builder.build());
-            if (response.errors()) {
-                log.warn("ES 批量删除部分失败，index={}", index);
-            }
-        } catch (IOException | RuntimeException e) {
-            throw new IllegalStateException("ES 批量删除失败：" + e.getMessage(), e);
+        BulkRequest.Builder builder = new BulkRequest.Builder();
+        for (String chunkId : chunkIds) {
+            builder.operations(op -> op.delete(d -> d.index(index).id(chunkId)));
         }
+        executeBulk(builder.build(), ErrorCode.CHUNK_INDEX_DELETE_FAILED);
     }
 
     /**

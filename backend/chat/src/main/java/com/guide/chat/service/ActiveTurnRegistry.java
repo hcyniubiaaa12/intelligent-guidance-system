@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /**
  * 进程内活动导诊轮次注册表：管理正在运行中的会话 SSE 轮次及其 {@link CancelToken}。
@@ -26,19 +27,35 @@ public class ActiveTurnRegistry {
      * 登记一个正在执行中的轮次；若同一会话已有轮次在运行则抛出 {@link ErrorCode#CHAT_TURN_BUSY}。
      */
     public ActiveTurn register(String sessionId, String userId) {
-        String turnId = UUID.randomUUID().toString();
-        CancelToken cancelToken = new CancelToken();
-        ActiveTurn created = new ActiveTurn(turnId, sessionId, userId, cancelToken);
-        if (sessionId == null || sessionId.isBlank()) {
-            return created;
+        return register(sessionId, userId, new CancelToken());
+    }
+
+    private ActiveTurn register(String sessionId, String userId, CancelToken token) {
+        ActiveTurn created = new ActiveTurn(UUID.randomUUID().toString(), sessionId, userId, token);
+        if (sessionId != null && !sessionId.isBlank() && activeBySession.putIfAbsent(sessionId, created) != null) {
+            throw new BizException(ErrorCode.CHAT_TURN_BUSY);
         }
-        activeBySession.compute(sessionId, (key, existing) -> {
-            if (existing != null) {
-                throw new BizException(ErrorCode.CHAT_TURN_BUSY);
-            }
-            return created;
-        });
         return created;
+    }
+
+    /** 写患者消息、处理模板或领取断点前先占位。只有进入 Agent 循环后才能暂停。 */
+    <T> T withTurn(String sessionId, String userId, Function<ActiveTurn, T> action) {
+        ActiveTurn turn = register(sessionId, userId, CancelToken.NONE);
+        try {
+            return action.apply(turn);
+        } finally {
+            unregister(sessionId, turn.turnId());
+        }
+    }
+
+    CancelToken enablePause(ActiveTurn turn) {
+        CancelToken token = new CancelToken();
+        String id = turn.sessionId();
+        if (id != null && !id.isBlank() && !activeBySession.replace(id, turn,
+                new ActiveTurn(turn.turnId(), id, turn.userId(), token))) {
+            throw new BizException(ErrorCode.CHAT_TURN_BUSY);
+        }
+        return token;
     }
 
     /** 按轮次标识精确注销，防止迟到的 finally 误删后继新轮次的登记 */
@@ -60,7 +77,7 @@ public class ActiveTurnRegistry {
             return false;
         }
         ActiveTurn turn = activeBySession.get(sessionId);
-        if (turn == null || !userId.equals(turn.userId())) {
+        if (turn == null || turn.cancelToken() == CancelToken.NONE || !userId.equals(turn.userId())) {
             return false;
         }
         turn.cancelToken().cancel();

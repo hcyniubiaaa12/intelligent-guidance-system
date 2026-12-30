@@ -32,6 +32,9 @@ public class UserHealthProfile extends BaseEntity {
     /** 用户 id（唯一，一人一份） */
     private String userId;
 
+    /** 每次修改递增，供整份编辑校验。0 留给未建档的表单。 */
+    private long revision = 1;
+
     /** 性别（选填，null = 未填） */
     private Gender gender;
 

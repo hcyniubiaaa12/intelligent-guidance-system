@@ -20,6 +20,9 @@ public class MybatisMetaHandler implements MetaObjectHandler {
 
     @Override
     public void updateFill(MetaObject metaObject) {
-        strictUpdateFill(metaObject, "updatedAt", LocalDateTime.class, LocalDateTime.now());
+        // 从数据库读出的实体已有旧时间，strictUpdateFill 只填空值，会把旧时间原样写回。
+        if (metaObject.hasSetter("updatedAt")) {
+            setFieldValByName("updatedAt", LocalDateTime.now(), metaObject);
+        }
     }
 }
