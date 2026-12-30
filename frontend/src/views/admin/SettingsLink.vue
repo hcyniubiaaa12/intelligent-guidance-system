@@ -1,13 +1,12 @@
 <template>
   <AnimateIcon class="a-settings" animate-on-hover>
     <Button as-child>
-      <router-link :to="to" class="a-text-link a-settings__link">
+      <router-link :to="to" class="a-icon-btn" :aria-label="label" :title="label">
         <IconWrapper v-slot="{ variants, controls }" :animations="gear">
           <motion.span class="a-settings__gear" :variants="variants.group" initial="initial" :animate="controls">
             <AdminIcon :icon="Settings" />
           </motion.span>
         </IconWrapper>
-        <slot />
       </router-link>
     </Button>
   </AnimateIcon>
@@ -20,7 +19,10 @@ import { Settings } from 'lucide'
 import { motion } from 'motion-v'
 import AdminIcon from './AdminIcon'
 
-defineProps({ to: { type: String, required: true } })
+defineProps({
+  to: { type: String, required: true },
+  label: { type: String, required: true }
+})
 
 const gear = {
   default: {
@@ -34,13 +36,4 @@ const gear = {
 
 <style>
 .a-settings, .a-settings__gear { display: inline-flex; }
-.a-text-link.a-settings__link {
-  min-height: 34px;
-  padding: 0 16px;
-  gap: 7px;
-  border-radius: var(--r-sm);
-  text-underline-offset: 4px;
-  transition: background-color .15s, color .15s;
-}
-.a-settings__link:is(:hover, :focus-visible) { background-color: var(--wash-accent); }
 </style>

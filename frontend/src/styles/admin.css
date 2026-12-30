@@ -184,16 +184,18 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 14px 22px;
-  padding: 2px 0 18px;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 16px;
+  gap: 12px 24px;
 }
-.a-query__field { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.a-query .a-actions { margin-left: auto; }
+.a-query__field {
+  display: flex;
+  flex: 1 1 205px;
+  gap: 10px;
+  align-items: center;
+  max-width: 460px;
+}
 .a-query__field > label { color: var(--ink); font-weight: 500; flex: none; }
-.a-query__field .el-input { width: 216px; }
-.a-query__field .el-select { width: 166px; }
-.a-query__field .el-input, .a-query__field .el-select { max-width: 100%; }
+.a-query__field :is(.el-input, .el-select) { flex: 1; min-width: 0; }
 .a-form-error { color: var(--err); font: var(--a-text-size)/1.6 var(--sans); margin-top: 10px; }
 .a-text-link {
   display: inline-flex;

@@ -1,6 +1,6 @@
 <template>
   <DropdownMenuRoot :modal="false">
-    <DropdownMenuTrigger v-bind="$attrs" type="button">
+    <DropdownMenuTrigger ref="trigger" v-bind="$attrs" type="button">
       <slot />
     </DropdownMenuTrigger>
     <DropdownMenuPortal>
@@ -10,7 +10,7 @@
           :key="item.key"
           :disabled="item.disabled"
           class="a-popup-menu__item"
-          @select="$emit('select', item.key)"
+          @select="select(item.key)"
         >
           <AdminIcon v-if="item.icon" :icon="item.icon" :size="17" />
           {{ item.label }}
@@ -21,6 +21,7 @@
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import {
   DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem
 } from '@animate-ui/vue/primitives/reka-ui/dropdown-menu'
@@ -32,7 +33,13 @@ defineProps({
   side: { type: String, default: 'bottom' },
   align: { type: String, default: 'end' }
 })
-defineEmits(['select'])
+const emit = defineEmits(['select'])
+const trigger = ref(null)
+function select(key) {
+  // 弹窗需要记录可返回的焦点，菜单项会随退场动画卸载。
+  trigger.value?.$el.focus({ preventScroll: true })
+  emit('select', key)
+}
 </script>
 
 <style>

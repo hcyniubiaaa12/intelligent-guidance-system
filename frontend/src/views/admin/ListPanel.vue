@@ -1,22 +1,24 @@
 <template>
-  <section class="a-panel">
-    <CollapsibleRoot v-model:open="showFilters">
-      <CollapsibleContent>
-        <form class="a-query" role="search" @submit.prevent="$emit('search')">
+  <CollapsibleRoot v-model:open="showFilters">
+    <CollapsibleContent v-if="$slots.filters">
+      <div class="a-filters">
+        <form class="a-panel a-query" role="search" @submit.prevent="$emit('search')">
           <slot name="filters" />
           <div class="a-actions">
-            <Button type="submit" class="a-btn"><AdminIcon :icon="Search" :size="16" />搜索</Button>
-            <Button type="button" class="a-btn a-btn--ghost" @click="$emit('reset')">
-              <AdminIcon :icon="RotateCcw" :size="16" />重置
-            </Button>
+            <Button type="button" class="a-btn a-btn--ghost" @click="$emit('reset')">重置</Button>
+            <Button type="submit" class="a-btn">搜索</Button>
           </div>
         </form>
-      </CollapsibleContent>
+      </div>
+    </CollapsibleContent>
+    <section class="a-panel a-list">
       <div class="a-list-tools" :class="toolbarClass">
-        <div class="a-actions"><slot name="actions" /></div>
+        <h2 class="a-panel__title">{{ $route.meta.title }}</h2>
+        <slot name="quick-filter" />
         <div class="a-list-tools__right">
-          <CollapsibleTrigger class="a-icon-btn" :title="filterLabel" :aria-label="filterLabel">
-            <AdminIcon :icon="showFilters ? EyeOff : Search" :size="17" />
+          <slot name="actions" />
+          <CollapsibleTrigger v-if="$slots.filters" class="a-icon-btn a-filter-toggle" :title="filterLabel" :aria-label="filterLabel">
+            <AdminIcon :icon="Search" :size="16" />
           </CollapsibleTrigger>
           <Button
             class="a-icon-btn"
@@ -26,16 +28,17 @@
             :disabled="loading"
             @click="$emit('refresh')"
           ><AdminIcon :icon="RefreshCw" :size="16" :class="{ 'is-spinning': loading }" /></Button>
+          <slot name="tools" />
         </div>
       </div>
-    </CollapsibleRoot>
-    <slot />
-  </section>
+      <slot />
+    </section>
+  </CollapsibleRoot>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
-import { EyeOff, RefreshCw, RotateCcw, Search } from 'lucide'
+import { RefreshCw, Search } from 'lucide'
 import { Button } from '@animate-ui/vue/primitives/buttons/button'
 import { CollapsibleRoot, CollapsibleContent, CollapsibleTrigger } from '@animate-ui/vue/primitives/reka-ui/collapsible'
 import AdminIcon from './AdminIcon'
@@ -47,9 +50,28 @@ const filterLabel = computed(() => showFilters.value ? '隐藏搜索' : '显示�
 </script>
 
 <style>
-.a-list-tools, .a-list-tools__right { display: flex; align-items: center; gap: 10px; }
-.a-list-tools { justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px; }
+.a-filters { padding-bottom: 12px; }
+.a-list-tools, .a-list-tools__right { display: flex; align-items: center; }
+.a-list-tools { gap: 20px; margin-bottom: 12px; }
+.a-list-tools .a-panel__title { flex: none; }
 .a-list-tools__right { margin-left: auto; gap: 8px; }
-.a-list-tools__right .a-icon-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line-strong); }
-.a-list-tools__right .a-icon-btn:hover { border-color: var(--accent); }
+.a-list-tools__right .a-btn { margin-right: 4px; border-radius: var(--r-md); padding: 0 13px; gap: 5px; }
+.a-list-tools__right .a-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  transition: background-color .15s, color .15s, border-color .15s;
+}
+.a-list-tools__right .a-icon-btn:is(:hover, :focus-visible, [data-state="open"]) {
+  border-color: var(--accent);
+  color: var(--blue);
+  background-color: var(--wash-accent);
+}
+.a-list-tools__right .a-filter-toggle[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: white;
+  background-color: var(--accent);
+}
 </style>

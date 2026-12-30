@@ -14,28 +14,28 @@
       </div>
     </template>
     <template #actions>
-      <Button class="a-btn a-btn--soft" type="button" @click="openDeptCreate">
+      <Button class="a-btn" type="button" @click="openDeptCreate">
         <AdminIcon :icon="Plus" />新增科室
       </Button>
     </template>
 
     <el-table v-loading="deptLoading" :data="deptRows" row-key="id" :empty-text="emptyText">
-      <el-table-column prop="name" label="科室名称" min-width="168" />
-      <el-table-column label="位置" min-width="175">
+      <el-table-column prop="name" label="科室名称" min-width="150" />
+      <el-table-column label="位置" min-width="134">
         <template #default="{ row }">{{ row.location || '—' }}</template>
       </el-table-column>
-      <el-table-column label="文档数" min-width="95">
+      <el-table-column label="文档数" min-width="76">
         <template #default="{ row }">{{ row.docCount ?? '—' }}</template>
       </el-table-column>
-      <el-table-column label="切片数" min-width="95">
+      <el-table-column label="切片数" min-width="76">
         <template #default="{ row }">{{ row.chunkCount ?? '—' }}</template>
       </el-table-column>
-      <el-table-column label="状态" min-width="94">
+      <el-table-column label="状态" min-width="76">
         <template #default="{ row }">
           <span :class="row.enabled ? 'a-success' : 'a-muted'">{{ row.enabled ? '启用中' : '已停用' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="226">
+      <el-table-column label="操作" width="220">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDeptEdit(row)"><AdminIcon :icon="SquarePen" :size="16" />编辑</el-button>
           <el-button link type="primary" @click="router.push({ path: '/admin/kb', query: { deptId: row.id } })">

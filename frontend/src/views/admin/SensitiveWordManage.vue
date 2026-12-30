@@ -1,37 +1,40 @@
 <template>
-  <ListPanel :loading="wordLoading" @search="search" @reset="reset" @refresh="refresh">
-    <template #filters>
-      <div class="a-query__field">
-        <label for="word-type">词条类型</label>
-        <el-select id="word-type" v-model="type" placeholder="全部类型" clearable @change="search">
-          <el-option label="禁止词" value="banned" />
-          <el-option label="观察词" value="watch" />
-        </el-select>
-      </div>
+  <ListPanel :loading="wordLoading" @refresh="refresh">
+    <template #quick-filter>
+      <el-select
+        id="word-type"
+        v-model="type"
+        class="word-type"
+        aria-label="词条类型"
+        :empty-values="[null, undefined]"
+        @change="search"
+      >
+        <el-option label="全部类型" value="" />
+        <el-option label="禁止词" value="banned" />
+        <el-option label="观察词" value="watch" />
+      </el-select>
     </template>
     <template #actions>
-      <Button type="button" class="a-btn a-btn--soft" @click="openEditor(false)"><AdminIcon :icon="Plus" />添加词条</Button>
-      <Button type="button" class="a-btn a-btn--ghost" @click="openEditor(true)"><AdminIcon :icon="Upload" />批量导入</Button>
-      <Button type="button" class="a-btn a-btn--ghost" :disabled="exporting" @click="exportWords">
-        <AdminIcon :icon="Download" />{{ exporting ? '导出中…' : '导出备份' }}
-      </Button>
-      <RiskActions :rules="rules" :loading="ruleLoading" />
+      <Button type="button" class="a-btn" @click="openEditor(false)"><AdminIcon :icon="Plus" />添加词条</Button>
+    </template>
+    <template #tools>
+      <RiskActions :rules="rules" :loading="ruleLoading" :items="moreItems" @select="onMoreAction" />
     </template>
 
     <el-table :data="words" v-loading="wordLoading" :empty-text="wordError || '暂无词条'" row-key="id">
-      <el-table-column prop="word" label="敏感词" min-width="180" />
-      <el-table-column label="类型" min-width="108">
+      <el-table-column prop="word" label="敏感词" min-width="170" />
+      <el-table-column label="类型" min-width="100">
         <template #default="{ row }">{{ row.type === 'banned' ? '禁止词' : '观察词' }}</template>
       </el-table-column>
-      <el-table-column label="全站累计命中" min-width="142">
+      <el-table-column label="全站累计命中" min-width="140">
         <template #default="{ row }">{{ row.hitCount ?? '—' }}</template>
       </el-table-column>
-      <el-table-column label="状态" min-width="100">
+      <el-table-column label="状态" min-width="90">
         <template #default="{ row }">
           <span :class="row.enabled ? 'a-success' : 'a-muted'">{{ row.enabled ? '启用中' : '已停用' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="250" fixed="right">
+      <el-table-column label="操作" width="232" fixed="right">
         <template #default="{ row }">
           <el-button link :type="row.enabled ? 'warning' : 'success'" :disabled="busy.has(row.id)" @click="change(row, 'toggle')">
             <AdminIcon :icon="row.enabled ? CirclePause : CirclePlay" :size="16" />{{ row.enabled ? '停用' : '启用' }}
@@ -54,11 +57,17 @@
       :close-on-click-modal="false"
       :close-on-press-escape="!saving"
       :show-close="!saving"
+      @open-auto-focus="focusEditor"
     >
       <el-form label-width="78px" :disabled="saving" @submit.prevent="submit">
         <el-form-item label="敏感词" required>
-          <el-input v-if="batch" v-model="form.text" type="textarea" :rows="7" placeholder="每行一个词，自动跳过重复词条" />
-          <el-input v-else v-model="form.text" placeholder="输入敏感词" />
+          <el-input
+            ref="editor"
+            v-model="form.text"
+            :type="batch ? 'textarea' : 'text'"
+            :rows="7"
+            :placeholder="batch ? '每行一个词，自动跳过重复词条' : '输入敏感词'"
+          />
         </el-form-item>
         <el-form-item label="类型">
           <el-select v-model="form.type">
@@ -78,7 +87,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from '../../plugins/adminElements'
 import { Button } from '@animate-ui/vue/primitives/buttons/button'
 import { CirclePause, CirclePlay, Download, Plus, Trash2, Upload } from 'lucide'
@@ -119,9 +128,13 @@ function refresh() {
 }
 
 const editVisible = ref(false)
+const editor = ref(null)
 const saving = ref(false)
 const batch = ref(false)
 const form = reactive({ text: '', type: 'banned' })
+function focusEditor() {
+  requestAnimationFrame(() => editor.value?.focus())
+}
 function openEditor(multiple) {
   batch.value = multiple
   form.text = ''
@@ -188,7 +201,16 @@ async function change(row, action) {
 }
 
 const exporting = ref(false)
+const moreItems = computed(() => [
+  { key: 'import', label: '批量导入', icon: Upload },
+  { key: 'export', label: exporting.value ? '导出中…' : '导出备份', icon: Download, disabled: exporting.value }
+])
+function onMoreAction(key) {
+  if (key === 'import') openEditor(true)
+  if (key === 'export') exportWords()
+}
 async function exportWords() {
+  if (exporting.value) return
   exporting.value = true
   try {
     // 备份覆盖整个词库，不因当前列表筛选或单页条数而截断。
@@ -222,3 +244,7 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('focus', refresh))
 defineExpose({ refresh })
 </script>
+
+<style scoped>
+.word-type { width: 144px; }
+</style>

@@ -1,26 +1,38 @@
 <template>
-  <ListPanel :loading="userLoading" @search="search" @reset="reset" @refresh="refresh">
-    <template #filters>
-      <div class="a-query__field">
-        <label for="user-keyword">用户</label>
-        <el-input id="user-keyword" v-model="userQuery" placeholder="请输入用户名或昵称" clearable @clear="search" />
-      </div>
+  <ListPanel :loading="userLoading" @refresh="refresh">
+    <template #quick-filter>
+      <form class="um-search" role="search" @submit.prevent="search">
+        <el-input
+          id="user-keyword"
+          v-model="userQuery"
+          placeholder="请输入用户名或昵称"
+          aria-label="用户名或昵称"
+          clearable
+          @input="!$event && state.keyword && search()"
+        >
+          <template #suffix>
+            <button type="submit" class="a-icon-btn" aria-label="搜索" title="搜索">
+              <AdminIcon :icon="Search" :size="16" />
+            </button>
+          </template>
+        </el-input>
+      </form>
     </template>
-    <template #actions>
+    <template #tools>
       <RiskActions :rules="rules" :loading="ruleLoading" />
     </template>
     <el-table :data="users" v-loading="userLoading" row-key="id" :empty-text="userError || '无匹配账号'">
-      <el-table-column prop="username" label="用户名" min-width="112" show-overflow-tooltip />
-      <el-table-column prop="nickname" label="昵称" min-width="100" show-overflow-tooltip />
-      <el-table-column label="角色" width="85">
+      <el-table-column prop="username" label="用户名" min-width="74" show-overflow-tooltip />
+      <el-table-column prop="nickname" label="昵称" min-width="56" show-overflow-tooltip />
+      <el-table-column label="角色" min-width="58">
         <template #default="{ row }">{{ roles[row.role] || row.role || '—' }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="82">
+      <el-table-column label="状态" min-width="58">
         <template #default="{ row }">
           <span :class="row.status === 'normal' ? 'a-success' : 'a-danger'">{{ row.status === 'normal' ? '正常' : '已封禁' }}</span>
         </template>
       </el-table-column>
-      <el-table-column :label="hitWindow ? '近 ' + hitWindow + ' 分钟触发' : '触发次数'" min-width="155">
+      <el-table-column :label="hitWindow ? '近 ' + hitWindow + ' 分钟触发' : '触发次数'" min-width="114">
         <template #default="{ row }">
           <div v-if="row.hits" class="um-hits">
             <span :class="{ 'a-danger': row.hits.bannedHits }">禁止 {{ row.hits.bannedHits ?? '—' }}</span>
@@ -29,17 +41,17 @@
           <span v-else>—</span>
         </template>
       </el-table-column>
-      <el-table-column label="处置" min-width="128">
+      <el-table-column label="处置" min-width="100">
         <template #default="{ row }">
           <span v-if="row.muteUntil" class="a-danger" :title="fmtDateTime(row.muteUntil)">禁言至 {{ fmtTime(row.muteUntil) }}</span>
           <span v-else-if="row.hits?.warnCount" class="a-warning">已警告 {{ row.hits.warnCount }} 次</span>
           <span v-else>—</span>
         </template>
       </el-table-column>
-      <el-table-column label="注册时间" width="122">
+      <el-table-column label="注册时间" min-width="98">
         <template #default="{ row }">{{ fmtDate(row.createdAt) || '—' }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="186" fixed="right">
+      <el-table-column label="操作" width="172" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" link @click="openDetail(row)">明细</el-button>
           <el-button v-if="row.muteUntil" :disabled="busy.has(row.id)" link type="warning" @click="unmute(row)">解除禁言</el-button>
@@ -98,6 +110,8 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { Search } from 'lucide'
+import AdminIcon from './AdminIcon'
 import { ElMessage, ElMessageBox } from '../../plugins/adminElements'
 import { pageUsers, banUser, unbanUser, unmuteUser, getUserViolations, getSensitiveRules } from '../../api/admin'
 import { errText, useLatestRequest, useListState } from './adminView'
@@ -139,10 +153,6 @@ function search() {
   state.page.current = 1
   state.keyword = userQuery.value.trim()
   loadUsers(1)
-}
-function reset() {
-  userQuery.value = ''
-  search()
 }
 
 const busy = reactive(new Set())
@@ -223,6 +233,8 @@ defineExpose({ refresh })
 </script>
 
 <style scoped>
+.um-search { width: 300px; }
+.um-search .a-icon-btn { width: 28px; height: 28px; margin-right: -7px; color: var(--ink-2); }
 .um-hits { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
 h3 { margin: 20px 0 10px; font-size: var(--a-text-size); color: var(--ink); }
 </style>

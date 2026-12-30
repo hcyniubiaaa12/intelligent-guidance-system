@@ -19,16 +19,18 @@
       </div>
     </template>
     <template #actions>
-      <Button type="button" class="a-btn a-btn--soft" @click="upload.open()">
+      <Button type="button" class="a-btn" @click="upload.open()">
         <AdminIcon :icon="Upload" />上传文档
       </Button>
-      <SettingsLink to="/admin/config/kb">入库设置</SettingsLink>
+    </template>
+    <template #tools>
+      <SettingsLink to="/admin/config/kb" label="入库设置" />
     </template>
 
     <el-table v-loading="docLoading && !polling" :data="docs" row-key="id" :empty-text="docError || '暂无文档'">
-      <el-table-column prop="title" label="文档标题" min-width="200" show-overflow-tooltip />
-      <el-table-column prop="deptName" label="所属科室" min-width="125" show-overflow-tooltip />
-      <el-table-column label="入库进度" min-width="168">
+      <el-table-column prop="title" label="文档标题" min-width="116" show-overflow-tooltip />
+      <el-table-column prop="deptName" label="所属科室" min-width="90" show-overflow-tooltip />
+      <el-table-column label="入库进度" min-width="110">
         <template #default="{ row }">
           <el-popover v-if="row.status === 'failed'" placement="top" :width="360" trigger="click">
             <template #reference>
@@ -51,15 +53,15 @@
           </template>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="90">
+      <el-table-column label="状态" min-width="68">
         <template #default="{ row }">
           <span :class="statusColors[row.status]">{{ statuses[row.status] || '—' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="上传时间" width="158">
+      <el-table-column label="上传时间" width="144">
         <template #default="{ row }">{{ fmtDateTime(row.createdAt) || '—' }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="220" fixed="right">
+      <el-table-column label="操作" width="204" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="chunks.open(row)">查看切片</el-button>
           <el-button

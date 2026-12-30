@@ -79,6 +79,10 @@
 .el-table .el-button.is-link:hover { text-decoration: underline; }
 .el-table .el-button + .el-button { margin-left: 14px; }
 .el-table .el-button .a-icon { margin-right: 4px; }
+@media (max-width: 1150px) {
+  .a-list .el-table .cell { padding-inline: 7px; }
+  .a-list .el-table .el-button + .el-button { margin-left: 10px; }
+}
 .el-button, .el-form-item__label, .el-select, .el-input, .el-textarea { font-family: var(--sans); }
 .el-pagination {
   justify-content: flex-end;
