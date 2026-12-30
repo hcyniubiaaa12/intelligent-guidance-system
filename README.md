@@ -40,7 +40,7 @@
 | 维度 | 核心能力 |
 |------|----------|
 | **患者端体验** | 新对话首轮必选不适部位，支持人体图选区、症状快捷选择、多轮问诊、健康提醒、推荐依据、挂号与改科、断连对账和历史回放 |
-| **管理端控制台** | 数据看板、导诊记录与证据回放、Excel 导出、科室与知识库管理、用户管理、敏感词库和系统配置 |
+| **[管理端控制台](docs/architecture/管理端控制台.md)** | 桌面端支持菜单搜索、多页签切换和列表筛选，提供数据看板、导诊记录回放与 Excel 导出、科室与知识库管理、用户管理、敏感词库和系统配置 |
 | **工程与可靠性** | Maven 11 模块严格单向依赖、静态 system 前缀缓存优化、写工具五层安全防线（ACID 事务 + `LOCK IN SHARE MODE` 并发回查 + 已提交副作用锁与确定性兜底 + 硬超时余量预检 + 前端断连对账）、全量后端单测 + 前端纯规则与 UI 静态守卫 + Git pre-commit/pre-merge 硬闸 + 100 条金标评测集（`eval/`） |
 
 ---
@@ -62,7 +62,7 @@
 |------|----------|------|
 | 基础框架 | Vue 3、Vite、Vue Router、Pinia、Axios | 单工程构建，按角色划分路由，开发环境将 `/api` 代理至后端 |
 | 患者端 UI | 手写 CSS、Three.js | 无 UI 组件库，使用 `fetch` 和 `ReadableStream` 接收 SSE |
-| 管理端 UI | Element Plus | 进入管理路由时按需加载 |
+| 管理端 UI | Element Plus、[Animate UI Vue](https://animate-ui.com/docs/vue) | 进入管理路由时按需加载。Element Plus 提供表格、表单与弹层，Animate UI 提供折叠、菜单、切换和数字动效 |
 
 ---
 
@@ -74,7 +74,7 @@
 flowchart TB
     subgraph FE["表现层（Vue 3 + Vite 单工程 · 双端物理隔离）"]
         P["患者端 · 手写 CSS 导诊伙伴<br>对话 / 人体图 / 结论卡 / 健康档案 / 挂号与改科"]
-        A["管理端 · Element Plus 控制台<br>看板(含导出) / 科室 / 知识库 / 用户 / 敏感词 / 系统配置"]
+        A["管理端 · Element Plus + Animate UI Vue<br>看板(含导出) / 科室 / 知识库 / 用户 / 敏感词 / 系统配置"]
     end
 
     subgraph BE["业务层（Spring Boot 3 · 11 个 Maven 模块单向依赖）"]
@@ -220,7 +220,7 @@ flowchart LR
 │   └── admin/                   # 启动器、Controller 聚合、application.yml、prompts.yml
 ├── frontend/                    # Vue 3 + Vite 单工程前端
 │   ├── src/views/patient/       # 患者端（手写 CSS，无组件库）
-│   ├── src/views/admin/         # 管理端（Element Plus）
+│   ├── src/views/admin/         # 桌面管理端（Element Plus + Animate UI Vue）
 │   ├── src/views/common/        # 共用登录/注册弹窗
 │   ├── src/components/patient/  # 人体图覆盖层、结论卡、代挂成功卡、速览卡、健康档案浮层等
 │   ├── src/utils/               # SSE 客户端、纯规则模块（人体图/请求体/代挂对账/挂号三态等）
@@ -281,12 +281,20 @@ npm install
 npm run dev
 ```
 
-访问地址：
-- 患者端：`http://localhost:5173/`
-- 管理端：`http://localhost:5173/admin`
-
+患者端入口为 `http://localhost:5173/`，管理端入口为 `http://localhost:5173/admin`。两端共用登录入口。管理员登录后默认进入数据看板，也可以从原先访问的管理页继续操作。在管理端按 `Ctrl+K` 搜索菜单，常用操作见[列表操作](docs/architecture/管理端控制台.md#列表操作)。
 
 > 演示快速装载预置科室与种子语料：启动后端时附加 `--guide.seed.enabled=true`（幂等按科室名补齐，正式通过知识库上传文档后关闭）。
+
+### 5. 前端校验
+
+在 `frontend/` 目录执行以下命令。浏览器回归脚本会先构建前端，再启动临时预览服务，使用模拟接口和本机 Chrome。需要指定浏览器时设置环境变量 `CHROME_BIN`。
+
+| 命令 | 检查内容 |
+|---|---|
+| `npm run check` | 前端规则、样式约束与双端隔离 |
+| `npm run build` | 生成生产构建，输出到 `frontend/dist/` |
+| `npm run test:admin` | 桌面布局、列表操作、键盘导航、弹层、导入与备份、配置保存和导出限制 |
+| `npm run test:patient` | 患者端流程、登录分流、跨页会话与管理端入口 |
 
 ---
 
@@ -298,4 +306,4 @@ npm run dev
 - [docs/architecture/链路B-知识库入库.md](docs/architecture/链路B-知识库入库.md) — 文档解析、三层切分、父子块打包与多存储一致性
 - [docs/architecture/链路C-反馈闭环.md](docs/architecture/链路C-反馈闭环.md) — 挂号事实来源、敏感词留痕与不可变证据快照说明
 - [docs/architecture/链路D-鉴权.md](docs/architecture/链路D-鉴权.md) — 登录鉴权、JWT 与封禁/禁言分工
-- [docs/architecture/管理端控制台.md](docs/architecture/管理端控制台.md) — 管理端侧栏结构、系统配置多级菜单、看板口径与导诊记录 Excel 导出
+- [docs/architecture/管理端控制台.md](docs/architecture/管理端控制台.md) — 桌面导航、列表操作、词库备份范围、系统配置、看板口径与导诊记录 Excel 导出
