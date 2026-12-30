@@ -171,7 +171,7 @@ async function change(row, action) {
   busy.add(row.id)
   try {
     if (message) {
-      await ElMessageBox.confirm(message, title + '词条', {
+      await ElMessageBox.confirm(message, action === 'convert' ? title : title + '词条', {
         confirmButtonText: title, cancelButtonText: '取消', type: 'warning'
       })
     }

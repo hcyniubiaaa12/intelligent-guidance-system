@@ -277,7 +277,12 @@ defineExpose({ refresh })
 </script>
 
 <style>
-.kb-error { overflow-wrap: anywhere; font: var(--a-text-size)/1.7 var(--sans); }
+.kb-error {
+  max-height: min(240px, 35vh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font: var(--a-text-size)/1.7 var(--sans);
+}
 .kb-progress { margin-top: 5px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .kb-progress__fill { height: 100%; background: var(--accent); border-radius: inherit; }
 </style>

@@ -46,9 +46,9 @@ const docs = [
   { id: '1', title: '门诊就诊指南', status: 'done', chunkTotal: 32 },
   { id: '2', title: '科室介绍及门诊时间', status: 'parsing', task: { stage: 'parse', done: 42 } },
   { id: '3', title: '门诊常见问题', status: 'failed', reprocessable: true, failType: 'retryable', failReason: '上次任务超时' },
-  { id: '4', title: '就诊须知', status: 'failed', reprocessable: true, failType: 'fatal', failReason: '文件损坏' },
+  { id: '4', title: '就诊须知', status: 'failed', reprocessable: true, failType: 'fatal', failReason: '文件损坏'.repeat(128) },
   { id: '5', title: '心血管内科就诊流程', status: 'parsing', task: { stage: 'embed', done: 25, total: 40 } },
-  { id: '6', title: '门诊预约流程', status: 'done', chunkTotal: 18 }
+  { id: '6', title: 'appointment'.repeat(22) + '.pdf', status: 'done', chunkTotal: 18 }
 ].map(row => ({ ...row, createdAt, deptName: depts[0].name, deptId: '1' }))
 const hits = { windowMinutes: 60, bannedHits: 0, watchHits: 1 }
 const users = ['春风', '青山', '夏雨', '清泉', '明月', '白云'].map((nickname, i) => ({
@@ -154,11 +154,50 @@ try {
   const tab = name => page.locator('.a-tabs').getByRole('link', { name, exact: true }).click()
   const dialog = page.locator('.el-dialog:visible')
   const drawer = page.locator('.el-drawer:visible')
+  const confirmation = page.locator('.el-message-box:visible')
   const rows = page.locator('main .el-table__body tr')
   const last = path => calls.findLast(c => c.path === path)?.q
   async function dismiss(overlay) {
     await page.keyboard.press('Escape')
     await overlay.waitFor({ state: 'hidden' })
+  }
+  async function checkLayer(layer, expectedWidth) {
+    await layer.waitFor()
+    const overflow = await layer.evaluate(async el => {
+      // 等进场完成再测量，避免把抽屉滑入途中的位置当成最终位置。
+      const root = el.closest('.el-overlay') || el
+      await Promise.allSettled(root.getAnimations({ subtree: true })
+        .filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).map(a => a.finished))
+      const parts = el.querySelectorAll('.el-drawer__header, .el-drawer__body, .el-dialog__body, .el-message-box__message')
+      return [el, ...parts].filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.className)
+    })
+    assert.deepEqual(overflow, [], '弹层内容横向溢出')
+    const { x, y, width, height } = await layer.boundingBox()
+    const viewport = page.viewportSize()
+    assert.ok(x >= 0 && y >= 0 && x + width <= viewport.width + 1 && y + height <= viewport.height + 1,
+      '弹层超出视口 ' + JSON.stringify({ x, y, width, height, viewport }))
+    if (expectedWidth) assert.equal(width, expectedWidth)
+    if (layer === confirmation || layer === dialog) assert.ok(Math.abs(x + width / 2 - viewport.width / 2) <= 1)
+    if (layer === confirmation) assert.ok(Math.abs(y + height / 2 - viewport.height / 2) <= 1)
+    if (layer === drawer) assert.equal(x + width, viewport.width)
+    if (layer === dialog) {
+      assert.ok(await dialog.locator('.el-form-item').evaluateAll(items => items.every(item => {
+        const label = item.querySelector('.el-form-item__label').getBoundingClientRect()
+        const field = item.querySelector('.el-form-item__content').getBoundingClientRect()
+        return label.right <= field.left + 1 && Math.abs(label.top - field.top) <= 1
+      })), '表单标签应与对应输入区域并排对齐')
+    }
+  }
+  async function cancelAction(trigger, title, cancel = '取消') {
+    const start = calls.length
+    await trigger.click()
+    assert.equal(await confirmation.locator('.el-message-box__title').innerText(), title)
+    await checkLayer(confirmation, 420)
+    assert.equal(await confirmation.locator('.el-message-box__message').evaluate(el => getComputedStyle(el).fontSize), '14px')
+    if (title === '封禁账号') await screenshot('ban-confirmation')
+    await button(cancel, confirmation).click()
+    await confirmation.waitFor({ state: 'hidden' })
+    assert.ok(calls.slice(start).every(c => c.verb === 'GET'), title + ' 取消后不应写入')
   }
   async function screenshot(name) {
     if (!process.env.ADMIN_SHOTS) return
@@ -188,6 +227,7 @@ try {
   assert.equal(calls.some(c => c.path.endsWith('/evidence')), false)
   await button('查看证据').click()
   await drawer.getByText('科室介绍').click()
+  await checkLayer(drawer, 680)
   await drawer.getByText('用于回放的测试片段').waitFor()
   await button('原始快照', drawer).click()
   await drawer.locator('pre').filter({ hasText: 'model_cited' }).waitFor()
@@ -201,6 +241,7 @@ try {
   assert.equal(last('dashboard/records').get('filter'), 'blind')
   await button('导出 Excel').click()
   await dialog.getByText('5,466 条').waitFor()
+  await checkLayer(dialog, 516)
   await screenshot('export')
   await radio('近 90 天', dialog).click()
   await dialog.getByText(/超过/).waitFor()
@@ -209,7 +250,15 @@ try {
   await dialog.getByPlaceholder('开始日期').waitFor()
   await dialog.getByText('暂无可导出的记录').waitFor()
   assert.equal(await button('确认导出', dialog).isDisabled(), true)
+  const desktop = page.viewportSize()
+  await page.setViewportSize({ width: 1280, height: 600 })
+  await dialog.getByPlaceholder('开始日期').click()
+  const calendar = page.locator('.el-picker__popper:visible')
+  await checkLayer(calendar)
+  assert.equal(await calendar.locator('.el-date-table td').first().evaluate(n => getComputedStyle(n).fontSize), '14px')
+  await dismiss(calendar)
   await dismiss(dialog)
+  await page.setViewportSize(desktop)
   await page.locator('.el-pagination .btn-next').click()
   await page.locator('.el-pagination li.is-active').getByText('2', { exact: true }).waitFor()
   const beforeResize = calls.length
@@ -228,8 +277,14 @@ try {
   await verify('知识库管理', 'knowledge')
   assert.equal(await button('重新处理').count(), 1)
   assert.equal(await page.getByRole('progressbar').first().getAttribute('aria-valuenow'), '42')
+  await cancelAction(button('重新处理'), '重新处理')
+  await cancelAction(button('删除').last(), '删除文档')
   await button('查看失败原因').first().click()
   await page.getByText('上次任务超时').waitFor()
+  await button('查看失败原因').last().click()
+  const failure = page.locator('.el-popover:visible').filter({ hasText: '文件损坏' })
+  await checkLayer(failure, 360)
+  assert.ok(await failure.locator('.kb-error').evaluate(n => n.scrollHeight > n.clientHeight && getComputedStyle(n).overflowY === 'auto'))
   await button('查看切片').first().click()
   await drawer.locator('table').waitFor()
   await drawer.getByText(/查看下属子块/).click()
@@ -243,7 +298,9 @@ try {
   await dismiss(drawer)
   await button('查看切片').last().click()
   await drawer.getByText(/历史文档切片/).waitFor()
-  await dismiss(drawer)
+  await checkLayer(drawer, 720)
+  await drawer.locator('.el-drawer__close-btn').click()
+  await drawer.waitFor({ state: 'hidden' })
   await page.locator('.a-query .el-select').nth(1).click()
   await page.getByRole('option', { name: '失败', exact: true }).click()
   await rows.nth(1).waitFor()
@@ -251,6 +308,7 @@ try {
   await button('重置').click()
   await rows.nth(5).waitFor()
   await button('上传文档').click()
+  await checkLayer(dialog, 536)
   const upload = dialog.locator('input[type=file]')
   for (const name of ['a.md', 'b.md']) {
     await upload.setInputFiles({ name, mimeType: 'text/markdown', buffer: Buffer.from('示例') })
@@ -284,12 +342,16 @@ try {
   await page.locator('#dept-name').waitFor({ state: 'hidden' })
   await button('显示搜索').click()
   await button('新增科室').click()
+  await checkLayer(dialog, 480)
   await dialog.getByRole('switch').click()
   assert.equal(await dialog.getByRole('switch').getAttribute('aria-checked'), 'false')
   await dismiss(dialog)
-  await button('停用').click()
-  await button('取消', page.locator('.el-message-box')).click()
-  await page.locator('.el-message-box').waitFor({ state: 'hidden' })
+  await cancelAction(button('停用'), '停用科室')
+  await button('编辑').click()
+  await dialog.getByRole('switch').click()
+  await cancelAction(button('保存', dialog), '停用科室')
+  await checkLayer(dialog, 480)
+  await dismiss(dialog)
   await tab('数据看板')
   await page.locator('.trend__column').nth(29).waitFor()
   assert.equal(await radio('仅盲区').getAttribute('aria-checked'), 'true')
@@ -309,14 +371,21 @@ try {
   await page.locator('.el-overlay:visible').first().waitFor({ state: 'hidden' })
   await page.keyboard.press('Control+k')
   await dialog.locator('input:focus').waitFor()
+  await checkLayer(dialog, 500)
   await page.keyboard.insertText('用户')
   await page.keyboard.press('Enter')
   await rows.getByText('春风').waitFor()
   await verify('用户管理', 'users')
+  await page.setViewportSize({ width: 1920, height: 920 })
+  await cancelAction(button('封禁').first(), '封禁账号')
+  await page.setViewportSize({ width: 1024, height: 640 })
+  await cancelAction(button('解除禁言'), '解除禁言')
+  await page.setViewportSize(desktop)
   await button('查看规则').click()
   await page.getByText('当前处置规则').waitFor()
   await button('明细').first().click()
   await drawer.getByText('非法推广').waitFor()
+  await checkLayer(drawer, 680)
   await dismiss(drawer)
   await page.locator('#user-keyword').fill('春风')
   await button('搜索').click()
@@ -325,12 +394,19 @@ try {
   await nav('敏感词库')
   await rows.nth(3).waitFor()
   await verify('敏感词库', 'words')
+  await cancelAction(button('停用').first(), '停用词条')
+  await cancelAction(button('转禁止词').first(), '转为禁止词')
+  await cancelAction(button('删除').first(), '删除词条')
+  await button('添加词条').click()
+  await checkLayer(dialog, 480)
+  await dismiss(dialog)
   await page.locator('.a-query .el-select').click()
   await page.getByRole('option', { name: '观察词' }).click()
   await rows.getByText('非法推广').waitFor()
   assert.equal(await rows.count(), 2)
   await button('批量导入').click()
   await dialog.locator('textarea').fill('示例词')
+  await checkLayer(dialog, 480)
   await dismiss(dialog)
   await page.getByRole('link', { name: '前往配置' }).click()
   await page.locator('.param').nth(4).waitFor()
@@ -358,12 +434,12 @@ try {
   await button('目标切片长度（字）的说明').click()
   await page.getByText(/文档切分时优先/).waitFor()
   await target.fill('455')
-  await button('关闭知识库入库').click()
-  await button('继续编辑').click()
+  await cancelAction(button('关闭知识库入库'), '放弃未保存的修改？', '继续编辑')
   assert.equal(await target.inputValue(), '455')
   await button('刷新当前页面').click()
-  await button('放弃修改', page.locator('.el-message-box')).click()
-  await page.locator('.el-message-box').waitFor({ state: 'hidden' })
+  await checkLayer(confirmation, 420)
+  await button('放弃修改', confirmation).click()
+  await confirmation.waitFor({ state: 'hidden' })
   assert.equal(await target.inputValue(), '400')
   await target.fill('425')
   await button('保存配置（1）').click()
@@ -374,6 +450,9 @@ try {
   await page.getByRole('menuitem', { name: '全部关闭' }).click()
   await page.locator('.trend__column').nth(29).waitFor()
   assert.equal(await page.locator('.a-tab').count(), 1)
+  await page.getByRole('button', { name: /账号菜单/ }).click()
+  await cancelAction(page.getByRole('menuitem', { name: '退出登录' }), '退出登录')
+  console.log('✓ 桌面确认框、嵌套取消、表单对齐、日历、长文案及抽屉边界')
   console.log('✓ 折叠菜单、模型信息与手动探测、未保存提醒、刷新、配置保存回读、页签管理')
 
   await radio('近 7 天').click()
@@ -401,8 +480,15 @@ try {
   await button('刷新当前页面').click()
   await page.locator('.metric__number').nth(1).filter({ hasText: '—' }).waitFor()
   assert.ok(await page.locator('.metric__number').evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth)))
+  const longError = '读取失败 ' + 'document'.repeat(60)
+  await page.route('**/api/admin/users*', route => route.fulfill({ json: { code: 500, message: longError } }))
+  await nav('用户管理')
+  await checkLayer(page.locator('.el-message--error:visible'), 520)
+  const empty = page.locator('.el-table__empty-text')
+  assert.equal(await empty.innerText(), longError)
+  assert.ok(await empty.evaluate(n => n.scrollWidth <= n.clientWidth && parseFloat(getComputedStyle(n).lineHeight) <= 24))
   assert.deepEqual(errors, [])
-  console.log('✓ 桌面布局、长数字、无采纳样本、控制台异常检查')
+  console.log('✓ 桌面布局、长数字、无采纳样本、超长错误消息、控制台异常检查')
 } catch (e) {
   console.error(errors, '最后一次请求', calls.at(-1))
   throw e

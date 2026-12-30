@@ -6,6 +6,7 @@
     v-model="exportDialogVisible"
     title="导出导诊记录"
     width="516px"
+    top="clamp(16px, 100vh - 570px, 15vh)"
     :close-on-click-modal="!exporting"
     :close-on-press-escape="!exporting"
     :show-close="!exporting"
@@ -34,6 +35,7 @@
           start-placeholder="开始日期"
           end-placeholder="结束日期"
           :disabled-date="disableFutureDate"
+          :popper-options="datePopperOptions"
           style="width: 100%; margin-top: 12px"
         />
       </el-form-item>
@@ -73,6 +75,8 @@ import AdminIcon from './AdminIcon'
 import AdminSegments from './AdminSegments.vue'
 
 const ElDatePicker = defineAsyncComponent(() => import('element-plus/es/components/date-picker/index'))
+// 导出框上移为双月日历留出空间。高度仍不足时允许日历沿纵轴避开窗口边缘。
+const datePopperOptions = { modifiers: [{ name: 'preventOverflow', options: { altAxis: true, padding: 8 } }] }
 const props = defineProps({ filters: Array, activeFilter: String, days: Number })
 
 const EXPORT_FILENAME = '导诊记录导出.xlsx'

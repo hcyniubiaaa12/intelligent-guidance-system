@@ -66,6 +66,7 @@
 .el-table .el-table__cell { padding: 10px 0; }
 .dashboard-records .el-table__cell { padding: 7px 0; }
 .el-table .cell { line-height: 24px; word-break: break-word; }
+.el-table .el-table__empty-text { line-height: 1.6; padding: 18px 0; overflow-wrap: anywhere; }
 .el-table .el-button.is-link {
   height: auto;
   padding: 3px 0;
@@ -113,11 +114,31 @@
 .el-dialog__footer { padding: 14px 22px 18px; border-top: 1px solid var(--line); }
 .el-dialog__body .el-form-item:last-child { margin-bottom: 0; }
 .el-dialog .el-input__inner, .el-dialog .el-select__wrapper, .el-dialog .el-textarea__inner { font-size: var(--a-text-size); }
+.el-picker__popper :is(.el-date-table, .el-month-table, .el-year-table) { font-size: var(--a-text-size); }
 .el-drawer { max-width: 100vw; }
 .el-drawer__header { padding-right: 18px; gap: 10px; }
-.el-drawer__close-btn { color: var(--ink-2); }
-.el-message-box { max-width: calc(100vw - 24px); padding: 20px; }
-.el-message-box__title { font-size: 16px; }
-.el-message-box__message { overflow-wrap: anywhere; }
+.el-drawer__title { min-width: 0; overflow-wrap: anywhere; }
+.el-drawer__close-btn { flex: none; color: var(--ink-2); }
+/* MessageBox 本身宽 100%，保留组件的 420px 上限，不能用视口宽度替换 max-width。 */
+.el-message-box {
+  --el-messagebox-border-radius: var(--r-lg);
+  --el-messagebox-font-size: 16px;
+  --el-messagebox-padding-primary: 16px;
+  --el-messagebox-font-line-height: 1.6;
+  padding: 20px;
+  font-family: var(--sans);
+}
+.el-message-box__title { font-weight: 600; }
+.el-message-box__headerbtn { top: 10px; right: 10px; }
+.el-message-box__container { align-items: flex-start; }
+.el-message-box__status { flex: none; font-size: 22px; }
+.el-message-box__message { overflow-wrap: anywhere; text-wrap: balance; }
+.el-message { max-width: min(520px, calc(100vw - 32px)); }
+.el-message .el-message__content {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  max-height: 6lh;
+  overflow-y: auto;
+}
 .el-message-box__message, .el-message__content, .el-popover.el-popper { font-size: var(--a-text-size); }
 .el-popper.is-dark { font: var(--a-text-size)/1.6 var(--sans); max-width: min(390px, calc(100vw - 24px)); }
