@@ -23,12 +23,12 @@
 1. **有界 Agentic RAG 导诊（链路 A）**：
    - 入口先经「敏感词滑动窗口累计处置 + 规则硬门槛（`ruleGate`）」零成本挡掉违规与无信号输入；
    - 进入有界 Agent 工具循环（预算封顶、软硬超时、前缀缓存逐字节稳定），由模型自主调用 `rag_search`（pgvector 语义 + ES BM25 全文 → RRF 融合 → 重排）与 `recent_visits`（未归档就诊历史），并通过**三分强 Schema 终态工具**（`ask_followup` / `answer_info` / `submit_recommendation`）+ 首字段 `reply` 实时流式推送输出可溯源的 Top3 结论卡；
-   - 支持**人体图交互式部位声明**与**对话内受控代挂**（`register_dept`）：限定最新结论卡 Top3、低置信度硬拒绝、触发健康档案硬警报时强制复述，并具备**五层写工具安全防线**与**「代挂可自改 1 次、自挂不可改」**权限模型。
+   - 支持**人体图交互式部位声明**与**对话内受控代挂**（`register_dept`）：先锁定本人会话再读取最新结论卡，限定 Top3、低置信度硬拒绝、触发健康档案硬警报时强制复述，并具备**五层写工具安全防线**与**「代挂可自改 1 次、自挂不可改」**权限模型。
 2. **健康档案与长期记忆双层画像**：
-   - **健康档案**（性别 / 出生日期 / 过敏史 / 近期用药 / 近期手术）由患者确认，**退出检索层**、只注入生成上下文与不可变证据快照，作为**硬警报的唯一来源**；
-   - **长期记忆**（表达偏好全量注入 + 稳定背景 pgvector/词面双路按需召回 + 档案候选确认制）独立异步抽取与两阶段判重（P1 抽取 + P2 判重），支持患者可见、可改、可删与自动记忆一键开关。
+   - **健康档案**（性别 / 出生日期 / 过敏史 / 近期用药 / 近期手术）由患者确认，**退出检索层**、只注入生成上下文与不可变证据快照，作为**硬警报的唯一来源**。保存时按版本防止跨页覆盖，同名的不同用药疗程或手术月份分别保留。
+   - **长期记忆**（表达偏好全量注入 + 稳定背景 pgvector/词面双路按需召回 + 档案候选确认制）通过 `memory-reconcile` 异步对账，按会话限额，空闲兜底对同一条患者消息只申领一次。患者可查看、编辑、删除或关闭自动记忆。
 3. **多格式知识库三写一致入库（链路 B）**：
-   - 文档按格式分流（`pdf/docx/png` 走阿里云 DocumentMind、`html` 走 Tika、`txt/md` 原生解析）→ 三层递进切分（结构切 → 模型切 + 逐字产出校验 → 递归切）与父子块打包 → 两段式异步编排落库 MySQL / pgvector / Elasticsearch，辅以写时补偿与删除补偿顺序保证多存储收敛。
+   - 文档按格式分流（`pdf/docx/png` 走阿里云 DocumentMind、`html` 走 Tika、`txt/md` 原生解析）→ 三层递进切分（结构切 → 模型切 + 逐字产出校验 → 递归切）与父子块打包 → 两段式异步编排落库 MySQL / pgvector / Elasticsearch。逐条核对 ES 批量操作结果。写入失败回滚当批 MySQL 切片并尝试清理 ES 与向量；清理失败保留重试依据。仅已完成文档的有效切片用于新问诊，科室推荐和兜底遵守同一条件。
 4. **旁路留痕与实时导诊运行看板（链路 C & `stats`）**：
    - `feedback` 模块专注敏感词过滤留痕（`filter_log`）与按用户滑动窗口累计处置计数，通过 Spring 事件异步旁路落库，绝不阻断导诊主流程；
    - `stats` 实时聚合导诊转化、推荐采纳率（Top-1 含代挂与改科计数）、低置信度盲区、知识库待处理积压与热门科室分布，并在最近导诊记录中支持**按需证据链回放**（不可变历史快照）与 **L2 流式导出 Excel**（EasyExcel 游标分批、90 天 / 10,000 条护栏与公式注入防护）。
@@ -81,7 +81,7 @@ flowchart TB
         API["admin 启动器与 Controller 层"]
         AUTH["auth<br>Security + JWT / 封禁 / sys_config"]
         CHAT["chat 链路 A<br>会话状态机 / Agent 循环 / SSE / 挂号与改科"]
-        MEM["memory<br>长期记忆抽取 / 判重 / 按需召回 / 档案候选"]
+        MEM["memory<br>长期记忆对账 / 按需召回 / 档案候选"]
         RAG["rag<br>查询改写 / 双路召回 / RRF / 重排 / Prompt"]
         KB["kb 链路 B<br>文档解析分流 / 三层切分与父子块 / 切片三写"]
         ASYNC["async<br>离线入库线程池 + ingest_task 编排"]
@@ -148,9 +148,9 @@ flowchart TD
     AG -->|false 回滚基线| LEG["旧 RAG 直通链路<br>改写 → 双路召回 → RRF → 重排 → 流式生成"]
     AG -->|true 默认开启| LOOP["Agent 有界工具循环<br>静态 System 前缀缓存 + 全量历史 + 动态背景含最新结论卡摘要"]
 
-    LOOP -->|只读检索| T1["rag_search<br>pgvector + ES 双路 → RRF → Rerank<br>当前轮 7k 预算 + 未截断硬警报扫描"]
+    LOOP -->|只读检索| T1["rag_search<br>pgvector + ES 双路 → RRF → Rerank<br>主证据 5000 token + 父块背景 8000 token<br>硬警报只扫描截断前的主证据"]
     LOOP -->|只读复诊| T2["recent_visits<br>查询本人未归档挂号记录<br>输出 tool_result 速览卡"]
-    LOOP -->|明确委托代挂| T3["register_dept 受控写工具 · 五层安全防线<br>① 硬超时余量预检 ≥2s<br>② 服务端锚定最新卡：非低置信度、限 Top3、科室启用<br>③ 单库 ACID 关会话 closed + 写 guide_record agent<br>④ CAS 冲突 LOCK IN SHARE MODE 幂等与防覆盖回查<br>⑤ 已提交副作用锁：撤写工具 / 禁降级 / 含硬警报兜底"]
+    LOOP -->|明确委托代挂| T3["register_dept 受控写工具 · 五层安全防线<br>① 硬超时余量预检 ≥2s<br>② 先锁本人会话再查最新卡，非低置信度、限 Top3、科室启用<br>③ 单库 ACID 关会话 closed + 写 guide_record agent<br>④ CAS 冲突 LOCK IN SHARE MODE 幂等与防覆盖回查<br>⑤ 已提交副作用锁：撤写工具 / 禁降级 / 含硬警报兜底"]
 
     T1 --> LOOP
     T2 --> LOOP
@@ -180,10 +180,12 @@ flowchart LR
     TIKA --> SPLIT
     NATIVE --> SPLIT
 
-    SPLIT --> WRITE["三写入库<br>MySQL 事务 + 写时补偿回删向量"]
+    SPLIT --> WRITE["三写入库<br>MySQL 分批事务 + ES 逐条确认<br>当批失败补偿 ES 与向量"]
     WRITE --> DB1[("MySQL<br>kb_parent_block / kb_chunk")]
     WRITE --> DB2[("pgvector<br>kb_chunk_vec HNSW")]
     WRITE --> DB3[("Elasticsearch<br>guide_chunk 全文索引")]
+    WRITE -->|全部批次完成| DONE["文档 done，可参与新问诊"]
+    WRITE -->|任一批次失败| FAIL["文档 failed，保留原件和进度<br>修复原因后按失败类型重试"]
 ```
 
 ---
@@ -214,7 +216,7 @@ flowchart LR
 │   ├── async/                   # 离线侧：入库流水线独立线程池与 ingest_task 阶段编排
 │   ├── feedback/                # 旁路观测：敏感词过滤日志（filter_log）与窗口累计计数
 │   ├── stats/                   # 统计看板纯读实时聚合（转化/采纳/盲区/热门科室/按需证据回放/Excel 流式导出）
-│   ├── memory/                  # 长期记忆：偏好/背景抽取、两阶段判重、富增强扩写、按需召回、档案候选
+│   ├── memory/                  # 长期记忆：偏好/背景对账、召回文本扩写、按需召回、档案候选
 │   └── admin/                   # 启动器、Controller 聚合、application.yml、prompts.yml
 ├── frontend/                    # Vue 3 + Vite 单工程前端
 │   ├── src/views/patient/       # 患者端（手写 CSS，无组件库）
@@ -242,13 +244,16 @@ flowchart LR
 
 ### 2. 初始化数据库
 
-按 [scripts/sql/README.md](scripts/sql/README.md) 执行初始化脚本：
+**已有库升级**请先停用旧后端并按 [存量 MySQL 升级](scripts/sql/README.md#存量-mysql-升级) 依次执行两份脚本，核对新增的档案版本、空闲申领标记和旧空列清理结果，再同步更新前后端。重跑初始化脚本不会修改已有表。
+
+新环境按以下步骤初始化。
 
 ```bash
 # 1. 初始化 MySQL 业务库（新建库已包含全部最新表结构）
-mysql -u root -p < scripts/sql/mysql_init.sql
+mysql --default-character-set=utf8mb4 -u root -p < scripts/sql/mysql_init.sql
 
-# 2. 初始化 PostgreSQL + pgvector 向量库
+# 2. 首次创建并初始化 PostgreSQL + pgvector 向量库
+psql -U postgres -c "CREATE DATABASE guide_vec;"
 psql -U postgres -d guide_vec -f scripts/sql/pgvector_init.sql
 ```
 

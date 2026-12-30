@@ -27,7 +27,7 @@
    遵循系统“Redis 只存登录态 JWT，其余业务状态一律落库”的红线，断点统一持久化在 `chat_checkpoint` 表。即使页面刷新、切换终端或服务端短暂重启，只要重新打开会话（`RecordService.sessionDetail`），就能看到未完成的暂停态并继续恢复。
 3. **不污染既有聊天历史与知识检索**：
    - 未完成的半截回答在暂停时落库为普通助手消息并补上「（已暂停）」标记；如果患者什么字都没收到就暂停，则展示温和提示文案，避免空气泡。
-   - **暂停轮不触发 `TurnCompletedEvent`**：也就是说，中途暂停的半成品轮次不会白白消耗患者当天的长期记忆抽取配额（`memory_extract_count`），也不会把半截对话拿去抽错档案。
+   - **暂停轮不触发 `TurnCompletedEvent`**：也就是说，中途暂停的半成品轮次不会白白消耗本次会话的长期记忆抽取配额（`memory_extract_count`），也不会把半截对话拿去抽错档案。
 
 ### 2.2 端到端交互全景
 
@@ -41,8 +41,9 @@ sequenceDiagram
     participant DB as MySQL (chat_checkpoint 等)
 
     U->>API: POST /api/chat/message（发起问诊）
-    API->>Reg: 注册活跃轮次，创建 CancelToken
+    API->>Reg: 写消息或领取断点前占用当前会话
     API->>Loop: 执行 Agent 循环
+    Loop->>Reg: 启用本轮可取消的 CancelToken
     Loop->>LLM: 流式请求（传入 CancelToken）
     LLM-->>U: SSE 增量推送 delta / status / tool_result
 
@@ -100,6 +101,8 @@ try (InputStream in = response.body();
 
 **为什么要专门建 `ActiveTurnRegistry`？**
 因为“发消息（SSE 长连接）”和“点暂停（`POST /api/chat/pause`）”是两个独立的 HTTP 请求。`ActiveTurnRegistry` 在内存中通过 `activeBySession` 按 `sessionId` 维护当前活跃轮次 `ActiveTurn`（保存 `turnId` 与 `CancelToken`，并核对请求归属用户）：
+- 在会话归属校验后，Agent 和旧链路都要先取得会话的执行权，再取回归档、写发言、处理规则追问或领取断点。第二页同时发送会收到忙碌提示，历史记录里不会多出被拒绝的发言，也不发布轮次完成事件。
+- 取得执行权时尚不能暂停。只有进入 Agent 循环后才启用取消令牌，旧链路和模板追问不支持暂停。退出时按轮次 ID 释放，迟到的清理不会移除后继轮次。
 - 防止跨用户误停他人会话；
 - `POST /api/chat/pause` 只做一件事：**找到令牌并 `cancel()`**，把实际落库断点的工作交给正在执行的工作线程收口，天然避免两个请求并发写同一张断点表。
 
