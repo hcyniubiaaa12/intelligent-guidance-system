@@ -1,6 +1,6 @@
 -- ============================================================
 -- 智能导诊系统 MySQL 初始化脚本（管理事实数据）
--- 对应《数据库设计.md》v1.10；库字符集 utf8mb4
+-- 对应《数据库设计.md》v1.11；库字符集 utf8mb4
 -- 公共字段：id varchar(32) 雪花主键 / deleted 逻辑删除 / created_at / updated_at
 -- 枚举字段：一律存英文小写编码值，列宽统一 varchar(32)（见数据库设计 §0）
 -- ============================================================
@@ -145,6 +145,18 @@ CREATE TABLE IF NOT EXISTS `chat_message` (
     KEY `idx_cm_session` (`session_id`)
 ) ENGINE=InnoDB COMMENT='会话消息表';
 
+CREATE TABLE IF NOT EXISTS `chat_token_usage` (
+    `id`                VARCHAR(32) NOT NULL COMMENT '雪花主键',
+    `session_id`        VARCHAR(32) NOT NULL COMMENT '归属会话，患者身份从 chat_session 取',
+    `message_id`        VARCHAR(32) NOT NULL COMMENT '触发本轮的患者消息，续答沿用原消息',
+    `prompt_tokens`     BIGINT      NULL COMMENT '输入量，已含缓存命中部分',
+    `completion_tokens` BIGINT      NULL COMMENT '输出量',
+    `total_tokens`      BIGINT      NULL COMMENT '模型返回的总量或完整输入加输出；未知保留 NULL',
+    `created_at`        DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '收到用量的时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_ctu_session_time` (`session_id`, `created_at`)
+) ENGINE=InnoDB COMMENT='在线导诊对话模型调用用量，每次调用一行，只追加，不存正文';
+
 CREATE TABLE IF NOT EXISTS `guide_record` (
     `id`              VARCHAR(32)   NOT NULL,
     `session_id`      VARCHAR(32)   NOT NULL COMMENT '会话 id（一条主诉一条导诊记录）',
@@ -153,6 +165,7 @@ CREATE TABLE IF NOT EXISTS `guide_record` (
     `rec_top3`        JSON          NULL COMMENT 'Top3 候选快照（只写）',
     `low_confidence`  TINYINT       NOT NULL DEFAULT 0 COMMENT '0/1 布尔语义，不枚举化',
     `actual_dept_id`  VARCHAR(32)   NULL COMMENT '实际科室：挂号确认接口在 register_success 时同事务写入',
+    `registered_at`   DATETIME      NULL COMMENT '首次成功挂号时间，改科不变；未挂号或旧数据可空',
     `register_source` VARCHAR(32)   NULL COMMENT '挂号方式/来源枚举：manual/agent/agent_modified；NULL=未挂号',
     `top1_hit`        TINYINT       NULL COMMENT '0/1',
     `top3_hit`        TINYINT       NULL COMMENT '0/1',

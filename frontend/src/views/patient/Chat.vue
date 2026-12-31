@@ -9,6 +9,7 @@
       :active-session-id="activeSessionId"
       :drafts="drafts"
       :nickname="user.nickname"
+      :username="user.username"
       :mobile-open="sideOpen"
       :phone="phone"
       :small="small"

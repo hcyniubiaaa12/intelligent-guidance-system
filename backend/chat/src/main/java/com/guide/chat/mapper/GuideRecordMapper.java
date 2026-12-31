@@ -22,7 +22,7 @@ public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
      * @return 影响行数：1 = 写入成功；0 = 已被挂号或记录不存在
      */
     @Update("UPDATE guide_record SET actual_dept_id = #{actualDeptId}, top1_hit = #{top1Hit}, "
-            + "top3_hit = #{top3Hit}, register_source = #{registerSource}, updated_at = NOW() "
+            + "top3_hit = #{top3Hit}, register_source = #{registerSource}, registered_at = NOW(), updated_at = NOW() "
             + "WHERE id = #{recordId} AND deleted = 0 AND actual_dept_id IS NULL")
     int tryConfirmRegister(@Param("recordId") String recordId,
                            @Param("actualDeptId") String actualDeptId,
@@ -40,7 +40,8 @@ public interface GuideRecordMapper extends BaseMapper<GuideRecord> {
      * @return 影响行数：1 = 修改成功并锁定；0 = 已锁定、同科室或记录不存在
      */
     @Update("UPDATE guide_record SET actual_dept_id = #{actualDeptId}, top1_hit = #{top1Hit}, "
-            + "top3_hit = #{top3Hit}, register_source = 'agent_modified', updated_at = NOW() "
+            + "top3_hit = #{top3Hit}, register_source = 'agent_modified', "
+            + "registered_at = COALESCE(registered_at, updated_at), updated_at = NOW() "
             + "WHERE id = #{recordId} AND deleted = 0 AND register_source = 'agent' "
             + "AND actual_dept_id <> #{actualDeptId}")
     int tryModifyAgentRegister(@Param("recordId") String recordId,

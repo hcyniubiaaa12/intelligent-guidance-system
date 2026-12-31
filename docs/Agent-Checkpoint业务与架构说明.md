@@ -58,7 +58,7 @@ sequenceDiagram
     Loop-->>U: 推送 SSE 事件 paused（含 checkpointId / stage / partialText）
 
     Note over U,DB: 患者稍后点击「继续回答」或发送“继续”
-    U->>API: POST /api/chat/message（携带 checkpointId 或纯继续短语）
+    U->>API: POST /api/chat/message（携带 resumeCheckpointId 或纯继续短语）
     API->>DB: SQL CAS 原子抢占 paused → resuming
     API->>Loop: restore 断点上下文，从上次阶段接力执行
     Loop-->>U: 继续流式吐字并交付最终结论卡 / 挂号卡
@@ -205,7 +205,7 @@ private boolean executeResume(String userId, ChatSession session, ChatCheckpoint
 要让“恢复出来的结果跟没暂停过一样自然”，光把状态存进数据库还不够，必须处理好四个细节：
 
 1. **精准分流“纯继续”与“新问题”**：
-   - 前端点「继续回答」会显式带上 `checkpointId`；即使患者懒得点按钮、直接在输入框打“继续”、“继续说”、“接着查”等 **15 个**纯继续短语（`CheckpointService.PURE_RESUME_PHRASES`），后端也会自动捞起该会话最新一条 `paused` 断点来恢复。
+   - 点击「继续回答」时，前端将 `paused` 事件中的 `checkpointId` 作为 `resumeCheckpointId` 提交。直接输入「继续」「继续说」「接着查」等 15 个纯继续短语之一（`CheckpointService.PURE_RESUME_PHRASES`）时，后端会查找该会话最新的 `paused` 断点。
    - 关键在于：**恢复路径绕过 `SufficiencyRule`（追问前置拦截），且不把“继续”当成真实患者症状写进聊天记录**，避免历史记录里多出无意义的“继续”气泡，同时一旦患者发了包含新症状的句子（哪怕写了“继续，我还有点胸闷”），立刻按新消息处理并将旧断点置为 `discarded`。
 
 2. **工具中途暂停的配对补跑**：
@@ -217,7 +217,9 @@ private boolean executeResume(String userId, ChatSession session, ChatCheckpoint
 
 4. **墙钟重置与证据预算还原**：
    - **暂停不算耗时**：如果患者暂停去倒了杯水、3 分钟后再点继续，直接用初始 `startTime` 会瞬间触发 20 秒软超时 / 30 秒硬超时。因此系统把 `accumulatedActiveMs`（已消耗活跃毫秒数）存进断点，恢复时**重新记录本段起跑时间**，总耗时的预算统计精准扣除中间等待时间。
-   - **7,000 Token 证据预算接续**：恢复时从断点快照还原已检索片段、已分配「注 1..注 N」编号以及已尝试检索次数，保证即使跨越一次暂停，后续结论卡里的引用编号、来源溯源和 `mustRetrieve`（症状类必须尝试检索）硬闸依然严丝合缝。
+   - **证据预算分开计算**。主证据默认上限为 5,000 Token，父块背景另有 8,000 Token。恢复时从断点快照还原已检索片段、引用编号和检索尝试次数，继续执行 `mustRetrieve` 校验。
+
+5. **[个人资料与 Token 活动](architecture/链路A-导诊对话.md#个人资料与-token-活动)**按实际响应计量。暂停时保存本段已采集的模型用量。若流被中断且未收到 `usage`，该次用量保留为空。恢复沿用原患者消息 ID，只追加恢复后新调用的用量，不把断点中的累计值或证据预算重复入账。个人资料中的最长对话用时取会话创建至最后一条消息的时间差，可能包含暂停等待时间，与超时控制使用的 `accumulatedActiveMs` 分开计算。
 
 ---
 

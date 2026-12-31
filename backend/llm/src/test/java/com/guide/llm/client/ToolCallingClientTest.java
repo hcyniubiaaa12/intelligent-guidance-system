@@ -303,6 +303,48 @@ class ToolCallingClientTest {
         assertThat(elapsed).isLessThan(2_000L);
     }
 
+    @Test
+    @DisplayName("新旧流式链路均只记录最后一份用量，重复分片和正文不重复计费")
+    void observesUsageOncePerStream() {
+        stubSse("""
+                data: {"choices":[{"delta":{"content":"OK"}}],"usage":{"total_tokens":2}}
+
+                data: {"choices":[],"usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}}
+
+                data: {"choices":[],"usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}}
+
+                data: [DONE]
+
+                """);
+        var calls = new ArrayList<Usage>();
+        var model = new DeepSeekChatModel(properties, httpJson);
+        ChatUsageScope.observe(calls::add, () -> {
+            assertThat(model.chatStream(List.of(ChatMsg.user("旧")), ignored -> {})).isEqualTo("OK");
+            return model.chatTurnStream(List.of(ChatMsg.user("新")), List.of(), null, ignored -> {});
+        });
+        assertThat(capturedRequests).hasSize(2).allSatisfy(body -> assertThat(body).contains("include_usage"));
+        assertThat(calls).containsExactly(new Usage(6, 3, 9), new Usage(6, 3, 9));
+    }
+
+    @Test
+    @DisplayName("嵌套作用域发生异常后恢复外层，线程复用不再上报上一名患者的用量")
+    void restoresObservationAfterFailure() {
+        var outer = new ArrayList<Usage>();
+        var inner = new ArrayList<Usage>();
+        var usage = new Usage(5, 1, 6);
+        ChatUsageScope.observe(outer::add, () -> {
+            assertThatThrownBy(() -> ChatUsageScope.observe(inner::add, () -> {
+                ChatUsageScope.report(null);
+                throw new IllegalStateException();
+            })).isInstanceOf(IllegalStateException.class);
+            ChatUsageScope.report(usage);
+            return true;
+        });
+        ChatUsageScope.report(usage);
+        assertThat(outer).containsExactly(usage);
+        assertThat(inner).hasSize(1).containsNull();
+    }
+
     private void stub(String responseBody) {
         ObjectMapper mapper = new ObjectMapper();
         server.createContext("/", exchange -> {

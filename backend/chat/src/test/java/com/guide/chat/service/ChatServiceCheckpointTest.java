@@ -17,6 +17,7 @@ import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.mapper.ChatCheckpointMapper;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatSessionMapper;
+import com.guide.chat.mapper.ChatTokenUsageMapper;
 import com.guide.chat.mapper.ChatToolTraceMapper;
 import com.guide.chat.mapper.GuideRecordMapper;
 import com.guide.chat.support.RecommendableDepts;
@@ -240,7 +241,8 @@ class ChatServiceCheckpointTest {
                 activeTurnRegistry, checkpointService, System::currentTimeMillis);
         chatService = new ChatService(sessionMapper, messageMapper, guideService, sensitiveGuard,
                 realRule, deptService, sysConfigService, executor, eventPublisher,
-                legacyPipeline, agentLoopService, props, turnSupport, activeTurnRegistry, checkpointService);
+                legacyPipeline, agentLoopService, props, turnSupport, activeTurnRegistry, checkpointService,
+                new ChatTokenRecorder(mock(ChatTokenUsageMapper.class)));
     }
 
     @Test

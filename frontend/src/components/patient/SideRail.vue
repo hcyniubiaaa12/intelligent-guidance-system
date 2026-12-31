@@ -4,6 +4,7 @@
     class="rail" :class="{ 'is-small': small, 'is-open': mobileOpen }"
     @keydown.tab="mobileOpen && trapDialogTab($event)"
     @keydown.esc="escape"
+    @scroll.self="account = false"
     aria-label="导诊工具"
     :inert="blocked || (phone && !mobileOpen)"
     :role="mobileOpen ? 'dialog' : undefined"
@@ -31,8 +32,7 @@
         <Icon name="History" /><span>历史对话</span>
       </button>
       <button @click="showHistory('booked')" aria-label="我的挂号" title="我的挂号">
-        <Icon name="CalendarCheck" /><span>我的挂号</span
-        ><em v-if="booked">{{ booked }}</em>
+        <Icon name="CalendarCheck" /><span>我的挂号</span>
       </button>
       <button @click="emit('open-profile')" aria-label="健康档案" title="健康档案">
         <Icon name="FileHeart" /><span>健康档案</span>
@@ -68,21 +68,34 @@
     </button>
     <div class="rail-profile" ref="profile" @focusout="leaveProfile">
       <button
+        ref="who"
         class="rail-who"
         :aria-expanded="account"
+        :aria-controls="account ? 'patient-account' : undefined"
         aria-label="账户菜单"
         title="账户菜单"
-        @click="account = !account"
+        @click="toggleAccount"
+        @keydown.down.prevent="focusAccount"
       >
         <b>{{ initial }}</b>
         <span>{{ name }}<small>患者账号</small></span
         ><Icon name="MoreHorizontal" :size="20" />
       </button>
-      <div v-if="account" class="user-menu">
-        <button @click="emit('logout')"><Icon name="LogOut" :size="17" />退出登录</button>
+      <div v-if="account" id="patient-account" class="user-menu" ref="accountMenu" @keydown="moveAccount">
+        <button class="account-name" aria-haspopup="dialog" @click="showActivity">
+          <b>{{ initial }}</b>
+          <span>{{ name }}<small>{{ username ? '@' + username : '患者账号' }}</small></span>
+        </button>
+        <hr />
+        <button class="account-item" aria-haspopup="dialog" @click="showActivity">
+          <Icon name="CircleUserRound" :size="18" />个人资料<Icon name="ChevronRight" :size="15" />
+        </button>
+        <hr />
+        <button class="account-item" @click="emit('logout')"><Icon name="LogOut" :size="17" />退出登录</button>
       </div>
     </div>
   </aside>
+  <PatientActivityDialog v-if="activityOpen && !isGuest" ref="activity" @close="activityOpen = false" />
   <dialog ref="history" class="consult-history" aria-labelledby="history-title" @click.self="history.close()">
     <section>
       <header>
@@ -159,10 +172,13 @@
 <script setup>
 import { Icon } from './visit/Icon'
 import SessionRow from './SessionRow.vue'
-import { computed, nextTick, onMounted, onBeforeUnmount, onUpdated, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, onUpdated, ref, watch } from 'vue'
 import { trapDialogTab } from '../../utils/dialogFocus'
 import { countSessions, filterSessionDays, formatSessionDate } from '../../utils/sessionHistory'
 import { listSessions, archiveSession } from '../../api/records'
+
+// 只在查看个人资料时才加载热力图和滚动数字。
+const PatientActivityDialog = defineAsyncComponent(() => import('./PatientActivityDialog.vue'))
 
 const props = defineProps({
   blocked: Boolean,
@@ -171,6 +187,7 @@ const props = defineProps({
   phone: Boolean,
   activeSessionId: { type: [String, Number], default: null },
   nickname: { type: String, default: '' },
+  username: { type: String, default: '' },
   mobileOpen: { type: Boolean, default: false },
   isGuest: { type: Boolean, default: false }
 })
@@ -198,6 +215,10 @@ const archOpen = ref(false)
 
 const account = ref(false)
 const profile = ref(null)
+const who = ref(null)
+const accountMenu = ref(null)
+const activity = ref(null)
+const activityOpen = ref(false)
 const history = ref(null)
 const search = ref(null)
 const recent = computed(() => days.value.flatMap(day => day.sessions).slice(0, 12))
@@ -216,6 +237,8 @@ const countText = computed(() => {
 
 watch(() => props.isGuest, (g) => {
   if (!g) return
+  account.value = false
+  activityOpen.value = false
   requestId++
   loading.value = false
   loadError.value = false
@@ -319,6 +342,37 @@ function select(id) {
   history.value?.close()
   emit('select', id)
 }
+// 折叠侧栏和矮屏会单独滚动，菜单用视口定位，避免被窄栏裁掉。
+function positionAccount() {
+  const menu = accountMenu.value
+  if (!menu) return
+  const rect = who.value.getBoundingClientRect()
+  menu.style.width = Math.max(228, rect.width) + 'px'
+  menu.style.left = Math.max(10, Math.min(rect.left, innerWidth - menu.offsetWidth - 10)) + 'px'
+  menu.style.top = Math.max(10, rect.top - menu.offsetHeight - 9) + 'px'
+}
+function toggleAccount() {
+  if (props.isGuest) return
+  account.value = !account.value
+  if (account.value) nextTick(positionAccount)
+}
+async function focusAccount() {
+  if (!account.value) toggleAccount()
+  await nextTick()
+  accountMenu.value?.querySelector('button')?.focus()
+}
+function moveAccount(e) {
+  if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return
+  e.preventDefault()
+  const items = [...accountMenu.value.querySelectorAll('button')]
+  const offset = e.key === 'ArrowDown' ? 1 : -1
+  items[(items.indexOf(e.target) + offset + items.length) % items.length].focus()
+}
+function showActivity() {
+  account.value = false
+  who.value.focus({ preventScroll: true })
+  activityOpen.value = true
+}
 function clickAway(e) {
   if (!profile.value?.contains(e.target)) account.value = false
 }
@@ -331,19 +385,25 @@ function escape() {
     return
   }
   account.value = false
-  profile.value?.querySelector('button')?.focus()
+  who.value?.focus()
 }
 watch(() => [props.mobileOpen, props.small, props.phone], () => { account.value = false })
 onMounted(() => {
   document.addEventListener('pointerdown', clickAway)
+  window.addEventListener('resize', positionAccount)
   loadSessions()
 })
 onBeforeUnmount(() => {
   ++requestId
   document.removeEventListener('pointerdown', clickAway)
+  window.removeEventListener('resize', positionAccount)
   history.value?.close()
 })
-defineExpose({ reload: loadSessions, showHistory })
+function reload() {
+  activity.value?.refresh()
+  return loadSessions()
+}
+defineExpose({ reload, showHistory })
 </script>
 
 <style scoped>
@@ -423,12 +483,6 @@ defineExpose({ reload: loadSessions, showHistory })
 }
 .rail-actions svg {
   color: var(--cloud);
-}
-.rail-actions em {
-  margin-left: auto;
-  color: var(--gold);
-  font-size: 13px;
-  font-style: normal;
 }
 .recent {
   display: flex;
@@ -548,7 +602,7 @@ defineExpose({ reload: loadSessions, showHistory })
   padding: 8px;
   border-radius: 12px;
 }
-.rail-who b {
+.rail-who b, .account-name b {
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -559,6 +613,12 @@ defineExpose({ reload: loadSessions, showHistory })
   font-size: 16px;
   font-weight: 520;
   flex: none;
+}
+.rail-who span, .account-name span, .account-name small {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .rail-who span {
   font-size: 14px;
@@ -575,32 +635,62 @@ defineExpose({ reload: loadSessions, showHistory })
   margin-left: auto;
   color: var(--mist);
 }
+.rail-who[aria-expanded=true] {
+  background: color-mix(in srgb, var(--white) 7%, transparent);
+}
 .user-menu {
-  position: absolute;
+  position: fixed;
   display: grid;
-  z-index: 8;
-  background: white;
-  color: var(--navy);
-  box-shadow: 0 7px 38px color-mix(in srgb, var(--night) 14%, transparent);
-  border: 1px solid var(--line);
-  border-radius: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  z-index: 25;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  background: var(--account-menu);
+  color: var(--activity-text);
+  box-shadow: 0 10px 32px color-mix(in srgb, var(--night) 25%, transparent);
+  border: 1px solid color-mix(in srgb, var(--white) 14%, transparent);
+  border-radius: 17px;
   padding: 7px;
-  min-width: 200px;
-  bottom: calc(100% + 6px);
-  left: 0;
-  right: 0;
+  transform-origin: bottom left;
+  animation: account-in .23s var(--ease);
+}
+@keyframes account-in {
+  from { opacity: 0; transform: translateY(6px) scale(.975); }
 }
 .user-menu button {
-  font-size: 14px;
-  height: 42px;
+  font-size: 14.5px;
   border-radius: 10px;
-  padding: 0 13px;
+  text-align: left;
   justify-content: flex-start;
-  gap: 12px;
+  gap: 11px;
+  letter-spacing: .015em;
 }
-.user-menu button:hover {
-  background: var(--surface-soft);
+.user-menu button:is(:hover,:focus-visible) {
+  background: color-mix(in srgb, var(--white) 7%, transparent);
 }
+.user-menu hr {
+  height: 1px;
+  border: none;
+  background: color-mix(in srgb, var(--white) 11%, transparent);
+  margin: 5px 8px;
+}
+.account-name { padding: 9px 10px; line-height: 1.45; font-weight: 510; }
+.account-name b { width: 34px; height: 34px; font-size: 15px; }
+.account-name small {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  font-weight: 410;
+  color: var(--activity-muted);
+}
+.account-item { height: 42px; padding: 0 12px; color: var(--cloud); }
+.account-item svg + svg {
+  margin-left: auto;
+  color: var(--activity-muted);
+  transition: transform .24s var(--ease);
+}
+.account-item:hover svg + svg { transform: translateX(2px); }
 .rail.is-small {
   padding-inline: 15px;
 }
@@ -615,7 +705,6 @@ defineExpose({ reload: loadSessions, showHistory })
 .rail.is-small :is(
     .rail-new span,
     .rail-actions span,
-    .rail-actions em,
     .rail-map-image,
     .rail-map-link b,
     .rail-map-link svg:last-child,
@@ -683,15 +772,6 @@ defineExpose({ reload: loadSessions, showHistory })
 }
 @media (max-height: 650px) {
   .rail { overflow-y: auto; }
-  .rail.is-small .user-menu { min-width: 0; left: -12px; right: -12px; padding: 3px; }
-  .rail.is-small .user-menu button {
-    justify-content: center;
-    flex-direction: column;
-    height: 64px;
-    gap: 4px;
-    padding: 0;
-    font-size: 12px;
-  }
   .rail-head { padding-block: 12px; }
   .rail-profile { margin-top: 8px; }
   .recent { min-height: 95px; }

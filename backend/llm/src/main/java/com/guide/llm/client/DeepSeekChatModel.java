@@ -41,7 +41,8 @@ public class DeepSeekChatModel implements ChatModel {
     public String chat(List<ChatMsg> messages) {
         requireKey();
         long start = System.currentTimeMillis();
-        JsonNode response = http.postJson(url(), authHeaders(), requestBody(messages, false));
+        JsonNode response = http.postJson(url(), authHeaders(), requestBody(messages, List.of(), null, false));
+        ChatUsageScope.report(parseUsage(response.path("usage")));
         String content = response.path("choices").path(0).path("message").path("content").asText("");
         if (log.isDebugEnabled()) {
             log.debug("对话模型（非流式）：model={} 消息={} 条｜耗时 {} ms｜输出 {} 字",
@@ -53,32 +54,9 @@ public class DeepSeekChatModel implements ChatModel {
 
     @Override
     public String chatStream(List<ChatMsg> messages, Consumer<String> onDelta) {
-        requireKey();
-        long start = System.currentTimeMillis();
-        StringBuilder full = new StringBuilder();
-        http.postStream(url(), authHeaders(), requestBody(messages, true), line -> {
-            String payload = ssePayload(line);
-            if (payload == null || DONE.equals(payload)) {
-                return;
-            }
-            try {
-                JsonNode delta = http.mapper().readTree(payload)
-                        .path("choices").path(0).path("delta").path("content");
-                if (delta.isTextual() && !delta.asText().isEmpty()) {
-                    full.append(delta.asText());
-                    onDelta.accept(delta.asText());
-                }
-            } catch (Exception e) {
-                // 单行解析失败不影响整体流：跳过该增量
-                log.debug("跳过无法解析的流式分片：{}", payload);
-            }
-        });
-        if (log.isDebugEnabled()) {
-            log.debug("对话模型（流式）：model={} 消息={} 条｜耗时 {} ms｜输出 {} 字",
-                    properties.getDeepseek().getModel(), messages.size(),
-                    System.currentTimeMillis() - start, full.length());
-        }
-        return full.toString();
+        // 旧链路也请求流尾 usage。无工具时请求不含 tools/tool_choice，仍只向上游返回正文。
+        String content = chatTurnStream(messages, List.of(), null, onDelta).content();
+        return content == null ? "" : content;
     }
 
     @Override
@@ -86,7 +64,7 @@ public class DeepSeekChatModel implements ChatModel {
         requireKey();
         long start = System.currentTimeMillis();
         JsonNode response = http.postJson(url(), authHeaders(),
-                requestBody(messages, tools, toolChoice, false, false));
+                requestBody(messages, tools, toolChoice, false));
         JsonNode choice = response.path("choices").path(0);
         JsonNode message = choice.path("message");
         ChatTurnResult result = new ChatTurnResult(
@@ -99,6 +77,7 @@ public class DeepSeekChatModel implements ChatModel {
                     properties.getDeepseek().getModel(), messages.size(),
                     System.currentTimeMillis() - start, result.toolCalls().size(), result.finishReason());
         }
+        ChatUsageScope.report(result.usage());
         return result;
     }
 
@@ -126,7 +105,7 @@ public class DeepSeekChatModel implements ChatModel {
         Map<Integer, ToolCallBuilder> toolCalls = new TreeMap<>();
         String[] finishReason = new String[1];
         Usage[] usage = new Usage[1];
-        http.postStream(url(), authHeaders(), requestBody(messages, tools, toolChoice, true, true), line -> {
+        Consumer<String> receive = line -> {
             String payload = ssePayload(line);
             if (payload == null || DONE.equals(payload)) {
                 return;
@@ -169,7 +148,14 @@ public class DeepSeekChatModel implements ChatModel {
                 // 单行解析失败不影响整体流：跳过该增量
                 log.debug("跳过无法解析的流式分片：{}", payload);
             }
-        }, cancelToken);
+        };
+        try {
+            http.postStream(url(), authHeaders(), requestBody(messages, tools, toolChoice, true),
+                    receive, cancelToken);
+        } finally {
+            // 部分服务会重复发送累计值。只取最后一份，包括收到用量后才断开的情况。
+            ChatUsageScope.report(usage[0]);
+        }
         List<ToolCall> calls = toolCalls.values().stream().map(ToolCallBuilder::build).toList();
         ChatTurnResult result = new ChatTurnResult(full.isEmpty() ? null : full.toString(), calls,
                 finishReason[0], usage[0]);
@@ -186,13 +172,15 @@ public class DeepSeekChatModel implements ChatModel {
         requireKey();
         long start = System.currentTimeMillis();
         JsonNode response = http.postJson(url(), authHeaders(), jsonRequestBody(messages));
+        Usage usage = parseUsage(response.path("usage"));
+        ChatUsageScope.report(usage);
         JsonNode choice = response.path("choices").path(0);
         JsonNode message = choice.path("message");
         ChatTurnResult result = new ChatTurnResult(
                 textOrNull(message.path("content")),
                 List.of(),
                 textOrNull(choice.path("finish_reason")),
-                parseUsage(response.path("usage")));
+                usage);
         if (log.isDebugEnabled()) {
             log.debug("对话模型（JSON Mode/非流式）：model={} 消息={} 条｜耗时 {} ms｜输出 {} 字｜finish_reason={}",
                     properties.getDeepseek().getModel(), messages.size(),
@@ -211,13 +199,8 @@ public class DeepSeekChatModel implements ChatModel {
         return payload.isEmpty() ? null : payload;
     }
 
-    private Map<String, Object> requestBody(List<ChatMsg> messages, boolean stream) {
-        // 旧纯文本调用：不带工具、不带 stream_options，请求形态保持原样
-        return requestBody(messages, List.of(), null, stream, false);
-    }
-
     private Map<String, Object> requestBody(List<ChatMsg> messages, List<ToolDefinition> tools,
-                                            String toolChoice, boolean stream, boolean includeUsage) {
+                                            String toolChoice, boolean stream) {
         List<Map<String, Object>> payload = new ArrayList<>(messages.size());
         for (ChatMsg msg : messages) {
             payload.add(messageBody(msg));
@@ -233,7 +216,7 @@ public class DeepSeekChatModel implements ChatModel {
                 body.put("tool_choice", toolChoice);
             }
         }
-        if (stream && includeUsage) {
+        if (stream) {
             body.put("stream_options", Map.of("include_usage", true));
         }
         return body;
@@ -241,7 +224,7 @@ public class DeepSeekChatModel implements ChatModel {
 
     /** JSON Mode 请求体：普通非流式请求 + {@code response_format}；**不携带工具定义**。 */
     private Map<String, Object> jsonRequestBody(List<ChatMsg> messages) {
-        Map<String, Object> body = requestBody(messages, List.of(), null, false, false);
+        Map<String, Object> body = requestBody(messages, List.of(), null, false);
         body.put("response_format", Map.of("type", "json_object"));
         return body;
     }
@@ -318,7 +301,8 @@ public class DeepSeekChatModel implements ChatModel {
     }
 
     private Integer intOrNull(JsonNode node) {
-        return node != null && node.isNumber() ? node.asInt() : null;
+        return node != null && node.isIntegralNumber() && node.canConvertToInt() && node.intValue() >= 0
+                ? node.intValue() : null;
     }
 
     private Map<String, String> authHeaders() {

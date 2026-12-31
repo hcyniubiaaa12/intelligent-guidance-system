@@ -8,6 +8,21 @@
 
 每个命中词次使用独立于导诊主流程的 MySQL 事务。chat 更新词条的全站累计命中后，`SensitiveHitListener` 同步加入该事务，写入一条 `filter_log`。监听器写入失败须向外抛出，保证两处一起回滚。`SensitiveGuard` 在事务外捕获异常，不中断导诊。按用户统计时以 `matched_at` 和当时的 `blocked` / `watched` 动作为准。
 
+### 首次挂号时间
+
+手动挂号与对话代挂在 [tryConfirmRegister](../../backend/chat/src/main/java/com/guide/chat/mapper/GuideRecordMapper.java) 成功时一并写入 `guide_record.registered_at`。单次改科保留首次挂号时间。旧代挂若尚未改科，首次改科时先用原 `updated_at` 补齐挂号时间，再更新修改时间。
+
+[个人资料](链路A-导诊对话.md#个人资料与-token-活动)只取本人未删除会话中未删除且 `actual_dept_id` 非空的记录，按会话去重。升级脚本不批量改写历史记录。旧数据缺少 `registered_at` 时，未改科记录沿用 `updated_at`。已经改科的旧记录（`register_source='agent_modified'`）无法还原首次挂号时间，按结论创建年归属，跨年挂号时可能有偏差。
+
+| 查看位置 | 统计范围 | 日期依据 |
+|---|---|---|
+| 个人资料的「已完成挂号次数」 | 本人所选年内已挂号的会话，含归档 | 首次挂号时间 |
+| 「我的挂号」弹窗标题旁的数量（未搜索） | `GET /api/records/sessions` 返回的 `totalBooked`，仅含本人未归档的已挂号会话 | 不限年份，列表按会话开始日分组 |
+| 「我的挂号」搜索结果数 | 主区和归档区中匹配搜索词的已挂号会话 | 不限年份 |
+| [管理端导诊转化趋势](管理端控制台.md#72-数据看板页) | 所有患者在统计窗口内产生的导诊记录，按有无实际科室区分挂号状态 | 结论创建时间 `guide_record.created_at` |
+
+例如，12 月 31 日出结论，次年 1 月 1 日代挂，1 月 2 日改科。个人资料只在次年增加 1 次，管理端将这次挂号归入 12 月 31 日的结论。归档后，「我的挂号」主区少 1 条，个人资料中的年度次数不变。
+
 ### 链路 C：挂号事实记录与不可变证据快照
 
 同一会话可有多张结论卡，最多一张挂号成功。归档和取回只按归属修改 `archived`，不会重新开放已挂号会话。新发言、追问和出卡写入前在短事务中锁住进行中的会话，追问与预算、结论与轮次重置分别一起提交。代挂先锁定本人会话再读最新卡。若新结论先提交，按新卡的置信度和 Top3 重新校验。先提交挂号时，迟到的追问和结论不得落库，代挂成功后的正常终答可继续发送。最近就诊工具返回原会话 `sessionId`，归档期间不参与查询。患者打开「历史对话」或「我的挂号」时刷新列表，以读取其他页面已提交的挂号和归档。
@@ -16,8 +31,8 @@
 患者端行为                           后端（chat 挂号 + stats 只读）    管理端
 ───────┬───────────────────────────┬─────────────────────────────────┬──────
   ① 推荐卡片渲染 / 对话内代挂或        │                                 │
-  ② 模拟挂号页确认 ───────────────→ │ ③ actual_dept / register_source │
-       │           (deptId)        │    由 chat 挂号事务写入          │
+  ② 模拟挂号页确认 ───────────────→ │ ③ actual_dept_id / registered_at│
+       │           (deptId)        │    register_source 同事务写入    │
        │                            │ ④ 比对 top1_hit / top3_hit      │
        │                            │ ⑤ 数据看板实时聚合 + 按需证据回放│ ◄── 数据看板
 ```
@@ -25,11 +40,11 @@
 **对齐点**：
 - 首页症状索引和科室导航只提供科室参考与手动定位。登录后用 `GET /api/chat/depts` 的科室 ID 和登记地址定位，示意地点单独标注。打开、切换或关闭 3D 导览都不会提交挂号或修改已选科室。确认挂号后经 `/chat` 回放，`/records` 可按挂号历史查找会话。
 - **患者端状态核实**。进入挂号页先校验 `recordId` 并调用 `GET /api/chat/register-status`。仅当 `booked=false` 时允许首次挂号。`booked=true` 且 `modifiable=true` 时提供一次改科，其余已挂记录回显只读凭条。缺少记录、查询失败、缺少布尔状态时不加载科室且不显示提交。提交结果不明确时，重试仅重新读取状态，禁止自动重发写请求。
-- **模拟挂号 = 产品引导、非数据保证**：出结果后引导患者完成挂号确认，但患者可以不挂（流失）——会话保持 ongoing、actual_dept 为空；采纳率口径 = **已确认记录**（actual_dept 非空 且 low_confidence=0）的命中率，不做 100% 完整性假设
+- 出结论后，患者可以继续咨询。未挂号时会话保持 `ongoing`，`actual_dept_id` 为空。推荐采纳率只统计 `actual_dept_id` 非空且 `low_confidence=0` 的记录。
 - **新主诉判定（2026-10-14 改口径：由"双信号"收成"单信号"）**：**只有 `closed`（挂号成功）之后**，患者的下一条输入才 = 开新会话、新主诉；`has_result=1`（已出结论）**不再是**边界——出结论之后患者仍可在同一会话里补充症状、继续追问，判定信号仍是状态机字段，不做模型语义判断。配套三条：出卡后 `ask_round` 归零（语义改为"距最近一张卡已追问几轮"）、`forceConclusion` 加 `!hasResult`（结论后不再强制造卡，否则补充后兜底出的低置信度卡会挡住患者要挂的那张——前端只有最后一张卡能挂号）、一条会话可多张卡 ⇒ 回放改多卡、统计按**患者实际挂号的那张**。
-- `actual_dept` 与 `register_source` 只认挂号确认事实（手动挂号 `POST /api/chat/register` 或对话内代挂工具 `register_dept`），均由 **`chat` 模块挂号服务同事务写入** `guide_record`（与 `top1_hit`/`top3_hit` 同事务，会话原子置 `closed`）。未挂号记录 `actual_dept` 与 `register_source` 为空、不参与采纳率计算
+- 手动挂号 `POST /api/chat/register` 与对话内代挂工具 `register_dept` 共用挂号服务。`chat` 在同一事务中写入 `actual_dept_id`、`registered_at`、`register_source`、`top1_hit` 和 `top3_hit`，同时将会话置为 `closed`。只打开挂号页或重复确认不会增加次数。
 - **挂号来源与「代挂可改 1 次，自挂不可改」权限模型（2026-12-04）**：`guide_record.register_source` 取值 `manual`（患者自挂，永久锁定）/ `agent`（模型经 `register_dept` 代挂，患者可在任意时间通过挂号页 `PUT /api/chat/register` 自主修改 1 次，放行已 `closed` 会话）/ `agent_modified`（代挂后经患者改科的最终态，永久锁定，与 `manual` 同权）。改科走单条 CAS 条件更新（仅放行 `register_source='agent' AND actual_dept_id <> newDeptId`），同语句重算 `top1_hit` / `top3_hit` 并锁为 `agent_modified`（历史存量已挂号记录按 `manual` 语义对待）。
-- **主从关系**：采纳率唯一依据 = actual_dept（行为比意见可信）；**不做卡片 👍/👎 主观评价**，不再维护额外的前端埋点流水表
+- 采纳率按 `actual_dept_id` 与推荐结果的匹配情况计算，无需前端另写事件流水。
 
 #### 证据快照（看板按需回放能力）
 

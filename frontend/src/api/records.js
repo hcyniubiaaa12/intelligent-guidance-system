@@ -15,6 +15,11 @@ export function listSessions() {
   return http.get('/records/sessions')
 }
 
+// 登录患者的个人资料、年度汇总与按日用量。首次打开由服务端确定当前年。
+export function getPatientActivity(year, signal) {
+  return http.get('/records/activity', { params: { year }, signal })
+}
+
 /**
  * 一条会话的完整回放。
  * resolve = { session, messages: [{ role, content, at, questionNo }],

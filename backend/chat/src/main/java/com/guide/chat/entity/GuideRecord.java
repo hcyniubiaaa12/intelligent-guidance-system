@@ -6,6 +6,8 @@ import com.guide.common.entity.BaseEntity;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.time.LocalDateTime;
+
 /**
  * 导诊记录（链路 A）：一条主诉一条导诊记录。
  * rec_top3 与 evidence 同为只写快照，供看板"排序精度"聚合与审核回放；
@@ -31,6 +33,9 @@ public class GuideRecord extends BaseEntity {
 
     /** 挂号确认时同事务写入 */
     private String actualDeptId;
+
+    /** 首次挂号成功时间。未挂号和升级前记录可为空。 */
+    private LocalDateTime registeredAt;
 
     /** 挂号方式/来源枚举（manual / agent / agent_modified；未挂号为 null） */
     private RegisterSource registerSource;

@@ -44,7 +44,7 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
     switch (key) {
       case 'POST /api/auth/register':
       case 'POST /api/auth/login':
-        return reply({ nickname: '测试', role: state.admin ? 'admin' : 'patient', token: 'test-only' })
+        return reply({ username: 'test_user', nickname: '测试', role: state.admin ? 'admin' : 'patient', token: 'test-only' })
       case 'GET /api/admin/dashboard/overview':
         return reply({ kpis: [], trend: [], topDepts: [] })
       case 'GET /api/admin/dashboard/records':
@@ -72,6 +72,27 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
         state.profile.allergyTags.push(state.candidates.shift().value)
         state.profile.revision++
         return reply(null)
+      case 'GET /api/records/activity': {
+        if (!state.testActivity) {
+          state.unexpected.push(key)
+          return route.abort()
+        }
+        if (state.failActivity) {
+          state.failActivity = false
+          return route.fulfill({ json: { code: 1000, message: '模拟加载失败' } })
+        }
+        const year = Number(new URL(req.url()).searchParams.get('year') || 2026)
+        return reply({
+          username: 'test_user', nickname: '测试', firstYear: 2024, year, today: '2026-12-31',
+          longestConversationSeconds: 1658, completedBookings: year === 2026 ? 3 : 1,
+          totalTokens: year === 2026 ? 1678 : null, peakTokens: year === 2026 ? 1400 : null,
+          longestStreak: year === 2026 ? 2 : null,
+          days: year === 2026 ? [
+            { date: '2026-12-30', tokens: 278, missingCalls: 0 },
+            { date: '2026-12-31', tokens: 1400, missingCalls: 0 }
+          ] : []
+        })
+      }
       case 'GET /api/records/sessions':
         if (state.hasRecord) return reply({
           days: [{ date: '2026-01-01', sessions: [{
@@ -192,6 +213,62 @@ async function endCase({ page, unexpected, errors }) {
   assert.deepEqual(unexpected, [])
   assert.deepEqual(errors, [])
   await page.context().close()
+}
+
+async function patientActivity(browser, url, mobile) {
+  const state = await openPage(browser, url, mobile ? 390 : 1440, mobile ? 844 : 900, false, 'chat')
+  state.hasRecord = true
+  state.testActivity = true
+  state.failActivity = !mobile
+  const { page, calls } = state
+  const button = name => page.getByRole('button', { name, exact: true })
+  await signIn(page)
+  await openRail(page)
+  assert.equal(await button('我的挂号').innerText(), '我的挂号')
+  await button('账户菜单').click()
+  await page.locator('.account-name small').filter({ hasText: '@test_user' }).waitFor()
+  assert.ok(!calls.includes('GET /api/records/activity'))
+  if (mobile) await page.locator('.account-name').tap()
+  else await button('个人资料').click()
+  const dialog = page.getByRole('dialog', { name: '个人资料' })
+  if (!mobile) await button('重新加载').click()
+  await dialog.locator('.matrix').first().waitFor()
+  assert.equal(await dialog.locator('.band').count(), mobile ? 2 : 1)
+  assert.equal(await dialog.locator('.cell').count(), 365)
+  assert.equal(await dialog.locator('dt').last().innerText(), '已完成挂号次数')
+  assert.equal(await dialog.locator('dt').count(), 5)
+  assert.deepEqual(await dialog.locator('dd .sr-only').allTextContents(), ['1,678', '1,400', '27', '38', '2', '3'])
+  const tip = dialog.getByRole('tooltip')
+  const last = dialog.locator('.cell').last()
+  if (mobile) await last.tap()
+  else await last.focus()
+  await tip.waitFor()
+  assert.match(await tip.innerText(), /1,400 Token/)
+  if (!mobile) {
+    await page.keyboard.press('ArrowUp')
+    assert.match(await tip.innerText(), /278 Token/)
+  }
+  for (const label of ['每周', '累计总量']) {
+    await button(label).click()
+    assert.equal(await dialog.locator('.bar').count(), 53)
+    await dialog.locator('.bar').last().focus()
+    assert.match(await tip.innerText(), /1,678 Token/)
+  }
+  await button('选择统计年份').click()
+  await button('2024 年').click()
+  await dialog.locator('.year').filter({ hasText: '2024' }).waitFor()
+  await button('每天').click()
+  assert.equal(await dialog.locator('.cell').count(), 366)
+  assert.equal(await dialog.locator('dd').first().innerText(), '—')
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  assert.ok(await button('账户菜单').evaluate(el => document.activeElement === el))
+  await button('账户菜单').click()
+  await button('退出登录').click()
+  await page.locator('.landing').waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('username')), null)
+  await endCase(state)
 }
 
 async function profileHistory(browser, url) {
@@ -1298,6 +1375,9 @@ let browser
 try {
   const url = server.resolvedUrls.local[0]
   browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' })
+  await patientActivity(browser, url, false)
+  await patientActivity(browser, url, true)
+  console.log('✓ 个人资料菜单、按需读取、重试、日周累计、键盘与触屏、跨年挂号统计和退出清理')
   await profileHistory(browser, url)
   console.log('✓ 同名不同月份的用药与手术、跨页确认、重读保存与旧记忆响应')
   await adminEntry(browser, url)

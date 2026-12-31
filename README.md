@@ -40,6 +40,7 @@
 | 维度 | 核心能力 |
 |------|----------|
 | **患者端体验** | 新对话首轮必选不适部位，支持人体图选区、症状快捷选择、多轮问诊、健康提醒、推荐依据、挂号与改科、断连对账和历史回放 |
+| **[个人资料与 Token 活动](docs/architecture/链路A-导诊对话.md#个人资料与-token-活动)** | 按年查看累计 Token 数、单日峰值、最长对话用时、最长连续天数和已完成挂号次数。热力图支持每天、每周和累计总量三种视图 |
 | **[管理端控制台](docs/architecture/管理端控制台.md)** | 桌面端支持菜单搜索、多页签切换和列表筛选，提供数据看板、导诊记录回放与 Excel 导出、科室与知识库管理、用户管理、敏感词库和系统配置 |
 | **工程与可靠性** | Maven 11 模块严格单向依赖、静态 system 前缀缓存优化、写工具五层安全防线（ACID 事务 + `LOCK IN SHARE MODE` 并发回查 + 已提交副作用锁与确定性兜底 + 硬超时余量预检 + 前端断连对账）、全量后端单测 + 前端纯规则与 UI 静态守卫 + Git pre-commit/pre-merge 硬闸 + 100 条金标评测集（`eval/`） |
 
@@ -61,7 +62,7 @@
 | 分类 | 技术选型 | 说明 |
 |------|----------|------|
 | 基础框架 | Vue 3、Vite、Vue Router、Pinia、Axios | 单工程构建，按角色划分路由，开发环境将 `/api` 代理至后端 |
-| 患者端 UI | 手写 CSS、Three.js | 无 UI 组件库，使用 `fetch` 和 `ReadableStream` 接收 SSE |
+| 患者端 UI | 手写 CSS、Three.js | 个人资料按需加载 Animate UI Vue 滚动数字。使用 `fetch` 和 `ReadableStream` 接收 SSE |
 | 管理端 UI | Element Plus、[Animate UI Vue](https://animate-ui.com/docs/vue) | 进入管理路由时按需加载。Element Plus 提供表格、表单与弹层，Animate UI 提供折叠、菜单、切换和数字动效 |
 
 ---
@@ -73,14 +74,14 @@
 ```mermaid
 flowchart TB
     subgraph FE["表现层（Vue 3 + Vite 单工程 · 双端物理隔离）"]
-        P["患者端 · 手写 CSS 导诊伙伴<br>对话 / 人体图 / 结论卡 / 健康档案 / 挂号与改科"]
+        P["患者端 · 导诊伙伴<br>对话 / 人体图 / 结论卡 / 健康档案 / 挂号与改科 / 个人资料"]
         A["管理端 · Element Plus + Animate UI Vue<br>看板(含导出) / 科室 / 知识库 / 用户 / 敏感词 / 系统配置"]
     end
 
     subgraph BE["业务层（Spring Boot 3 · 11 个 Maven 模块单向依赖）"]
         API["admin 启动器与 Controller 层"]
         AUTH["auth<br>Security + JWT / 封禁 / sys_config"]
-        CHAT["chat 链路 A<br>会话状态机 / Agent 循环 / SSE / 挂号与改科"]
+        CHAT["chat 链路 A<br>会话状态机 / Agent 循环 / SSE / 挂号与改科 / 年度活动"]
         MEM["memory<br>长期记忆对账 / 按需召回 / 档案候选"]
         RAG["rag<br>查询改写 / 双路召回 / RRF / 重排 / Prompt"]
         KB["kb 链路 B<br>文档解析分流 / 三层切分与父子块 / 切片三写"]
@@ -91,7 +92,7 @@ flowchart TB
     end
 
     subgraph STORE["数据与存储层"]
-        MYSQL[("MySQL<br>业务事实源 / 轨迹 / 记忆")]
+        MYSQL[("MySQL<br>业务事实源 / 轨迹 / 记忆 / 模型用量")]
         PG[("PostgreSQL + pgvector<br>切片向量 / 记忆向量")]
         ES[("Elasticsearch<br>BM25 全文检索")]
         REDIS[("Redis<br>JWT 登录态")]
@@ -190,12 +191,17 @@ flowchart LR
 
 ---
 
-### 4. 旁路留痕与实时看板聚合
+### 4. 患者年度活动与管理端看板
 
 ```mermaid
 flowchart LR
     GUARD["敏感词入口校验<br>禁止词拦截 / 观察词命中"] -->|旁路留痕| FL["filter_log<br>滑动窗口累计警告与禁言"]
-    REC["guide_record<br>置信度 / Top3 / 实际科室 / 挂号方式 / 证据快照"] --> STATS_AGG["stats 实时只读聚合"]
+    MODEL["在线模型响应"] --> USAGE["chat_token_usage<br>每次响应记录一行"]
+    USAGE --> ACT["chat 按登录用户和年份汇总"]
+    HIST["user / chat_session / chat_message<br>账号、会话归属和对话时长"] --> ACT
+    REC["guide_record<br>结论与挂号事实"] -->|首次挂号时间| ACT
+    ACT --> PROFILE["个人资料<br>年度指标与 Token 热力图"]
+    REC -->|结论创建时间| STATS_AGG["stats 实时只读聚合"]
     KB_META["kb 元数据<br>失败文档 / 科室切片数"] --> STATS_AGG
     STATS_AGG --> DASH["管理端数据看板<br>4 张 KPI / 转化趋势 / 热门科室 Top-8 / 证据回放 / Excel 导出"]
 ```
@@ -209,7 +215,7 @@ flowchart LR
 ├── backend/                     # Spring Boot 3 + Maven 11 模块后端
 │   ├── common/                  # 公共返回体、错误码、枚举/工具、端口接口、提示词属性校验
 │   ├── auth/                    # 链路 D：Security + JWT(Redis)、登录注册、用户封禁、健康档案、sys_config
-│   ├── chat/                    # 链路 A：问诊对话、Agent 循环（rag_search/recent_visits/register_dept）、SSE、挂号与单次改科
+│   ├── chat/                    # 链路 A：问诊对话、Agent 循环、SSE、挂号与单次改科、模型用量记录和年度统计
 │   ├── rag/                     # RAG 检索层：改写 → 双路召回 → RRF → 重排 → Prompt → 解析与归一化
 │   ├── llm/                     # LLM 适配层（唯一外部模型出口）：DeepSeek / DashScope / DocumentMind
 │   ├── kb/                      # 链路 B：科室/文档维护、格式分流解析、三层切分与父子块、唯一切片三写入口
@@ -219,11 +225,11 @@ flowchart LR
 │   ├── memory/                  # 长期记忆：偏好/背景对账、召回文本扩写、按需召回、档案候选
 │   └── admin/                   # 启动器、Controller 聚合、application.yml、prompts.yml
 ├── frontend/                    # Vue 3 + Vite 单工程前端
-│   ├── src/views/patient/       # 患者端（手写 CSS，无组件库）
+│   ├── src/views/patient/       # 患者端页面（与管理端隔离）
 │   ├── src/views/admin/         # 桌面管理端（Element Plus + Animate UI Vue）
 │   ├── src/views/common/        # 共用登录/注册弹窗
-│   ├── src/components/patient/  # 人体图覆盖层、结论卡、代挂成功卡、速览卡、健康档案浮层等
-│   ├── src/utils/               # SSE 客户端、纯规则模块（人体图/请求体/代挂对账/挂号三态等）
+│   ├── src/components/patient/  # 人体图覆盖层、结论卡、代挂成功卡、速览卡、健康档案、个人资料与热力图
+│   ├── src/utils/               # SSE 客户端、纯规则模块（人体图/请求体/代挂对账/挂号三态/活动日历等）
 │   └── scripts/                 # 前端自动化检查与浏览器测试
 ├── scripts/sql/                 # MySQL / pgvector 全量初始化脚本与 PgExec 执行器
 ├── eval/                        # 100 条脱敏金标评测集、HTTP+SSE runner 与基线对比报告生成器
@@ -244,7 +250,7 @@ flowchart LR
 
 ### 2. 初始化数据库
 
-**已有库升级**请先停用旧后端并按 [存量 MySQL 升级](scripts/sql/README.md#存量-mysql-升级) 依次执行两份脚本，核对新增的档案版本、空闲申领标记和旧空列清理结果，再同步更新前后端。重跑初始化脚本不会修改已有表。
+**已有库升级**请先停用旧后端。已完成 v1.10 升级的库只需执行 [mysql_patient_activity.sql](scripts/sql/mysql_patient_activity.sql)，新增 `chat_token_usage` 表和 `guide_record.registered_at` 字段。更早版本按[存量 MySQL 升级](scripts/sql/README.md#存量-mysql-升级)顺序执行并核对结果，再同步更新前后端。重跑初始化脚本不会修改已有表。
 
 新环境按以下步骤初始化。
 
@@ -283,6 +289,12 @@ npm run dev
 
 患者端入口为 `http://localhost:5173/`，管理端入口为 `http://localhost:5173/admin`。两端共用登录入口。管理员登录后默认进入数据看板，也可以从原先访问的管理页继续操作。在管理端按 `Ctrl+K` 搜索菜单，常用操作见[列表操作](docs/architecture/管理端控制台.md#列表操作)。
 
+#### 查看个人资料
+
+登录患者账号，进入导诊对话，点击**侧栏底部账号 → 个人资料**。切换年份可查看当年的统计，悬停或点按热力图可查看具体用量。「健康档案」仍从侧栏单独打开。
+
+Token 用量从新版服务收到模型返回值时开始统计，历史消息不按字数估算。已完成挂号包含归档会话，改科不重复计数。
+
 > 演示快速装载预置科室与种子语料：启动后端时附加 `--guide.seed.enabled=true`（幂等按科室名补齐，正式通过知识库上传文档后关闭）。
 
 ### 5. 前端校验
@@ -291,10 +303,10 @@ npm run dev
 
 | 命令 | 检查内容 |
 |---|---|
-| `npm run check` | 前端规则、样式约束与双端隔离 |
+| `npm run check` | 前端规则、样式约束、双端隔离和活动日历计算 |
 | `npm run build` | 生成生产构建，输出到 `frontend/dist/` |
 | `npm run test:admin` | 桌面布局、列表操作、键盘导航、弹层、导入与备份、配置保存和导出限制 |
-| `npm run test:patient` | 患者端流程、登录分流、跨页会话与管理端入口 |
+| `npm run test:patient` | 患者端流程、个人资料与热力图交互、登录分流、跨页会话与管理端入口 |
 
 ---
 
@@ -303,6 +315,7 @@ npm run dev
 - [总体架构与链路设计.md](总体架构与链路设计.md) — 全局分层视图、模块依赖规范与默认参数汇总
 - [患者端规范](.claude/rules/前端设计方案-患者端.md)与[管理端规范](.claude/rules/前端设计方案-管理端.md) — 项目约束与技术栈注意事项
 - [docs/architecture/链路A-导诊对话.md](docs/architecture/链路A-导诊对话.md) — 导诊状态机、Agent 工具循环、写工具五层防线、健康档案与长期记忆、敏感词治理
+- [个人资料查询接口与统计口径](docs/architecture/链路A-导诊对话.md#个人资料与-token-活动) — 响应示例、用量缺失处理、表复用清单与[首次挂号时间](docs/architecture/链路C-反馈闭环.md#首次挂号时间)
 - [docs/architecture/链路B-知识库入库.md](docs/architecture/链路B-知识库入库.md) — 文档解析、三层切分、父子块打包与多存储一致性
 - [docs/architecture/链路C-反馈闭环.md](docs/architecture/链路C-反馈闭环.md) — 挂号事实来源、敏感词留痕与不可变证据快照说明
 - [docs/architecture/链路D-鉴权.md](docs/architecture/链路D-鉴权.md) — 登录鉴权、JWT 与封禁/禁言分工

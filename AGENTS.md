@@ -11,7 +11,7 @@
 ```
 frontend/
 ├── src/
-│   ├── views/patient/   # 患者端（手写 CSS、无组件库）
+│   ├── views/patient/   # 患者端（手写 CSS，个人资料按需使用 Animate UI Vue 滚动数字）
 │   ├── views/admin/     # 桌面管理端（Element Plus + Animate UI Vue）
 │   ├── views/common/    # 双端共用：登录/注册弹窗
 │   ├── api/             # HTTP 统一封装
