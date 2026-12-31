@@ -4,6 +4,7 @@ import {
   indexNames,
   indexDepts,
   indexLinks,
+  symptomsForDepartment,
   selectSymptom,
   selectDepartment
 } from '../../../utils/visitIndex'
@@ -29,9 +30,14 @@ function choose(name, event) {
   selection.value = selectDepartment(name, selection.value)
 }
 function change(name, event) {
-  trigger = event.currentTarget
+  if (event) trigger = event.currentTarget
   state.area = ''
-  selection.value = selection.value?.sample === name ? null : selectSymptom(name)
+  const current = selection.value
+  const next = current?.sample === name ? null : selectSymptom(name)
+  // 先选科室再点关联症状时，索引列与右栏快捷按钮保留同一份主动选择。
+  selection.value = !compact.value && current?.department && symptomsForDepartment(current.department).includes(name)
+    ? selectDepartment(current.department, next)
+    : next
   if (compact.value && selection.value) nextTick(reveal)
 }
 function clear() {
@@ -165,7 +171,7 @@ watch([pairs, compact], draw, { flush: 'post' })
       /></a>
     </div>
     <aside class="index-right" v-if="!compact" aria-label="科室位置">
-      <Candidates :selection="selection" @clear="clear" />
+      <Candidates :selection="selection" @choose="choose" @pick="change" @clear="clear" />
     </aside>
   </section>
 </template>

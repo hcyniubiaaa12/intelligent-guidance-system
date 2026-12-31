@@ -1,4 +1,4 @@
-import { buildGuidedSentence } from './bodyMap.js'
+import { buildGuidedSentence, sideLabel } from './bodyMap.js'
 import { BUILDINGS, mapDepartments, previewDepartments, readLocation } from './hospitalLocation.js'
 
 // 只映射用户明确选择的部位。咳嗽等没有明确部位的症状只带入原文。
@@ -49,7 +49,12 @@ export const symptoms = {
   头痛: { words: ['头'], names: ['神经内科'] },
   鼻塞: { words: ['鼻'], names: ['耳鼻喉科'] },
   颈肩酸痛: { words: ['颈', '肩'], names: ['骨科'] },
-  咳嗽: { words: [], names: ['呼吸内科', '耳鼻喉科'] },
+  咳嗽: {
+    words: [],
+    names: ['呼吸内科', '耳鼻喉科'],
+    // 备选部位只用于展示。患者点选后才写入草稿。
+    places: [regionOf('throat'), { name: '胸口', words: ['胸口'] }]
+  },
   饭后胃胀: { words: ['胃'], names: ['消化内科'] },
   皮肤发痒: { words: ['皮肤'], names: ['皮肤科'] },
   膝盖疼: { words: ['膝'], names: ['骨科', '风湿免疫科'] },
@@ -61,7 +66,7 @@ export const indexDepts = ['消化内科', '神经内科', '呼吸内科', '风�
 // 从科室反查时，只沿用用户刚刚点过、且与该科室相关的症状。
 export function selectSymptom(sample) {
   if (!indexNames.includes(sample)) return null
-  return { sample, department: symptoms[sample].names[0], source: 'symptom' }
+  return { sample, department: '', source: 'symptom' }
 }
 export function selectDepartment(department, selection) {
   if (!indexDepts.includes(department)) return null
@@ -74,9 +79,7 @@ export function indexLinks(selection) {
   const { sample, department, source } = selection
   if (source === 'symptom') return symptoms[sample].names.map((name) => [sample, name])
   if (sample) return [[sample, department]]
-  return indexNames
-    .filter((name) => symptoms[name].names.includes(department))
-    .map((name) => [name, department])
+  return symptomsForDepartment(department).map((name) => [name, department])
 }
 
 export function visitDraft({ area = '', sample = '', department = '' } = {}) {
@@ -103,14 +106,22 @@ export function visitSentence(sample, result) {
     return sample + '，' + result.sentence
   }
   const side = result.locations.length === 1 ? result.locations[0].match(/^(左|右|两侧)/)?.[0] || '' : ''
+  // 带时间前缀的症状单列方位，避免把「左」拼到「饭后」前。
+  const complaint = side && !sample.startsWith(item.words[0]) ? sample + '（' + sideLabel(side) + '）' : side + sample
   const feelings = (result.feelings || []).filter((word) => !sample.includes(word))
-  return [side + sample, ...feelings, result.duration].filter(Boolean).join('，') + '。'
+  return [complaint, ...feelings, result.duration].filter(Boolean).join('，') + '。'
 }
 
 export const wings = Object.entries(BUILDINGS).map(([key, b]) => [key, b.name])
 const reference = previewDepartments()
 const aliases = new Map(reference.flatMap((d) => (d.aliases || []).map((name) => [name, d.name])))
 const canonical = (name) => aliases.get(name) || name
+// 首页的连线和对话里的快捷症状共用同一份关联，兼容目录中的「耳鼻咽喉科」。
+export function symptomsForDepartment(department) {
+  const target = canonical(department)
+  return indexNames.filter((sample) => symptoms[sample].names.some((name) => canonical(name) === target))
+}
+
 const normalize = (value) =>
   String(value || '')
     .normalize('NFKC')

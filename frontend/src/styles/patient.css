@@ -1340,7 +1340,6 @@
   .p-composer__disclaimer { margin-top: 10px; font-size: 12px; }
   .p-composer__ctx { flex-wrap: nowrap; overflow-x: auto; }
   .p-composer__ctx > * { flex: none; }
-  .p-composer__ctxnote { display: none; }
   .p-steps__item--btn { min-height: 44px; }
 }
 

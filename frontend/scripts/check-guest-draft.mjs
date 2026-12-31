@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createPinia, setActivePinia } from 'pinia'
 import { useChatStore } from '../src/stores/chat.js'
 import { visitDraft } from '../src/utils/visitIndex.js'
-import { changeChoice, editedParts, emptyParts, messageWithDuration, quickSymptoms, selectQuick } from '../src/utils/consultDraft.js'
+import { changeChoice, editedParts, emptyParts, locationLabels, messageWithDuration, quickSymptoms, selectQuick } from '../src/utils/consultDraft.js'
 
 const blank = emptyParts()
 assert.deepEqual(visitDraft({ department: '儿科' }), { locations: [], sentence: '', sample: '', department: '儿科' })
@@ -40,6 +40,17 @@ assert.equal(changeChoice(throat.text, throat.parts, { locations: ['喉'], feeli
 const another = selectQuick(cough.text, cough.parts, cough.sample, '膝盖疼')
 assert.equal(another.text, '膝盖疼，一直没好')
 assert.deepEqual(another.parts.locations, ['膝'])
+assert.deepEqual(locationLabels(another.parts), ['膝部'])
+assert.deepEqual(locationLabels({ locations: ['咽', '喉'] }), ['咽喉'])
+assert.deepEqual(locationLabels(toes), ['脚趾'])
+const note = '我左膝盖疼了三天'
+const revised = editedParts(note, another.parts, '膝盖疼')
+assert.deepEqual(revised.locations, ['膝'], '句首增补文字时沿用已选部位，不能从输入中推断方位')
+assert.deepEqual(editedParts('我左膝疼了三天', revised).locations, ['膝'])
+assert.deepEqual(editedParts('我肩膀疼了三天', revised).locations, [])
+assert.equal(changeChoice(note, revised, { locations: ['左膝'] }, '膝盖疼').text, note)
+assert.equal(selectQuick(note, blank, '', '膝盖疼').text, note, '从手写文字点选症状时不重复插入')
+assert.deepEqual(editedParts('我晚上咳嗽', { ...cough.parts, locations: ['胸口'] }, '咳嗽').locations, ['胸口'])
 const body = changeChoice(another.text, another.parts, { locations: ['左膝'], feelings: ['疼'], duration: '持续两三天' })
 assert.equal(body.text, '左膝疼。一直没好')
 assert.equal(body.parts.duration, '持续两三天')

@@ -508,7 +508,9 @@ check('首轮必须选择部位，人体图回显、对话期保留只读横幅�
   assert.ok(['!chat.streaming', '!needsLocation.value', 'draft.value.trim()'].every(test => canSend.includes(test)),
     '发送按钮应拦截空主诉、首轮缺部位和重复提交')
   assert.match(chatTpl, /<button\b[^>]*:disabled="!canSend"[^>]*@click="send\(\)"/, '未选部位时禁用发送按钮')
-  assert.match(sendBody[1].split("draft.value = ''")[0], /if \(needsLocation\.value\)\s*\{\s*mapOpen\.value = true\s*return\s*\}/, '回车发送前应先选部位，保留已有草稿')
+  assert.match(sendBody[1].split("draft.value = ''")[0],
+    /if \(needsLocation\.value\)\s*\{\s*if \(inlineChoice\.value\) focusChoices\(\)\s*else mapOpen\.value = true\s*return\s*\}/,
+    '回车缺部位时优先聚焦快捷选项，普通入口可打开人体图，不得发送或清除草稿')
   const choices = readFileSync(join(FRONTEND_DIR, 'src/utils/consultDraft.js'), 'utf8')
   assert.match(choices, /replaceDeclaredSentence\(/, '点选新部位前应移除原有声明，保留自由文本')
   const deliveredMatch = chat.match(/const markPartsDelivered\s*=\s*\(\)\s*=>\s*\{([\s\S]*?)\}/)
