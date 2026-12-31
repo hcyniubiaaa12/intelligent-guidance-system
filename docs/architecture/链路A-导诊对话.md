@@ -7,6 +7,17 @@
 
 患者端按[首轮必选部位规则](../../.claude/rules/前端设计方案-患者端.md)发起问诊。公开目录仅用于浏览，患者主动选择的内容可带入内存草稿，禁止写入 URL、自动提交或作为导诊结论。
 
+首页顶部和症状索引使用同一份选择。症状、部位与科室的关系见 [visitIndex.js](../../frontend/src/utils/visitIndex.js)，草稿编辑与时长合并见 [consultDraft.js](../../frontend/src/utils/consultDraft.js)。
+
+| 患者操作 | 发送前的行为 |
+| --- | --- |
+| 点选「膝盖疼」等明确症状 | 带入原文及对应部位，显示「已选膝部」与「修改部位」。例如将开头改成「我左膝盖疼了三天」仍保留 `膝`，手写内容不会新增方位。 |
+| 点选「咳嗽」 | 保留原文，等待患者点选「咽喉」或「胸口」，也可从「其他部位」打开人体图。未确认时禁用发送。 |
+| 主动选科室 | 显示关注科室和相关快捷症状，科室本身不产生主诉或部位。没有配置关联的科室使用通用症状。 |
+| 修改或清空草稿 | 允许修改部位。删除原有部位描述时重新确认，清空主诉会清除部位和时长。 |
+
+首轮快捷选项位于提问标题与输入框之间。科室和症状入口缺少部位时，回车将焦点移至快捷选项。普通空白对话保留人体图入口。患者首次发送后，部位仅供查看。上述选择复用既有接口，无新增数据表。
+
 患者端首轮请求必须用 `parts` 传递所选部位，细分位置和时长保留在主诉文本中。手写文字、时长和关注科室均不能代替部位。续聊与断点续答不重复提交部位。服务端兼容未携带 `parts` 的旧客户端和评测请求，仅在判定为首轮时采纳声明。建流前的校验错误按 `Result` JSON 返回，客户端同时声明接受 JSON 与事件流。
 
 ```
@@ -117,6 +128,96 @@
   - **跨模块实时取消契约（`common` / `llm` / `chat`）**：`common` 定义 `CancelToken` 与独立 `TurnPausedException`（不继承 `BizException`，防止混淆 `LLM_CALL_FAILED`）；`chat` 为每轮分配令牌并通过单向依赖 `chat → llm → common` 透传至 `ChatModel.chatTurnStream(..., CancelToken)` 与 `HttpJson.postStream(..., CancelToken)`，取消信号到达时立即 cancel 异步流任务句柄并关闭 `response.body()` 唤醒阻塞读线程；`ActiveTurnRegistry` 在进程内按 `sessionId` 登记活跃轮次，`POST /api/chat/pause` 校验会话归属后触发取消；同会话重叠请求返回 `CHAT_TURN_BUSY(3003)`。
   - **四类暂停点与代挂写工具安全红线**：① `before_llm`（尚未向患者输出可见文本）；② `tool_running`（遍历工具批次前检查 `CancelToken`，已取消则将当前与剩余工具存入 `pending_tool_calls_json`；只读工具 `rag_search`/`recent_visits` 完成部分立即记轨迹并保留 `EvidenceBudget`，**尚未执行的 `register_dept` 写工具遭遇取消信号一律坚决拦截不执行**）；③ `streaming_output`（保存已真实下发的前半段 `partial_reply`，不补判、不写 `guide_record`、不推进 `ask_round`、不降级旧链路）；④ **最高优先级**：若暂停信号到达时 `TurnState.committedBooking` 已置位，拒绝生成可恢复断点，直接走确定性收尾兜底交付挂号确认与硬警报原文并闭环。
   - **MySQL 持久化状态机与双路径恢复**：断点全量落库 `chat_checkpoint`（不进 Redis），含 `parts_json`、`must_retrieve`、`terminal_tool_mode`、`partial_reply`、`pending_tool_calls_json`、`executed_batch_calls_json`、`evidence_state_json`（保存带注号条目与供档案硬警报扫描的未截断 `alertChunks`）及 `turn_state_json`。暂停收尾发 SSE `paused` 事件并正常完成发射器（**跳过 `TurnCompletedEvent`**，避免提前消耗长期记忆抽取配额）。恢复时：`ChatService.handleTurn` 在 `SufficiencyRule` 与新 `USER` 落库前先查会话最新 `paused` 断点——显式携带 `resumeCheckpointId` 或纯继续短指令（如「继续」「接着说」）经 `tryTransitionStatus(paused -> resuming)` CAS 抢占后绕过短输入门槛且不插重复用户气泡，恢复 `EvidenceBudget`、成对补建 `tool_calls`/`tool` 消息并重算本段墙钟起点（暂停等候时长不计入软/硬超时），续写经动态消息引导并使用 `OverlapTrimmer` 裁剪衔接重复前缀，严禁修改静态 system 模板；若患者在暂停态输入新症状，先 CAS 废弃旧断点、将非空前半段补「（已暂停）」存为普通 `AI` 消息后再正常开启新轮（已落库工具轨迹通过 `SessionReplay` 自动复用）。`RecordService.sessionDetail` 为处于 `ongoing` 且存在 `paused` 断点的会话返回可选 `activeCheckpoint`，刷新或切换会话可原地继续；仅旧链路（`agent.enabled=false`）不支持暂停与断点续跑。
+
+#### 个人资料与 Token 活动
+
+登录后，在 `/chat` 侧栏底部点击账号，再点击菜单内的头像、昵称或「个人资料」，即可查看本人的年度活动。「健康档案」仍是独立入口。「我的挂号」侧栏按钮不显示数字，年度完成次数在个人资料中查看。
+
+##### 查询接口
+
+[RecordController](../../backend/admin/src/main/java/com/guide/admin/controller/RecordController.java) 只从 `LoginUserHolder` 读取用户 ID。接口只接受一个可选筛选项 `year`，不需要传用户或会话 ID，也不返回消息正文、健康档案或工具参数。
+
+```http
+GET /api/records/activity?year=2026 HTTP/1.1
+Host: localhost:8080
+Authorization: Bearer <JWT>
+```
+
+省略 `year` 时查询上海时区的当年。年份必须是注册年到当年之间的整数，包含两端。参数无效时业务码为 `1001`，未登录或登录过期为 `2000`，找不到当前用户为 `2004`。
+
+下面用虚构数据展示 [PatientActivity](../../backend/chat/src/main/java/com/guide/chat/dto/PatientActivity.java) 的返回结构。6 月 30 日和 7 月 1 日连续两天有用量，7 月 2 日没有调用记录，7 月 3 日有一次调用未返回用量。
+
+```json
+{
+  "code": 200,
+  "message": "success",
+  "data": {
+    "username": "demo_patient",
+    "nickname": "示例用户",
+    "firstYear": 2024,
+    "year": 2026,
+    "today": "2026-07-03",
+    "totalTokens": 200,
+    "peakTokens": 120,
+    "longestConversationSeconds": 1658,
+    "longestStreak": 2,
+    "completedBookings": 1,
+    "days": [
+      { "date": "2026-06-30", "tokens": 120, "missingCalls": 0 },
+      { "date": "2026-07-01", "tokens": 80, "missingCalls": 1 },
+      { "date": "2026-07-03", "tokens": null, "missingCalls": 1 }
+    ]
+  }
+}
+```
+
+`firstYear` 是注册年，`year` 是本次查询的自然年。`today` 始终为服务端当天的上海日期，即使查询往年也保持不变。`days` 按日期升序，只包含有调用记录的日期。服务端分别汇总用量、时长和挂号，避免一条患者消息触发多次模型调用后放大挂号次数。
+
+| 页面指标 | 响应字段 | 年份与计算依据 |
+|---|---|---|
+| 累计 Token 数 | `totalTokens` | 按收到模型响应的日期归属，累加年内已知用量 |
+| Token 用量峰值 | `peakTokens` | 年内单日合计的最大值，同一天的多次调用先求和 |
+| 最长对话用时 | `longestConversationSeconds` | 按会话开始年份归属。从会话创建到最后一条未删除消息的最长间隔，单位为秒，包含中间的等待时间。没有有效对话时为 `null` |
+| 最长连续天数 | `longestStreak` | 年内连续有正用量的最长天数。零用量、全天未知或空缺日期中断连续计数，跨年重新计算 |
+| 已完成挂号次数 | `completedBookings` | 按[首次成功挂号年份](链路C-反馈闭环.md#首次挂号时间)对会话去重，手动挂号与代挂均计入，改科不新增次数。未挂号为 `0` |
+
+**如何区分零用量与缺失数据**
+
+| 当天的记录 | `days` 中的值 | 每天视图提示 |
+|---|---|---|
+| 没有调用记录 | 省略该日 | 无用量记录 |
+| 模型明确返回零 | `tokens=0`，`missingCalls=0` | 0 Token |
+| 所有调用的用量均未知 | `tokens=null`，`missingCalls>0` | 用量未返回 |
+| 只有部分调用的用量已知 | `tokens` 为已知值之和，`missingCalls` 为未知次数 | 示例中的 7 月 1 日显示「80 Token（部分）」 |
+
+全年没有对话也没有用量记录时，累计、峰值和最长连续天数均为 `0`。有历史对话或调用记录，但全年没有任何已知用量时，这三项均为 `null`，页面显示「—」。时长和挂号次数仍单独计算。历史消息不按字数估算，`missingCalls` 也无法推算采集上线前的调用次数。
+
+##### 用量采集与数据来源
+
+MySQL 新增 1 张表，复用 4 张表，其中 `guide_record` 新增可空字段 `registered_at`。已有库按[存量 MySQL 升级](../../scripts/sql/README.md#存量-mysql-升级)操作。
+
+| 数据来源 | 用途 |
+|---|---|
+| 复用 `user` | 登录名、昵称、首次可选年份。昵称为空时展示登录名 |
+| 复用 `chat_session` | 按用户过滤，保留归档会话，排除逻辑删除会话 |
+| 复用 `chat_message` | 用量只关联同一会话内未删除且 `role='user'` 的触发消息。计算时长时读取所有角色未删除消息的时间 |
+| 复用 `guide_record` | 仅统计未删除且 `actual_dept_id` 非空的记录，优先读取 `registered_at` |
+| 新增 `chat_token_usage` | 每次在线对话模型响应追加一行，记录会话、触发消息、输入量、输出量、合计与时间。只存计量数据及关联 ID |
+
+`ChatService` 在新发言通过门槛或断点领取成功后，通过 [ChatTokenRecorder](../../backend/chat/src/main/java/com/guide/chat/service/ChatTokenRecorder.java) 采集本段同步调用。模型适配器只上报用量，流式响应取最后一份 `usage`。同一轮的多次模型往返、在线改写、修复及降级调用分别记录，断点恢复只记新调用。规则模板、工具本身、异步记忆抽取、向量化和重排不计入。
+
+优先使用 `total_tokens`，缺失时只有输入和输出均完整才求和。缓存命中已含在输入中，不再相加。调用完成、暂停或异常退出时恢复线程上下文并批量写入已采集的数据。写入失败只告警，不重试模型或挂号。查询由 [PatientActivityMapper](../../backend/chat/src/main/java/com/guide/chat/mapper/PatientActivityMapper.java) 分别聚合，[PatientActivityService](../../backend/chat/src/main/java/com/guide/chat/service/PatientActivityService.java) 计算年度指标。工具轨迹、断点累计值和 SSE 的 `meta` 均不用于补计。
+
+##### 热力图交互与核对
+
+[个人资料弹窗](../../frontend/src/components/patient/PatientActivityDialog.vue)按需加载 Animate UI Vue 的 `SlidingNumber`。数字滚动、视图切换和格子入场动效遵循系统的减少动态效果设置。切换视图复用同一份日数据，切换年份重新请求。弹窗打开期间若对话结束，刷新当前所选年份。请求失败时可重试，关闭弹窗会取消请求并清除本次统计。
+
+- **每天**按周一到周日排列，颜色深浅按年内单日峰值分为四档。未来日期不可选。
+- **每周**显示该周已知用量之和。**累计总量**显示从 1 月 1 日到该周末的累计值。两种视图分别按各自最大值换算柱高，年初、年末和本周按有效日期截断。
+- **跨月的周只计算一次**。上例中，6 月 29 日至 7 月 3 日的每周和累计总量均显示「200 Token（部分）」。屏幕宽度不超过 650 px 时，包含 7 月 1 日的整周放在第二行。
+- 悬停或点按[热力图](../../frontend/src/components/patient/ActivityHeatmap.vue)可查看明细，也可聚焦后使用方向键、`Home` 和 `End`。计算规则与用例见[活动日历](../../frontend/src/utils/patientActivity.js)和[前端自检](../../frontend/scripts/check-patient-activity.mjs)。
+
+联调时，使用独立测试账号发送一次实际调用模型的问诊，结束后重新打开个人资料。对照浏览器中的 `/api/records/activity` 响应，核对当天明细与全年累计。若只触发规则追问，当天不会新增模型用量。前端浏览器回归使用模拟接口，真实采集需通过上述步骤验证。
 
 #### 健康档案与长期记忆（2026-11-14 新增）
 

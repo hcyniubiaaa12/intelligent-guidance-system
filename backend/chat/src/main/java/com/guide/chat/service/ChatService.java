@@ -22,7 +22,6 @@ import com.guide.kb.entity.Dept;
 import com.guide.kb.service.DeptService;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -71,21 +70,8 @@ public class ChatService {
     private final GuideTurnSupport turnSupport;
     private final ActiveTurnRegistry activeTurnRegistry;
     private final CheckpointService checkpointService;
+    private final ChatTokenRecorder tokenRecorder;
 
-    public ChatService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
-                       GuideService guideService, SensitiveGuard sensitiveGuard,
-                       SufficiencyRule sufficiencyRule, DeptService deptService,
-                       SysConfigService sysConfigService,
-                       @Qualifier(ChatExecutorConfig.CHAT_SSE_EXECUTOR) ThreadPoolTaskExecutor chatSseExecutor,
-                       ApplicationEventPublisher eventPublisher,
-                       LegacyGuidePipeline legacyGuidePipeline, AgentLoopService agentLoopService,
-                       AgentProperties agentProperties, GuideTurnSupport turnSupport) {
-        this(sessionMapper, messageMapper, guideService, sensitiveGuard, sufficiencyRule, deptService,
-                sysConfigService, chatSseExecutor, eventPublisher, legacyGuidePipeline,
-                agentLoopService, agentProperties, turnSupport, new ActiveTurnRegistry(), null);
-    }
-
-    @Autowired
     public ChatService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper,
                        GuideService guideService, SensitiveGuard sensitiveGuard,
                        SufficiencyRule sufficiencyRule, DeptService deptService,
@@ -94,7 +80,8 @@ public class ChatService {
                        ApplicationEventPublisher eventPublisher,
                        LegacyGuidePipeline legacyGuidePipeline, AgentLoopService agentLoopService,
                        AgentProperties agentProperties, GuideTurnSupport turnSupport,
-                       ActiveTurnRegistry activeTurnRegistry, CheckpointService checkpointService) {
+                       ActiveTurnRegistry activeTurnRegistry, CheckpointService checkpointService,
+                       ChatTokenRecorder tokenRecorder) {
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.guideService = guideService;
@@ -110,6 +97,7 @@ public class ChatService {
         this.turnSupport = turnSupport;
         this.activeTurnRegistry = activeTurnRegistry == null ? new ActiveTurnRegistry() : activeTurnRegistry;
         this.checkpointService = checkpointService;
+        this.tokenRecorder = tokenRecorder;
     }
 
     /** 显式暂停当前会话的流式导诊轮次 */
@@ -363,13 +351,15 @@ public class ChatService {
         }
 
         // ③④⑤⑥ 检索 → 流式生成 → 解析 → verdict 分流。
-        if (agentProperties.isEnabled()) {
-            boolean mustRetrieve = !parts.isEmpty();
-            return agentLoopService.runReserved(turn, session, content, parts, userMessage.getId(),
-                    mustRetrieve, emitter) != AgentLoopService.TurnOutcome.PAUSED;
-        }
-        legacyGuidePipeline.run(userId, session, content, parts, emitter);
-        return true;
+        return tokenRecorder.measure(sessionId, userMessage.getId(), () -> {
+            if (agentProperties.isEnabled()) {
+                boolean mustRetrieve = !parts.isEmpty();
+                return agentLoopService.runReserved(turn, session, content, parts, userMessage.getId(),
+                        mustRetrieve, emitter) != AgentLoopService.TurnOutcome.PAUSED;
+            }
+            legacyGuidePipeline.run(userId, session, content, parts, emitter);
+            return true;
+        });
     }
 
     private boolean executeResume(ActiveTurnRegistry.ActiveTurn turn, ChatSession session,
@@ -380,7 +370,8 @@ public class ChatService {
         }
         boolean settled = false;
         try {
-            boolean completed = agentLoopService.resumeReserved(turn, session, checkpoint, emitter)
+            boolean completed = tokenRecorder.measure(sessionId, checkpoint.getUserMessageId(),
+                    () -> agentLoopService.resumeReserved(turn, session, checkpoint, emitter))
                     != AgentLoopService.TurnOutcome.PAUSED;
             settled = true;
             return completed;

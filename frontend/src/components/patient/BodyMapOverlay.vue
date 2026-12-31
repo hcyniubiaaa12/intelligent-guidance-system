@@ -130,7 +130,9 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   preset: { type: Object, default: null },
   /** 上次已提交的声明（{ locations, feelings }）：重开时回显，避免患者看到空白图 */
-  initial: { type: Object, default: null }
+  initial: { type: Object, default: null },
+  /** 对话中复用确认操作的草稿拼接规则，独立预览页仍显示图上的选择。 */
+  describe: Function
 })
 const emit = defineEmits(['update:open', 'submit'])
 const FACES = [{ id: 'front', label: '正面' }, { id: 'back', label: '背面' }]
@@ -175,9 +177,16 @@ const recordedLabel = computed(() => {
   return recorded.join('、')
 })
 const globalWords = computed(() => visibleWords({ words: [...GLOBAL_WORDS] }, PARTS))
-const previewText = computed(() =>
-  buildGuidedSentence(state.value.picked, state.value.feelings, state.value.sides, duration.value) || NO_LOCATION_HINT
-)
+const choice = computed(() => ({
+  locations: declarationLocations(state.value.picked, state.value.sides),
+  duration: duration.value,
+  feelings: [...state.value.feelings]
+}))
+const previewText = computed(() => {
+  if (!state.value.picked.length) return NO_LOCATION_HINT
+  if (props.describe) return props.describe(choice.value)
+  return buildGuidedSentence(state.value.picked, state.value.feelings, state.value.sides, duration.value)
+})
 const canFill = computed(() => state.value.picked.length > 0)
 const visibleFaces = computed(() => isMobile.value ? FACES.filter(face => face.id === state.value.view) : FACES)
 function isRegionEnabled(id) { return regionHasWords(regionById(id), PARTS) }
@@ -257,13 +266,7 @@ function toggleSection(key) { mobileOpen.value = { ...mobileOpen.value, [key]: !
 function clearState() { state.value = clearAll(); mobileOpen.value = { location: true, side: false, feeling: false } }
 function fill() {
   if (!canFill.value) return
-  emit('submit', {
-    locations: declarationLocations(state.value.picked, state.value.sides),
-    sentence: previewText.value,
-    duration: duration.value,
-    // 感觉单独带出去：页面存着它，重开时才能把「疼 / 胀」也一起回显
-    feelings: [...state.value.feelings]
-  })
+  emit('submit', { ...choice.value, sentence: previewText.value })
   close()
 }
 function close() { emit('update:open', false) }
@@ -301,9 +304,9 @@ watch([pickedItems, isMobile], async () => {
 })
 function returnFocus() {
   const opener = restoreFocus.value
-  // 确认新部位后，包含「换部位」的快捷选项会重新渲染。
+  // 确认后「其他部位」会被「修改部位」替换。
   const target = opener?.isConnected && opener.getClientRects().length && opener !== document.body ? opener
-    : returnRoot?.querySelector('.quick-list [aria-haspopup="dialog"]')
+    : returnRoot?.querySelector('.write-location, .quick-list [aria-haspopup="dialog"]')
       || returnRoot?.querySelector('.writer-tool[aria-haspopup="dialog"], .body-map-preview__content .p-btn')
   target?.focus({ preventScroll: true })
   restoreFocus.value = null

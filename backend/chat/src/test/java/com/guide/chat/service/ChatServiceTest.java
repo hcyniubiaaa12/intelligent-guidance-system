@@ -13,6 +13,7 @@ import com.guide.chat.enums.MessageRole;
 import com.guide.chat.enums.SessionStatus;
 import com.guide.chat.mapper.ChatMessageMapper;
 import com.guide.chat.mapper.ChatSessionMapper;
+import com.guide.chat.mapper.ChatTokenUsageMapper;
 import com.guide.chat.support.RecommendableDepts;
 import com.guide.common.event.TurnCompletedEvent;
 import com.guide.common.port.MemoryRecallPort;
@@ -157,7 +158,8 @@ class ChatServiceTest {
                 memoryInjectionService, recommendableDepts, sysConfigService, turnSupport);
         chatService = new ChatService(sessionMapper, messageMapper, guideService, sensitiveGuard,
                 sufficiencyRule, deptService, sysConfigService, executor, eventPublisher,
-                legacyGuidePipeline, agentLoopService, agentProperties, turnSupport);
+                legacyGuidePipeline, agentLoopService, agentProperties, turnSupport,
+                new ActiveTurnRegistry(), null, new ChatTokenRecorder(mock(ChatTokenUsageMapper.class)));
     }
 
     @Test
@@ -772,7 +774,8 @@ class ChatServiceTest {
                 memoryInjectionService, recommendableDepts, sysConfigService, turnSupport);
         ChatService serviceWithRealRule = new ChatService(sessionMapper, messageMapper, guideService,
                 sensitiveGuard, realRule, deptService, sysConfigService, syncExecutor,
-                eventPublisher, legacyGuidePipeline, agentLoopService, agentProperties, turnSupport);
+                eventPublisher, legacyGuidePipeline, agentLoopService, agentProperties, turnSupport,
+                new ActiveTurnRegistry(), null, new ChatTokenRecorder(mock(ChatTokenUsageMapper.class)));
 
         serviceWithRealRule.stream("u1", req("帮我挂号"));
 

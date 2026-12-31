@@ -11,6 +11,7 @@ import {
   focusOf,
   selectSymptom,
   selectDepartment,
+  symptomsForDepartment,
   indexLinks,
   symptoms,
   indexDepts,
@@ -115,6 +116,11 @@ for (const { id, name, words } of [...parts, ...detailParts]) {
 }
 for (const [sample, item] of Object.entries(symptoms)) {
   const symptom = selectSymptom(sample)
+  assert.equal(symptom.department, '', '点击症状不能默认关注首个科室')
+  assert.equal(visitDraft(symptom).department, '')
+  for (const place of item.places || []) {
+    assert.deepEqual(stateFromLocations(place.words).picked, place.words)
+  }
   assert.deepEqual(
     indexLinks(symptom),
     item.names.map((name) => [sample, name])
@@ -125,6 +131,7 @@ for (const [sample, item] of Object.entries(symptoms)) {
   for (const department of item.names) {
     const pair = selectDepartment(department, symptom)
     assert.equal(pair.sample, sample)
+    assert.equal(visitDraft(pair).department, department)
     assert.deepEqual(indexLinks(pair), [[sample, department]])
     assert.ok(names.has(department))
     const row = findDepartment(guest, department)
@@ -154,9 +161,13 @@ assert.deepEqual(indexLinks(null), [])
 assert.equal(selectSymptom('constructor'), null)
 assert.equal(selectDepartment('其他'), null)
 assert.equal(selectDepartment('风湿免疫科', selectSymptom('咳嗽')).sample, '')
+assert.deepEqual(symptomsForDepartment('耳鼻咽喉科'), symptomsForDepartment('耳鼻喉科'))
+assert.deepEqual(symptomsForDepartment('未配置科室'), [])
 const change = { locations: ['左膝'], feelings: ['上下楼疼'], duration: '今天开始', sentence: '左膝不舒服。' }
 const sentence = visitSentence('膝盖疼', change)
 assert.equal(sentence, '左膝盖疼，上下楼疼，今天开始。')
+assert.equal(visitSentence('饭后胃胀', { locations: ['左胃'] }), '饭后胃胀（左侧）。')
+assert.equal(visitSentence('饭后胃胀', { locations: ['两侧胃'] }), '饭后胃胀（两侧）。')
 assert.equal(visitSentence('头痛', change), change.sentence)
 assert.equal(visitSentence('咳嗽', { locations: ['喉'], sentence: '喉不舒服。' }), '咳嗽，喉不舒服。')
 assert.equal(

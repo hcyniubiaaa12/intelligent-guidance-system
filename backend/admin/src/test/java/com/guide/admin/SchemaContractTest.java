@@ -70,7 +70,7 @@ class SchemaContractTest {
     private static final Pattern SYS_CONFIG_ROW_PATTERN = Pattern.compile(
             "\\(\\s*'[^']+'\\s*,\\s*'([^']+)'\\s*,\\s*'([^']*)'\\s*,\\s*'[^']*'\\s*\\)");
 
-    private static final Set<String> APPEND_ONLY_TABLES = Set.of("chat_tool_trace", "user_memory_log");
+    private static final Set<String> APPEND_ONLY_TABLES = Set.of("chat_tool_trace", "user_memory_log", "chat_token_usage");
 
     private record TableDef(String name, Map<String, String> columns, List<Set<String>> uniqueKeys) {
     }
@@ -230,8 +230,25 @@ class SchemaContractTest {
         throw new IllegalStateException("缺少 @EnumValue 字段: " + constant.getDeclaringClass().getName());
     }
 
+    @Test
+    void patientActivityMigrationPreservesTheFreshSchemaAndDoesNotInventHistory() throws IOException {
+        String migration = Files.readString(repoRoot().resolve("scripts/sql/mysql_patient_activity.sql"), StandardCharsets.UTF_8);
+        var tables = parseTables();
+        var usage = tables.get("chat_token_usage");
+        assertEquals(Set.of("id", "session_id", "message_id", "prompt_tokens", "completion_tokens",
+                "total_tokens", "created_at"), usage.columns().keySet());
+        assertEquals(usage, parseTables(migration).get("chat_token_usage"));
+        assertTrue(tables.get("guide_record").columns().containsKey("registered_at"));
+        assertTrue(migration.contains("information_schema.COLUMNS"));
+        assertTrue(migration.contains("ADD COLUMN registered_at DATETIME NULL"));
+        assertFalse(Pattern.compile("(?i)\\b(?:UPDATE|DELETE|INSERT)\\s+").matcher(migration).find());
+    }
+
     private static Map<String, TableDef> parseTables() throws IOException {
-        String sql = Files.readString(repoRoot().resolve("scripts/sql/mysql_init.sql"), StandardCharsets.UTF_8);
+        return parseTables(Files.readString(repoRoot().resolve("scripts/sql/mysql_init.sql"), StandardCharsets.UTF_8));
+    }
+
+    private static Map<String, TableDef> parseTables(String sql) {
         Map<String, TableDef> result = new LinkedHashMap<>();
         Matcher tableMatcher = TABLE_PATTERN.matcher(sql);
         while (tableMatcher.find()) {

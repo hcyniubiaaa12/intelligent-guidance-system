@@ -58,8 +58,8 @@ function go(name) {
     // 点击顶部入口时浏览器可能先将隐藏的顶栏滚回视口。
     // 使用患者最后一次明确的选择，避免把滚动位置当作部位声明。
     if (page.value === 'home' && state.selection) {
-      const { department, sample, source } = state.selection
-      return book(source === 'department' ? department : '', sample)
+      const { department, sample } = state.selection
+      return book(department, sample)
     }
     return book('', '', page.value === 'home' && state.area !== 'torso' ? state.area : '')
   }

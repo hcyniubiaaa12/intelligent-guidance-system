@@ -2,7 +2,9 @@ package com.guide.admin.controller;
 
 import com.guide.auth.security.LoginUser;
 import com.guide.auth.security.LoginUserHolder;
+import com.guide.chat.dto.PatientActivity;
 import com.guide.chat.dto.RecordDTO;
+import com.guide.chat.service.PatientActivityService;
 import com.guide.chat.service.RecordService;
 import com.guide.common.api.ErrorCode;
 import com.guide.common.api.Result;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -32,6 +35,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class RecordController {
 
     private final RecordService recordService;
+    private final PatientActivityService patientActivityService;
+
+    /** 个人资料与 Token 活动。只允许从当前登录态取得查询主体。 */
+    @GetMapping("/activity")
+    public Result<PatientActivity> activity(@RequestParam(value = "year", required = false) Integer year) {
+        return Result.ok(patientActivityService.get(currentUserId(), year));
+    }
 
     /** 我的会话列表（按天分组，最新在前）——「全部对话」与「挂号历史」共用这一份 */
     @GetMapping("/sessions")

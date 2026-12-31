@@ -1,6 +1,6 @@
 # SQL 初始化脚本
 
-对应《数据库设计.md》v1.10。双库分工：MySQL 管事实，pgvector 管语义。新环境按全量脚本初始化，已有环境按下文的存量库说明升级。
+对应《数据库设计.md》v1.11。MySQL 管事实，pgvector 管语义。新环境按全量脚本初始化，已有环境按下文的存量库说明升级。
 
 ## 1. MySQL 初始化
 
@@ -8,7 +8,7 @@
 mysql --default-character-set=utf8mb4 -uroot -p < scripts/sql/mysql_init.sql
 ```
 
-包含当前全部 **20 张业务表、221 个字段**与初始数据（`admin` 默认账号与 **26 条** `sys_config` 默认配置）。
+包含当前全部 **21 张业务表、229 个字段**与初始数据（`admin` 默认账号与 **26 条** `sys_config` 默认配置）。
 
 - **枚举约定**：状态与类型列统一存英文小写编码值（如 `ongoing` / `pending` / `add` / `remove`），Java 侧经 MyBatis-Plus `@EnumValue` 映射；布尔语义字段保持 `tinyint(0/1)`。
 - **全表 `CREATE TABLE IF NOT EXISTS`**：新环境建库一次到位；**已有存量库重跑本文件不会修改已存在的表结构**（后续若演进表结构，仍须单独执行幂等 `ALTER` 并与 `mysql_init.sql` 对账）。
@@ -16,21 +16,29 @@ mysql --default-character-set=utf8mb4 -uroot -p < scripts/sql/mysql_init.sql
 
 ### 存量 MySQL 升级
 
-停用所有旧版后端实例后，按顺序在独立连接中执行。旧版 MyBatis 默认查询会包含 `user_memory.valid_from`，删列后只能运行已去掉这个映射的版本。新建库只需上面的初始化脚本。
+先停用所有旧版后端实例，按当前库版本选择脚本。新建库只需上面的初始化脚本。
+
+| 当前库状态 | 执行范围 |
+|---|---|
+| 已完成 v1.10 升级 | 仅执行第 3 份 [mysql_patient_activity.sql](mysql_patient_activity.sql)，随后核对下方第 3、4 条查询 |
+| 尚未完成 v1.10 升级 | 在独立连接中依次执行第 1、2、3 份脚本，逐项核对执行结果。旧版 MyBatis 默认查询包含 `user_memory.valid_from`，删列后只能运行已去掉该映射的版本 |
 
 ```bash
 mysql --default-character-set=utf8mb4 -uroot -p guide < scripts/sql/mysql_write_guards.sql
 mysql --default-character-set=utf8mb4 -uroot -p guide < scripts/sql/mysql_drop_unused_memory_valid_from.sql
+mysql --default-character-set=utf8mb4 -uroot -p guide < scripts/sql/mysql_patient_activity.sql
 ```
 
-在 Windows 上也可打开 MySQL 客户端，选中目标库后依次运行 `SOURCE scripts/sql/mysql_write_guards.sql` 和 `SOURCE scripts/sql/mysql_drop_unused_memory_valid_from.sql`，完成后退出该连接。脚本均已在 MySQL 8.0.36 验证。
+在 Windows 上，可从项目根目录启动 `mysql --default-character-set=utf8mb4 -uroot -p guide`，在 MySQL 客户端中按上表选择脚本。例如，从 v1.10 升级只需运行 `SOURCE scripts/sql/mysql_patient_activity.sql`。完成后退出该连接。脚本均已在 MySQL 8.0.36 验证。
 
 1. 第一份脚本按需追加 `user_health_profile.revision`（已有档案初始版本为 1）和 `chat_session.memory_idle_message_id`（初始为 NULL）。重复执行保留原值和旧配额。同步更新患者端，旧页面需重新打开档案再保存。
 2. 第二份脚本短暂锁定 `user_memory`，检查包括软删除行在内的全部记忆。仅当起始日为标准可空日期列、无索引且全部为 NULL 时才以 `ALGORITHM=INSTANT` 删除该列。若返回 `ALREADY_ABSENT`，说明已完成。若返回 `SKIPPED`，列与数据均保留，请先核实非空值、字段定义和索引。遇到 SQL 报错时应退出连接释放锁，排查后再执行。
+3. 第三份脚本按需创建 `chat_token_usage`，并在 `guide_record` 补充 `registered_at DATETIME NULL`。脚本可重复执行，不改写既有导诊记录。个人资料复用 `user`、`chat_session`、`chat_message` 和 `guide_record`，无需新增用户表、挂号流水表或日汇总表。用量从新版服务收到模型响应时开始记录，旧消息不估算。详见[数据来源](../../docs/architecture/链路A-导诊对话.md#用量采集与数据来源)和[旧挂号时间兼容规则](../../docs/architecture/链路C-反馈闭环.md#首次挂号时间)。
 
-升级后应看到 `revision BIGINT NOT NULL DEFAULT 1` 和 `memory_idle_message_id VARCHAR(32) NULL`。第二条查询应只列出 `observed_at`、`valid_to` 和 `status`。本次升级不改变 pgvector 表和 ES 映射，无需重建索引。已有表的历史注释差异可对照 `mysql_init.sql` 单独同步，不影响字段读写。
+在目标业务库中执行以下只读查询，对照 [mysql_init.sql](mysql_init.sql) 核验。已有表的历史注释差异不影响字段读写。本次升级不改变 pgvector 表和 ES 映射，无需重建向量或全文索引。
 
 ```sql
+-- 1. revision 为 BIGINT NOT NULL DEFAULT 1，memory_idle_message_id 为 VARCHAR(32) NULL
 SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT
 FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA = DATABASE()
@@ -38,13 +46,29 @@ WHERE TABLE_SCHEMA = DATABASE()
     ('user_health_profile', 'revision'), ('chat_session', 'memory_idle_message_id')
   );
 
+-- 2. 仅有 observed_at、valid_to 和 status
 SELECT COLUMN_NAME FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_memory'
   AND COLUMN_NAME IN ('observed_at', 'valid_from', 'valid_to', 'status')
 ORDER BY ORDINAL_POSITION;
+
+-- 3. 用量表 7 列和首次挂号时间 1 列，共 8 行。registered_at 为 DATETIME，可空
+SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND (TABLE_NAME = 'chat_token_usage'
+       OR (TABLE_NAME = 'guide_record' AND COLUMN_NAME = 'registered_at'))
+ORDER BY TABLE_NAME, ORDINAL_POSITION;
+
+-- 4. 复合索引应有两行，依次为 session_id、created_at
+SELECT INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME
+FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'chat_token_usage'
+  AND INDEX_NAME = 'idx_ctu_session_time'
+ORDER BY SEQ_IN_INDEX;
 ```
 
-如需回退到旧后端，先停服。仅在确认起始日列已移除时执行以下语句，恢复原有的全空列后再启动旧版。
+**回退应用版本**时先停服。仅回退到 v1.10 可保留用量表和可空的 `registered_at`，无需删除已采集数据。只有目标旧版仍读取 `user_memory.valid_from` 且已确认该列被移除时，才执行以下语句恢复原有的全空列后再启动旧版。
 
 ```sql
 ALTER TABLE user_memory ADD COLUMN valid_from DATE NULL COMMENT '有效期起（空=无期限）'

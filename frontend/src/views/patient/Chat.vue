@@ -9,6 +9,7 @@
       :active-session-id="activeSessionId"
       :drafts="drafts"
       :nickname="user.nickname"
+      :username="user.username"
       :mobile-open="sideOpen"
       :phone="phone"
       :small="small"
@@ -136,11 +137,33 @@
         <footer v-else-if="!opening && !isReplay" class="p-composer" :class="{ 'center-start first-act': isEmpty }">
           <div v-if="isEmpty" class="opening" aria-live="polite">
             <ConsultMark />
-            <h1 v-if="hasBody">{{ parts.specific || parts.locations.join('、') }}<strong>有什么感觉？</strong></h1>
+            <h1 v-if="places.length">{{ sample }}时，<strong>哪里不舒服？</strong></h1>
+            <h1 v-else-if="showFeelings">{{ selectedLocation }}<strong>有什么感觉？</strong></h1>
+            <h1 v-else-if="selectedLocation">还想<strong>补充些什么？</strong></h1>
             <h1 v-else-if="needsLocation && draft.trim()">请先<strong>选择不适部位</strong></h1>
-            <h1 v-else-if="sample">还想<strong>补充些什么？</strong></h1>
+            <h1 v-else-if="preferred">您<strong>哪里不舒服？</strong></h1>
             <h1 v-else>您好，<strong>今天哪里不舒服？</strong></h1>
           </div>
+
+          <div v-if="isEmpty && !mute && (needsLocation || showFeelings)" ref="quickList" class="quick-list"
+            :key="quickLabel + batch + parts.locations.join()" role="group" :aria-label="quickLabel">
+            <button v-for="place of places" :key="place.name" class="sym-quick" @click="choosePlace(place)">
+              {{ place.name }}
+            </button>
+            <template v-if="!places.length">
+              <button v-for="opt in options" :key="opt" class="sym-quick"
+                :aria-pressed="showFeelings ? parts.feelings.includes(opt) : undefined" @click="choose(opt)">
+                <QuickSymptom v-if="!showFeelings" :name="opt" />{{ opt }}
+              </button>
+            </template>
+            <button v-if="inlineChoice" class="batch other-location" aria-haspopup="dialog" @click="mapOpen = true">
+              <Icon name="PersonStanding" size="18" />其他部位
+            </button>
+            <button v-else-if="!showFeelings" class="batch" @click="batch = !batch">
+              <Icon name="RefreshCw" size="15" />换一批
+            </button>
+          </div>
+
           <button v-if="hasNewReply && !followingBottom" type="button" class="p-composer__newreply" @click="scrollToBottom(true)">↓ 有新回复</button>
 
           <div v-if="mute" class="p-composer__box p-composer__box--muted">
@@ -160,11 +183,19 @@
           </div>
 
           <div v-else class="p-composer__box write" :class="{ 'p-composer__box--reply compact': !isEmpty }">
-            <div v-if="preferred && isEmpty" class="write-preferred">
-              <button class="choice-map" @click="visit.map(preferred)" title="查看 3D 位置">
-                <Icon name="MapPin" size="15" />关注科室 · {{ preferred }}<Icon name="ArrowUpRight" size="14" />
+            <div v-if="isEmpty && (preferred || selectedLocation)" class="write-context" aria-live="polite">
+              <div v-if="preferred" class="write-preferred">
+                <button class="choice-map" @click="visit.map(preferred)" title="查看 3D 位置">
+                  <Icon name="MapPin" size="15" />关注科室 · {{ preferred }}<Icon name="ArrowUpRight" size="14" />
+                </button>
+                <button aria-label="移除关注科室" @click="preferred = ''"><Icon name="X" size="14" /></button>
+              </div>
+              <button v-if="selectedLocation" ref="locationButton" :key="selectedLocation" class="write-location"
+                aria-label="修改部位" aria-describedby="selected-location" aria-haspopup="dialog" @click="mapOpen = true">
+                <Icon name="Check" size="16" />
+                <span id="selected-location">已选{{ selectedLocation }}</span>
+                <span class="modify">修改部位</span>
               </button>
-              <button aria-label="移除关注科室" @click="preferred = ''"><Icon name="X" size="14" /></button>
             </div>
             <!-- 只读已选部位横幅：进入多轮对话后持续标识首轮所选部位，对话期间锁定不可再选 -->
             <div v-if="!isEmpty && parts.locations.length" class="p-composer__ctx">
@@ -175,10 +206,10 @@
                 </svg>
                 已选部位
               </span>
-              <span v-for="(loc, idx) in parts.locations" :key="`${loc}-${idx}`" class="p-composer__ctxchip">
-                <span>{{ parts.specific || loc }}</span>
+              <span v-for="loc in labels" :key="loc" class="p-composer__ctxchip">
+                <span>{{ loc }}</span>
               </span>
-              <span class="p-composer__ctxnote">本次咨询已锁定</span>
+              <span class="p-composer__ctxnote">{{ phone ? '已锁定' : '本次咨询已锁定' }}</span>
             </div>
 
             <textarea
@@ -197,9 +228,12 @@
 
             <div class="p-composer__bar write-bottom">
               <template v-if="isEmpty">
-                <button class="writer-tool" :class="{ highlighted: needsLocation && draft.trim() }"
+                <button v-if="needsLocation && !inlineChoice" class="writer-tool" :class="{ highlighted: draft.trim() }"
                   @click="mapOpen = true" aria-haspopup="dialog">
                   <Icon name="PersonStanding" size="19" />点选人体图
+                </button>
+                <button v-else-if="sample || parts.source" class="writer-tool" @click="resetSymptom">
+                  <Icon name="RotateCcw" size="16" />重选症状
                 </button>
                 <DurationPicker v-model="parts.duration" />
               </template>
@@ -231,17 +265,6 @@
                 </svg>
               </button>
             </div>
-          </div>
-          <div v-if="isEmpty && !mute" class="quick-list" :key="batch + parts.locations.join()"
-            role="group" :aria-label="hasBody ? '常见感受' : '常见症状'">
-            <button v-for="opt in options" :key="opt" class="sym-quick"
-              :aria-pressed="sample === opt || parts.feelings.includes(opt)" @click="choose(opt)">
-              <QuickSymptom v-if="!hasBody" :name="opt" />{{ opt }}
-            </button>
-            <button v-if="!hasBody" class="batch" @click="batch = !batch">
-              <Icon name="RefreshCw" size="15" />换一批
-            </button>
-            <button v-else class="batch" aria-haspopup="dialog" @click="mapOpen = true"><Icon name="Pencil" size="15" />换部位</button>
           </div>
         </footer>
 
@@ -303,7 +326,8 @@
       <p class="desk-foot">导诊建议仅供参考，不能替代医生诊断</p>
     </div>
     <HealthProfileOverlay :open="profileOpen" @update:open="closeProfile" />
-    <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts" @submit="onInlinePartsChange" />
+    <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts"
+      :describe="describeChoice" @submit="onInlinePartsChange" />
   </div>
 </template>
 
@@ -318,7 +342,8 @@ import { pauseTurn, getRestriction, listDepts } from '../../api/chat'
 import { sessionDetail } from '../../api/records'
 import { streamChat } from '../../utils/sse'
 import { suggestedFeelingsFor } from '../../utils/bodyMap'
-import { changeChoice, editedParts, emptyParts, messageWithDuration, quickSymptoms, selectQuick } from '../../utils/consultDraft'
+import { changeChoice, editedParts, emptyParts, locationLabels, messageWithDuration, quickSymptoms, selectQuick } from '../../utils/consultDraft'
+import { symptoms, symptomsForDepartment } from '../../utils/visitIndex'
 import { guideStep, GUIDE_STEPS } from '../../utils/guideStage'
 import { DEFAULT_WAIT_TEXT, formatAgentStatus } from '../../utils/agentStatus'
 import { formatCountdown, MUTE_TICK_MS, normalizeRestriction } from '../../utils/muteState'
@@ -504,12 +529,30 @@ function onWindowFocus() {
 }
 
 const batch = ref(false)
-const hasBody = computed(() => !sample.value && parts.value.locations.length > 0)
-const options = computed(() => hasBody.value
-  ? suggestedFeelingsFor(parts.value.locations).slice(0, 4)
-  : quickSymptoms.slice(batch.value ? 4 : 0, batch.value ? 8 : 4))
+const quickList = ref(null)
+const locationButton = ref(null)
+const labels = computed(() => locationLabels(parts.value))
+const selectedLocation = computed(() => labels.value.join('、'))
+// 只有从人体图起步才需要再推荐感受。症状草稿与手写内容均可直接补充或发送。
+const showFeelings = computed(() =>
+  !!selectedLocation.value && !sample.value && !parts.value.source && !!parts.value.sentence
+)
+const places = computed(() => needsLocation.value ? symptoms[sample.value]?.places || [] : [])
+const related = computed(() => symptomsForDepartment(preferred.value))
+const inlineChoice = computed(() => needsLocation.value && !!(places.value.length || preferred.value))
+const quickLabel = computed(() => {
+  if (places.value.length) return '选择不适部位'
+  if (showFeelings.value) return '常见感受'
+  return related.value.length ? preferred.value + '相关症状' : '常见症状'
+})
+const options = computed(() => {
+  if (showFeelings.value) return suggestedFeelingsFor(parts.value.locations).slice(0, 4)
+  if (related.value.length) return quickSymptoms.filter(name => related.value.includes(name))
+  return quickSymptoms.slice(batch.value ? 4 : 0, batch.value ? 8 : 4)
+})
 const composerPlaceholder = computed(() => {
   if (chat.activeCheckpoint) return '输入「继续」或补充新情况…'
+  if (isEmpty.value && preferred.value) return '请描述您的不适…'
   return isEmpty.value ? '请选择不适部位，再补充您的症状…' : '继续补充您的情况…'
 })
 
@@ -520,22 +563,54 @@ function putChoice(next) {
   partsSubmitted.value = false
   nextTick(autoGrow)
 }
+function draftWithChoice(result) {
+  return changeChoice(draft.value, parts.value, result, sample.value)
+}
+function describeChoice(result) {
+  return messageWithDuration(draftWithChoice(result).text, result.duration)
+}
 function onInlinePartsChange(result) {
-  putChoice(changeChoice(draft.value, parts.value, result, sample.value))
+  putChoice(draftWithChoice(result))
+}
+function focusChoices() {
+  nextTick(() => quickList.value?.querySelector('button')?.focus())
+}
+function resetSymptom() {
+  const current = sample.value || parts.value.source
+  putChoice(selectQuick(draft.value, parts.value, current, current))
+  focusChoices()
+}
+function focusSelection() {
+  // 手机选完不强制弹出键盘，保留时长和发送按钮的可见性。
+  nextTick(() => {
+    const target = phone.value ? locationButton.value : inputEl.value
+    target?.focus({ preventScroll: true })
+  })
+}
+function choosePlace(place) {
+  // 点选的是部位，不额外替患者描述感受。
+  parts.value.locations = [...place.words]
+  focusSelection()
 }
 function choose(name) {
-  if (!hasBody.value) return putChoice(selectQuick(draft.value, parts.value, sample.value, name))
+  if (!showFeelings.value) {
+    putChoice(selectQuick(draft.value, parts.value, sample.value, name))
+    if (places.value.length) focusChoices()
+    else focusSelection()
+    return
+  }
   const feelings = parts.value.feelings.includes(name)
     ? parts.value.feelings.filter(value => value !== name)
     : [...parts.value.feelings, name]
   onInlinePartsChange({ ...parts.value, feelings })
 }
 function onEdit(event) {
-  if (isEmpty.value) {
-    const next = editedParts(event.target.value, parts.value)
+  if (isEmpty.value && !event.isComposing) {
+    const text = event.target.value
+    const next = editedParts(text, parts.value, sample.value)
     if (next !== parts.value) {
       parts.value = next
-      sample.value = ''
+      if (!text.includes(sample.value)) sample.value = ''
     }
   }
   autoGrow()
@@ -996,7 +1071,8 @@ function send(text) {
     isEmpty.value ? parts.value.duration : '')
   if (!content || user.isGuest || chat.streaming || opening.value || isReplay.value || mute.value) return
   if (needsLocation.value) {
-    mapOpen.value = true
+    if (inlineChoice.value) focusChoices()
+    else mapOpen.value = true
     return
   }
   mapOpen.value = false
@@ -1684,23 +1760,51 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-top: 13px;
 }
+.write-context {
+  margin: 0 0 12px 5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.write-location,
 .write-preferred {
-  margin: 0 0 12px 6px;
   font-size: 13px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-height: 34px;
+  border-radius: 10px;
+}
+.write-location {
+  background: var(--leaf-soft);
+  color: var(--leaf-deep);
+  padding: 6px 12px;
+  text-align: left;
+  animation: act-in 0.36s var(--ease);
+}
+.write-location svg,
+.write-location .modify { flex: none; }
+.write-location .modify {
+  padding-left: 9px;
+  margin-left: 3px;
+  border-left: 1px solid var(--control-line);
+  font-weight: 420;
+}
+.write-location:hover .modify {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.write-preferred {
   color: var(--copper);
   background: var(--surface-soft);
   padding: 3px 7px 3px 12px;
-  border-radius: 10px;
 }
 .write-preferred button:not(.choice-map) {
   width: 27px;
   height: 27px;
 }
 .choice-map { overflow-wrap: anywhere; }
-.write-preferred { max-width: 100%; }
 .write-preferred button { flex-shrink: 0; }
 .write-preferred .choice-map { flex-shrink: 1; }
 .write .p-composer__ctx { padding-inline: 4px; padding-top: 0; margin-bottom: 8px; }
@@ -1717,7 +1821,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin-top: 24px;
+  margin-bottom: 22px;
   animation: act-in 0.45s var(--ease);
 }
 .quick-list button {
@@ -1736,6 +1840,11 @@ onBeforeUnmount(() => {
   border: none;
   color: var(--muted);
   padding: 0 8px;
+}
+.quick-list .other-location {
+  color: var(--navy);
+  padding: 0 15px;
+  border: 1px dashed var(--control-line);
 }
 .quick-list button:hover {
   background: var(--paper);
@@ -1859,7 +1968,7 @@ onBeforeUnmount(() => {
   .quick-list {
     max-width: 345px;
     gap: 10px 8px;
-    margin: 20px auto 0;
+    margin: 0 auto 18px;
   }
   .quick-list .sym-quick {
     min-height: 40px;
@@ -1868,6 +1977,19 @@ onBeforeUnmount(() => {
     gap: 6px;
   }
   .quick-list .batch { font-size: 13px; }
+  .quick-list:has(.other-location:nth-child(4)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 130px));
+  }
+  .write-context { margin-left: 2px; gap: 6px; }
+  .write-context .write-location { min-height: 38px; padding-inline: 9px; }
+  .write-context:has(.write-location) .write-preferred {
+    min-height: 38px;
+    gap: 2px;
+    padding-inline: 8px 3px;
+  }
+  .write-context:has(.write-location) .choice-map { gap: 3px; }
+  .quick-list .other-location { padding-inline: 12px; }
   .write .send { min-width: 39px; min-height: 39px; }
 }
 @media (max-width: 439px) {
@@ -1883,7 +2005,7 @@ onBeforeUnmount(() => {
 @media (max-height: 650px) {
   .opening .blossom { width: 45px; margin-bottom: 12px; }
   .opening { margin-bottom: 15px; }
-  .quick-list { margin-top: 12px; }
+  .quick-list { margin-bottom: 14px; }
   .desk-work .desk-foot { min-height: 0; padding-block: 6px; }
   .p-chat__main .center-start { padding-block: 12px; }
 }
@@ -2160,6 +2282,8 @@ onBeforeUnmount(() => {
 }
 @media (min-height: 280px) {
   @container chat-stage (min-width: 440px) and (max-height: 320px) {
+    /* 横屏时优先横排快捷选项，给输入框和发送键留出高度。 */
+    .quick-list:has(.other-location:nth-child(4)) { display: flex; }
     .p-chat .p-composer__box--reply:has(.p-composer__ctx) {
       grid-template-columns: auto minmax(0, 1fr) auto;
     }
@@ -2171,7 +2295,7 @@ onBeforeUnmount(() => {
       border: 0;
       background: none;
     }
-    .p-chat .p-composer__ctxnote { display: none; }
+    .p-chat .p-composer__ctxbadge { display: none; }
   }
 }
 </style>

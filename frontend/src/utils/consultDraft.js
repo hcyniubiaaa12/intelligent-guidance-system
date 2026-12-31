@@ -1,31 +1,35 @@
 import { buildGuidedSentence, replaceDeclaredSentence } from './bodyMap.js'
 import { visitDraft, visitSentence } from './visitIndex.js'
 
-export const quickSymptoms = ['头痛', '咳嗽', '饭后胃胀', '膝盖疼', '鼻塞', '皮肤发痒', '颈肩酸痛', '腰背酸痛']
+export const quickSymptoms = ['头痛', '咳嗽', '饭后胃胀', '膝盖疼', '鼻塞', '皮肤发痒', '腰背酸痛', '颈肩酸痛']
 export const durations = ['今天开始', '持续两三天', '一周以上', '记不清了']
 
 export function emptyParts() {
   return { locations: [], sentence: '', feelings: [], duration: '' }
 }
 
-// 只认可原先点选生成的部位前缀。改写感受可以保留部位，手写新部位不能替代点选。
-export function editedParts(text, previous) {
+// 只核对已经点选的部位，手写内容不能产生新部位或改变左右侧。
+export function editedParts(text, previous, sample = '') {
   const prefix = previous.sentence.replace(/[。，]$/, '')
-  if (!prefix || text.startsWith(prefix)) return previous
+  if (prefix && text.startsWith(prefix)) return previous
+  if (!prefix && !previous.locations.length && !sample && text.trim()) return previous
 
   // 细分位置按原文核对（脚趾和脚踝都提交为“脚”）。快捷症状可能带前缀或多个部位。
   const cleared = emptyParts()
   if (text.trim() && previous.duration) cleared.duration = previous.duration
   const words = previous.specific ? [previous.specific] : previous.locations
-  let end = 0
-  for (const word of words) {
-    const index = prefix.indexOf(word, end)
-    if (index < 0) return cleared
-    end = index + word.length
-  }
-  const location = prefix.slice(0, end)
-  if (!location || !text.startsWith(location)) return cleared
-  return { ...previous, sentence: location, feelings: [], source: '' }
+  // 咳嗽的部位由患者另选，主诉里可以只有症状原文。
+  const keepsSample = sample && text.includes(sample)
+  if (!keepsSample && (!words.length || !words.every(word => text.includes(word)))) return cleared
+  // 已改写的句子属于患者，后续修改部位时不能再替换它的开头。
+  return { ...previous, sentence: '', feelings: [], source: '' }
+}
+
+export function locationLabels({ locations, specific }) {
+  if (specific) return [specific]
+  const joined = locations.join('')
+  if (['咽喉', '颈肩', '腰背'].includes(joined)) return [joined]
+  return locations.map(word => word.length === 1 ? word + '部' : word)
 }
 
 // 仅替换本人点选生成的前缀。不会用自由文本猜测部位或把科室示例塞进主诉。
@@ -46,7 +50,7 @@ export function changeChoice(draft, previous, choice, sample = '') {
   const { locations = [], feelings = [], duration = previous.duration } = choice
   // 仅重开人体图核对选择时，不用默认描述覆盖手写感受。
   const unchanged = (a, b = []) => a.length === b.length && a.every((item, i) => item === b[i])
-  if (!sample && unchanged(locations, previous.locations) && unchanged(feelings, previous.feelings)) {
+  if (unchanged(locations, previous.locations) && unchanged(feelings, previous.feelings)) {
     return { text: draft, sample, parts: { ...previous, duration } }
   }
   const source = sample || previous.source || ''
@@ -57,12 +61,18 @@ export function changeChoice(draft, previous, choice, sample = '') {
   // 继续细化同一位置时保留「饭后」等信息。改到无关位置时 visitSentence 会丢弃原症状。
   if (source && sentence.includes(source)) parts.source = source
   if (specific) parts.specific = specific
+  if (!previous.sentence && (previous.locations.length || sample) && draft.trim()) {
+    return { text: draft, sample: '', parts: { ...parts, sentence: '' } }
+  }
   return updateDraft(draft, previous, parts, '')
 }
 
 export function selectQuick(draft, previous, current, name) {
   const sample = current === name ? '' : name
   const { locations, sentence } = visitDraft({ sample })
+  if (sample && !previous.sentence && draft.includes(sample)) {
+    return { text: draft, sample, parts: { ...emptyParts(), locations, duration: previous.duration } }
+  }
   return updateDraft(draft, previous, { ...emptyParts(), locations, sentence, duration: previous.duration }, sample)
 }
 

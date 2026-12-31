@@ -122,7 +122,7 @@ const details = computed(() => detailOf(area.value))
         <p class="kicker">我们的导诊方式</p>
         <h2 id="guide-title">选好科室，<strong>找到诊室</strong></h2>
         <p>
-          先在人体图上找到不舒服的部位，或按常见症状查看相关科室。选好科室后，您可以在对话里预约挂号，再跟着
+          从症状、科室或人体图开始，进入对话后核对不适部位。您可以根据导诊建议预约挂号，再跟着
           3D 导览从医院大门走到诊室。
         </p>
       </div>

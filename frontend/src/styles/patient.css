@@ -10,6 +10,19 @@
   --consult-bg: #fcfaf7;
   --consult-gold: #f2dec5;
   --consult-gold-hover: #fff0de;
+  /* 个人资料与 Token 活动，热力由浅活动到高活动共四级。 */
+  --account-menu: #1a385b;
+  --activity-panel: #102b49;
+  --activity-text: #f7f9fd;
+  --activity-muted: #b7c9dd;
+  --activity-empty: #29455f;
+  --activity-low: #146359;
+  --activity-mid: #0d9462;
+  --activity-high: #18c77b;
+  --activity-peak: #77e5a2;
+  --activity-hover: #486785;
+  --activity-mask: #04112461;
+  --activity-shadow: 0 28px 88px -16px #081a3761, 0 4px 24px #06183226;
   --ivory: #faf4f1;
   --paper: #f0e8e2;
   --gold: #e2bf96;
@@ -1327,7 +1340,6 @@
   .p-composer__disclaimer { margin-top: 10px; font-size: 12px; }
   .p-composer__ctx { flex-wrap: nowrap; overflow-x: auto; }
   .p-composer__ctx > * { flex: none; }
-  .p-composer__ctxnote { display: none; }
   .p-steps__item--btn { min-height: 44px; }
 }
 

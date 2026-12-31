@@ -11,7 +11,7 @@
 ```
 frontend/
 ├── src/
-│   ├── views/patient/   # 患者端（手写 CSS、无组件库）
+│   ├── views/patient/   # 患者端（手写 CSS，个人资料按需使用 Animate UI Vue 滚动数字）
 │   ├── views/admin/     # 桌面管理端（Element Plus + Animate UI Vue）
 │   ├── views/common/    # 双端共用：登录/注册弹窗
 │   ├── api/             # HTTP 统一封装
@@ -22,6 +22,7 @@ frontend/
 ```
 
 - 患者端与管理端物理隔离，禁止相互导入。分别遵循[患者端规范](.claude/rules/前端设计方案-患者端.md)和[管理端规范](.claude/rules/前端设计方案-管理端.md)。
+- **避免不必要的次要标签和描述，让布局自己来说明。** 用顺序、分组和间距表达操作关系。保留必要的字段名、状态反馈、风险提示和无障碍名称。
 
 ### 1.2 后端（Maven 多模块）
 

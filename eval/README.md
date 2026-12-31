@@ -20,7 +20,7 @@ eval/
 ## 前置：后端与账号
 
 1. 启中间件（MySQL / PostgreSQL+pgvector / Redis / ES / MinIO）并启动后端 `backend/admin`。
-2. 准备一个可登录的测试账号（患者角色即可）。
+2. 准备一个可登录的独立测试账号（患者角色即可）。评测会向真实后端发起问诊，产生的会话和模型用量将计入该账号的[个人资料](../docs/architecture/链路A-导诊对话.md#个人资料与-token-活动)。
 3. 凭据只放在环境变量里：
 
 ```bash
@@ -145,7 +145,7 @@ node eval/run.mjs --rules on|off ...
   - 非核心：配置 judge 后逐条打分，未配置则标 `unjudged`（不计入通过率分母）；
   - 配置 judge 时核心用例也走 judge，同时保留人工要点覆盖率。
 - **相关性**：`result` 顶层 `dept` 命中 `expect.dept` 记 Top1；`top3` 中任一命中记 Top3；`expect.dept=null` 的用例跳过。
-- **Token**：优先取 `meta.promptTokens/completionTokens`；缺失时按字符估算（中文 1 字≈1 token，其他 4 字符≈1 token，prompt 另加 600）并标注 `estimated`。
+- **Token** 优先取 `meta.promptTokens` 和 `meta.completionTokens` 的正数值。缺失或非正的分项按字符估算（中文 1 字约 1 Token，其他 4 字符约 1 Token，输入另加 600）。有估算项的用例标为 `estimated`，包含此类用例的汇总标为 `estimated/mixed`。
 - **延迟**：每轮墙钟，跨用例取 p50/p95（nearest-rank）。
 - **降级率**：任一轮 `meta.fallback=true` 的用例占比。
 - **解析失败率**：`meta.parseOk=false` 的轮次 / 有 `meta` 的轮次。
@@ -154,7 +154,7 @@ node eval/run.mjs --rules on|off ...
 ### 已知口径限制
 
 - 用例期望的**科室/回答**按**最后一轮**判定；**工具与澄清**按**全程**合并判定（多轮里任一轮调用过的工具、出过的追问都计入）。
-- agent off 基线没有工具事件，`tools*/retrieve` 指标记为 `—`；回答/澄清/科室/延迟/token 仍可比。
+- agent off 基线没有工具事件，`tools*/retrieve` 指标记为 `—`。比较 Token 时先核对报告中的来源标记。患者端只汇总 `chat_token_usage` 中的已知用量，缺失时保留未知，不能直接用含估算值的评测报告核对个人资料。
 - 核心用例的要点覆盖是启发式，**不替代人工**；报告末尾给出确定性抽样的 20% 人工复核清单。
 
 ## 可选 LLM-as-judge

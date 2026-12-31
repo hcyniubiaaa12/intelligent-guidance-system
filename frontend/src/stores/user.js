@@ -6,6 +6,7 @@ export const useUserStore = defineStore('user', () => {
   const token = ref(localStorage.getItem('token') || '')
   const role = ref(localStorage.getItem('role') || '')
   const nickname = ref(localStorage.getItem('nickname') || '')
+  const username = ref(localStorage.getItem('username') || '')
 
   // 游客判定：**全仓唯一入口**。= 未持有 token。
   // 不在别处另写 `!token`，也不保留与它互为反面的第二个导出（如旧的 `isLogin`）——
@@ -18,8 +19,10 @@ export const useUserStore = defineStore('user', () => {
     token.value = data.token
     role.value = data.role
     nickname.value = data.nickname || data.username || ''
+    username.value = data.username || ''
     localStorage.setItem('role', data.role)
     localStorage.setItem('nickname', nickname.value)
+    localStorage.setItem('username', username.value)
     // 最后变更 token，其他标签页收到事件时即可读取完整身份。
     localStorage.setItem('token', data.token)
   }
@@ -28,10 +31,12 @@ export const useUserStore = defineStore('user', () => {
     token.value = ''
     role.value = ''
     nickname.value = ''
+    username.value = ''
     localStorage.removeItem('role')
     localStorage.removeItem('nickname')
+    localStorage.removeItem('username')
     localStorage.removeItem('token')
   }
 
-  return { token, role, nickname, isGuest, isAdmin, setLogin, logout }
+  return { token, role, nickname, username, isGuest, isAdmin, setLogin, logout }
 })

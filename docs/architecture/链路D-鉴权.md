@@ -8,12 +8,14 @@
 患者/管理员 → 登录(POST /api/auth/login) → JWT 签发(含角色)
     → 前端存储(Axios 拦截器携带 Authorization)
     → JwtAuthFilter 校验 → SecurityContext 注入
-    → 接口鉴权：/api/admin/** 仅 ROLE_ADMIN；/api/chat/**、/api/guide/** 仅登录
+    → /api/admin/** 要求 ROLE_ADMIN
+    → /api/chat/**、/api/records/** 和 /api/profile 要求登录
 ```
 
 - `/api/auth/register` 默认创建患者并签发登录凭证。性别和出生日期可选填，出生日期按 `birthYear`、`birthMonth`、`birthDay` 分段提交。资料全部留空时不建档，填写时在注册事务中写入 `user_health_profile`，非法值会使整笔注册回滚。管理员账号由初始化脚本或管理端创建。
 - 注册字段约束见 [AuthDTO.Register](../../backend/auth/src/main/java/com/guide/auth/dto/AuthDTO.java)。字段校验失败返回业务码 `1001`。用户名预查冲突或写入时命中用户名唯一键返回 `2002`。
 - 管理员封禁与解封只写 `user.status`，保留患者同时修改的记忆开关。`status=banned` 拒绝登录。禁言期间可以登录和查看记录，发言限制由链路 A 的入口校验执行。无权限访问受限接口时返回 403，前端展示提示并保留登录态。
+- [个人资料查询](链路A-导诊对话.md#个人资料与-token-活动) `GET /api/records/activity` 与就诊记录共用登录校验。服务端只使用 `LoginUserHolder` 中的账号 ID，客户端传入 `userId` 不会改变查询对象。允许筛选的唯一参数是 `year`。患者端用登录响应的用户名、昵称显示账户菜单，登出时一并清除。年度数据只保留在当前弹窗内，不写入浏览器持久存储。
 
 ### 健康档案并发编辑
 

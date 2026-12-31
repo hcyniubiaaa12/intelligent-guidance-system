@@ -59,7 +59,7 @@ export const REGIONS = Object.freeze([
   { id: 'neck', label: '颈', words: ['颈'] },
   { id: 'shoulder', label: '肩', words: ['肩'] },
   { id: 'chest', label: '胸口', words: ['胸', '胸口'] },
-  { id: 'abd', label: '腹部', words: ['上腹', '腹部', '下腹'] },
+  { id: 'abd', label: '腹部', words: ['上腹', '腹部', '下腹', '胃'] },
   { id: 'hip', label: '髋', words: ['髋'] },
   { id: 'back', label: '背', words: ['背'] },
   { id: 'waist', label: '腰', words: ['腰'] },
