@@ -16,7 +16,7 @@ for (const registering of [true, false]) {
 }
 
 // 与 AuthDTO.Register 的长度边界保持一致。
-for (const [key, field, min, max] of [['username', 'u', 3, 32], ['password', 'p', 6, 64], ['nickname', 'n', 0, 64]]) {
+for (const [key, field, min, max] of [['username', 'u', 2, 32], ['password', 'p', 6, 64], ['nickname', 'n', 0, 64]]) {
   if (min) assert.equal(signup({ [key]: 'x'.repeat(min - 1) }).field, field)
   for (const length of [min, max]) assert.ok(signup({ [key]: 'x'.repeat(length) }).data)
   assert.equal(signup({ [key]: 'x'.repeat(max + 1) }).field, field)
