@@ -65,7 +65,8 @@ public class IngestTaskService {
         task.setStage(IngestStage.PARSE);
         task.setStatus(IngestStatus.RUNNING);
         task.setTotal(PARSE_PROGRESS_TOTAL);
-        task.setDone(0);
+        // 初始置空表示尚未向外部解析服务发起过首轮查询，与真实返回的 0% 区分
+        task.setDone(null);
         taskMapper.insert(task);
         kbDocService.markParsing(docId);
         return task;

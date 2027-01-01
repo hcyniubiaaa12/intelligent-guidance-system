@@ -404,7 +404,7 @@ INSERT INTO `sys_config` (`id`, `config_key`, `config_value`, `remark`) VALUES
 ('c13', 'chunk.target.length',           '400',  '切分：目标切片长度（字），递归切尽量往它靠'),
 ('c14', 'chunk.max.length',              '800',  '切分：单切片上限（字），超过它必走递归切'),
 ('c15', 'chunk.model.min.length',        '1200', '切分：模型切触发长度（字），无标题的连续文本达到它才调模型'),
-('c16', 'ingest.poll.interval.seconds',  '10',   '入库：轮询外部解析进度的间隔（秒）'),
+('c16', 'ingest.poll.interval.seconds',  '3',    '入库：轮询外部解析进度的间隔（秒）'),
 ('c17', 'ingest.parse.timeout.minutes',  '30',   '入库：单次解析总超时（分钟），超了标 failed 可重试'),
 ('c18', 'profile.tag.max',               '10',   '健康档案：每类标签（既往病史/长期用药/过敏史）最多可选条数'),
 ('c19', 'profile.text.max',              '50',   '健康档案：每个「其他」自由文本框最多字数'),

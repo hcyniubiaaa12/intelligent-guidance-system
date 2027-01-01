@@ -88,7 +88,7 @@ public class SysConfigService {
     public static final int DEFAULT_CHUNK_MODEL_MIN_LENGTH = 1200;
     public static final int DEFAULT_KB_PARENT_MAX_LENGTH = 1400;
     /** 入库轮询的代码侧默认值 */
-    public static final int DEFAULT_INGEST_POLL_INTERVAL_SECONDS = 10;
+    public static final int DEFAULT_INGEST_POLL_INTERVAL_SECONDS = 3;
     public static final int DEFAULT_INGEST_PARSE_TIMEOUT_MINUTES = 30;
 
     /** 健康档案上限的代码侧默认值 */

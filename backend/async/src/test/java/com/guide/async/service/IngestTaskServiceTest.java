@@ -54,6 +54,8 @@ class IngestTaskServiceTest {
         order.verify(docs).markParsing("doc");
         assertThat(created.getStatus()).isEqualTo(IngestStatus.RUNNING);
         assertThat(created.getStage()).isEqualTo(IngestStage.PARSE);
+        assertThat(created.getTotal()).isEqualTo(100);
+        assertThat(created.getDone()).isNull();
     }
 
     @Test

@@ -121,9 +121,9 @@ async function submitUpload() {
   if (uploading.value || fileError.value || !uploadFile.value || !uploadForm.deptId) return
   uploading.value = true
   try {
-    await uploadKbDoc(uploadFile.value, uploadForm.deptId, uploadForm.title)
+    const res = await uploadKbDoc(uploadFile.value, uploadForm.deptId, uploadForm.title)
     visible.value = false
-    emit('uploaded', uploadForm.deptId)
+    emit('uploaded', { deptId: uploadForm.deptId, docId: res?.docId })
     ElMessage.success('已提交入库')
   } catch (e) {
     ElMessage.error(errText(e))

@@ -79,6 +79,7 @@ const parameters = {
 }
 const calls = []
 const errors = []
+let uploadedPolls = null
 function response(req) {
   const { pathname, searchParams: q } = new URL(req.url())
   const path = pathname.replace('/api/admin/', '')
@@ -86,7 +87,8 @@ function response(req) {
   calls.push({ verb, path, q })
   if (verb === 'POST' && path === 'kb/docs') {
     assert.match(req.headers()['content-type'], /^multipart\/form-data/)
-    docs.unshift({ id: '7', title: 'b.md', status: 'parsing', createdAt, deptName: depts[0].name })
+    uploadedPolls = 0
+    docs.unshift({ id: '7', title: 'b.md', status: 'parsing', createdAt, deptName: depts[0].name, task: { stage: 'parse', done: 0 } })
     return { docId: '7', taskId: '1' }
   }
   if (verb === 'POST' && path === 'kb/depts') {
@@ -114,7 +116,19 @@ function response(req) {
       return { count, maxRows: 10000, exceeded: count > 10000 }
     }
     case 'kb/depts': return depts
-    case 'kb/docs': return list(docs.filter(d => !q.get('status') || d.status === q.get('status')))
+    case 'kb/docs': {
+      if (uploadedPolls !== null && docs[0]?.id === '7') {
+        if (uploadedPolls === 0) {
+          docs[0] = { ...docs[0], status: 'parsing', task: { stage: 'parse', done: 0 } }
+        } else if (uploadedPolls === 1) {
+          docs[0] = { ...docs[0], status: 'parsing', task: { stage: 'parse', done: 68 } }
+        } else {
+          docs[0] = { ...docs[0], status: 'done', chunkTotal: 9, task: { stage: 'done', status: 'success', total: 9, done: 9 } }
+        }
+        uploadedPolls++
+      }
+      return list(docs.filter(d => !q.get('status') || d.status === q.get('status')))
+    }
     case 'kb/docs/1/parent-blocks': return list([{ ...chunk, children: [chunk] }])
     case 'kb/docs/1/chunks': return list([chunk])
     case 'kb/docs/6/parent-blocks': return list([])
@@ -359,9 +373,15 @@ try {
   await upload.setInputFiles({ name: 'b.md', mimeType: 'text/markdown', buffer: Buffer.from('示例') })
   await button('开始入库', dialog).click()
   await rows.first().getByText('b.md').waitFor()
+  await rows.first().getByText('正在解析文档').waitFor()
+  assert.equal(await rows.first().locator('.kb-progress').getAttribute('data-state'), 'indeterminate')
   assert.equal(last('kb/docs').has('status'), false)
   await dialog.waitFor({ state: 'hidden' })
-  console.log('✓ 知识库联动、阶段进度、重试条件、切片分组、表格与原文、单文件替换')
+  await rows.first().getByText('解析 68%').waitFor()
+  assert.equal(await rows.first().getByRole('progressbar').getAttribute('aria-valuenow'), '68')
+  await rows.first().getByText('9 片').waitFor()
+  await rows.first().getByText('已完成').waitFor()
+  console.log('✓ 知识库联动、阶段进度、自动轮询推进、重试条件、切片分组、表格与原文、单文件替换')
 
   await nav('科室管理')
   await rows.nth(9).waitFor()

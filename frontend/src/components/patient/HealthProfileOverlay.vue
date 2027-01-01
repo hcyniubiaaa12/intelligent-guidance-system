@@ -13,7 +13,6 @@
             </span>
             <div class="p-hp__brandtext">
               <div class="p-hp__title">健康档案</div>
-              <p class="p-hp__sub">由您管理，随时可修改。</p>
             </div>
           </div>
 
@@ -52,13 +51,10 @@
               </span>
               <span class="p-hp__tabtext">
                 <span class="p-hp__tabname">{{ tab.name }}</span>
-                <span class="p-hp__tabdesc">{{ tab.desc }}</span>
               </span>
               <span v-if="tab.badge !== null" class="p-hp__tabbadge" :class="{ 'is-muted': !tab.badgeCount }">{{ tab.badge }}</span>
             </button>
           </nav>
-
-          <p class="p-hp__navnote">这些内容只用来帮您导诊。</p>
         </aside>
 
         <button type="button" ref="closeButton" class="p-overlay__close p-hp__close" aria-label="关闭健康档案" @click="requestClose">
@@ -77,16 +73,19 @@
               <header class="p-hp__phd">
                 <div>
                   <h2 class="p-hp__h">我的健康资料</h2>
-                  <p class="p-hp__lead">以下信息均为选填，保存后可用于导诊。</p>
                 </div>
               </header>
 
               <div class="p-hp__scroll">
-                <p v-if="profileState === 'loading'" class="p-hp__state">正在读取您的档案…</p>
+                <div v-if="profileState === 'loading'" class="p-hp__emptybox">
+                  <p class="p-hp__state">正在读取您的档案…</p>
+                </div>
 
-                <div v-else-if="profileState === 'failed'" class="p-hp__failed">
-                  <p class="p-hp__state">{{ profileError }}</p>
-                  <button type="button" class="p-hp__retry" @click="loadProfile">重试</button>
+                <div v-else-if="profileState === 'failed'" class="p-hp__emptybox">
+                  <div class="p-hp__failed">
+                    <p class="p-hp__state">{{ profileError }}</p>
+                    <button type="button" class="p-hp__retry" @click="loadProfile">重试</button>
+                  </div>
                 </div>
 
                 <template v-else>
@@ -112,7 +111,6 @@
                       <div class="p-hp__row">
                         <div class="p-hp__rowtext">
                           <span id="p-hp-l-gender" class="p-hp__rowt">性别</span>
-                          <p class="p-hp__rownote">再次点选可取消</p>
                         </div>
                         <!-- 两个选项，用分段按钮比下拉少一层交互；选项仍由读回体下发 -->
                         <div class="p-hp__seg" role="group" aria-labelledby="p-hp-l-gender">
@@ -132,7 +130,7 @@
                       <div class="p-hp__row">
                         <div class="p-hp__rowtext">
                           <span id="p-hp-l-birth" class="p-hp__rowt">出生日期</span>
-                          <p class="p-hp__rownote">{{ ageHint || '选填' }}</p>
+                          <p v-if="ageHint" class="p-hp__rownote">{{ ageHint }}</p>
                         </div>
                         <PatientBirthInput
                           class="p-hp__birth"
@@ -153,7 +151,6 @@
                     <div class="p-hp__blockhd">
                       <div>
                         <h3 class="p-hp__bt">过敏史</h3>
-                        <p class="p-hp__bnote">可添加药品、食物和接触物等过敏原。</p>
                       </div>
                       <div class="p-hp__gstat">
                         <span class="p-hp__quota">{{ form.allergyTags.length }} / {{ limits.tagMax }}</span>
@@ -176,7 +173,6 @@
                     <div class="p-hp__blockhd">
                       <div>
                         <h3 class="p-hp__bt">近期用药</h3>
-                        <p class="p-hp__bnote">仍在用药时，结束月份留空。</p>
                       </div>
                       <div class="p-hp__gstat">
                         <span class="p-hp__quota">{{ filledCount('medicationEntries') }} / {{ limits.tagMax }}</span>
@@ -231,7 +227,7 @@
                         </button>
                       </div>
                     </div>
-                    <p v-else class="p-hp__empty">还没有填。没有就不用填。</p>
+                    <p v-else class="p-hp__empty">暂无记录</p>
 
                     <div v-if="medicationOptions.length" class="p-hp__quick">
                       <button
@@ -260,7 +256,6 @@
                     <div class="p-hp__blockhd">
                       <div>
                         <h3 class="p-hp__bt">近期手术</h3>
-                        <p class="p-hp__bnote">超过 12 个月会自动算作「既往手术」。</p>
                       </div>
                       <div class="p-hp__gstat">
                         <span class="p-hp__quota">{{ filledCount('surgeryEntries') }} / {{ limits.tagMax }}</span>
@@ -303,7 +298,7 @@
                         </button>
                       </div>
                     </div>
-                    <p v-else class="p-hp__empty">还没有填。没有就不用填。</p>
+                    <p v-else class="p-hp__empty">暂无记录</p>
 
                     <div v-if="surgeryOptions.length" class="p-hp__quick">
                       <button
@@ -480,9 +475,9 @@ const currentMonth = todayMonth()
 
 const active = ref('profile')
 const TAB_DEFS = [
-  { key: 'profile', name: '我的资料', desc: '性别、生日、过敏、用药、手术' },
-  { key: 'memory', name: '导诊记忆', desc: '偏好与长期背景' },
-  { key: 'candidates', name: '待确认', desc: '从咨询中提取的信息' }
+  { key: 'profile', name: '我的资料' },
+  { key: 'memory', name: '导诊记忆' },
+  { key: 'candidates', name: '待确认' }
 ]
 
 const tabs = computed(() =>
@@ -1009,7 +1004,7 @@ async function saveThenClose() {
 }
 .p-hp__brand {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
   padding: 0 6px 18px;
 }
@@ -1032,13 +1027,6 @@ async function saveThenClose() {
   letter-spacing: .04em;
   line-height: 1.3;
   color: var(--ink);
-}
-.p-hp__sub {
-  margin-top: 3px;
-  font-family: var(--sans);
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: var(--ink-3);
 }
 
 /* 书签 = 图标 + 两行文字 + 可选徽标；选中是**主色浅底块**，不是白卡压上去 */
@@ -1088,12 +1076,6 @@ async function saveThenClose() {
   transition: color .18s ease;
 }
 .p-hp__tab.is-on .p-hp__tabname { color: var(--leaf-deep); }
-.p-hp__tabdesc {
-  font-family: var(--sans);
-  font-size: 10px;
-  line-height: 1.45;
-  color: var(--ink-3);
-}
 .p-hp__tabbadge {
   flex: none;
   display: inline-flex;
@@ -1114,14 +1096,6 @@ async function saveThenClose() {
 .p-hp__tabbadge.is-muted {
   background: var(--line-2);
   color: var(--ink-2);
-}
-.p-hp__navnote {
-  margin-top: auto;
-  padding: 14px 6px 0;
-  font-family: var(--sans);
-  font-size: 10px;
-  line-height: 1.7;
-  color: var(--ink-3);
 }
 
 /* 关闭按钮浮在右栏右上角（参考控制台的 X 位），页头右侧留出它的宽度 */
@@ -1376,7 +1350,7 @@ async function saveThenClose() {
   font-family: var(--sans);
   font-size: 11.5px;
   line-height: 1.7;
-  color: var(--ink-3);
+  color: var(--ink-muted);
 }
 
 /* ---------- 第一页：常用词 ---------- */
@@ -1526,7 +1500,6 @@ async function saveThenClose() {
     overflow: visible;
   }
   .p-hp__brand { padding: 0 66px 10px 4px; align-items: center; min-height: 44px; }
-  .p-hp__sub { display: none; }
   .p-hp__title { font-size: 16px; }
   .p-hp__mark { width: 32px; height: 32px; }
   .p-hp__nav {
@@ -1545,8 +1518,6 @@ async function saveThenClose() {
   }
   .p-hp__tabicon { display: none; }
   .p-hp__tabtext { flex: 0 1 auto; }
-  .p-hp__tabdesc { display: none; }
-  .p-hp__navnote { display: none; }
   .p-hp__tabname { font-size: 14px; }
   .p-hp__close { top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); }
 

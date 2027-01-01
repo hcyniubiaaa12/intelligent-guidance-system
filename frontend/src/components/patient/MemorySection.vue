@@ -3,52 +3,28 @@
     <header class="p-hp__phd">
       <div class="p-hp__phdtext">
         <h2 class="p-hp__h">已保存的导诊记忆</h2>
-        <p class="p-hp__lead">您可以查看原话、修改或删除记录。</p>
       </div>
     </header>
 
     <div class="p-hp__scroll">
-      <p v-if="state === 'loading'" class="p-hp__state">正在读取系统记住的内容…</p>
+      <div v-if="state === 'loading'" class="p-hp__emptybox">
+        <p class="p-hp__state">正在读取系统记住的内容…</p>
+      </div>
 
-      <div v-else-if="state === 'failed'" class="p-hp__failed">
-        <p class="p-hp__state">记忆加载失败，请重试</p>
-        <button type="button" class="p-hp__retry" @click="$emit('retry')">重试</button>
+      <div v-else-if="state === 'failed'" class="p-hp__emptybox">
+        <div class="p-hp__failed">
+          <p class="p-hp__state">记忆加载失败，请重试</p>
+          <button type="button" class="p-hp__retry" @click="$emit('retry')">重试</button>
+        </div>
       </div>
 
       <template v-else>
-        <!-- 上次对话没有更新记忆：信息条放在滚动区顶部、自动记忆之前，打开浮层即可看到。
-             「可关闭」只影响本次打开——浮层关闭时本组件随 v-if 卸载，本地 ref 自然复位。
-             视觉沿用患者端既有信息条语言（浅青底 + 深青字 + 信息图标 + 关闭），供后续提示复用。 -->
-        <div v-if="showFailureNotice" class="p-mem__notice" role="status">
-          <span class="p-mem__notice-ic" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-                 stroke-width="1.5" stroke-linecap="round">
-              <circle cx="10" cy="10" r="7.2" />
-              <path d="M10 9.1v4.2" />
-              <circle cx="10" cy="6.4" r=".9" fill="currentColor" stroke="none" />
-            </svg>
-          </span>
-          <p class="p-mem__notice-text">上次对话的记忆没有更新成功</p>
-          <button
-            type="button"
-            class="p-mem__notice-x"
-            aria-label="关闭提示"
-            @click="dismissFailureNotice"
-          >
-            <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor"
-                 stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-              <path d="M1 1 9 9M9 1 1 9" />
-            </svg>
-          </button>
-        </div>
-
-        <!-- 自动记忆：做成设置行（参考控制台的"标签在左、开关在右"），
-             不占用页头——页头右端留给浮层的「关闭」。 -->
-        <section class="p-hp__block">
+        <!-- 自动记忆：做成紧凑设置行（参考图 2：左标题+一句浅灰说明、右纯滑块开关）。 -->
+        <section class="p-hp__block p-mem__master">
           <div class="p-mem__masterrow">
             <div class="p-mem__mastertext">
-              <h3 class="p-hp__bt">自动记忆</h3>
-              <p class="p-hp__bnote">关掉后不再从聊天里记新内容；已记住的仍在这里，您的健康档案不受影响。</p>
+              <h3 id="p-mem-switch-label" class="p-hp__bt">自动记忆</h3>
+              <p class="p-mem__masterdesc">自动记录对话中的偏好与长期背景，用于后续导诊</p>
             </div>
             <!-- 手写开关（患者端无组件库）：role=switch + aria-checked 是读屏与键盘的契约。
                  关闭只停抽取与注入，不删任何一条记忆。 -->
@@ -56,6 +32,7 @@
               type="button"
               class="p-mem__switch"
               role="switch"
+              aria-labelledby="p-mem-switch-label"
               :aria-checked="memoryEnabled"
               :disabled="toggling || busy"
               @click="toggleEnabled"
@@ -63,36 +40,8 @@
               <span class="p-mem__switch-track" aria-hidden="true">
                 <span class="p-mem__switch-knob"></span>
               </span>
-              <span class="p-mem__switch-label">{{ memoryEnabled ? '开' : '关' }}</span>
             </button>
           </div>
-          <!-- 开关保存成功的轻量回执：只在本次打开里出现，关闭按钮不撤销开关本身。
-               与滚动区顶部的失败信息条共存、互不覆盖；不触发 GET /memory。 -->
-          <div v-if="switchNoticeVisible" class="p-mem__notice p-mem__notice--below" role="status">
-            <span class="p-mem__notice-ic" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-                   stroke-width="1.5" stroke-linecap="round">
-                <circle cx="10" cy="10" r="7.2" />
-                <path d="M10 9.1v4.2" />
-                <circle cx="10" cy="6.4" r=".9" fill="currentColor" stroke="none" />
-              </svg>
-            </span>
-            <p class="p-mem__notice-text">记忆开关已更新，将在下次对话生效。</p>
-            <button
-              type="button"
-              class="p-mem__notice-x"
-              aria-label="关闭开关提示"
-              @click="switchNoticeVisible = false"
-            >
-              <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor"
-                   stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                <path d="M1 1 9 9M9 1 1 9" />
-              </svg>
-            </button>
-          </div>
-          <p v-if="!memoryEnabled" class="p-mem__paused">
-            自动记忆已暂停——旧记忆还留着，只是暂时不参与回答；您的健康档案不受影响。
-          </p>
         </section>
 
         <p v-if="actionError" class="p-mem__err" role="alert">{{ actionError }}</p>
@@ -101,16 +50,15 @@
           长期背景已经有 {{ limits.backgroundMax }} 条，满了。删掉一条不再适用的，给新的留位置——系统不会自己替您淘汰。
         </p>
 
-        <p v-if="isEmpty" class="p-mem__empty">
-          还没有记住什么。聊几句之后，我会把您的偏好和长期情况记在这里。
-        </p>
+        <div v-if="isEmpty" class="p-hp__emptybox">
+          <p class="p-hp__emptytext">暂时没有导诊记忆</p>
+        </div>
 
         <template v-else>
           <section v-for="group in groups" :key="group.key" class="p-hp__block">
             <div class="p-hp__blockhd">
               <div>
                 <h3 class="p-hp__bt">{{ group.title }}</h3>
-                <p class="p-hp__bnote">{{ group.desc }}</p>
               </div>
               <span class="p-mem__quota">{{ group.items.length }} / {{ group.quotaMax }}</span>
             </div>
@@ -254,29 +202,11 @@ const confirmDeleteId = ref('')
 const confirmClear = ref(false)
 
 /**
- * 抽取失败信息条的本次打开内关闭态：浮层关闭时本组件卸载，ref 自然复位；
- * 再次打开浮层会重新读回体，若后端已清空标记便不再出现。
- */
-const failureNoticeDismissed = ref(false)
-const showFailureNotice = computed(() => props.state === 'ready'
-  && !!props.data?.lastExtractFailedAt
-  && !failureNoticeDismissed.value)
-function dismissFailureNotice() {
-  failureNoticeDismissed.value = true
-}
-
-/**
  * 开关的乐观值：点击后立刻翻过去，别等一次网络往返。
  * 接口失败时回滚——开关是二值，回滚不会让人误解成第三个状态。
  * 写成功后就地保留这个值，直到下一次点击（它与服务端值相同，留着无害）。
  */
 const optimisticEnabled = ref(null)
-
-/**
- * 开关保存成功的提示：每次保存成功都重新出现，关闭只收起提示、不撤销开关。
- * 组件随浮层卸载，因此不需要跨打开持久化。
- */
-const switchNoticeVisible = ref(false)
 
 const memoryEnabled = computed(() => {
   if (optimisticEnabled.value !== null) return optimisticEnabled.value
@@ -303,7 +233,6 @@ const groups = computed(() => {
     list.push({
       key: 'preference',
       title: '偏好',
-      desc: '希望我怎么回答您',
       quotaMax: limits.value.preferenceMax,
       items: preferences.value
     })
@@ -312,7 +241,6 @@ const groups = computed(() => {
     list.push({
       key: 'background',
       title: '长期背景',
-      desc: '跨会话仍然成立的情况',
       quotaMax: limits.value.backgroundMax,
       items: backgrounds.value
     })
@@ -329,17 +257,12 @@ async function toggleEnabled() {
   const next = !memoryEnabled.value
   toggling.value = true
   actionError.value = ''
-  // 上一次保存成功的回执先收起：本次若失败，页面上只留红色错误，不与旧成功提示同时出现
-  switchNoticeVisible.value = false
   optimisticEnabled.value = next
   try {
     await setMemoryEnabled(next)
-    // 开关值已由 optimisticEnabled 就地生效；这里不 emit('refresh')——
-    // 重拉 GET /memory 对提示与列表都没有新增信息，工单要求不重拉记忆数据。
-    switchNoticeVisible.value = true
   } catch (e) {
     optimisticEnabled.value = !next
-    actionError.value = messageOf(e, '自动记忆开关没保存成功，请重试')
+    actionError.value = messageOf(e, '自动记忆开关保存失败，请重试')
   } finally {
     toggling.value = false
   }
@@ -442,7 +365,11 @@ function formatTime(raw) {
 <style scoped>
 /* 记忆页：组头 + 两行条目 + 行内动作。页头与滚动区走 patient.css §3.11 的共享件。 */
 
-/* ---------- 自动记忆：设置行（左说明、右开关）---------- */
+/* ---------- 自动记忆：紧凑设置行（左标题+浅灰说明、右纯滑块开关）---------- */
+.p-mem__master {
+  padding: 12px 18px;
+  margin-bottom: 20px;
+}
 .p-mem__masterrow {
   display: flex;
   align-items: center;
@@ -450,22 +377,26 @@ function formatTime(raw) {
   gap: 16px;
 }
 .p-mem__mastertext { min-width: 0; }
+.p-mem__masterdesc {
+  margin: 3px 0 0;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
 
-/* 手写开关：触控目标 44px */
+/* 手写开关：触控目标 44px；负外边距避免撑高紧凑卡片 */
 .p-mem__switch {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 8px;
   min-height: 44px;
+  margin: -6px -4px -6px 0;
   padding: 0 4px;
   border: 0;
   background: transparent;
-  font-family: var(--sans);
-  font-size: 12px;
-  color: var(--ink-2);
   cursor: pointer;
-  white-space: nowrap;
 }
 .p-mem__switch:disabled {
   cursor: default;
@@ -494,68 +425,6 @@ function formatTime(raw) {
 }
 .p-mem__switch[aria-checked="true"] .p-mem__switch-knob { transform: translateX(18px); }
 
-/* ---------- 提示条 ---------- */
-/* 记忆更新失败等轻量信息条（组件私有件，供后续提示复用）：
-   浅青底 + 深青字 + 信息图标 + 关闭，与患者端主色语言一致；
-   不占杏色（杏色专属读数与推荐），也不照搬管理端冷靛蓝/元素库。 */
-.p-mem__notice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 12px;
-  padding: 8px 8px 8px 16px;
-  border-left: 4px solid var(--leaf);
-  border-radius: var(--r-sm);
-  background: var(--leaf-soft);
-  color: var(--leaf-deep);
-}
-.p-mem__notice-ic {
-  flex: none;
-  display: flex;
-  align-items: center;
-}
-.p-mem__notice-text {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-family: var(--sans);
-  font-size: 12px;
-  line-height: 1.7;
-}
-/* 关闭按钮：触控目标 ≥ 44px；负外边距吃掉热区多出来的高度，信息条不因此变厚 */
-.p-mem__notice-x {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  margin: -8px 0;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: transparent;
-  color: var(--leaf-deep);
-  cursor: pointer;
-  transition: background .18s ease;
-}
-.p-mem__notice-x:hover { background: var(--leaf-line); }
-.p-mem__notice-x:focus-visible { outline: 2px solid var(--leaf); outline-offset: -2px; }
-
-/* 开关回执：贴在开关行下方，顶距 12px；其余视觉与失败信息条共用同一组 */
-.p-mem__notice--below { margin: 12px 0 0; }
-
-/* 暂停提示在「自动记忆」卡内、开关行下方 */
-.p-mem__paused {
-  margin: 12px 0 0;
-  padding: 10px 14px;
-  border-left: 4px solid var(--line-2);
-  border-radius: var(--r-xs);
-  background: var(--rail);
-  font-family: var(--sans);
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: var(--ink-2);
-}
 /* 背景满额：满不是错误，是「该您整理了」——用中性浅底，不占杏色（杏色专属读数/推荐） */
 .p-mem__cleanup {
   margin: 0 0 16px;
@@ -578,13 +447,6 @@ function formatTime(raw) {
   font-size: 12px;
   line-height: 1.85;
   color: var(--alert);
-}
-.p-mem__empty {
-  margin: 0;
-  font-family: var(--sans);
-  font-size: 12.5px;
-  line-height: 1.8;
-  color: var(--ink-3);
 }
 
 /* ---------- 分组：区块卡走共享件 `.p-hp__block*`（patient.css §3.11）---------- */

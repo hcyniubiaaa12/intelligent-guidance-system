@@ -2,7 +2,7 @@
   <div ref="chatRootEl" class="p-chat desk" :class="{ folded: small }" @pointerdown.capture="onOutsideMarks">
     <div class="p-sr-only" aria-live="polite" aria-atomic="true">{{ turnAnnouncement }}</div>
     <span class="p-chat__progress p-sr-only" role="status">{{ progressLabel }}</span>
-    <button v-if="sideOpen" class="shade-rail" aria-label="关闭抽屉" tabindex="-1" @click="closeSide" />
+    <button v-if="sideOpen && !onboardingOpen" class="shade-rail" aria-label="关闭抽屉" tabindex="-1" @click="closeSide" />
     <SideRail
       ref="rail"
       :blocked="profileOpen || mapOpen"
@@ -135,6 +135,13 @@
         </div>
 
         <footer v-else-if="!opening && !isReplay" class="p-composer" :class="{ 'center-start first-act': isEmpty }">
+          <div v-if="isEmpty && !mute" class="guide-entry">
+            <button type="button" class="guide-entry__btn" @click="startOnboarding">
+              <span class="guide-entry__tag">新手引导</span>
+              <span class="guide-entry__txt">1 分钟带您体验选部位、问诊与 3D 认路</span>
+              <Icon name="ArrowRight" size="15" />
+            </button>
+          </div>
           <div v-if="isEmpty" class="opening" aria-live="polite">
             <ConsultMark />
             <h1 v-if="places.length">{{ sample }}时，<strong>哪里不舒服？</strong></h1>
@@ -328,6 +335,19 @@
     <HealthProfileOverlay :open="profileOpen" @update:open="closeProfile" />
     <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts"
       :describe="describeChoice" @submit="onInlinePartsChange" />
+    <PatientOnboardingTour
+      :open="onboardingOpen"
+      :suspended="profileOpen || mapOpen || Boolean(visit.state.hospital)"
+      :has-location="!needsLocation"
+      :phone="phone"
+      :step="onboardingStep"
+      @update:step="onOnboardingStep"
+      @try-sample="tryOnboardingSample"
+      @try-profile="openProfile"
+      @try-hospital="tour"
+      @skip="endOnboarding"
+      @finish="endOnboarding"
+    />
   </div>
 </template>
 
@@ -373,6 +393,7 @@ import AgentBookingCard from '../../components/patient/AgentBookingCard.vue'
 import HealthProfileOverlay from '../../components/patient/HealthProfileOverlay.vue'
 import BodyMapOverlay from '../../components/patient/BodyMapOverlay.vue'
 import CopyButton from '../../components/patient/CopyButton.vue'
+import PatientOnboardingTour from '../../components/patient/PatientOnboardingTour.vue'
 
 const router = useRouter()
 const user = useUserStore()
@@ -406,6 +427,9 @@ function tour() {
   visit.openTour()
 }
 const profileOpen = ref(false)
+const onboardingOpen = ref(false)
+const onboardingStep = ref(0)
+let preOnboardingSnapshot = null
 let vvRaf = 0
 
 // 部分手机键盘只缩小 visualViewport。缩放时保留浏览器原生的平移和放大行为。
@@ -762,6 +786,8 @@ const openFailure = ref(null)
 let openSeq = 0
 
 async function openSession(id, mode = 'select') {
+  onboardingOpen.value = false
+  preOnboardingSnapshot = null
   sideOpen.value = false
   if (chat.streaming && id === chat.sessionId) return
   const seq = ++openSeq
@@ -843,6 +869,8 @@ function restoreDraft(id) {
   putChoice(item)
 }
 function startNew() {
+  onboardingOpen.value = false
+  preOnboardingSnapshot = null
   saveDraft()
   batch.value = false
   sample.value = ''
@@ -1067,6 +1095,10 @@ function scrollToBottom(force = false) {
 }
 
 function send(text) {
+  if (onboardingOpen.value) {
+    if (onboardingStep.value < 2) onOnboardingStep(2)
+    return
+  }
   const content = messageWithDuration(typeof text === 'string' ? text : draft.value,
     isEmpty.value ? parts.value.duration : '')
   if (!content || user.isGuest || chat.streaming || opening.value || isReplay.value || mute.value) return
@@ -1537,6 +1569,8 @@ function goModifyRegister(bookingOrCardEntry) {
 }
 
 function onLogout() {
+  onboardingOpen.value = false
+  preOnboardingSnapshot = null
   ++openSeq
   turnAbort?.abort()
   return visit.signOut()
@@ -1581,6 +1615,65 @@ watch(() => router.currentRoute.value.hash, async (hash) => {
   rail.value?.showHistory()
   router.replace('/chat')
 }, { immediate: true })
+
+function startOnboarding() {
+  if (!isEmpty.value || mute.value) return
+  preOnboardingSnapshot = {
+    parts: JSON.parse(JSON.stringify(parts.value)),
+    sample: sample.value,
+    draft: draft.value,
+    preferred: preferred.value,
+    folded: folded.value
+  }
+  onboardingStep.value = 0
+  onboardingOpen.value = true
+}
+
+function tryOnboardingSample() {
+  if (needsLocation.value) choose('饭后胃胀')
+}
+
+function onOnboardingStep(step) {
+  onboardingStep.value = step
+  if (step === 0) {
+    sideOpen.value = false
+  } else if (step === 1) {
+    sideOpen.value = false
+    if (needsLocation.value) choose('饭后胃胀')
+  } else {
+    if (phone.value) sideOpen.value = true
+    else if (folded.value) folded.value = false
+  }
+}
+
+function endOnboarding() {
+  onboardingOpen.value = false
+  sideOpen.value = false
+  if (preOnboardingSnapshot) {
+    const snap = preOnboardingSnapshot
+    preOnboardingSnapshot = null
+    parts.value = snap.parts
+    sample.value = snap.sample
+    draft.value = snap.draft
+    preferred.value = snap.preferred
+    folded.value = snap.folded
+    partsSubmitted.value = false
+  }
+  nextTick(() => {
+    autoGrow()
+    if (!phone.value) inputEl.value?.focus({ preventScroll: true })
+  })
+}
+
+watch(
+  () => profileOpen.value || mapOpen.value || Boolean(visit.state.hospital),
+  (suspended, wasSuspended) => {
+    if (wasSuspended && !suspended && onboardingOpen.value && onboardingStep.value >= 2) {
+      if (phone.value) sideOpen.value = true
+      else if (folded.value) folded.value = false
+    }
+  }
+)
 
 onMounted(() => {
   if (typeof ResizeObserver !== 'undefined') marksRO = new ResizeObserver(syncMarksScroll)
@@ -1722,6 +1815,50 @@ onBeforeUnmount(() => {
 }
 .opening {
   margin-bottom: 33px;
+}
+.guide-entry {
+  display: flex;
+  justify-content: center;
+  margin: 0 auto clamp(18px, 3.2vh, 32px);
+}
+.guide-entry__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 100%;
+  min-height: 38px;
+  padding: 5px 14px 5px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-full);
+  background: var(--white);
+  box-shadow: var(--sh-pill);
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color .2s ease, transform .2s var(--ease), box-shadow .2s ease;
+}
+.guide-entry__btn:hover {
+  border-color: var(--line-2);
+  box-shadow: var(--sh-raised);
+  transform: var(--hover-lift);
+}
+.guide-entry__tag {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: var(--r-full);
+  background: var(--consult-gold);
+  color: var(--consult-navy);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .03em;
+}
+.guide-entry__txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
 }
 .p-composer .write {
   display: block;
@@ -2271,6 +2408,13 @@ onBeforeUnmount(() => {
   .first-act .opening .blossom { width: 42px; margin-bottom: 10px; }
   .p-chat .opening h1 { font-size: clamp(21px, 5vw, 28px); }
   .p-chat .p-chat__thread { padding-bottom: 10px; }
+}
+@media (max-width: 480px) {
+  .guide-entry { margin-bottom: 14px; }
+  .guide-entry__txt { font-size: 12px; }
+}
+@container chat-stage (max-height: 460px) {
+  .guide-entry { display: none; }
 }
 @container chat-stage (max-height: 320px) {
   .opening .blossom { display: none; }

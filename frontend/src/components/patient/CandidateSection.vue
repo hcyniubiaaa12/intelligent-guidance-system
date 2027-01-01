@@ -3,28 +3,27 @@
     <header class="p-hp__phd">
       <div class="p-hp__phdtext">
         <h2 class="p-hp__h">待确认的健康信息</h2>
-        <p class="p-hp__lead">
-          这些信息来自咨询对话，确认后才会加入档案并用于导诊。
-        </p>
+        <p class="p-hp__lead">对话中提及的过敏、用药或手术，确认后才会加入档案并用于导诊。</p>
       </div>
     </header>
 
     <div class="p-hp__scroll">
-      <p v-if="state === 'loading'" class="p-hp__state">正在读取待确认的内容…</p>
+      <div v-if="state === 'loading'" class="p-hp__emptybox">
+        <p class="p-hp__state">正在读取待确认的内容…</p>
+      </div>
 
-      <div v-else-if="state === 'failed'" class="p-hp__failed">
-        <p class="p-hp__state">待确认内容加载失败，请重试</p>
-        <button type="button" class="p-hp__retry" @click="$emit('retry')">重试</button>
+      <div v-else-if="state === 'failed'" class="p-hp__emptybox">
+        <div class="p-hp__failed">
+          <p class="p-hp__state">待确认内容加载失败，请重试</p>
+          <button type="button" class="p-hp__retry" @click="$emit('retry')">重试</button>
+        </div>
       </div>
 
       <template v-else>
         <p v-if="actionError" class="p-cand__err" role="alert">{{ actionError }}</p>
 
-        <div v-if="!items.length" class="p-cand__empty">
-          <p class="p-cand__emptyt">没有待确认的内容。</p>
-          <p class="p-cand__emptys">
-            以后系统从对话里听到过敏、用药或手术，会先放在这里等您确认——确认之前不会写进档案。
-          </p>
+        <div v-if="!items.length" class="p-hp__emptybox">
+          <p class="p-hp__emptytext">暂时没有待确认的内容</p>
         </div>
 
         <article
@@ -260,31 +259,14 @@ async function reject(item) {
   color: var(--alert);
 }
 
-/* 空态说清"为什么现在是空的"，不说成一句客套话 */
-.p-cand__empty { padding: 8px 0; }
-.p-cand__emptyt {
-  margin: 0;
-  font-family: var(--sans);
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink-2);
-}
-.p-cand__emptys {
-  margin: 6px 0 0;
-  font-family: var(--sans);
-  font-size: 11.5px;
-  line-height: 1.8;
-  color: var(--ink-3);
-}
-
 /* ---------- 候选卡 ---------- */
-/* 候选卡 = 一张区块卡（白底 + 浅描边，与记忆页的区块同语言，不另加阴影） */
+/* 候选卡 = 一张区块卡（纯白底 + 浅描边，与记忆页及空态白卡同语言） */
 .p-cand__card {
   padding: 16px 18px;
   margin-bottom: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--r-lg);
-  background: var(--surface);
+  background: var(--white);
   box-shadow: var(--sh-rest);
   transition: border-color .18s ease, box-shadow .18s ease;
 }

@@ -7,7 +7,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * 入库轮询的**扫描节拍**（每 5 秒扫一次任务表）。
+ * 入库轮询的**扫描节拍**（每 2 秒扫一次任务表）。
  *
  * <p>为什么扫描节拍是固定的、而"多久问一次外部服务"走 `sys_config`：
  * {@code @Scheduled} 的固定间隔在启动时就定死了，改不了；而**每个任务距上次轮询多久**
@@ -23,7 +23,7 @@ public class IngestPollingJob {
 
     private final IngestPipeline ingestPipeline;
 
-    @Scheduled(fixedDelayString = "${guide.ingest.scan-interval-ms:5000}", initialDelay = 10_000)
+    @Scheduled(fixedDelayString = "${guide.ingest.scan-interval-ms:2000}", initialDelay = 3_000)
     public void scan() {
         try {
             ingestPipeline.pollRunning();
