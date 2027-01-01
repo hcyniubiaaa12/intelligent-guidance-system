@@ -67,7 +67,12 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
         return reply({ revision: state.profile.revision })
       }
       case 'GET /api/memory':
-        return reply({ memoryEnabled: false, preferences: [], backgrounds: [], candidates: state.candidates, limits: {} })
+        return reply({
+          memoryEnabled: false, preferences: [], backgrounds: [], candidates: state.candidates, limits: {},
+          lastExtractFailedAt: state.memoryFailedAt || null
+        })
+      case 'PUT /api/memory/setting':
+        return reply(null)
       case 'POST /api/memory/candidates/test-allergy/accept':
         state.profile.allergyTags.push(state.candidates.shift().value)
         state.profile.revision++
@@ -331,7 +336,7 @@ async function profileHistory(browser, url) {
   await choice('保存').click()
   await latest
   await dialog.getByRole('tab', { name: /待确认/ }).click()
-  const empty = dialog.getByText('没有待确认的内容。')
+  const empty = dialog.getByText('暂时没有待确认的内容')
   await empty.waitFor()
   const stale = page.waitForResponse(r => r.request() === delayed.request())
   await delayed.fulfill({ json: { code: 200, data: {
@@ -342,6 +347,19 @@ async function profileHistory(browser, url) {
   await dialog.getByRole('tab', { name: /我的资料/ }).click()
   await dialog.getByRole('tab', { name: /待确认/ }).click()
   assert.ok(await empty.isVisible(), '旧记忆请求不可恢复已确认的候选')
+  // 导诊记忆开关：紧凑纯滑块卡 + 一句浅灰说明，无开/关文字、无消息提示、无常驻暂停块、无抽取失败横幅
+  state.memoryFailedAt = '2027-01-01T18:20:36'
+  await dialog.getByRole('tab', { name: /导诊记忆/ }).click()
+  await dialog.getByText('自动记录对话中的偏好与长期背景，用于后续导诊').waitFor()
+  assert.equal(await dialog.locator('.p-mem__switch-label, .p-hp__toast, .p-mem__paused, .p-mem__notice, .p-mem__notice--below').count(), 0)
+  const memSwitch = dialog.getByRole('switch', { name: '自动记忆' })
+  assert.equal(await memSwitch.getAttribute('aria-checked'), 'false')
+  await memSwitch.click()
+  assert.equal(await memSwitch.getAttribute('aria-checked'), 'true')
+  await memSwitch.click()
+  assert.equal(await memSwitch.getAttribute('aria-checked'), 'false')
+  assert.equal(await dialog.locator('.p-mem__switch-label, .p-hp__toast, .p-mem__paused, .p-mem__notice, .p-mem__notice--below').count(), 0)
+  await dialog.getByText('暂时没有导诊记忆').waitFor()
   await endCase(state)
 }
 
@@ -733,7 +751,7 @@ async function visit(browser, url, mobile) {
   await profile.getByText('尘螨', { exact: true }).waitFor()
   assert.equal(await profile.getByText(/条健康信息待确认/).count(), 0)
   await profile.getByRole('tab', { name: /待确认/ }).click()
-  await profile.getByText('没有待确认的内容。').waitFor()
+  await profile.getByText('暂时没有待确认的内容').waitFor()
   await profile.getByRole('tab', { name: /我的资料/ }).click()
   await choice('男').click()
   await choice('保存').click()
@@ -1352,6 +1370,42 @@ async function consultationWithCard(browser, url, width, height) {
   const input = page.locator('.p-composer__input')
   assert.ok(await send.isDisabled())
   assert.ok(await input.isEnabled())
+  // 新手引导：位于欢迎标题上方，互动试选、联动健康档案、随时跳过且不发请求
+  const guideBtn = page.getByRole('button', { name: /新手引导/ })
+  await guideBtn.waitFor()
+  const guideBox = await guideBtn.boundingBox()
+  const openingBox = await page.locator('.opening').boundingBox()
+  assert.ok(guideBox.y + guideBox.height <= openingBox.y + 1, '新手引导按钮应位于欢迎区上方')
+  await guideBtn.click()
+  const tourDialog = page.locator('.p-tour__card')
+  await tourDialog.getByText('步骤 1 / 5').waitFor()
+  // 验证聚光灯镂空窗口真正透出底层快捷症状，未被不透明容器盖住
+  const hitInSpot = await page.evaluate(() => {
+    const el = document.querySelector('.quick-list button')
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return { ok: !!topEl && (topEl === el || el.contains(topEl)), tag: topEl?.tagName, cls: topEl?.className }
+  })
+  assert.ok(hitInSpot?.ok, `新手引导聚光灯中心点应直接命中快捷按钮，实际命中: ${JSON.stringify(hitInSpot)}`)
+  const tourBg = await page.locator('.p-tour').evaluate(el => getComputedStyle(el).backgroundColor)
+  assert.equal(tourBg, 'rgba(0, 0, 0, 0)', '引导层容器自身背景必须完全透明')
+  await tourDialog.getByRole('button', { name: '帮我点选「饭后胃胀」试试' }).click()
+  assert.equal(await input.inputValue(), '饭后胃胀')
+  await page.getByText('已选胃部', { exact: true }).waitFor()
+  await tourDialog.getByRole('button', { name: '下一步' }).click()
+  await tourDialog.getByText('步骤 2 / 5').waitFor()
+  await tourDialog.getByRole('button', { name: '下一步' }).click()
+  await tourDialog.getByText('步骤 3 / 5').waitFor()
+  await tourDialog.getByRole('button', { name: '打开健康档案看看' }).click()
+  await page.getByRole('dialog', { name: '健康档案' }).waitFor()
+  assert.equal(await tourDialog.count(), 0, '打开健康档案时引导遮罩应自动避让')
+  await page.getByRole('button', { name: '关闭健康档案' }).click()
+  await tourDialog.getByText('步骤 3 / 5').waitFor()
+  await tourDialog.getByRole('button', { name: '跳过引导' }).click()
+  assert.equal(await tourDialog.count(), 0)
+  assert.equal(await input.inputValue(), '', '跳过引导后应还原演示填入前的空草稿')
+  assert.ok(!state.calls.includes('POST /api/chat/message'))
   await page.getByRole('button',{name:'咳嗽',exact:true}).click()
   assert.equal(await input.inputValue(), '咳嗽')
   assert.ok(await send.isDisabled(), '无明确部位的快捷症状仍需选择部位')
