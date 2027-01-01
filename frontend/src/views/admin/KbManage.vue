@@ -1,5 +1,5 @@
 <template>
-  <ListPanel :loading="docLoading" @search="searchDocs" @reset="resetDocQuery" @refresh="refresh">
+  <ListPanel :loading="docLoading && !polling" @search="searchDocs" @reset="resetDocQuery" @refresh="refresh">
     <template #filters>
       <div class="a-query__field">
         <label for="doc-dept">所属科室</label>
@@ -41,14 +41,17 @@
           <template v-else>
             <div>{{ row.progress.text }}</div>
             <ProgressRoot
-              v-if="row.progress.ratio != null"
-              :key="row.task.stage"
+              v-if="row.progress.bar"
+              :key="(row.task?.stage || 'queue') + (row.progress.ratio == null ? '-ind' : '-det')"
               class="kb-progress"
               :model-value="row.progress.ratio"
               :aria-label="row.title + '的阶段进度'"
               :aria-valuetext="row.progress.text"
             >
-              <ProgressIndicator class="kb-progress__fill" :style="{ transform: 'translateX(' + (row.progress.ratio - 100) + '%)' }" />
+              <ProgressIndicator
+                class="kb-progress__fill"
+                :style="row.progress.ratio == null ? undefined : { transform: 'translateX(' + (row.progress.ratio - 100) + '%)' }"
+              />
             </ProgressRoot>
           </template>
         </template>
@@ -132,38 +135,51 @@ function fmtDateTime(s) {
   return s ? String(s).replace('T', ' ').slice(0, 16) : ''
 }
 
-// 只展示后端提供的当前阶段量。切分阶段和未返回计数的任务不绘制百分比。
+// 只展示后端提供的当前阶段量；尚未拿到正百分比或处于排队/切分阶段时显示不定态流动条，避免死卡 0% 空灰条。
 function progressOf(row) {
-  if (row.status === 'done') return { text: row.chunkTotal == null ? '—' : row.chunkTotal + ' 片' }
+  if (row.status === 'done') return { text: row.chunkTotal == null ? '—' : row.chunkTotal + ' 片', bar: false, ratio: null }
   const task = row.task
-  if (!task) return { text: '排队中' }
+  if (!task) return { text: '排队中', bar: true, ratio: null }
   if (task.stage === 'parse') {
-    if (task.done == null) return { text: '正在解析文档' }
-    const pct = Math.max(0, Math.min(100, task.done))
-    return { text: `解析 ${pct}%`, ratio: pct }
+    if (task.done == null || task.done <= 0) return { text: '正在解析文档', bar: true, ratio: null }
+    const pct = Math.min(100, Math.round(task.done))
+    return { text: `解析 ${pct}%`, bar: true, ratio: pct }
   }
-  if (task.stage === 'split') return { text: '正在切分文档' }
+  if (task.stage === 'split') return { text: '正在切分文档', bar: true, ratio: null }
   if (task.stage === 'embed') {
+    const ratio = task.total > 0 && task.done != null && task.done > 0
+      ? Math.min(100, Math.round(task.done / task.total * 100))
+      : null
     return {
       text: `写入 ${task.done ?? '—'} / ${task.total ?? '—'}`,
-      ratio: task.total > 0 && task.done != null ? Math.min(100, Math.round(task.done / task.total * 100)) : null
+      bar: true,
+      ratio
     }
   }
-  return { text: '处理中' }
+  return { text: '处理中', bar: true, ratio: null }
 }
 
+const POLL_MS = 1500
 const polling = ref(false)
 let timer
 let parsingIds = new Set()
+const pendingUploadIds = new Set()
 let loadSequence = 0
 let disposed = false
 
 function notifyFinished() {
   const nowParsing = new Set(docs.value.filter((d) => d.status === 'parsing').map((d) => d.id))
+  const fullFirstPage = !query.status && !query.keyword && docPage.current === 1
   for (const doc of docs.value) {
     if (parsingIds.has(doc.id) && !nowParsing.has(doc.id)) {
       if (doc.status === 'done') ElMessage.success(`《${doc.title}》入库完成，共 ${doc.chunkTotal ?? '—'} 片`)
       else if (doc.status === 'failed') ElMessage.error(`《${doc.title}》入库失败：${doc.failReason || '请查看失败原因'}`)
+    }
+    if (doc.status !== 'parsing') pendingUploadIds.delete(doc.id)
+  }
+  if (fullFirstPage) {
+    for (const id of [...pendingUploadIds]) {
+      if (!nowParsing.has(id)) pendingUploadIds.delete(id)
     }
   }
   parsingIds = nowParsing
@@ -178,7 +194,12 @@ async function loadDocs(page = docPage.current, silent = false) {
   await requestDocs(page)
   if (disposed || seq !== loadSequence) return
   polling.value = false
-  if (parsingIds.size) timer = setTimeout(() => loadDocs(docPage.current, true), 3000)
+  if (parsingIds.size || pendingUploadIds.size) timer = setTimeout(() => loadDocs(docPage.current, true), POLL_MS)
+}
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible' && (parsingIds.size || pendingUploadIds.size) && !docLoading.value) {
+    loadDocs(docPage.current, true)
+  }
 }
 function searchDocs() {
   docs.value = []
@@ -196,7 +217,10 @@ function resetDocQuery() {
   Object.assign(filters, { deptId: '', status: '', keyword: '' })
   searchDocs()
 }
-function showUploaded(deptId) {
+function showUploaded(payload) {
+  const deptId = typeof payload === 'string' ? payload : payload?.deptId
+  const docId = typeof payload === 'object' ? payload?.docId : ''
+  if (docId) pendingUploadIds.add(docId)
   // 清掉会遮住新文档的旧状态和标题条件，已有科室筛选跟随本次上传。
   Object.assign(filters, { deptId: query.deptId ? deptId : '', status: '', keyword: '' })
   searchDocs()
@@ -267,12 +291,14 @@ async function onDelete(row) {
 }
 
 onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibilityChange)
   syncDept()
   refresh()
 })
 onBeforeUnmount(() => {
   disposed = true
   clearTimeout(timer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 defineExpose({ refresh })
 </script>
@@ -286,4 +312,19 @@ defineExpose({ refresh })
 }
 .kb-progress { margin-top: 5px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .kb-progress__fill { height: 100%; background: var(--accent); border-radius: inherit; }
+.kb-progress__fill[data-state="indeterminate"] {
+  width: 38%;
+  animation: kb-progress-indeterminate 1.25s ease-in-out infinite;
+}
+@keyframes kb-progress-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(270%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kb-progress__fill[data-state="indeterminate"] {
+    width: 45%;
+    animation: none;
+    opacity: .55;
+  }
+}
 </style>
