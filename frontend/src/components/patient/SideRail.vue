@@ -12,8 +12,11 @@
   >
     <div class="rail-head">
       <div v-if="!small" class="rail-title identity">
-        <b>智能<span>导诊</span></b
-        ><small>CARE GUIDE</small>
+        <span class="identity-mark"><BrandMark /></span>
+        <span class="identity-word">
+          <b>医<span>向导</span></b
+          ><small>CARE GUIDE</small>
+        </span>
       </div>
       <button
         ref="closeButton"
@@ -171,6 +174,7 @@
 
 <script setup>
 import { Icon } from './visit/Icon'
+import BrandMark from '../../views/common/BrandMark.vue'
 import SessionRow from './SessionRow.vue'
 import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, onUpdated, ref, watch } from 'vue'
 import { trapDialogTab } from '../../utils/dialogFocus'
@@ -426,10 +430,18 @@ defineExpose({ reload, showHistory })
 }
 .rail .rail-title {
   display: flex;
-  align-items: stretch;
-  gap: 5px;
+  align-items: center;
+  gap: 10px;
   margin-right: 0;
   padding: 0;
+}
+.rail .rail-title .identity-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.rail .rail-title .identity-word {
+  gap: 5px;
 }
 .rail .rail-title b {
   font-size: 22px;

@@ -1,7 +1,7 @@
 <template>
   <main class="patient-root body-map-preview">
     <section class="body-map-preview__content" :inert="open">
-      <h1>智能导诊</h1>
+      <h1>医向导</h1>
       <p>{{ result?.sentence || '请选择不适部位' }}</p>
       <button type="button" class="p-btn" aria-haspopup="dialog" @click="open = true">选择不适部位</button>
       <p class="body-map-preview__mini" inert>

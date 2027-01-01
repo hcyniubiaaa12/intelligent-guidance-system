@@ -324,7 +324,7 @@ check('独立导诊工作区不渲染站点栏，侧栏不能返回导航页', (
     assert.ok(layout.includes('<' + tag + ' v-if="publicPage"'), tag + ' 须留在导航页')
   }
   for (const view of [chat, rail, register]) {
-    assert.doesNotMatch(view, /返回首页|智能导诊首页|返回人体图|(?:href|to)="\/"|router\.(push|replace)\(['"]\/['"]\)/)
+    assert.doesNotMatch(view, /返回首页|智能导诊首页|医向导首页|返回人体图|(?:href|to)="\/"|router\.(push|replace)\(['"]\/['"]\)/)
   }
   assert.match(rail, /退出登录/)
   assert.match(rail, /3D 医院导览/)

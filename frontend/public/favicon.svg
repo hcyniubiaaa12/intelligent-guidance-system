@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 106 106" fill="none">
+  <defs>
+    <linearGradient id="silk0" x1=".22" y1="0" x2=".74" y2=".9">
+      <stop stop-color="#94bed9" />
+      <stop offset="1" stop-color="#123b71" />
+    </linearGradient>
+    <linearGradient id="silk1" x1=".22" y1="0" x2=".74" y2=".9">
+      <stop stop-color="#507fac" />
+      <stop offset="1" stop-color="#0d2b53" />
+    </linearGradient>
+    <linearGradient id="silk2" x1=".22" y1="0" x2=".74" y2=".9">
+      <stop stop-color="#45729b" />
+      <stop offset="1" stop-color="#172f59" />
+    </linearGradient>
+    <linearGradient id="silk3" x1=".22" y1="0" x2=".74" y2=".9">
+      <stop stop-color="#e4c99c" />
+      <stop offset="1" stop-color="#ba814d" />
+    </linearGradient>
+  </defs>
+  <g>
+    <path d="M42 45C33 40 26 33 26 22C26 11 35 3 48 3C64 3 72 14 71 27C66 27 60 29 55 34C59 23 57 13 48 13C39 13 36 23 38 30C39 36 41 40 42 45Z" fill="url(#silk0)" />
+    <path d="M31 33C26 21 34 7 46 8C58 9 62 21 55 34C61 27 59 9 47 6C36 4 23 17 31 33Z" fill="#fff" opacity=".26" />
+  </g>
+  <g transform="rotate(90 50 50)">
+    <path d="M42 45C33 40 26 33 26 22C26 11 35 3 48 3C64 3 72 14 71 27C66 27 60 29 55 34C59 23 57 13 48 13C39 13 36 23 38 30C39 36 41 40 42 45Z" fill="url(#silk1)" />
+    <path d="M31 33C26 21 34 7 46 8C58 9 62 21 55 34C61 27 59 9 47 6C36 4 23 17 31 33Z" fill="#fff" opacity=".26" />
+  </g>
+  <g transform="rotate(180 50 50)">
+    <path d="M42 45C33 40 26 33 26 22C26 11 35 3 48 3C64 3 72 14 71 27C66 27 60 29 55 34C59 23 57 13 48 13C39 13 36 23 38 30C39 36 41 40 42 45Z" fill="url(#silk2)" />
+    <path d="M31 33C26 21 34 7 46 8C58 9 62 21 55 34C61 27 59 9 47 6C36 4 23 17 31 33Z" fill="#fff" opacity=".26" />
+  </g>
+  <g transform="rotate(270 50 50)">
+    <path d="M42 45C33 40 26 33 26 22C26 11 35 3 48 3C64 3 72 14 71 27C66 27 60 29 55 34C59 23 57 13 48 13C39 13 36 23 38 30C39 36 41 40 42 45Z" fill="url(#silk3)" />
+    <path d="M31 33C26 21 34 7 46 8C58 9 62 21 55 34C61 27 59 9 47 6C36 4 23 17 31 33Z" fill="#fff" opacity=".26" />
+  </g>
+  <path d="m50 35 3.9 10.8L65 50l-11.1 4.1L50 65l-4.1-10.9L35 50l10.9-4.2Z" fill="#b78754" />
+</svg>
