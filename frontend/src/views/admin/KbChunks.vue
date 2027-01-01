@@ -1,19 +1,11 @@
 <template>
   <el-drawer v-model="visible" :title="title" size="720px" destroy-on-close>
-    <div v-if="parentAvailable || hasTable" class="kb-modes">
+    <div v-if="parentAvailable" class="kb-modes">
       <AdminSegments
-        v-if="parentAvailable"
         label="切片展示方式"
         :model-value="mode"
         :options="viewOptions"
         @update:model-value="switchMode"
-      />
-      <AdminSegments
-        v-if="hasTable"
-        label="本页表格展示方式"
-        :model-value="tableMode"
-        :options="tableOptions"
-        @update:model-value="setTableMode"
       />
     </div>
 
@@ -28,8 +20,6 @@
         v-for="entry in entries"
         :key="entry.key"
         :entry="entry"
-        :mode="overrides[entry.key] || tableMode"
-        @update:mode="overrides[entry.key] = $event"
       >
         <CollapsibleRoot v-if="entry.children.length" v-model:open="expanded[entry.key]">
           <CollapsibleTrigger class="a-text-link">
@@ -43,8 +33,6 @@
                 :key="sub.key"
                 :entry="sub"
                 nested
-                :mode="overrides[sub.key] || tableMode"
-                @update:mode="overrides[sub.key] = $event"
               />
             </div>
           </CollapsibleContent>
@@ -68,14 +56,11 @@ import Pager from './Pager.vue'
 import KbChunkCard from './KbChunkCard.vue'
 
 const viewOptions = [{ key: 'parent', label: '按父块分组' }, { key: 'flat', label: '平铺子块' }]
-const tableOptions = [{ key: 'table', label: '表格' }, { key: 'raw', label: '原文' }]
 const visible = ref(false)
 const title = ref('')
 const docId = ref('')
 const parentAvailable = ref(false)
 const mode = ref('parent')
-const tableMode = ref('table')
-const overrides = ref({})
 const expanded = ref({})
 const pages = reactive({
   parent: { current: 1, size: 10, total: 0 },
@@ -83,9 +68,6 @@ const pages = reactive({
 })
 const page = computed(() => pages[mode.value])
 const entries = ref([])
-const hasTable = computed(() => entries.value.some(entry =>
-  entry.hasTable || (expanded.value[entry.key] && entry.children.some(sub => sub.hasTable))
-))
 
 function renderEntry(chunk, parent = false) {
   const blocks = chunk.chunkType === 'title' ? [] : parseChunkBlocks(chunk.content)
@@ -112,15 +94,10 @@ const { loading, error, load } = useLatestRequest(
   }
 )
 async function loadPage(current = page.value.current) {
-  overrides.value = {}
   expanded.value = {}
   const data = await load(current, mode.value === 'parent')
   // 历史文档没有父块，不把接口错误当成空列表。
   if (data?.parent && !data.total && visible.value) switchMode('flat')
-}
-function setTableMode(next) {
-  overrides.value = {}
-  tableMode.value = next
 }
 function switchMode(next) {
   mode.value = next
@@ -131,7 +108,6 @@ function open(row) {
   docId.value = row.id
   title.value = row.title + ' · 切片'
   parentAvailable.value = false
-  tableMode.value = 'table'
   for (const p of Object.values(pages)) {
     p.current = 1
     p.total = 0

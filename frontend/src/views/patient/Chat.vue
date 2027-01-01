@@ -30,7 +30,7 @@
           :aria-expanded="sideOpen" @click="sideOpen = true">
           <Icon name="Menu" size="22" />
         </button>
-        <span class="corner-identity">智能<strong>导诊</strong></span>
+        <span class="corner-identity"><ConsultMark class="corner-identity__mark" />医<strong>向导</strong></span>
         <button class="square" aria-label="新建对话" @click="startNew"><Icon name="SquarePen" size="20" /></button>
       </div>
       <div class="p-chat__main" :class="{ 'is-empty start-frame': starting }">
@@ -2043,10 +2043,18 @@ onBeforeUnmount(() => {
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font-size: 17px;
     letter-spacing: 0.12em;
     font-weight: 320;
     color: var(--navy);
+  }
+  .corner-identity__mark {
+    width: 21px;
+    height: 21px;
+    flex: none;
   }
   .corner-identity strong {
     font-weight: 530;

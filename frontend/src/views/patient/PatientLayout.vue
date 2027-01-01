@@ -7,6 +7,7 @@ import { provideVisit } from '../../components/patient/visit/portal'
 import { Icon } from '../../components/patient/visit/Icon'
 import { vReveal } from '../../components/patient/visit/scrollMotion'
 import { pages } from '../../components/patient/visit/content'
+import BrandMark from '../common/BrandMark.vue'
 import '../../styles/patient.css'
 import '../../styles/visit.css'
 
@@ -139,7 +140,7 @@ watch(
     if (!route.matched.some((record) => record.name === 'patient')) return
     const label =
       page.value === 'chat' ? '导诊对话' : pages.find((p) => p[0] === page.value)?.[1] || '确认挂号'
-    document.title = (route.name === 'login' ? '登录' : label) + ' · 智能导诊'
+    document.title = (route.name === 'login' ? '登录' : label) + ' · 医向导'
     if (isTour(hash) && route.name !== 'login') {
       state.hospital = { demo: user.isGuest || hash === '#hospital-demo' }
       return
@@ -176,9 +177,12 @@ onBeforeUnmount(() => {
     <a v-if="publicPage" class="skip" href="#visit-main" @click.prevent="main.focus()">跳到主要内容</a>
     <header v-if="publicPage" class="mast site-ui" ref="header" :class="{ reading: reading }" @focusin="reading = false">
       <div class="wide mast-inner">
-        <a class="identity" href="/" @click.prevent="go('home')" aria-label="智能导诊首页">
-          <b>智能<span>导诊</span></b
-          ><small>CARE GUIDE</small>
+        <a class="identity" href="/" @click.prevent="go('home')" aria-label="医向导首页">
+          <span class="identity-mark"><BrandMark /></span>
+          <span class="identity-word">
+            <b>医<span>向导</span></b
+            ><small>CARE GUIDE</small>
+          </span>
         </a>
         <nav aria-label="主导航">
           <a
@@ -199,8 +203,11 @@ onBeforeUnmount(() => {
     <dialog v-if="publicPage" class="site-menu site-ui" ref="menu" aria-label="就诊菜单" @click.self="menu.close()">
       <div class="wide menu-label">
         <a class="identity" href="/" @click.prevent="go('home')" aria-label="返回首页">
-          <b>智能<span>导诊</span></b
-          ><small>CARE GUIDE</small>
+          <span class="identity-mark"><BrandMark /></span>
+          <span class="identity-word">
+            <b>医<span>向导</span></b
+            ><small>CARE GUIDE</small>
+          </span>
         </a>
         <button class="close-menu" aria-label="关闭菜单" autofocus @click="menu.close()">
           关闭 <Icon name="X" size="20" />
@@ -253,8 +260,11 @@ onBeforeUnmount(() => {
         </nav>
         <div class="foot-base">
           <a class="identity" href="/" @click.prevent="go('home')" aria-label="返回首页">
-            <b>智能<span>导诊</span></b
-            ><small>CARE GUIDE</small>
+            <span class="identity-mark"><BrandMark /></span>
+            <span class="identity-word">
+              <b>医<span>向导</span></b
+              ><small>CARE GUIDE</small>
+            </span>
           </a>
           <p class="fine">图片由 AI 生成，院区及路线均为示意。系统仅记录导诊和挂号选择，不分配医院号源。</p>
           <button class="back-top" @click="go(page)">

@@ -2,29 +2,14 @@
   <article class="kb-chunk" :class="{ 'kb-chunk--nested': nested }">
     <header class="kb-chunk__head">
       <strong>{{ heading }}</strong>
-      <el-popover placement="top" trigger="click" :width="260">
-        <template #reference>
-          <button type="button" class="a-icon-btn" aria-label="切片详情"><AdminIcon :icon="Info" :size="17" /></button>
-        </template>
-        <div>类型　{{ typeText }}</div>
-        <div v-if="chunk.chunkType !== 'title'">字数　{{ chunk.content?.length ?? '—' }}</div>
-        <div v-if="entry.parent">子块　{{ chunk.childCount ?? entry.children.length }} 个</div>
-        <div v-if="chunk.noInSection != null">本节第 {{ chunk.noInSection }} 块，共 {{ chunk.sectionTotal }} 块</div>
-        <div v-if="chunk.parentSeq != null">所属父块　#P{{ chunk.parentSeq }}</div>
-      </el-popover>
-      <button
-        v-if="entry.hasTable"
-        type="button"
-        class="a-text-link"
-        @click="$emit('update:mode', mode === 'table' ? 'raw' : 'table')"
-      >{{ mode === 'table' ? '查看原文' : '查看表格' }}</button>
+      <span class="kb-chunk__type" :class="'kb-chunk__type--' + typeTone">{{ typeText }}</span>
+      <span class="kb-chunk__meta">{{ charCount }} 字</span>
     </header>
     <KbChunkContent
       v-if="chunk.chunkType !== 'title'"
       :content="chunk.content || ''"
       :blocks="entry.blocks"
       :has-table="entry.hasTable"
-      :mode="mode"
     />
     <slot />
   </article>
@@ -32,12 +17,9 @@
 
 <script setup>
 import { computed } from 'vue'
-import { Info } from 'lucide'
-import AdminIcon from './AdminIcon'
 import KbChunkContent from './KbChunkContent.vue'
 
-const props = defineProps({ entry: { type: Object, required: true }, mode: String, nested: Boolean })
-defineEmits(['update:mode'])
+const props = defineProps({ entry: { type: Object, required: true }, nested: Boolean })
 const CHUNK_TYPE_TEXT = {
   title: '标题',
   text: '正文',
@@ -50,12 +32,23 @@ const CHUNK_TYPE_TEXT = {
   footer: '页脚',
   unknown: '未识别'
 }
+const CHUNK_TYPE_TONE = {
+  title: 'title',
+  text: 'text',
+  table: 'table',
+  figure: 'media',
+  image: 'media',
+  formula: 'media',
+  code: 'media'
+}
 const chunk = computed(() => props.entry.chunk)
 const typeText = computed(() => props.entry.parent ? '父块' : CHUNK_TYPE_TEXT[chunk.value.chunkType] || '未识别')
+const typeTone = computed(() => props.entry.parent ? 'parent' : CHUNK_TYPE_TONE[chunk.value.chunkType] || 'other')
+const charCount = computed(() => (chunk.value.content ?? chunk.value.title ?? '').length)
 const heading = computed(() => {
   const seq = (props.entry.parent ? '#P' : '#') + chunk.value.seq
-  const title = props.nested ? typeText.value : chunk.value.title || typeText.value
-  return seq + '　' + title
+  if (props.nested) return seq
+  return chunk.value.title ? seq + '　' + chunk.value.title : seq
 })
 </script>
 
@@ -68,8 +61,29 @@ const heading = computed(() => {
   padding-bottom: 16px;
 }
 .kb-chunk--nested { background: var(--wash); border: 0; border-radius: 6px; padding: 12px 16px; }
-.kb-chunk__head { display: flex; align-items: center; gap: 4px; }
-.kb-chunk__head strong { color: var(--ink); font-size: var(--a-text-size); }
-.kb-chunk__head .a-text-link { margin-left: auto; }
-.kb-chunk__head .a-icon-btn { width: 28px; height: 28px; color: var(--ink-3); }
+.kb-chunk__head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kb-chunk__head strong { color: var(--ink); font-size: var(--a-text-size); min-width: 0; overflow-wrap: anywhere; }
+.kb-chunk__type {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.kb-chunk__type--parent { color: #5b46d6; background: #f1effd; }
+.kb-chunk__type--text { color: var(--blue); background: var(--wash-accent); }
+.kb-chunk__type--title { color: var(--warn); background: var(--coral-soft); }
+.kb-chunk__type--table { color: var(--moss); background: #e8f6f0; }
+.kb-chunk__type--media { color: #0e7490; background: #ecfeff; }
+.kb-chunk__type--other { color: var(--ink-3); background: var(--wash); }
+.kb-chunk__meta {
+  flex: none;
+  margin-left: auto;
+  color: var(--dis-text);
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 </style>

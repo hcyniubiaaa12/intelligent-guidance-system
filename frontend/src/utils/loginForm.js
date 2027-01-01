@@ -3,8 +3,8 @@ import { parseBirthParts } from './datePicker.js'
 // 账号、密码按输入原文发送。登录兼容已有账号，长度限制只用于注册。
 export function loginRequest({ username, password, nickname, gender, birthParts }, signup) {
   if (!username.trim()) return { field: 'u', message: '请输入用户名' }
-  if (signup && (username.length < 3 || username.length > 32)) {
-    return { field: 'u', message: '用户名长度需在 3–32 位之间' }
+  if (signup && (username.length < 2 || username.length > 32)) {
+    return { field: 'u', message: '用户名长度需在 2–32 位之间' }
   }
   if (!password.trim()) return { field: 'p', message: '请输入密码' }
   const data = { username, password }

@@ -144,7 +144,7 @@ async function refreshPage() {
 const searchOpen = ref(false)
 watch(() => route.path, (path, previous) => {
   if (!route.meta.requiresAdmin) return
-  document.title = route.meta.title + ' · 智能导诊'
+  document.title = route.meta.title + ' · 医向导'
   searchOpen.value = false
   if (previous) window.scrollTo(0, 0)
 }, { immediate: true })

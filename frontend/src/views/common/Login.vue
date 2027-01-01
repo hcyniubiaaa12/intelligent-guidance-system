@@ -5,8 +5,11 @@
     <div class="gate-content">
       <div class="gate-photo" aria-hidden="true">
         <div class="identity">
-          <b>智能<span>导诊</span></b
-          ><small>CARE GUIDE</small>
+          <span class="identity-mark"><BrandMark /></span>
+          <span class="identity-word">
+            <b>医<span>向导</span></b
+            ><small>CARE GUIDE</small>
+          </span>
         </div>
         <div class="gate-caption"><i></i> 从导诊到挂号<br /><b>再到诊室门口</b></div>
       </div>
@@ -15,17 +18,15 @@
           <Icon name="X" size="22" />
         </button>
         <form :aria-busy="loading" novalidate @input="clearError" @submit.prevent="submit">
-          <div class="gate-kicker">{{ signup ? '患者注册' : '账号登录' }}</div>
-          <h1 id="gate-heading" ref="heading" tabindex="-1" autofocus>{{ signup ? '注册患者账号' : '登录智能导诊' }}</h1>
+          <h1 id="gate-heading" ref="heading" tabindex="-1" autofocus>{{ signup ? '注册账号' : '登录医向导' }}</h1>
           <p v-if="summary" class="gate-lead">将为您保留所选的「{{ summary }}」</p>
-          <p v-else class="gate-lead">{{ signup ? '注册后可直接进入导诊对话。' : '患者和管理员都可以使用账号登录。' }}</p>
           <div class="p-login__field">
             <label for="u">用户名</label>
             <div class="gate-field">
               <Icon name="UserRound" size="18" />
               <input id="u" v-model="form.username" class="p-login__input" name="username" autocomplete="username"
                 autocapitalize="none" :spellcheck="false" enterkeyhint="next" :aria-invalid="invalid === 'u'" :aria-describedby="invalid === 'u' ? 'login-error' : null" required
-                :placeholder="signup ? '3–32 个字符' : '请输入用户名'" :disabled="loading"
+                :placeholder="signup ? '2–32 个字符' : '请输入用户名'" :disabled="loading"
                 @keydown.enter="focusPassword"/>
             </div>
             <p v-if="invalid === 'u'" id="login-error" class="gate-error" role="alert">{{ error }}</p>
@@ -76,7 +77,7 @@
           </button>
           <p class="gate-switch">
             {{ signup ? '已有账号？' : '第一次使用？' }}
-            <button type="button" :disabled="loading" @click="switchMode">{{ signup ? '返回登录' : '注册患者账号' }}</button>
+            <button type="button" :disabled="loading" @click="switchMode">{{ signup ? '返回登录' : '注册账号' }}</button>
           </p>
         </form>
         <small class="gate-note"><Icon name="ShieldCheck" size="15" />请在个人设备上使用，完成后退出登录</small>
@@ -93,6 +94,7 @@ import { loginRequest } from '../../utils/loginForm'
 import { Icon } from '../../components/patient/visit/Icon'
 import PatientBirthInput from '../../components/patient/PatientBirthInput.vue'
 import PatientSelect from '../../components/patient/PatientSelect.vue'
+import BrandMark from './BrandMark.vue'
 
 defineProps({ summary: String })
 const emit = defineEmits(['close', 'authenticated'])
@@ -323,19 +325,15 @@ async function submit() {
 .cancel-gate:hover {
   background: var(--paper);
 }
-.gate-kicker {
-  font-size: 13px;
-  font-weight: 490;
-  color: var(--bronze);
-  letter-spacing: 0.2em;
-  margin-bottom: 14px;
-}
 .p-login h1:focus { outline: none; }
 h1 {
   font-weight: 540;
   letter-spacing: 0.04em;
   font-size: clamp(24px, 3.35vw, 32px);
   line-height: 1.35;
+}
+h1 + .p-login__field {
+  margin-top: 26px;
 }
 .gate-lead {
   font-size: 15px;
@@ -377,6 +375,12 @@ label {
   border: none;
   color: var(--navy);
   font-size: 16px;
+}
+.gate-field input::-ms-reveal,
+.gate-field input::-ms-clear {
+  display: none;
+  width: 0;
+  height: 0;
 }
 .gate-field button {
   display: grid;
@@ -448,7 +452,7 @@ label {
   inset: auto 14px 23px;
   text-align: center;
 }
-.gate-kicker, .gate-lead, .gate-field { overflow-wrap: anywhere; }
+.gate-lead, .gate-field { overflow-wrap: anywhere; }
 .gate-panel { min-width: 0; }
 .p-login__optional {
   display: flex;
@@ -502,8 +506,8 @@ label {
   .gate-panel {
     padding: 32px clamp(21px, 7.8vw, 43px) 60px;
   }
-  .gate-kicker {
-    margin-bottom: 9px;
+  h1 + .p-login__field {
+    margin-top: 20px;
   }
   .gate-lead {
     margin: 8px 0 20px;

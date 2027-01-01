@@ -81,6 +81,28 @@ class PatientRequestValidationTest {
                         """.formatted("名".repeat(65))), "昵称不能超过 64 个字符");
     }
 
+    @Test
+    void singleCharUsernameIsRejectedBeforeInsert() throws Exception {
+        invalid(post("/api/auth/register").contentType(APPLICATION_JSON)
+                .content("""
+                        {"username":"a","password":"example"}
+                        """), "用户名长度需在 2-32 位之间");
+    }
+
+    @Test
+    void twoCharUsernamePassesValidation() throws Exception {
+        AuthService localAuth = mock(AuthService.class);
+        MockMvc localMvc = MockMvcBuilders.standaloneSetup(new AuthController(localAuth))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+        localMvc.perform(post("/api/auth/register").contentType(APPLICATION_JSON)
+                        .content("""
+                                {"username":"陈增","password":"example"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+    }
+
     private void invalid(MockHttpServletRequestBuilder request, String message) throws Exception {
         mvc.perform(request)
                 .andExpect(status().isOk())

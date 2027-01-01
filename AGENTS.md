@@ -1,4 +1,4 @@
-# AGENTS.md —— 智能导诊系统 全局规范
+# AGENTS.md —— 医向导（智能导诊系统）全局规范
 
 ## 0. 规范文档路由
 
@@ -13,7 +13,7 @@ frontend/
 ├── src/
 │   ├── views/patient/   # 患者端（手写 CSS，个人资料按需使用 Animate UI Vue 滚动数字）
 │   ├── views/admin/     # 桌面管理端（Element Plus + Animate UI Vue）
-│   ├── views/common/    # 双端共用：登录/注册弹窗
+│   ├── views/common/    # 双端共用：登录/注册弹窗、四瓣花品牌标识（BrandMark）
 │   ├── api/             # HTTP 统一封装
 │   ├── stores/          # Pinia：登录态、会话状态
 │   ├── utils/           # SSE 客户端、纯规则模块（人体图/请求体/代挂对账等）
@@ -68,14 +68,14 @@ MySQL（事实）、PostgreSQL + pgvector（语义）、Elasticsearch（全文�
 
 ## 5. 开发前置（开工前必读）
 
-- 动代码前先按改动范围读《总体架构与链路设计.md》、对应 `docs/architecture/` 分册与 `.claude/rules/` 规范。
+- 动代码前先按改动范围读《总体架构与链路设计.md》与 `.claude/rules/` 规范。
 
 ## 6. 功能完成后的校验与关键安全边界
 
 - **自动化硬闸与回归**：
   - 前端变更执行[工程脚本](frontend/package.json)中的 `check` 和 `build`。提交钩子的启用方式见 [Git hooks](.githooks/README.md)。
   - 后端：运行全量单测 `mvn -o -f backend/pom.xml -B test "-Dstdout.encoding=UTF-8"`（含 `EnumConventionTest`、`SchemaContractTest`、`AgentPromptLayoutTest` 等离线契约测试），并实测链路真实接口。
-- **手检与同步**：chunk 改动须同步 MySQL / pgvector / ES 三处与写时/删除补偿；涉及链路对齐点、参数、边界时同步更新《总体架构与链路设计.md》及对应 `docs/architecture/` 分册，并复核 `.claude/rules/` 与本文件是否过时。
+- **手检与同步**：chunk 改动须同步 MySQL / pgvector / ES 三处与写时/删除补偿；涉及链路对齐点、边界时同步更新《总体架构与链路设计.md》，并复核 `.claude/rules/` 与本文件是否过时。
 - **链路 A（agent 循环与代挂写工具）**：
   - Agent 与旧链路在取回归档、写发言或领取断点前共用 `ActiveTurnRegistry` 做进程内互斥。被拒绝的请求不写消息、不发轮次完成事件。进入 Agent 循环后才允许暂停。
   - `register_dept` 五层防线：① 同一事务先锁本人会话再查最新卡，关会话与写记录原子提交；② CAS=0 经 `LOCK IN SHARE MODE` 当前读区分幂等与手动抢占（绝不覆盖）；③ `committedBooking` 置位后撤写工具、禁重试/降级、豁免零检索出口闸、终答失败走确定性文案（必含原卡硬警报、禁弹 `error`）；④ 写前预检 `agent.write-tool-min-remaining-ms`（默认 `2000ms`），轨迹失败不回滚挂号；⑤ 前端 SSE 断连静默对账并原地只读收尾。

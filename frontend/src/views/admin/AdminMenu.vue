@@ -1,6 +1,19 @@
 <template>
   <DropdownMenuRoot :modal="false">
-    <DropdownMenuTrigger ref="trigger" v-bind="$attrs" type="button">
+    <DropdownMenuTrigger v-if="ripple" ref="trigger" as-child>
+      <RippleButton
+        v-bind="$attrs"
+        type="button"
+        :tap-scale="0.97"
+        @pointerdown="rememberTrigger"
+        @focus="rememberTrigger"
+        @click="rememberTrigger"
+      >
+        <slot />
+        <RippleButtonRipples color="rgba(255, 255, 255, 0.24)" />
+      </RippleButton>
+    </DropdownMenuTrigger>
+    <DropdownMenuTrigger v-else ref="trigger" v-bind="$attrs" type="button">
       <slot />
     </DropdownMenuTrigger>
     <DropdownMenuPortal>
@@ -25,19 +38,26 @@ import { ref } from 'vue'
 import {
   DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem
 } from '@animate-ui/vue/primitives/reka-ui/dropdown-menu'
+import { RippleButton, RippleButtonRipples } from '@animate-ui/vue/primitives/buttons/ripple'
 import AdminIcon from './AdminIcon'
 
 defineOptions({ inheritAttrs: false })
 defineProps({
   items: { type: Array, required: true },
   side: { type: String, default: 'bottom' },
-  align: { type: String, default: 'end' }
+  align: { type: String, default: 'end' },
+  ripple: Boolean
 })
 const emit = defineEmits(['select'])
 const trigger = ref(null)
+let triggerEl = null
+function rememberTrigger(event) {
+  if (event.currentTarget instanceof HTMLElement) triggerEl = event.currentTarget
+}
 function select(key) {
   // 弹窗需要记录可返回的焦点，菜单项会随退场动画卸载。
-  trigger.value?.$el.focus({ preventScroll: true })
+  const el = triggerEl ?? (typeof trigger.value?.$el?.focus === 'function' ? trigger.value.$el : null)
+  el?.focus({ preventScroll: true })
   emit('select', key)
 }
 </script>
