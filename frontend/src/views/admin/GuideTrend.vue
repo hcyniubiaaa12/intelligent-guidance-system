@@ -17,16 +17,12 @@
       ><span>{{ formatCount((n - 1) * step) }}</span></div>
       <el-tooltip v-for="bar in bars" :key="bar.date" placement="top" :show-after="100" :content="bar.tip">
         <div class="trend__column" tabindex="0" role="img" :aria-label="bar.tip">
-          <strong v-if="!dense && bar.total" class="trend__total" :style="{ bottom: bar.height + '%' }">
+          <strong v-if="bar.isPeak" class="trend__total" :style="{ bottom: bar.height + '%' }">
             {{ formatCount(bar.total) }}
           </strong>
           <div class="trend__stack" :style="{ height: bar.height + '%' }">
-            <span class="trend__unregistered" :style="{ flexGrow: bar.unregistered }">
-              <template v-if="bar.showUnregistered">{{ bar.unregistered }}</template>
-            </span>
-            <span class="trend__registered" :style="{ flexGrow: bar.registered }">
-              <template v-if="bar.showRegistered">{{ bar.registered }}</template>
-            </span>
+            <span class="trend__unregistered" :style="{ flexGrow: bar.unregistered }" />
+            <span class="trend__registered" :style="{ flexGrow: bar.registered }" />
           </div>
           <span v-if="bar.caption" class="trend__date">{{ bar.caption }}</span>
         </div>
@@ -41,6 +37,14 @@ import { computed } from 'vue'
 const props = defineProps({ trend: { type: Array, required: true }, days: Number })
 const totalOf = d => (d.registered ?? 0) + (d.unregistered ?? 0)
 const peak = computed(() => Math.max(0, ...props.trend.map(totalOf)))
+const peakIndex = computed(() => {
+  if (!peak.value) return -1
+  let idx = -1
+  props.trend.forEach((day, i) => {
+    if (totalOf(day) === peak.value) idx = i
+  })
+  return idx
+})
 const dense = computed(() => props.trend.length > 7)
 // 五个等距刻度。总量为个位数时也只显示整数，顶部留出总数的行高。
 const step = computed(() => {
@@ -65,9 +69,8 @@ const bars = computed(() => {
     const caption = !dense.value || i % interval === Math.floor(interval / 2) ? date.slice(5).replace('-', '/') : ''
     return {
       date, caption, total, registered, unregistered,
+      isPeak: i === peakIndex.value && total > 0,
       height: total * scale,
-      showRegistered: !dense.value && registered < 10000 && registered * scale > 11,
-      showUnregistered: !dense.value && unregistered < 10000 && unregistered * scale > 11,
       tip: `${date} ${day.label || ''}　共 ${total} 次，已挂号 ${registered} 次，仅咨询 ${unregistered} 次，转化率 ${rate}`
     }
   })

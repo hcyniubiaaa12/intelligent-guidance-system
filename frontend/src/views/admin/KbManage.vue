@@ -4,7 +4,7 @@
       <div class="a-query__field">
         <label for="doc-dept">所属科室</label>
         <el-select id="doc-dept" v-model="filters.deptId" filterable clearable placeholder="全部科室" @change="searchDocs">
-          <el-option v-for="d in depts" :key="d.id" :label="d.name" :value="d.id" />
+          <el-option v-for="d in enabledDepts" :key="d.id" :label="d.name" :value="d.id" />
         </el-select>
       </div>
       <div class="a-query__field">
@@ -79,13 +79,13 @@
       </el-table-column>
     </el-table>
     <Pager :page="docPage" @go="loadDocs" />
-    <KbUpload ref="upload" :depts="depts" :dept-id="query.deptId" @uploaded="showUploaded" />
+    <KbUpload ref="upload" :depts="enabledDepts" :dept-id="query.deptId" @uploaded="showUploaded" />
     <KbChunks ref="chunks" />
   </ListPanel>
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from '../../plugins/adminElements'
 import { Button } from '@animate-ui/vue/primitives/buttons/button'
@@ -108,6 +108,7 @@ const upload = ref(null)
 const chunks = ref(null)
 const busy = reactive(new Set())
 const depts = ref([])
+const enabledDepts = computed(() => depts.value.filter(d => d.enabled))
 const docs = ref([])
 const { docPage, query } = useListState({
   docPage: { current: 1, size: 10, total: 0 },

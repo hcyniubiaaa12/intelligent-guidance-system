@@ -1,5 +1,5 @@
 <template>
-  <div v-if="hasTable && mode === 'table'" class="kb-chunk__blocks">
+  <div v-if="hasTable" class="kb-chunk__blocks">
     <template v-for="(blk, bi) in blocks" :key="bi">
       <div v-if="blk.type === 'table'" class="kb-mdtable-wrap">
         <table class="kb-mdtable">
@@ -25,8 +25,7 @@
 defineProps({
   content: { type: String, default: '' },
   blocks: { type: Array, default: () => [] },
-  hasTable: { type: Boolean, default: false },
-  mode: { type: String, default: 'table' }
+  hasTable: { type: Boolean, default: false }
 })
 </script>
 

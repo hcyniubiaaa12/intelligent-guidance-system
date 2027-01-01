@@ -50,25 +50,17 @@
       </div>
       <div v-if="!overview.topDepts?.length" class="a-empty">近 {{ days }} 天暂无记录</div>
       <div v-else class="departments__list">
-        <el-tooltip
+        <div
           v-for="dept in overview.topDepts"
           :key="dept.deptId"
-          placement="top"
-          :show-after="300"
-          :content="deptInfo(dept)"
+          class="departments__row"
         >
-          <router-link
-            :to="{ path: '/admin/kb', query: { deptId: dept.deptId } }"
-            class="departments__row"
-            :aria-label="deptInfo(dept) + '，查看科室文档'"
-          >
-            <span class="departments__name" :class="{ 'a-warning': dept.chunkCount != null && dept.chunkCount < 5 }">{{ dept.name }}</span>
-            <span class="departments__track">
-              <span class="departments__bar" :style="{ width: dept.count / maxCount * 100 + '%' }" />
-            </span>
-            <span class="departments__count">{{ dept.count.toLocaleString() }} · {{ dept.pct }}%</span>
-          </router-link>
-        </el-tooltip>
+          <span class="departments__name" :title="dept.name">{{ dept.name }}</span>
+          <span class="departments__track">
+            <span class="departments__bar" :style="{ width: dept.count / maxCount * 100 + '%' }" />
+          </span>
+          <span class="departments__count">{{ dept.count.toLocaleString() }}</span>
+        </div>
       </div>
     </section>
   </div>
@@ -108,11 +100,6 @@ const metrics = computed(() => (props.overview.kpis || []).map((k, i) => {
 function act(k) {
   if (k.link) router.push(k.link)
   else if (k.jump) emit('blind')
-}
-function deptInfo(dept) {
-  const slices = dept.chunkCount == null ? '—' : dept.chunkCount + ' 片'
-  const suggestion = dept.chunkCount != null && dept.chunkCount < 5 ? '，建议补充文档' : ''
-  return `${dept.name} · 推荐 ${dept.count} 次 · 占比 ${dept.pct}% · 知识库 ${slices}${suggestion}`
 }
 </script>
 
@@ -164,18 +151,14 @@ function deptInfo(dept) {
 .departments__list { display: grid; gap: 4px; }
 .departments__row {
   display: grid;
-  grid-template-columns: minmax(6em, 28%) 1fr minmax(106px, auto);
+  grid-template-columns: minmax(6em, 28%) 1fr minmax(40px, auto);
   align-items: center;
   gap: 12px;
   min-height: 31px;
-  margin: 0 -6px;
-  padding: 0 6px;
+  padding: 0 2px;
   font-size: var(--a-text-size);
   color: var(--ink);
-  text-decoration: none;
-  border-radius: var(--r-sm);
 }
-.departments__row:hover { background: var(--wash-accent); color: var(--blue); }
 .departments__name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .departments__track { background: #e8edf4; height: 11px; border-radius: 6px; overflow: hidden; }
 .departments__bar { display: block; height: 100%; background: var(--accent); border-radius: 6px; transition: width .32s ease; }

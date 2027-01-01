@@ -11,9 +11,9 @@
       <el-form-item label="所属科室" required>
         <el-select v-model="uploadForm.deptId" placeholder="选择科室" filterable>
           <el-option
-            v-for="d in depts"
+            v-for="d in enabledDepts"
             :key="d.id"
-            :label="d.enabled ? d.name : d.name + '（已停用）'"
+            :label="d.name"
             :value="d.id"
           />
         </el-select>
@@ -73,6 +73,7 @@ import AdminIcon from './AdminIcon'
 
 const props = defineProps({ depts: Array, deptId: String })
 const emit = defineEmits(['uploaded'])
+const enabledDepts = computed(() => (props.depts || []).filter(d => d.enabled))
 const visible = ref(false)
 const uploading = ref(false)
 const uploadRef = ref(null)
@@ -82,7 +83,8 @@ const ACCEPT = '.pdf,.docx,.png,.txt,.md,.html'
 const MAX_BYTES = 50 * 1024 * 1024
 
 function open() {
-  uploadForm.deptId = props.deptId || props.depts.find(d => d.enabled)?.id || ''
+  const matched = enabledDepts.value.find(d => d.id === props.deptId)
+  uploadForm.deptId = (matched || enabledDepts.value[0])?.id || ''
   uploadForm.title = ''
   removeUploadFile()
   visible.value = true

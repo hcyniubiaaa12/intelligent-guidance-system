@@ -1,25 +1,38 @@
 <template>
   <aside class="a-side" :class="{ 'a-side--collapsed': collapsed }">
     <div class="a-brand">
-      <router-link to="/admin/dashboard" aria-label="智能导诊系统首页">
-        <span class="a-brand__symbol"><AdminIcon :icon="Activity" :size="24" /></span>
-        <span v-if="!collapsed">智能导诊系统</span>
+      <router-link to="/admin/dashboard" aria-label="医向导首页">
+        <span class="a-brand__symbol"><BrandMark class="a-brand__logo" /></span>
+        <span v-if="!collapsed">医向导</span>
       </router-link>
     </div>
     <nav class="a-nav" aria-label="管理菜单">
       <router-link
         v-for="item in primary"
         :key="item.path"
-        class="a-nav__item"
+        v-slot="{ href, navigate, isActive }"
         :to="item.path"
-        :aria-label="item.title"
-        :title="collapsed ? item.title : undefined"
+        custom
       >
-        <AdminIcon :icon="item.icon" :size="20" />
-        <span v-if="!collapsed">{{ item.title }}</span>
+        <RippleButton as-child :tap-scale="0.97">
+          <a
+            :href="href"
+            class="a-nav__item"
+            :class="{ 'router-link-active': isActive }"
+            :aria-current="route.path === item.path ? 'page' : undefined"
+            :aria-label="item.title"
+            :title="collapsed ? item.title : undefined"
+            @click="navigate"
+          >
+            <AdminIcon :icon="item.icon" :size="20" />
+            <span v-if="!collapsed">{{ item.title }}</span>
+            <RippleButtonRipples color="rgba(255, 255, 255, 0.24)" />
+          </a>
+        </RippleButton>
       </router-link>
       <AdminMenu
         v-if="collapsed"
+        ripple
         class="a-nav__item"
         :class="{ 'is-selected': inSettings }"
         title="系统配置"
@@ -32,17 +45,39 @@
         <AdminIcon :icon="Settings" :size="20" />
       </AdminMenu>
       <CollapsibleRoot v-else v-model:open="expanded">
-        <CollapsibleTrigger class="a-nav__item a-nav__toggle" :class="{ 'in-settings': inSettings }">
-          <AdminIcon :icon="Settings" :size="20" />系统配置
-          <AdminIcon class="a-nav__arrow" :icon="ChevronDown" :size="16" />
+        <CollapsibleTrigger as-child>
+          <RippleButton
+            type="button"
+            :tap-scale="0.97"
+            class="a-nav__item a-nav__toggle"
+            :class="{ 'in-settings': inSettings }"
+          >
+            <AdminIcon :icon="Settings" :size="20" />系统配置
+            <AdminIcon class="a-nav__arrow" :icon="ChevronDown" :size="16" />
+            <RippleButtonRipples color="rgba(255, 255, 255, 0.24)" />
+          </RippleButton>
         </CollapsibleTrigger>
         <CollapsibleContent>
           <router-link
             v-for="item in settings"
             :key="item.path"
-            class="a-nav__item a-nav__sub"
+            v-slot="{ href, navigate, isActive }"
             :to="item.path"
-          >{{ item.title }}</router-link>
+            custom
+          >
+            <RippleButton as-child :tap-scale="0.97">
+              <a
+                :href="href"
+                class="a-nav__item a-nav__sub"
+                :class="{ 'router-link-active': isActive }"
+                :aria-current="route.path === item.path ? 'page' : undefined"
+                @click="navigate"
+              >
+                {{ item.title }}
+                <RippleButtonRipples color="rgba(255, 255, 255, 0.24)" />
+              </a>
+            </RippleButton>
+          </router-link>
         </CollapsibleContent>
       </CollapsibleRoot>
     </nav>
@@ -52,8 +87,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Activity, ChevronDown, Settings } from 'lucide'
+import { ChevronDown, Settings } from 'lucide'
+import { RippleButton, RippleButtonRipples } from '@animate-ui/vue/primitives/buttons/ripple'
 import { CollapsibleRoot, CollapsibleContent, CollapsibleTrigger } from '@animate-ui/vue/primitives/reka-ui/collapsible'
+import BrandMark from '../common/BrandMark.vue'
 import AdminIcon from './AdminIcon'
 import AdminMenu from './AdminMenu.vue'
 
@@ -113,8 +150,14 @@ watch(() => [route.path, props.collapsed], () => {
   place-items: center;
   width: 34px;
   height: 34px;
-  background: var(--accent);
-  border-radius: 7px;
+  padding: 3px;
+  background: #f6f8fc;
+  border-radius: 8px;
+  flex: none;
+}
+.a-brand__logo {
+  width: 100%;
+  height: 100%;
 }
 .a-side--collapsed .a-brand { padding: 0; justify-content: center; }
 .a-nav { padding: 12px 10px; }
