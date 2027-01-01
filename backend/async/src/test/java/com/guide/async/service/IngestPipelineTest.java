@@ -263,12 +263,30 @@ class IngestPipelineTest {
     void pollingRespectsInterval() {
         IngestTask running = task(IngestStage.PARSE, IngestStatus.RUNNING);
         running.setExternalJobId(JOB_ID);
+        running.setDone(0);
         running.setUpdatedAt(LocalDateTime.now());
         stubScan(List.of(running));
 
         pipeline.pollRunning();
 
         verify(docIngestService, never()).pollParse(anyString());
+    }
+
+    @Test
+    @DisplayName("首轮轮询不受提交刷新 updated_at 影响：done 为 null 时立即查外部进度")
+    void firstPollAfterSubmitIsNotThrottledBySubmissionTimestamp() {
+        IngestTask running = task(IngestStage.PARSE, IngestStatus.RUNNING);
+        running.setExternalJobId(JOB_ID);
+        running.setDone(null);
+        running.setUpdatedAt(LocalDateTime.now());
+        stubScan(List.of(running));
+        when(docIngestService.pollParse(JOB_ID)).thenReturn(
+                new DocParseModel.ParseStatus(DocParseModel.ParseState.RUNNING, 15, "processing"));
+
+        pipeline.pollRunning();
+
+        verify(docIngestService).pollParse(JOB_ID);
+        verify(taskService).updateParseProgress(RUN, 15);
     }
 
     @Test

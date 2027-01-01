@@ -196,8 +196,11 @@ public class IngestPipeline {
         return updated != null && updated.isBefore(IngestTaskService.staleBefore(timeoutMinutes));
     }
 
-    /** 按配置的轮询间隔节流：一次扫描不应把同一任务连问多遍（updated_at 就是上次问的时间） */
+    /** 按配置的轮询间隔节流：尚未轮询过外部进度（done 为 null）时立即放行首轮查询，此后按 updated_at 节流 */
     private boolean isTooSoon(IngestTask task, int intervalSeconds) {
+        if (task.getDone() == null) {
+            return false;
+        }
         LocalDateTime last = task.getUpdatedAt();
         return last != null && last.isAfter(LocalDateTime.now().minusSeconds(Math.max(1, intervalSeconds)));
     }
