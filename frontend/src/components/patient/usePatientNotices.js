@@ -23,6 +23,7 @@ export function providePatientNotices(owner, openTarget) {
   let sequence = 0
   let latestDesktop = 0
   let previousCandidates = null
+  let scheduleCandidateCheck = () => {}
 
   function refreshPermission() {
     const current = desktopPermission()
@@ -88,11 +89,11 @@ export function providePatientNotices(owner, openTarget) {
     clearKind('candidate')
   }
 
-  function notify(kind, summary = '', sessionId = '') {
+  function notify(kind, summary = '', sessionId = '', target = null) {
     if (!owner.value) return
     // 首屏缓存只用于外观。等待本人设置确认后再决定是否提醒，授权测试仍可主动触发。
     if (kind !== 'test' && !settings.ready) {
-      if (!settings.syncError) deferred.set(kind, { summary, sessionId })
+      if (!settings.syncError) deferred.set(kind, { summary, sessionId, target })
       return
     }
     const state = settings.state
@@ -101,7 +102,7 @@ export function providePatientNotices(owner, openTarget) {
     if (plan.companionTip) settings.addCompanionCard(sessionId, kind, summary || plan.companionTip)
     if (plan.sound) playNotifySound(state.notifySound)
     if (!plan.inApp && !plan.desktop) return
-    const message = { id: ++sequence, kind: plan.kind, source: kind, sessionId }
+    const message = { id: ++sequence, kind: plan.kind, source: kind, sessionId, target }
     // 每类只保留最新提醒，旧回执不能覆盖新提醒或在切换账号后重新弹出。
     clearKind(message.kind)
     function showInApp() {
@@ -159,7 +160,7 @@ export function providePatientNotices(owner, openTarget) {
   watch(() => [settings.ready, settings.syncError], ([ready, error]) => {
     if (error) deferred.clear()
     if (!ready) return
-    for (const [kind, { summary, sessionId }] of deferred) notify(kind, summary, sessionId)
+    for (const [kind, { summary, sessionId, target }] of deferred) notify(kind, summary, sessionId, target)
     deferred.clear()
   })
 
@@ -183,6 +184,11 @@ export function providePatientNotices(owner, openTarget) {
     if (!username) return
     const controller = new AbortController()
     let reading = false
+    let followUpTimers = []
+    function clearFollowUp() {
+      for (const id of followUpTimers) window.clearTimeout(id)
+      followUpTimers = []
+    }
     async function checkCandidates() {
       if (reading || controller.signal.aborted) return
       if (document.hidden && !(permission.value === 'granted' && settings.state.notifyProfileCandidate === 'push')) return
@@ -193,7 +199,10 @@ export function providePatientNotices(owner, openTarget) {
         if (controller.signal.aborted || !Array.isArray(ids) || owner.value !== username) return
         // 轮询期间患者可能已在档案页查看或处理了这些项，迟到的快照不能覆盖已读状态。
         if (baseline !== previousCandidates) return
-        if (baseline && ids.some(id => !baseline.has(id))) notify('candidate')
+        if (baseline && ids.some(id => !baseline.has(id))) {
+          clearFollowUp()
+          notify('candidate')
+        }
         if (!ids.length && baseline?.size) clearKind('candidate')
         previousCandidates = new Set(ids)
       } catch {
@@ -202,14 +211,30 @@ export function providePatientNotices(owner, openTarget) {
         reading = false
       }
     }
+    function onVisibilityChange() {
+      if (!document.hidden) void checkCandidates()
+    }
+    // 对话结束后后端异步抽取候选，短间隔补查可更快提醒，命中新增或清理时立即取消后续重试。
+    scheduleCandidateCheck = () => {
+      clearFollowUp()
+      for (const delay of [3000, 8000, 15000]) {
+        followUpTimers.push(window.setTimeout(() => {
+          void checkCandidates()
+        }, delay))
+      }
+    }
     void checkCandidates()
     const timer = window.setInterval(checkCandidates, 60000)
     window.addEventListener('focus', checkCandidates)
+    document.addEventListener('visibilitychange', onVisibilityChange)
     cleanup(() => {
       controller.abort()
+      clearFollowUp()
+      scheduleCandidateCheck = () => {}
       previousCandidates = null
       window.clearInterval(timer)
       window.removeEventListener('focus', checkCandidates)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     })
   }, { immediate: true })
 
@@ -219,6 +244,6 @@ export function providePatientNotices(owner, openTarget) {
     clear()
     window.removeEventListener('focus', refreshPermission)
   })
-  provide(noticesKey, { permission, receipt, requestPermission, notify, candidatesSeen })
+  provide(noticesKey, { permission, receipt, requestPermission, notify, candidatesSeen, scheduleCandidateCheck: () => scheduleCandidateCheck() })
   return { messages, dismiss, expire }
 }

@@ -26,7 +26,7 @@
       <div class="s-row" :class="{ 'is-dimmed': isDimmed('turnDoneNotify') }">
         <div class="s-meta">
           <h3>轮次完成通知</h3>
-          <p>控制回复完成时的弹窗和提示音。关闭后也会停止伙伴的回复提醒。</p>
+          <p>助手回完话时的提醒总开关。关闭后，追问、代挂和伙伴也不会提醒。</p>
         </div>
         <div class="s-control">
           <SettingsDropdown
@@ -38,10 +38,11 @@
         </div>
       </div>
 
-      <div class="s-row" :class="{ 'is-dimmed': isDimmed('notifyBookingConfirm') }">
+      <div class="s-row" :class="{ 'is-dimmed': isDimmed('notifyBookingConfirm'), 'is-paused': turnOff }">
         <div class="s-meta">
           <h3>启用代挂确认通知</h3>
-          <p>对话代挂完成时，提醒您查看挂号结果</p>
+          <p v-if="turnOff">先开启上方的「轮次完成通知」后生效</p>
+          <p v-else>对话代挂完成时，提醒您查看挂号结果</p>
         </div>
         <div class="s-control">
           <button
@@ -55,10 +56,11 @@
         </div>
       </div>
 
-      <div class="s-row" :class="{ 'is-dimmed': isDimmed('notifyFollowup') }">
+      <div class="s-row" :class="{ 'is-dimmed': isDimmed('notifyFollowup'), 'is-paused': turnOff }">
         <div class="s-meta">
           <h3>启用追问提醒通知</h3>
-          <p>当导诊需要您补充症状细节或确认部位时显示提醒</p>
+          <p v-if="turnOff">先开启上方的「轮次完成通知」后生效</p>
+          <p v-else>当导诊需要您补充症状细节或确认部位时显示提醒</p>
         </div>
         <div class="s-control">
           <button
@@ -72,10 +74,10 @@
         </div>
       </div>
 
-      <div class="s-row" :class="{ 'is-dimmed': isDimmed('notifyCompanion') }">
+      <div class="s-row" :class="{ 'is-dimmed': isDimmed('notifyCompanion'), 'is-paused': turnOff }">
         <div class="s-meta">
           <h3>启用智能伙伴通知</h3>
-          <p v-if="settings.state.turnDoneNotify === 'off'">请先开启轮次完成通知</p>
+          <p v-if="turnOff">先开启上方的「轮次完成通知」后生效</p>
           <p v-else-if="!settings.state.companionVisible">显示智能伙伴后，可在角色旁查看进度和回复摘要</p>
           <p v-else>在悬浮伙伴旁显示问诊进度和回复摘要</p>
         </div>
@@ -172,6 +174,7 @@ const props = defineProps({
 
 const settings = useSettingsStore()
 const { permission, receipt, requestPermission, notify } = usePatientNotices()
+const turnOff = computed(() => settings.state.turnDoneNotify === 'off')
 const permissionHint = computed(() => ({
   granted: '已允许桌面通知。系统通知不显示问诊内容。',
   default: '桌面通知尚未授权，推送将改为站内提醒。',
@@ -227,6 +230,9 @@ function onSelectSound(kind) {
 }
 .s-row.is-dimmed {
   opacity: .32;
+}
+.s-row.is-paused {
+  opacity: .62;
 }
 .s-meta {
   min-width: 0;

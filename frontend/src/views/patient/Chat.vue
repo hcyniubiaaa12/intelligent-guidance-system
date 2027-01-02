@@ -430,7 +430,7 @@ function tour() {
 }
 const profileOpen = ref(false)
 const profileTab = ref('profile')
-const { notify, candidatesSeen } = usePatientNotices()
+const { notify, candidatesSeen, scheduleCandidateCheck } = usePatientNotices()
 const onboardingOpen = ref(false)
 const onboardingStep = ref(0)
 let preOnboardingSnapshot = null
@@ -925,11 +925,20 @@ async function fromCompanion({ sessionId, choice }) {
   send()
   return ''
 }
-async function openNotice({ kind, sessionId }) {
+async function openNotice({ kind, sessionId, target }) {
   if (user.isGuest || onboardingOpen.value || profileOpen.value || mapOpen.value) return false
   if (kind === 'candidate') openProfile('candidates')
-  else if (kind === 'visit') await rail.value?.showHistory('booked')
-  else if (sessionId) return !(await fromCompanion({ sessionId }))
+  else if (kind === 'visit') {
+    if (target?.deptId || target?.recordId) {
+      visit.state.hospital = {
+        booked: true,
+        recordId: target.recordId || '',
+        candidates: target.deptId ? [{ deptId: target.deptId, name: target.deptName || '' }] : []
+      }
+    } else {
+      await rail.value?.showHistory('booked')
+    }
+  } else if (sessionId) return !(await fromCompanion({ sessionId }))
   return true
 }
 defineExpose({ fromCompanion, openNotice })
@@ -1428,12 +1437,18 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
             if (turnBooking) {
               completion = {
                 kind: 'booking', summary: turnBooking.deptName || '可在「我的挂号」查看详情',
-                announcement: '已完成挂号' + (turnBooking.deptName ? ' · ' + turnBooking.deptName : '')
+                announcement: '已完成挂号' + (turnBooking.deptName ? ' · ' + turnBooking.deptName : ''),
+                target: {
+                  recordId: turnBooking.recordId || '',
+                  deptId: turnBooking.deptId || '',
+                  deptName: turnBooking.deptName || ''
+                }
               }
             } else if (!completion && bubble.content) {
               completion = { kind: 'reply', summary: bubble.content.slice(0, 40) }
             }
-            if (completion) notify(completion.kind, completion.summary, chat.sessionId)
+            if (completion) notify(completion.kind, completion.summary, chat.sessionId, completion.target || null)
+            scheduleCandidateCheck()
           }
           endTurn(completion?.announcement || (bubble.content ? `助手已回复：${bubble.content.slice(0, 40)}` : ''))
         },

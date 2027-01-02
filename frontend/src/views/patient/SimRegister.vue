@@ -329,7 +329,11 @@ async function submit() {
     }
     justModified.value = modify
     booked.value = result
-    notify('visit')
+    notify('visit', '', result.sessionId, {
+      recordId: recordId.value,
+      deptId: result.deptId,
+      deptName: result.deptName || selected.value.name || ''
+    })
     if (!modify) openSessionReplay()
   } catch (e) {
     if (current === requestId) {
