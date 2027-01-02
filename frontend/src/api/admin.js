@@ -113,6 +113,16 @@ export function getKbParentBlocks(docId, page, size) {
   return http.get(`/admin/kb/docs/${docId}/parent-blocks`, { params: { page, size } })
 }
 
+// 单个切块详情（当前子块 + 所属父块上下文 + 同父子块关系轨）
+export function getKbChunkDetail(docId, chunkId) {
+  return http.get(`/admin/kb/docs/${docId}/chunks/${chunkId}/detail`)
+}
+
+// 文档全篇切块统计（顶部统计条）
+export function getKbChunkStats(docId) {
+  return http.get(`/admin/kb/docs/${docId}/chunk-stats`)
+}
+
 // 读取文档派生的内嵌图片（带 JWT 取 Blob 供切片抽屉安全渲染）
 export function getKbDocImage(url) {
   const path = String(url || '').replace(/^\/api/, '')

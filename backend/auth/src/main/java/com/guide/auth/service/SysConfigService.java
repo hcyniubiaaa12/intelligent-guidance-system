@@ -39,8 +39,30 @@ public class SysConfigService {
     public static final String KEY_CHUNK_TARGET_LENGTH = "chunk.target.length";
     /** 切分：单切片上限（字符），超过它必走递归切 */
     public static final String KEY_CHUNK_MAX_LENGTH = "chunk.max.length";
+    /** 切分：递归子块尾部重叠长度（字符） */
+    public static final String KEY_CHUNK_RECURSIVE_OVERLAP_CHARS = "chunk.recursive.overlap_chars";
+    /** 切分：是否启用结构切块（标题分节与父块按小节聚合） */
+    public static final String KEY_CHUNK_STRUCTURE_ENABLED = "chunk.structure.enabled";
+    /** 切分：是否启用语义切块（句子词汇相似度断点） */
+    public static final String KEY_CHUNK_SEMANTIC_ENABLED = "chunk.semantic.enabled";
+    /** 切分：语义子块最小长度（字符） */
+    public static final String KEY_CHUNK_SEMANTIC_MIN_CHARS = "chunk.semantic.min_chars";
+    /** 切分：语义子块最大长度（字符） */
+    public static final String KEY_CHUNK_SEMANTIC_MAX_CHARS = "chunk.semantic.max_chars";
+    /** 切分：语义合并相似度阈值（0–1） */
+    public static final String KEY_CHUNK_SEMANTIC_SIMILARITY_THRESHOLD = "chunk.semantic.similarity_threshold";
+    /** 切分：父块语义最小长度（字符） */
+    public static final String KEY_CHUNK_PARENT_SEMANTIC_MIN_CHARS = "chunk.parent.semantic_min_chars";
+    /** 切分：父块语义最大长度（字符） */
+    public static final String KEY_CHUNK_PARENT_SEMANTIC_MAX_CHARS = "chunk.parent.semantic_max_chars";
+    /** 切分：父块递归裁切时的重叠长度（字符） */
+    public static final String KEY_CHUNK_PARENT_OVERLAP_CHARS = "chunk.parent.overlap_chars";
+    /** 切分：是否启用大模型智能切块 */
+    public static final String KEY_CHUNK_LLM_ENABLED = "chunk.llm.enabled";
     /** 切分：模型切触发长度（字符），无标题的连续文本达到它才值得花一次模型调用 */
     public static final String KEY_CHUNK_MODEL_MIN_LENGTH = "chunk.model.min.length";
+    /** 切分：单次送给智能切块模型的最大字符数 */
+    public static final String KEY_CHUNK_LLM_MAX_CHARS = "chunk.llm.max_chars";
     /** 父子块：同一小节内聚合父块的长度上限（字符） */
     public static final String KEY_KB_PARENT_MAX_LENGTH = "kb.parent.max_length";
     /** 入库轮询间隔（秒）：定时任务扫到 running 的解析任务后，隔多久去问一次外部服务 */
@@ -82,10 +104,21 @@ public class SysConfigService {
     public static final int DEFAULT_RETRIEVE_TOP_K = 10;
     public static final int DEFAULT_RETRIEVE_TOP_N = 5;
 
-    /** 切分参数的代码侧默认值（与 SplitParams 的常量同值，改一处即可） */
+    /** 切分参数的代码侧默认值（与 SplitParams / 参考项目默认口径同源） */
     public static final int DEFAULT_CHUNK_TARGET_LENGTH = 400;
     public static final int DEFAULT_CHUNK_MAX_LENGTH = 800;
+    public static final int DEFAULT_CHUNK_RECURSIVE_OVERLAP_CHARS = 120;
+    public static final boolean DEFAULT_CHUNK_STRUCTURE_ENABLED = true;
+    public static final boolean DEFAULT_CHUNK_SEMANTIC_ENABLED = true;
+    public static final int DEFAULT_CHUNK_SEMANTIC_MIN_CHARS = 240;
+    public static final int DEFAULT_CHUNK_SEMANTIC_MAX_CHARS = 700;
+    public static final double DEFAULT_CHUNK_SEMANTIC_SIMILARITY_THRESHOLD = 0.18;
+    public static final int DEFAULT_CHUNK_PARENT_SEMANTIC_MIN_CHARS = 480;
+    public static final int DEFAULT_CHUNK_PARENT_SEMANTIC_MAX_CHARS = 1600;
+    public static final int DEFAULT_CHUNK_PARENT_OVERLAP_CHARS = 180;
+    public static final boolean DEFAULT_CHUNK_LLM_ENABLED = true;
     public static final int DEFAULT_CHUNK_MODEL_MIN_LENGTH = 1200;
+    public static final int DEFAULT_CHUNK_LLM_MAX_CHARS = 3500;
     public static final int DEFAULT_KB_PARENT_MAX_LENGTH = 1400;
     /** 入库轮询的代码侧默认值 */
     public static final int DEFAULT_INGEST_POLL_INTERVAL_SECONDS = 3;

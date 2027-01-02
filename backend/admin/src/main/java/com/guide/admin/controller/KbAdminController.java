@@ -104,6 +104,19 @@ public class KbAdminController {
         return Result.ok(kbAdminService.parentBlocks(docId, page, size));
     }
 
+    /** 单个切块详情（当前子块 + 所属父块上下文 + 同父子块关系） */
+    @GetMapping("/docs/{docId}/chunks/{chunkId}/detail")
+    public Result<KbAdminDTO.ChunkDetailVO> chunkDetail(@PathVariable String docId,
+                                                        @PathVariable String chunkId) {
+        return Result.ok(kbAdminService.chunkDetail(docId, chunkId));
+    }
+
+    /** 文档全篇切块统计（顶部统计条） */
+    @GetMapping("/docs/{docId}/chunk-stats")
+    public Result<KbAdminDTO.ChunkStatsVO> chunkStats(@PathVariable String docId) {
+        return Result.ok(kbAdminService.chunkStats(docId));
+    }
+
     /** 重新处理（先删旧切片再重建，用 MinIO 里的原文件） */
     @PostMapping("/docs/{docId}/reprocess")
     public Result<KbAdminDTO.IngestVO> reprocess(@PathVariable String docId) {

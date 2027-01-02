@@ -94,18 +94,51 @@ public class SysConfigAdminService {
                     "1–1000", "窗口内观察词命中达此值 → 警告（观察词不禁言）", ParamGroup.SENSITIVE),
             new ParamSpec(SysConfigService.KEY_SENSITIVE_MUTE_MINUTES, "禁言时长（分钟）", ParamType.INT, 1, 1440, "60",
                     "1–1440", "到期自动解除，无需人工操作", ParamGroup.SENSITIVE),
+            new ParamSpec(SysConfigService.KEY_CHUNK_STRUCTURE_ENABLED, "启用结构分块", ParamType.BOOL, 0, 1,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_STRUCTURE_ENABLED),
+                    "", "开启后按标题划分小节边界，父块在小节内聚合；关闭后按父块窗口连续打包", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_CHUNK_SEMANTIC_ENABLED, "启用语义分块", ParamType.BOOL, 0, 1,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_SEMANTIC_ENABLED),
+                    "", "开启后按句间词汇重合度寻找主题断点，切完不补重叠", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_CHUNK_LLM_ENABLED, "启用大模型智能切块", ParamType.BOOL, 0, 1,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_LLM_ENABLED),
+                    "", "开启后无标题超长正文会先调用模型给出分段边界", ParamGroup.KB),
             new ParamSpec(SysConfigService.KEY_CHUNK_TARGET_LENGTH, "目标切片长度（字）", ParamType.INT, 50, 4000,
                     String.valueOf(SysConfigService.DEFAULT_CHUNK_TARGET_LENGTH),
                     "50–4000", "递归切尽量往它靠；也是产出校验的基准（下限为其 1/4）", ParamGroup.KB),
-            new ParamSpec(SysConfigService.KEY_CHUNK_MAX_LENGTH, "单切片上限（字）", ParamType.INT, 100, 8000,
+            new ParamSpec(SysConfigService.KEY_CHUNK_MAX_LENGTH, "递归子块最大长度（字）", ParamType.INT, 100, 8000,
                     String.valueOf(SysConfigService.DEFAULT_CHUNK_MAX_LENGTH),
                     "100–8000", "超过它必走递归切；须不小于目标长度", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_CHUNK_RECURSIVE_OVERLAP_CHARS, "递归子块重叠长度（字）", ParamType.INT, 0, 7999,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_RECURSIVE_OVERLAP_CHARS),
+                    "0–7999", "递归切分时相邻子块保留的尾部重叠字数；须小于递归子块最大长度", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_CHUNK_SEMANTIC_MIN_CHARS, "语义子块最小长度（字）", ParamType.INT, 80, 8000,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_SEMANTIC_MIN_CHARS),
+                    "80–8000", "语义分块触发与允许断句的最小字数；须不大于语义子块最大长度", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_CHUNK_SEMANTIC_MAX_CHARS, "语义子块最大长度（字）", ParamType.INT, 100, 8000,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_SEMANTIC_MAX_CHARS),
+                    "100–8000", "语义分块时单个子块的硬上限字数", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_CHUNK_SEMANTIC_SIMILARITY_THRESHOLD, "语义合并阈值", ParamType.DECIMAL, 0, 1,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_SEMANTIC_SIMILARITY_THRESHOLD),
+                    "0–1", "当前块与下一句词汇重合度低于该值时断开语义块", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_CHUNK_PARENT_SEMANTIC_MIN_CHARS, "父块语义最小长度（字）", ParamType.INT, 120, 20000,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_PARENT_SEMANTIC_MIN_CHARS),
+                    "120–20000", "父块语义分块时的最小字数；须不大于父块语义最大长度", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_CHUNK_PARENT_SEMANTIC_MAX_CHARS, "父块语义最大长度（字）", ParamType.INT, 300, 20000,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_PARENT_SEMANTIC_MAX_CHARS),
+                    "300–20000", "父块语义分块时的最大字数", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_KB_PARENT_MAX_LENGTH, "父块最大长度（字）", ParamType.INT, 400, 20000,
+                    String.valueOf(SysConfigService.DEFAULT_KB_PARENT_MAX_LENGTH),
+                    "400–20000", "聚合父块的最大字数，超过则拆分为多个父块窗口", ParamGroup.KB),
+            new ParamSpec(SysConfigService.KEY_CHUNK_PARENT_OVERLAP_CHARS, "父块重叠长度（字）", ParamType.INT, 0, 19999,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_PARENT_OVERLAP_CHARS),
+                    "0–19999", "超长正文父块递归切分时保留的重叠字数；须小于父块最大长度", ParamGroup.KB),
             new ParamSpec(SysConfigService.KEY_CHUNK_MODEL_MIN_LENGTH, "模型切触发长度（字）", ParamType.INT, 200, 20000,
                     String.valueOf(SysConfigService.DEFAULT_CHUNK_MODEL_MIN_LENGTH),
                     "200–20000", "无标题的连续文本达到它才调模型切；须不小于上限", ParamGroup.KB),
-            new ParamSpec(SysConfigService.KEY_KB_PARENT_MAX_LENGTH, "父块上限（字）", ParamType.INT, 400, 2000,
-                    String.valueOf(SysConfigService.DEFAULT_KB_PARENT_MAX_LENGTH),
-                    "400–2000", "同一小节内聚合父块的最大字数，超过则拆分为多个父块窗口", ParamGroup.KB));
+            new ParamSpec(SysConfigService.KEY_CHUNK_LLM_MAX_CHARS, "智能切块输入长度（字）", ParamType.INT, 300, 50000,
+                    String.valueOf(SysConfigService.DEFAULT_CHUNK_LLM_MAX_CHARS),
+                    "300–50000", "单次送给智能切块模型的最大字符数，超过先递归预拆", ParamGroup.KB));
 
     /** 校验通过、待写入的一项（校验阶段产出，写入阶段消费） */
     private record Resolved(ParamSpec spec, String value) {
@@ -204,25 +237,66 @@ public class SysConfigAdminService {
      * <p>同样只在本次提交涉及这三个键时才校验。
      */
     private void checkChunkLengths(List<Resolved> resolved) {
-        // 只认切分那三个键，**不能按分组判**：分组里还装着术语审核开关，
-        // 按分组判会让"只改审核开关"也去读三个切分值做校验（无害但语义是错的，日后加键时会出事）
-        boolean touched = resolved.stream().anyMatch(item ->
+        boolean touchedCore = resolved.stream().anyMatch(item ->
                 SysConfigService.KEY_CHUNK_TARGET_LENGTH.equals(item.spec().key())
                         || SysConfigService.KEY_CHUNK_MAX_LENGTH.equals(item.spec().key())
                         || SysConfigService.KEY_CHUNK_MODEL_MIN_LENGTH.equals(item.spec().key()));
-        if (!touched) {
-            return;
+        if (touchedCore) {
+            int target = effectiveInt(resolved, SysConfigService.KEY_CHUNK_TARGET_LENGTH);
+            int max = effectiveInt(resolved, SysConfigService.KEY_CHUNK_MAX_LENGTH);
+            int modelMin = effectiveInt(resolved, SysConfigService.KEY_CHUNK_MODEL_MIN_LENGTH);
+            if (max < target) {
+                throw new BizException(ErrorCode.PARAM_INVALID.getCode(),
+                        "递归子块最大长度（" + max + "）不能小于目标切片长度（" + target + "）");
+            }
+            if (modelMin < max) {
+                throw new BizException(ErrorCode.PARAM_INVALID.getCode(),
+                        "模型切触发长度（" + modelMin + "）不能小于递归子块最大长度（" + max + "），否则模型切会给本该机械切掉的文本花钱");
+            }
         }
-        int target = effectiveInt(resolved, SysConfigService.KEY_CHUNK_TARGET_LENGTH);
-        int max = effectiveInt(resolved, SysConfigService.KEY_CHUNK_MAX_LENGTH);
-        int modelMin = effectiveInt(resolved, SysConfigService.KEY_CHUNK_MODEL_MIN_LENGTH);
-        if (max < target) {
-            throw new BizException(ErrorCode.PARAM_INVALID.getCode(),
-                    "单切片上限（" + max + "）不能小于目标切片长度（" + target + "）");
+        boolean touchedOverlap = resolved.stream().anyMatch(item ->
+                SysConfigService.KEY_CHUNK_RECURSIVE_OVERLAP_CHARS.equals(item.spec().key())
+                        || SysConfigService.KEY_CHUNK_MAX_LENGTH.equals(item.spec().key()));
+        if (touchedOverlap) {
+            int max = effectiveInt(resolved, SysConfigService.KEY_CHUNK_MAX_LENGTH);
+            int overlap = effectiveInt(resolved, SysConfigService.KEY_CHUNK_RECURSIVE_OVERLAP_CHARS);
+            if (overlap >= max) {
+                throw new BizException(ErrorCode.PARAM_INVALID.getCode(),
+                        "递归子块重叠长度（" + overlap + "）必须小于递归子块最大长度（" + max + "）");
+            }
         }
-        if (modelMin < max) {
-            throw new BizException(ErrorCode.PARAM_INVALID.getCode(),
-                    "模型切触发长度（" + modelMin + "）不能小于单切片上限（" + max + "），否则模型切会给本该机械切掉的文本花钱");
+        boolean touchedSemantic = resolved.stream().anyMatch(item ->
+                SysConfigService.KEY_CHUNK_SEMANTIC_MIN_CHARS.equals(item.spec().key())
+                        || SysConfigService.KEY_CHUNK_SEMANTIC_MAX_CHARS.equals(item.spec().key()));
+        if (touchedSemantic) {
+            int min = effectiveInt(resolved, SysConfigService.KEY_CHUNK_SEMANTIC_MIN_CHARS);
+            int max = effectiveInt(resolved, SysConfigService.KEY_CHUNK_SEMANTIC_MAX_CHARS);
+            if (min > max) {
+                throw new BizException(ErrorCode.PARAM_INVALID.getCode(),
+                        "语义子块最小长度（" + min + "）不能大于语义子块最大长度（" + max + "）");
+            }
+        }
+        boolean touchedParentSemantic = resolved.stream().anyMatch(item ->
+                SysConfigService.KEY_CHUNK_PARENT_SEMANTIC_MIN_CHARS.equals(item.spec().key())
+                        || SysConfigService.KEY_CHUNK_PARENT_SEMANTIC_MAX_CHARS.equals(item.spec().key()));
+        if (touchedParentSemantic) {
+            int min = effectiveInt(resolved, SysConfigService.KEY_CHUNK_PARENT_SEMANTIC_MIN_CHARS);
+            int max = effectiveInt(resolved, SysConfigService.KEY_CHUNK_PARENT_SEMANTIC_MAX_CHARS);
+            if (min > max) {
+                throw new BizException(ErrorCode.PARAM_INVALID.getCode(),
+                        "父块语义最小长度（" + min + "）不能大于父块语义最大长度（" + max + "）");
+            }
+        }
+        boolean touchedParentOverlap = resolved.stream().anyMatch(item ->
+                SysConfigService.KEY_CHUNK_PARENT_OVERLAP_CHARS.equals(item.spec().key())
+                        || SysConfigService.KEY_KB_PARENT_MAX_LENGTH.equals(item.spec().key()));
+        if (touchedParentOverlap) {
+            int parentMax = effectiveInt(resolved, SysConfigService.KEY_KB_PARENT_MAX_LENGTH);
+            int parentOverlap = effectiveInt(resolved, SysConfigService.KEY_CHUNK_PARENT_OVERLAP_CHARS);
+            if (parentOverlap >= parentMax) {
+                throw new BizException(ErrorCode.PARAM_INVALID.getCode(),
+                        "父块重叠长度（" + parentOverlap + "）必须小于父块最大长度（" + parentMax + "）");
+            }
         }
     }
 

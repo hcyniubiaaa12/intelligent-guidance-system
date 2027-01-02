@@ -289,7 +289,7 @@ class DocSplitterTest {
     }
 
     @Test
-    @DisplayName("公式/代码/页眉页脚按正文处理；图表与图片独立成片且不被后续正文覆盖类型")
+    @DisplayName("图表、图片、代码、公式各自独立成片；页眉页脚按正文处理")
     void nonBoundaryTypesAndStandaloneMedia() {
         List<ChunkInput> chunks = splitter.split(List.of(
                 LayoutBlock.title("产品简介", null),
@@ -298,13 +298,38 @@ class DocSplitterTest {
                 LayoutBlock.of(LayoutBlock.BlockType.FOOTER, "第 1 页", null)
         ), PARAMS, "文档");
 
-        assertThat(chunks).hasSize(3);
-        assertThat(chunks.get(1).type()).isEqualTo(LayoutBlock.BlockType.FIGURE);
-        assertThat(chunks.get(1).title()).isEqualTo("产品简介");
+        assertThat(chunks).hasSize(4);
+        assertThat(chunks).extracting(ChunkInput::type).containsExactly(
+                LayoutBlock.BlockType.TITLE,
+                LayoutBlock.BlockType.FIGURE,
+                LayoutBlock.BlockType.CODE,
+                LayoutBlock.BlockType.FOOTER);
         assertThat(chunks.get(1).content()).isEqualTo("图 1 发布流程示意");
-        assertThat(chunks.get(2).title()).isEqualTo("产品简介");
-        assertThat(chunks.get(2).content()).contains("print(1)", "第 1 页");
-        assertThat(chunks.get(2).type()).isEqualTo(LayoutBlock.BlockType.FOOTER);
+        assertThat(chunks.get(2).content()).isEqualTo("print(1)");
+        assertThat(chunks.get(3).content()).isEqualTo("第 1 页");
+    }
+
+    @Test
+    @DisplayName("递归切分支持参考项目风格的尾部重叠（overlapLength > 0），且总长度不超 maxLength")
+    void recursiveSplitAppliesTailOverlapWithinBudget() {
+        SplitParams withOverlap = new SplitParams(60, 120, 300, true, 500, 20);
+        String text = ("第一句症状描述包含发热咳嗽。" + "第二句补充持续时间三天。").repeat(6);
+        List<ChunkInput> chunks = splitter.split(List.of(
+                LayoutBlock.title("症状", null),
+                LayoutBlock.text(text, null)
+        ), withOverlap, "手册");
+
+        List<ChunkInput> body = chunks.stream().filter(c -> c.type() == LayoutBlock.BlockType.TEXT).toList();
+        assertThat(body).hasSizeGreaterThan(1);
+        assertThat(body).allSatisfy(c -> assertThat(c.content().length()).isLessThanOrEqualTo(120));
+        // 相邻正文切片出现尾部重叠内容（后一片开头来自前一片末尾）
+        String prev = body.get(0).content();
+        String curr = body.get(1).content();
+        int sepIdx = curr.indexOf('\n');
+        assertThat(sepIdx).isGreaterThan(0);
+        String overlapPrefix = curr.substring(0, sepIdx);
+        assertThat(overlapPrefix.length()).isLessThanOrEqualTo(20);
+        assertThat(prev).endsWith(overlapPrefix);
     }
 
     @Test
@@ -431,16 +456,114 @@ class DocSplitterTest {
         }
     }
 
+    @Test
+    @DisplayName("语义切分：按句间 Jaccard 重合度在主题切换处断开，且切完不补重叠")
+    void semanticSplitBreaksOnTopicShiftWithoutOverlap() {
+        SplitParams semanticParams = new SplitParams(
+                100, 300, 500, true, 1400, 30,
+                true, true, 30, 260, 0.25,
+                200, 1000, 40, true, 3500);
+        String topicA = "患者出现反复胸闷气短心悸症状。胸闷多在剧烈运动爬楼后明显加重。";
+        String topicB = "皮肤科湿疹皮炎表现为红斑丘疹瘙痒脱屑。外用炉甘石洗剂可缓解局部刺激。";
+        List<ChunkInput> chunks = splitter.split(List.of(
+                LayoutBlock.title("跨主题正文", null),
+                LayoutBlock.text(topicA + topicB, null)
+        ), semanticParams, "手册");
+
+        List<ChunkInput> body = chunks.stream().filter(c -> c.type() == LayoutBlock.BlockType.TEXT).toList();
+        assertThat(body).hasSizeGreaterThanOrEqualTo(2);
+        assertThat(body.get(0).content()).contains("胸闷");
+        assertThat(body.get(1).content()).contains("湿疹");
+        // 语义切完不补重叠：第二块不带第一块尾部拼接的换行前缀
+        assertThat(body.get(1).content()).doesNotContain("\n");
+    }
+
+    @Test
+    @DisplayName("关闭结构切块时：标题不作为小节边界，父块按窗口连续打包且标题片仍保持独立")
+    void disablingStructureSplitPacksParentsAcrossTitles() {
+        SplitParams noStructure = new SplitParams(
+                100, 200, 500, true, 1400, 0,
+                false, false, 240, 700, 0.18,
+                480, 1600, 0, false, 3500);
+        DocSplitter.SplitOutput out = splitter.splitWithParents(List.of(
+                LayoutBlock.title("第一节", null),
+                LayoutBlock.text("第一节正文内容。", null),
+                LayoutBlock.title("第二节", null),
+                LayoutBlock.text("第二节正文内容。", null)
+        ), noStructure, "手册");
+
+        assertThat(out.chunks()).extracting(ChunkInput::type).containsExactly(
+                LayoutBlock.BlockType.TITLE, LayoutBlock.BlockType.TEXT,
+                LayoutBlock.BlockType.TITLE, LayoutBlock.BlockType.TEXT);
+        // 标题片依然不进父块（parentSeq=null），正文跨标题连续聚合成同一个父块
+        assertThat(out.chunkParentSeqs()).containsExactly(null, 1, null, 1);
+        assertThat(out.parents()).hasSize(1);
+        assertThat(out.parents().get(0).childCount()).isEqualTo(2);
+        assertThat(out.parents().get(0).content()).isEqualTo("第一节正文内容。\n\n第二节正文内容。");
+        assertThat(out.chunks().get(1).title()).isEqualTo("手册");
+        assertThat(out.chunks().get(3).title()).isEqualTo("手册");
+    }
+
+    @Test
+    @DisplayName("模型切开关关闭或超 llmMaxChars 预拆：关闭时不调模型，超长时按 llmMaxChars 分段调用")
+    void llmSplitToggleAndMaxCharsPreSplit() {
+        SplitParams llmOff = new SplitParams(
+                100, 200, 300, true, 1400, 0,
+                true, false, 240, 700, 0.18,
+                480, 1600, 0, false, 3500);
+        String text = "甲".repeat(320);
+        splitter.split(List.of(LayoutBlock.text(text, null)), llmOff, "文档");
+        assertThat(modelSplitter.calls).isZero();
+
+        SplitParams llmPreSplit = new SplitParams(
+                60, 120, 150, true, 1400, 0,
+                true, false, 240, 700, 0.18,
+                480, 1600, 0, true, 160);
+        StubModelSplitter dynamic = new StubModelSplitter();
+        dynamic.splitFn = s -> {
+            int mid = s.length() / 2;
+            return List.of(s.substring(0, mid), s.substring(mid));
+        };
+        DocSplitter preSplitter = new DocSplitter(dynamic);
+        List<ChunkInput> chunks = preSplitter.split(
+                List.of(LayoutBlock.text("乙".repeat(320), null)), llmPreSplit, "文档");
+        assertThat(dynamic.calls).isEqualTo(2);
+        assertThat(chunks).allSatisfy(c -> assertThat(c.content().length()).isLessThanOrEqualTo(120));
+    }
+
+    @Test
+    @DisplayName("父块重叠：同小节相邻正文父块保留尾部重叠前缀，且总长不超父块上限")
+    void parentWindowAppliesOverlapWithinBudget() {
+        SplitParams withParentOverlap = new SplitParams(
+                60, 100, 300, true, 160, 0,
+                true, false, 240, 700, 0.18,
+                480, 1600, 20, false, 3500);
+        String body = ("一".repeat(88) + "。").repeat(3);
+        DocSplitter.SplitOutput out = splitter.splitWithParents(List.of(
+                LayoutBlock.title("长节", null),
+                LayoutBlock.text(body, null)
+        ), withParentOverlap, "手册");
+
+        assertThat(out.parents()).hasSizeGreaterThan(1);
+        assertThat(out.parents()).allSatisfy(p -> assertThat(p.content().length()).isLessThanOrEqualTo(160));
+        String prev = out.parents().get(0).content();
+        String curr = out.parents().get(1).content();
+        int nl = curr.indexOf('\n');
+        assertThat(nl).isGreaterThan(0);
+        assertThat(prev).endsWith(curr.substring(0, nl));
+    }
+
     /** 模型切桩：只记录调用次数并回放预设结果 */
     private static final class StubModelSplitter implements ModelSplitter {
 
         private List<String> result = new ArrayList<>();
+        private java.util.function.Function<String, List<String>> splitFn;
         private int calls;
 
         @Override
         public List<String> split(String text, SplitParams params) {
             calls++;
-            return result;
+            return splitFn != null ? splitFn.apply(text) : result;
         }
     }
 }

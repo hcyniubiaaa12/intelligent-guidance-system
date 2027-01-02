@@ -165,6 +165,33 @@ public class KbDocService {
                 .orderByAsc(KbChunk::getSeq));
     }
 
+    /** 查单个切片（校验归属 docId，不存在抛 DOC_NOT_FOUND） */
+    public KbChunk requireChunk(String docId, String chunkId) {
+        KbChunk chunk = kbChunkMapper.selectOne(Wrappers.<KbChunk>lambdaQuery()
+                .eq(KbChunk::getDocId, docId)
+                .eq(KbChunk::getId, chunkId));
+        if (chunk == null) {
+            throw new BizException(ErrorCode.DOC_NOT_FOUND.getCode(), "切片不存在");
+        }
+        return chunk;
+    }
+
+    /** 查单个父块（校验归属 docId） */
+    public KbParentBlock getParentBlock(String docId, String parentId) {
+        if (parentId == null || parentId.isBlank()) {
+            return null;
+        }
+        return kbParentBlockMapper.selectOne(Wrappers.<KbParentBlock>lambdaQuery()
+                .eq(KbParentBlock::getDocId, docId)
+                .eq(KbParentBlock::getId, parentId));
+    }
+
+    /** 统计文档父块总数 */
+    public long countParentBlocks(String docId) {
+        return kbParentBlockMapper.selectCount(Wrappers.<KbParentBlock>lambdaQuery()
+                .eq(KbParentBlock::getDocId, docId));
+    }
+
     /** 批量取「父块 id → 父块序号」（管理端平铺视图展示所属父块号用） */
     public Map<String, Integer> mapParentSeqByIds(Collection<String> parentIds) {
         if (parentIds == null || parentIds.isEmpty()) {

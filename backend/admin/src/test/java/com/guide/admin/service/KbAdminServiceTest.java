@@ -217,6 +217,48 @@ class KbAdminServiceTest {
         assertThat(vo.getChildren().get(0).getNoInSection()).isEqualTo(1);
         assertThat(vo.getChildren().get(0).getSectionTotal()).isEqualTo(1);
         assertThat(vo.getChildren().get(0).getParentSeq()).isEqualTo(1);
+        assertThat(vo.getStartSeq()).isEqualTo(2);
+        assertThat(vo.getEndSeq()).isEqualTo(3);
+        assertThat(vo.getCharCount()).isEqualTo(6);
+    }
+
+    @Test
+    @DisplayName("切块详情返回三段式（当前子块 + 所属父块 + 同父子块）及全篇统计")
+    void chunkDetailAndStats() {
+        KbParentBlock p1 = new KbParentBlock();
+        p1.setId("p1");
+        p1.setDocId("doc1");
+        p1.setSeq(1);
+        p1.setTitle("胸痛");
+        p1.setContent("胸痛伴出汗");
+        p1.setChildCount(2);
+
+        KbChunk c1 = chunk("c1", 2, LayoutBlock.BlockType.TEXT, "胸痛");
+        c1.setParentId("p1");
+        c1.setContent("胸痛伴出汗");
+        KbChunk c2 = chunk("c2", 3, LayoutBlock.BlockType.IMAGE, "胸痛");
+        c2.setParentId("p1");
+        c2.setContent("![胸痛示意](/api/admin/kb/docs/doc1/images/1.png)");
+
+        when(kbDocService.requireChunk("doc1", "c1")).thenReturn(c1);
+        when(kbDocService.listChunkSkeleton("doc1")).thenReturn(List.of(c1, c2));
+        when(kbDocService.getParentBlock("doc1", "p1")).thenReturn(p1);
+        when(kbDocService.listChunksByParentIds("doc1", List.of("p1"))).thenReturn(List.of(c1, c2));
+        when(kbDocService.listChunks("doc1")).thenReturn(List.of(c1, c2));
+        when(kbDocService.countParentBlocks("doc1")).thenReturn(1L);
+
+        KbAdminDTO.ChunkDetailVO detail = service.chunkDetail("doc1", "c1");
+        assertThat(detail.getChunk().getId()).isEqualTo("c1");
+        assertThat(detail.getParentBlock().getSeq()).isEqualTo(1);
+        assertThat(detail.getParentBlock().getStartSeq()).isEqualTo(2);
+        assertThat(detail.getParentBlock().getEndSeq()).isEqualTo(3);
+        assertThat(detail.getSiblingChunks()).hasSize(2);
+
+        KbAdminDTO.ChunkStatsVO stats = service.chunkStats("doc1");
+        assertThat(stats.getParentCount()).isEqualTo(1);
+        assertThat(stats.getChunkCount()).isEqualTo(2);
+        assertThat(stats.getMediaCount()).isEqualTo(1);
+        assertThat(stats.getTotalTokens()).isGreaterThan(0);
     }
 
     /** 查看切片那条链路的夹具：开头无标题的一节（2 块正文）+ 两节同名标题（各自的 text 片） */

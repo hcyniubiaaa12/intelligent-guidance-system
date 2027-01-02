@@ -102,6 +102,10 @@ public final class KbAdminDTO {
 
         /** 所属父块序号（平铺视图辅助展示所属父块） */
         private Integer parentSeq;
+
+        /** 派生统计（零落库，供切块详情展示） */
+        private Integer charCount;
+        private Integer tokenCount;
     }
 
     /** 父块（「查看切片 · 按父块分组」抽屉）：展示完整聚合上下文及其下属有序子块 */
@@ -113,7 +117,33 @@ public final class KbAdminDTO {
         private String title;
         private String content;
         private Integer childCount;
+        private Integer charCount;
+        private Integer tokenCount;
+        private Integer startSeq;
+        private Integer endSeq;
         private List<ChunkVO> children;
+    }
+
+    /** 单条切块详情（对齐参考项目三段式：当前子块 + 所属父块 + 同父子块关系） */
+    @Getter
+    @Setter
+    public static class ChunkDetailVO {
+        private ChunkVO chunk;
+        private ParentBlockVO parentBlock;
+        private List<ChunkVO> siblingChunks;
+    }
+
+    /** 整篇文档切块统计条（按全篇计算，非当前页） */
+    @Getter
+    @Setter
+    public static class ChunkStatsVO {
+        private long parentCount;
+        private long chunkCount;
+        private long titleCount;
+        private long tableCount;
+        private long mediaCount;
+        private long totalChars;
+        private long totalTokens;
     }
 
     /**

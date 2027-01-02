@@ -8,28 +8,33 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 切分：把版面块变成 chunk。三层**自上而下**，每层的触发条件互不重叠——
- * 「结构切（有标题）／模型切（无标题且够长）／递归切（超长，无条件）」。
+ * 切分：把版面块变成 chunk。完整对齐参考项目（{@code DocumentStrategyServiceImpl}）的四类策略：
+ * <ol>
+ *   <li><b>结构切（STRUCTURE）</b>：以 {@code TITLE} 作为小节边界并保留独立标题片；{@code TABLE}/{@code FIGURE}/
+ *       {@code IMAGE}/{@code CODE}/{@code FORMULA} 独立成片；关闭后不按标题切分父块窗口。</li>
+ *   <li><b>模型切（LLM）</b>：开启时对无标题且达到 {@code modelMinLength} 的长正文出场；超 {@code llmMaxChars}
+ *       先递归预拆再逐段调模型给边界，仍保留逐字覆盖校验。</li>
+ *   <li><b>语义切（SEMANTIC）</b>：开启时按句切分，使用「英文小写词 + 汉字单字」集合 Jaccard 相似度判定主题断点；
+ *       达到 {@code semanticMinChars} 且相似度低于 {@code semanticSimilarityThreshold} 或超 {@code semanticMaxChars}
+ *       处断开，<b>切完不补重叠</b>。</li>
+ *   <li><b>递归切（RECURSIVE，无条件兜底）</b>：按「段落 → 行 → 句 → 分句 → 词 → 滑窗」降级，
+ *       并在相邻子块间追加参考项目风格的尾部重叠（前缀长度受 {@code min(overlap, max - currLen - 1)} 限制）。</li>
+ * </ol>
  *
- * <p>三层不是"三个并列的策略"。并列写法有个覆盖漏洞：三个条件**都不满足**时无策略可走
- * （800 字无标题纯文本就是反例）。所以递归切是**无条件兜底**——任何 > {@code maxLength}
- * 的块，不管是结构切还是模型切产出的，最后都要过它一遍。
- *
- * <p>顺序上有一处与文档的字面顺序不同，值得写清楚：文档把三层列成
- * 「结构切 → 递归切 → 模型切」，而实现是「结构切 → （无标题部分）模型切 → 递归切兜底」。
- * 因为递归切若先无条件把长文本切碎，模型切面对的就已经是碎块，"给边界"这件事无从谈起——
- * 模型切正是用来**替代**结构切给不出边界的那个角色，它必须在机械切分之前出场。
- * 硬约束（递归切无条件兜底、模型切只在无标题处、模型切只给边界）三条都仍然成立。
- *
- * <p>表格块**作为一整块入 chunk，不参与正文切分**：它是解析层给出的完整语义单元，
- * 一行「症状｜科室｜鉴别方向」本身就是一条可被患者主诉命中的知识。
+ * <p><b>保留现有跨页表格能力</b>：上游 {@code CrossPageTableMerger} 原样保留；
+ * 超长合并表格走 {@link #splitTablePiece} 按完整数据行 + 自动重复首表表头拆分，不进入语义/模型/重叠逻辑。
  */
 @Slf4j
 @Component
@@ -40,17 +45,20 @@ public class DocSplitter {
     private static final int TITLE_MAX = 255;
 
     /**
-     * 递归切的分隔符优先级：段落 → 行 → 句 → 分句 → 词 → 硬切。
-     * 用 lookbehind 切分，让分隔符**留在前一段尾部**——切完再拼回去要和原文一字不差。
+     * 递归切的分隔符优先级：段落 → 行 → 句 → 分句 → 词 → 硬切/滑窗。
+     * 用 lookbehind 切分，让分隔符留在前一段尾部——未启用重叠时拼回去与原文一字不差。
      */
     private static final List<String> SEPARATORS = List.of("\n\n", "\n", "。", "；", "！", "？", "，", "、", " ");
+
+    private static final Pattern SENTENCE_SPLIT = Pattern.compile("(?<=[。！？!?；;\\.])");
+    private static final Pattern ENGLISH_WORD_PATTERN = Pattern.compile("[A-Za-z0-9]{2,}");
 
     private final ModelSplitter modelSplitter;
 
     /**
-     * @param blocks   版面块（已按阅读顺序排好；DocumentMind 的 index 是服务端排的，不需要自己排）
+     * @param blocks   版面块（已按阅读顺序排好）
      * @param params   切分参数
-     * @param docTitle 文档标题——**仅作无标题文本的 title 回落**，见 {@link #resolveTitle}
+     * @param docTitle 文档标题——仅作无标题文本的 title 回落
      * @return 切片（seq 从 1 连续编号）
      */
     public List<ChunkInput> split(List<LayoutBlock> blocks, SplitParams params, String docTitle) {
@@ -58,18 +66,23 @@ public class DocSplitter {
             return List.of();
         }
         List<ChunkInput> chunks = new ArrayList<>();
-        for (Piece piece : structureSplit(blocks)) {
+        for (Piece piece : structureSplit(blocks, params.structureEnabled())) {
             chunks.addAll(pieceChunks(piece, params, docTitle));
         }
         return renumber(chunks);
     }
 
     /**
-     * 两层切分：先沿用三层规则产出完全一致的子块序列；开启父子块时，在**同一标题小节内**
-     * 按 {@code params.parentMaxLength()} 贪心打包相邻非标题子块为父块窗口。
+     * 两层切分：先按四策略产出有序子块序列；开启父子块时：
+     * <ul>
+     *   <li>{@code structureEnabled=true}：在同一标题小节内按 {@code parentMaxLength}（及开启语义时的
+     *       {@code parentSemanticMinChars}/{@code parentSemanticMaxChars}/{@code semanticSimilarityThreshold}）
+     *       聚合非标题子块为父块窗口。</li>
+     *   <li>{@code structureEnabled=false}：不按标题断开，全篇连续按父块窗口聚合。</li>
+     * </ul>
      *
-     * <p><b>TITLE 标题片不进父块（{@code parentSeq = null}）且不计入 {@code childCount}</b>：
-     * 标题片已被检索层排除出召回，若算入子块数会导致第 3 层单子块/全覆盖过滤失效。
+     * <p><b>TITLE 标题片始终不进父块（{@code parentSeq = null}）且不计入 {@code childCount}</b>，
+     * 保持检索层过滤契约不变。
      */
     public SplitOutput splitWithParents(List<LayoutBlock> blocks, SplitParams params, String docTitle) {
         if (blocks == null || blocks.isEmpty()) {
@@ -85,33 +98,55 @@ public class DocSplitter {
         List<ChunkInput> rawChunks = new ArrayList<>();
         List<Integer> rawParentSeqs = new ArrayList<>();
 
-        String currentSectionTitle = null;
-        List<ChunkInput> sectionBuffer = new ArrayList<>();
-        for (Piece piece : structureSplit(blocks)) {
-            if (piece.type() == LayoutBlock.BlockType.TITLE) {
-                flushSection(parents, rawChunks, rawParentSeqs, sectionBuffer, currentSectionTitle, docTitle, params);
-                rawChunks.add(toChunk(piece.title(), piece.text(), docTitle, LayoutBlock.BlockType.TITLE));
-                rawParentSeqs.add(null);
-                currentSectionTitle = piece.title();
-            } else {
-                sectionBuffer.addAll(pieceChunks(piece, params, docTitle));
+        if (params.structureEnabled()) {
+            String currentSectionTitle = null;
+            List<ChunkInput> sectionBuffer = new ArrayList<>();
+            for (Piece piece : structureSplit(blocks, true)) {
+                if (piece.type() == LayoutBlock.BlockType.TITLE) {
+                    flushSection(parents, rawChunks, rawParentSeqs, sectionBuffer, currentSectionTitle, docTitle, params);
+                    rawChunks.add(toChunk(piece.title(), piece.text(), docTitle, LayoutBlock.BlockType.TITLE));
+                    rawParentSeqs.add(null);
+                    currentSectionTitle = piece.title();
+                } else {
+                    sectionBuffer.addAll(pieceChunks(piece, params, docTitle));
+                }
             }
+            flushSection(parents, rawChunks, rawParentSeqs, sectionBuffer, currentSectionTitle, docTitle, params);
+        } else {
+            // 关闭结构分块：保留标题片在原阅读顺序且 parentSeq=null，其余非标题子块跨标题连续按父块窗口聚合
+            List<Integer> bodyIndices = new ArrayList<>();
+            for (Piece piece : structureSplit(blocks, false)) {
+                if (piece.type() == LayoutBlock.BlockType.TITLE) {
+                    rawChunks.add(toChunk(piece.title(), piece.text(), docTitle, LayoutBlock.BlockType.TITLE));
+                    rawParentSeqs.add(null);
+                } else {
+                    for (ChunkInput child : pieceChunks(piece, params, docTitle)) {
+                        bodyIndices.add(rawChunks.size());
+                        rawChunks.add(child);
+                        rawParentSeqs.add(null);
+                    }
+                }
+            }
+            packParentsInPlace(parents, rawChunks, rawParentSeqs, bodyIndices, docTitle, params);
         }
-        flushSection(parents, rawChunks, rawParentSeqs, sectionBuffer, currentSectionTitle, docTitle, params);
 
         return new SplitOutput(List.copyOf(parents), renumber(rawChunks), Collections.unmodifiableList(rawParentSeqs));
     }
 
     private List<ChunkInput> pieceChunks(Piece piece, SplitParams params, String docTitle) {
-        // 标题整块入片、不再切：超长标题（> 上限）本来就属异常数据，宁可它一片偏长，也不要变成两片都不是标题
+        // 标题整块入片、不再切
         if (piece.type() == LayoutBlock.BlockType.TITLE) {
             return List.of(toChunk(piece.title(), piece.text(), docTitle, piece.type()));
         }
+        // 表格走保留的跨页合并后行级拆表逻辑（自动重复首表表头）
         if (piece.table()) {
             return splitTablePiece(piece, params, docTitle);
         }
-        if ((piece.type() == LayoutBlock.BlockType.FIGURE || piece.type() == LayoutBlock.BlockType.IMAGE)
-                && piece.text().contains("![")) {
+        // 图表、图片、代码、公式各自独立成片
+        if (piece.type() == LayoutBlock.BlockType.FIGURE
+                || piece.type() == LayoutBlock.BlockType.IMAGE
+                || piece.type() == LayoutBlock.BlockType.CODE
+                || piece.type() == LayoutBlock.BlockType.FORMULA) {
             return List.of(toChunk(piece.title(), piece.text(), docTitle, piece.type()));
         }
         List<ChunkInput> out = new ArrayList<>();
@@ -163,59 +198,156 @@ public class DocSplitter {
             return;
         }
         int maxLen = params.parentMaxLength();
+        int semanticMaxLen = Math.min(maxLen, params.parentSemanticMaxChars());
         List<ChunkInput> window = new ArrayList<>();
+        Set<String> windowTokens = new LinkedHashSet<>();
         int windowLen = 0;
+        boolean prevParentEndedWithProse = false;
+
         for (ChunkInput child : sectionBuffer) {
-            int childLen = child.content() == null ? 0 : child.content().length();
+            String childText = child.content() == null ? "" : child.content();
+            int childLen = childText.length();
             int sepLen = window.isEmpty() ? 0 : 2; // "\n\n"
-            if (!window.isEmpty() && windowLen + sepLen + childLen > maxLen) {
-                emitParentWindow(parents, rawChunks, rawParentSeqs, window, sectionTitle, docTitle);
+            boolean proseChild = isProseType(child.type());
+            Set<String> childTokens = params.semanticEnabled() && proseChild ? extractTokens(childText) : Set.of();
+
+            boolean exceedMax = !window.isEmpty() && windowLen + sepLen + childLen > maxLen;
+            boolean semanticBreak = false;
+            if (params.semanticEnabled() && !window.isEmpty() && proseChild && !windowTokens.isEmpty()) {
+                double similarity = jaccard(windowTokens, childTokens);
+                boolean exceedSemanticMax = windowLen + sepLen + childLen > semanticMaxLen;
+                boolean topicShift = windowLen >= params.parentSemanticMinChars()
+                        && similarity < params.semanticSimilarityThreshold();
+                semanticBreak = exceedSemanticMax || topicShift;
+            }
+
+            if (!window.isEmpty() && (exceedMax || semanticBreak)) {
+                prevParentEndedWithProse = emitParentWindow(parents, rawChunks, rawParentSeqs, window,
+                        sectionTitle, docTitle, params.parentOverlapChars(), maxLen, prevParentEndedWithProse);
                 window.clear();
+                windowTokens.clear();
                 windowLen = 0;
                 sepLen = 0;
             }
             window.add(child);
+            if (params.semanticEnabled() && proseChild) {
+                windowTokens.addAll(childTokens);
+            }
             windowLen += sepLen + childLen;
         }
         if (!window.isEmpty()) {
-            emitParentWindow(parents, rawChunks, rawParentSeqs, window, sectionTitle, docTitle);
+            emitParentWindow(parents, rawChunks, rawParentSeqs, window,
+                    sectionTitle, docTitle, params.parentOverlapChars(), maxLen, prevParentEndedWithProse);
         }
         sectionBuffer.clear();
     }
 
-    private void emitParentWindow(List<ParentDraft> parents, List<ChunkInput> rawChunks, List<Integer> rawParentSeqs,
-                                  List<ChunkInput> window, String sectionTitle, String docTitle) {
+    private boolean emitParentWindow(List<ParentDraft> parents, List<ChunkInput> rawChunks,
+                                     List<Integer> rawParentSeqs, List<ChunkInput> window,
+                                     String sectionTitle, String docTitle,
+                                     int parentOverlapChars, int parentMaxLength, boolean prevEndedWithProse) {
         int parentSeq = parents.size() + 1;
         String parentTitle = resolveTitle(sectionTitle, docTitle);
         String content = window.stream()
                 .map(ChunkInput::content)
                 .filter(Objects::nonNull)
                 .collect(Collectors.joining("\n\n"));
+        if (parentOverlapChars > 0 && prevEndedWithProse && !parents.isEmpty()
+                && isProseType(window.get(0).type())) {
+            ParentDraft prev = parents.get(parents.size() - 1);
+            if (Objects.equals(prev.title(), parentTitle)) {
+                String prefix = buildOverlapPrefix(prev.content(), content, parentMaxLength, parentOverlapChars);
+                if (!prefix.isEmpty() && !content.startsWith(prefix)) {
+                    content = prefix + "\n" + content;
+                }
+            }
+        }
         parents.add(new ParentDraft(parentSeq, parentTitle, content, window.size()));
         for (ChunkInput child : window) {
             rawChunks.add(child);
             rawParentSeqs.add(parentSeq);
         }
+        return isProseType(window.get(window.size() - 1).type());
     }
 
-    // ---------- 第一层：结构切 ----------
+    /** 关闭结构分块时，保持标题片原位且 parentSeq=null，仅按父块窗口回填非标题子块的 parentSeq */
+    private void packParentsInPlace(List<ParentDraft> parents, List<ChunkInput> rawChunks,
+                                    List<Integer> rawParentSeqs, List<Integer> bodyIndices,
+                                    String docTitle, SplitParams params) {
+        if (bodyIndices.isEmpty()) {
+            return;
+        }
+        int maxLen = params.parentMaxLength();
+        int semanticMaxLen = Math.min(maxLen, params.parentSemanticMaxChars());
+        List<Integer> windowIdx = new ArrayList<>();
+        Set<String> windowTokens = new LinkedHashSet<>();
+        int windowLen = 0;
+        boolean prevEndedWithProse = false;
 
-    /**
-     * 结构切：`type=title` 的块 = 切分边界，`title` 取最近的标题块。**不建层级树**——
-     * 切分只需要边界、不需要层级：字号确实推得出层级（实测 H1=15 / H2=14 / 正文=12），
-     * 但那是"能不能"不是"要不要"，而猜层级猜错只会把内容切得更碎。
-     *
-     * <p><b>标题自己也是一条切片</b>（2026-09-30 改，用户定案）：外部组件既然认出这是标题，
-     * 这份识别结果就该落进切片里（`chunk_type=title`），而不是只当边界用掉。三个理由：
-     * <ol>
-     *   <li>**可查**：否则"标题有没有被认出来"在库里查不到——每片的 `chunk_type` 都是它正文的来源类型</li>
-     *   <li>**可检索**：标题本身是完整语义单元（"四、响应等级表"这种），患者主诉可能直接命中它</li>
-     *   <li>**不丢字**：标题文字只存在一处（这一片里），不必再靠"没人承接就补一块"的兜底去救</li>
-     * </ol>
-     * `title` 列继续负责**归属**：其后的正文片带着它（`resolveTitle`），但正文里**不再重复**
-     * 这段标题文字——向量化文本本来就是「标题 + 正文」，正文里再留一份只是重复。
-     */
-    private List<Piece> structureSplit(List<LayoutBlock> blocks) {
+        for (int idx : bodyIndices) {
+            ChunkInput child = rawChunks.get(idx);
+            String childText = child.content() == null ? "" : child.content();
+            int childLen = childText.length();
+            int sepLen = windowIdx.isEmpty() ? 0 : 2;
+            boolean proseChild = isProseType(child.type());
+            Set<String> childTokens = params.semanticEnabled() && proseChild ? extractTokens(childText) : Set.of();
+
+            boolean exceedMax = !windowIdx.isEmpty() && windowLen + sepLen + childLen > maxLen;
+            boolean semanticBreak = false;
+            if (params.semanticEnabled() && !windowIdx.isEmpty() && proseChild && !windowTokens.isEmpty()) {
+                double similarity = jaccard(windowTokens, childTokens);
+                boolean exceedSemanticMax = windowLen + sepLen + childLen > semanticMaxLen;
+                boolean topicShift = windowLen >= params.parentSemanticMinChars()
+                        && similarity < params.semanticSimilarityThreshold();
+                semanticBreak = exceedSemanticMax || topicShift;
+            }
+
+            if (!windowIdx.isEmpty() && (exceedMax || semanticBreak)) {
+                prevEndedWithProse = commitInPlaceWindow(parents, rawChunks, rawParentSeqs, windowIdx, docTitle,
+                        params.parentOverlapChars(), maxLen, prevEndedWithProse);
+                windowIdx.clear();
+                windowTokens.clear();
+                windowLen = 0;
+                sepLen = 0;
+            }
+            windowIdx.add(idx);
+            if (params.semanticEnabled() && proseChild) {
+                windowTokens.addAll(childTokens);
+            }
+            windowLen += sepLen + childLen;
+        }
+        if (!windowIdx.isEmpty()) {
+            commitInPlaceWindow(parents, rawChunks, rawParentSeqs, windowIdx, docTitle,
+                    params.parentOverlapChars(), maxLen, prevEndedWithProse);
+        }
+    }
+
+    private boolean commitInPlaceWindow(List<ParentDraft> parents, List<ChunkInput> rawChunks,
+                                        List<Integer> rawParentSeqs, List<Integer> windowIdx, String docTitle,
+                                        int parentOverlapChars, int parentMaxLength, boolean prevEndedWithProse) {
+        int parentSeq = parents.size() + 1;
+        String content = windowIdx.stream()
+                .map(i -> rawChunks.get(i).content())
+                .filter(Objects::nonNull)
+                .collect(Collectors.joining("\n\n"));
+        if (parentOverlapChars > 0 && prevEndedWithProse && !parents.isEmpty()
+                && isProseType(rawChunks.get(windowIdx.get(0)).type())) {
+            ParentDraft prev = parents.get(parents.size() - 1);
+            String prefix = buildOverlapPrefix(prev.content(), content, parentMaxLength, parentOverlapChars);
+            if (!prefix.isEmpty() && !content.startsWith(prefix)) {
+                content = prefix + "\n" + content;
+            }
+        }
+        parents.add(new ParentDraft(parentSeq, resolveTitle(null, docTitle), content, windowIdx.size()));
+        for (int idx : windowIdx) {
+            rawParentSeqs.set(idx, parentSeq);
+        }
+        return isProseType(rawChunks.get(windowIdx.get(windowIdx.size() - 1)).type());
+    }
+
+    // ---------- 第一层：结构切（STRUCTURE）----------
+
+    private List<Piece> structureSplit(List<LayoutBlock> blocks, boolean structureEnabled) {
         List<Piece> pieces = new ArrayList<>();
         StringBuilder buffer = new StringBuilder();
         LayoutBlock.BlockType bufferType = LayoutBlock.BlockType.UNKNOWN;
@@ -229,10 +361,10 @@ public class DocSplitter {
                     flush(pieces, currentTitle, buffer, bufferType);
                     String title = block.text().strip();
                     if (!title.isEmpty()) {
-                        // 标题片：标题即正文（内容与 title 列同值，语义上"这一片就是这个小节标题"）
                         pieces.add(new Piece(title, title, false, LayoutBlock.BlockType.TITLE));
                     }
-                    currentTitle = title;
+                    // 关闭结构分块时，不再把标题作为小节归属边界（仍保留标题片避免丢字）
+                    currentTitle = structureEnabled ? title : null;
                     bufferType = LayoutBlock.BlockType.UNKNOWN;
                 }
                 case TABLE -> {
@@ -244,9 +376,7 @@ public class DocSplitter {
                     }
                     bufferType = LayoutBlock.BlockType.UNKNOWN;
                 }
-                // 图片 / 图表独立成片：保留各自 chunk_type（不与前后正文合并、不被后续正文覆盖类型），
-                // 携带 markdown（如 HTML 抽出的 `![图注](地址)`）时优先存 markdown，否则存 OCR 文本。
-                case FIGURE, IMAGE -> {
+                case FIGURE, IMAGE, CODE, FORMULA -> {
                     flush(pieces, currentTitle, buffer, bufferType);
                     String content = block.markdown() == null || block.markdown().isBlank()
                             ? block.text().strip() : block.markdown().strip();
@@ -255,10 +385,7 @@ public class DocSplitter {
                     }
                     bufferType = LayoutBlock.BlockType.UNKNOWN;
                 }
-                // 除标题、表格、图片/图表外**一律进正文**：TEXT / UNKNOWN / FORMULA / CODE / HEADER / FOOTER。
-                // 它们**必须逐一点名**而不是写 default——枚举加了新值而这里没跟上时，
-                // switch 语句不会报错，那块内容会被静默丢掉
-                case TEXT, UNKNOWN, FORMULA, CODE, HEADER, FOOTER -> {
+                case TEXT, UNKNOWN, HEADER, FOOTER -> {
                     if (!block.text().isBlank()) {
                         if (bufferType != block.type()) {
                             bufferType = block.type();
@@ -280,49 +407,139 @@ public class DocSplitter {
         }
     }
 
-    // ---------- 第二层：模型切（只在无标题处）----------
+    private boolean isProseType(LayoutBlock.BlockType type) {
+        return type == LayoutBlock.BlockType.TEXT
+                || type == LayoutBlock.BlockType.UNKNOWN
+                || type == LayoutBlock.BlockType.HEADER
+                || type == LayoutBlock.BlockType.FOOTER;
+    }
 
-    /**
-     * 无标题的连续正文达到 {@code modelMinLength} 才值得花模型调用——**触发条件是
-     * 「无标题但文本干净」，不是「质量低」**：质量低意味着解析出了问题，模型拿到的也是烂文本，
-     * 拿最贵的手段去处理最该被拒绝的输入是反的。
-     *
-     * <p>模型切给出的是边界，所以结果仍要过**产出校验**（{@link #validateModelChunks}），
-     * 且切出的块还要再走一次递归切（它可能给超长块）。
-     */
+    // ---------- 第二层：模型切（LLM）→ 语义切（SEMANTIC）→ 递归切兜底（RECURSIVE）----------
+
     private List<String> splitText(String title, String text, SplitParams params) {
-        if (title == null && text.length() >= params.modelMinLength()) {
-            List<String> modelChunks = modelSplitter.split(text, params);
-            validateModelChunks(text, modelChunks, params);
+        // ② 模型切（只在无标题且够长且开启时出场；超 llmMaxChars 先递归预拆，对齐参考项目 applyLlmChunking）
+        if (params.llmEnabled() && title == null && text.length() >= params.modelMinLength()) {
+            List<String> preSplits = text.length() > params.llmMaxChars()
+                    ? recursiveSplit(text, params.llmMaxChars(), 0)
+                    : List.of(text);
             List<String> out = new ArrayList<>();
-            for (String chunk : modelChunks) {
-                out.addAll(recursiveSplit(chunk, params));
+            for (String segment : preSplits) {
+                List<String> modelChunks = modelSplitter.split(segment, params);
+                validateModelChunks(segment, modelChunks, params);
+                for (String modelChunk : modelChunks) {
+                    out.addAll(semanticThenRecursive(modelChunk, params));
+                }
             }
             return out;
         }
-        return recursiveSplit(text, params);
+        return semanticThenRecursive(text, params);
+    }
+
+    private List<String> semanticThenRecursive(String text, SplitParams params) {
+        if (params.semanticEnabled() && text.length() > params.semanticMinChars()) {
+            List<String> semanticChunks = semanticSplit(
+                    text,
+                    params.semanticMinChars(),
+                    params.semanticMaxChars(),
+                    params.semanticSimilarityThreshold());
+            if (semanticChunks.size() > 1) {
+                // 对齐参考项目：语义切完不补重叠，仅对仍超 maxLength 的块做无重叠递归控长
+                List<String> out = new ArrayList<>();
+                for (String semanticChunk : semanticChunks) {
+                    if (semanticChunk.length() > params.maxLength()) {
+                        out.addAll(recursiveSplit(semanticChunk, params, 0));
+                    } else {
+                        out.add(semanticChunk);
+                    }
+                }
+                return out;
+            }
+        }
+        return recursiveSplit(text, params, params.overlapLength());
     }
 
     /**
-     * 产出校验：**不能寄望"模型切不出来就返回空"**——模型不会说自己切不出来，
-     * 它会编一个看起来合理的切分。校验不过 → 抛（上层把文档标 failed，不是"done + 0 片"）。
+     * 语义切分（照搬参考项目 {@code DocumentStrategyServiceImpl.semanticSplit}）：
+     * 按句读入，{@code extractTokens} = 英文/数字词（≥2） + 每个汉字单字，
+     * 使用 {@code jaccard(currentTokenSet, sentenceTokenSet)} 判定主题断点。
+     * 切点 = 拼接后超 {@code semanticMaxChars}，或 {@code 当前块长 >= semanticMinChars 且 sim < threshold}。
      */
+    List<String> semanticSplit(String text, int semanticMinChars, int semanticMaxChars, double similarityThreshold) {
+        List<String> sentenceList = splitSentences(text);
+        if (sentenceList.size() <= 1) {
+            return List.of(text);
+        }
+        List<String> resultList = new ArrayList<>();
+        StringBuilder currentChunk = new StringBuilder();
+        Set<String> currentTokenSet = new LinkedHashSet<>();
+
+        for (String sentence : sentenceList) {
+            Set<String> sentenceTokenSet = extractTokens(sentence);
+            boolean exceedMaxChars = currentChunk.length() + sentence.length() > semanticMaxChars;
+            double similarity = currentTokenSet.isEmpty() ? 1.0 : jaccard(currentTokenSet, sentenceTokenSet);
+            boolean semanticBreak = currentChunk.length() >= semanticMinChars && similarity < similarityThreshold;
+
+            if (currentChunk.length() > 0 && (exceedMaxChars || semanticBreak)) {
+                resultList.add(currentChunk.toString().strip());
+                currentChunk.setLength(0);
+                currentTokenSet.clear();
+            }
+            currentChunk.append(sentence);
+            currentTokenSet.addAll(sentenceTokenSet);
+        }
+        if (currentChunk.length() > 0) {
+            resultList.add(currentChunk.toString().strip());
+        }
+        return resultList.stream().filter(s -> !s.isBlank()).toList();
+    }
+
+    private List<String> splitSentences(String text) {
+        return Arrays.stream(SENTENCE_SPLIT.split(text))
+                .filter(s -> !s.isBlank())
+                .toList();
+    }
+
+    private Set<String> extractTokens(String text) {
+        LinkedHashSet<String> tokenSet = new LinkedHashSet<>();
+        Matcher matcher = ENGLISH_WORD_PATTERN.matcher(text.toLowerCase(Locale.ROOT));
+        while (matcher.find()) {
+            tokenSet.add(matcher.group());
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char current = text.charAt(i);
+            if (current >= '\u4e00' && current <= '\u9fa5') {
+                tokenSet.add(String.valueOf(current));
+            }
+        }
+        return tokenSet;
+    }
+
+    private double jaccard(Set<String> left, Set<String> right) {
+        if (left.isEmpty() || right.isEmpty()) {
+            return 0.0;
+        }
+        Set<String> union = new LinkedHashSet<>(left);
+        union.addAll(right);
+        Set<String> intersection = new LinkedHashSet<>(left);
+        intersection.retainAll(right);
+        return union.isEmpty() ? 0.0 : (double) intersection.size() / (double) union.size();
+    }
+
+    // ---------- 模型切产出校验 ----------
+
     private void validateModelChunks(String origin, List<String> chunks, SplitParams params) {
         if (chunks == null || chunks.isEmpty()) {
             throw new SplitValidationException("切分结果为空：模型未返回任何切片，请重新处理");
         }
-        // ① 覆盖率：拼接后必须原样覆盖原文（丢字检测）。只忽略空白差异，其余一字不许改
         String joined = squeeze(String.join("", chunks));
         String source = squeeze(origin);
         if (!joined.equals(source)) {
             throw new SplitValidationException("切分结果未通过校验：拼接后与原文不一致（原文 %d 字，切分拼回 %d 字），请重新处理"
                     .formatted(source.length(), joined.length()));
         }
-        // ② 块数：只有一块 = 它没有切
         if (chunks.size() < 2) {
             throw new SplitValidationException("切分结果未通过校验：模型未给出切分（只返回 1 块），请重新处理");
         }
-        // ③ 过碎：低于下限说明语义已被切断，比不切更糟
         for (String chunk : chunks) {
             if (squeeze(chunk).length() < params.minChunkLength()) {
                 throw new SplitValidationException("切分结果未通过校验：存在过碎切片（不足 %d 字），请调整切分参数后重新处理"
@@ -331,14 +548,6 @@ public class DocSplitter {
         }
     }
 
-    /**
-     * 去掉全部空白再比对：模型重排换行不该算丢字，改了字才算。
-     *
-     * <p><b>不能用 {@code \s}</b>：Java 的 {@code \s} 只认 ASCII 空白，全角空格（U+3000，
-     * 中文报刊的段首缩进）与不换行空格（U+00A0）都不在其中。真机上一份 1170 字的文档
-     * 因为模型没保留 6 个全角空格被判「拼回 1164 字」——那是空白差异，不是丢字。
-     * 零宽字符（U+200B–U+200D）与 BOM（U+FEFF）肉眼不可见，模型丢掉同样不该判失败。
-     */
     private String squeeze(String text) {
         if (text == null) {
             return "";
@@ -354,34 +563,72 @@ public class DocSplitter {
         return out.toString();
     }
 
-    // ---------- 第三层：递归切（无条件兜底）----------
+    // ---------- 第四层：递归切（RECURSIVE，无条件兜底）----------
 
-    /**
-     * 递归切：任何超过 {@code maxLength} 的块**必走**，不管它是结构切还是模型切产出的。
-     * 按分隔符优先级逐层降级，每层贪心合并到尽量靠近 {@code targetLength}。
-     */
-    private List<String> recursiveSplit(String text, SplitParams params) {
-        return recursive(text, 0, params);
+    private List<String> recursiveSplit(String text, SplitParams params, int overlapChars) {
+        List<String> raw = recursive(text, 0, params.targetLength(), params.maxLength(), overlapChars);
+        return applyOverlap(raw, params.maxLength(), overlapChars);
     }
 
-    private List<String> recursive(String text, int separatorIndex, SplitParams params) {
-        if (text.length() <= params.maxLength()) {
+    private List<String> recursiveSplit(String text, int maxLength, int overlapChars) {
+        List<String> raw = recursive(text, 0, maxLength, maxLength, overlapChars);
+        return applyOverlap(raw, maxLength, overlapChars);
+    }
+
+    /**
+     * 尾部重叠后处理（照搬参考项目 {@code applyOverlap} / {@code buildOverlapPrefix}）：
+     * 从第 2 块起前置原始前块的尾部，长度受 {@code min(overlapChars, maxLength - currLen - 1)} 限制，
+     * 不滚雪球、不突破 {@code maxLength}。
+     */
+    private List<String> applyOverlap(List<String> chunks, int maxLength, int overlapChars) {
+        if (chunks.size() <= 1 || overlapChars <= 0) {
+            return chunks;
+        }
+        List<String> out = new ArrayList<>(chunks.size());
+        out.add(chunks.get(0));
+        for (int i = 1; i < chunks.size(); i++) {
+            String prev = chunks.get(i - 1);
+            String curr = chunks.get(i);
+            String tail = buildOverlapPrefix(prev, curr, maxLength, overlapChars);
+            if (tail.isEmpty() || curr.startsWith(tail)) {
+                out.add(curr);
+            } else {
+                out.add(tail + "\n" + curr);
+            }
+        }
+        return out;
+    }
+
+    private String buildOverlapPrefix(String previous, String current, int maxLength, int overlapChars) {
+        if (previous == null || previous.isBlank() || current == null || current.isBlank() || overlapChars <= 0) {
+            return "";
+        }
+        int allowed = Math.min(overlapChars, Math.max(0, maxLength - current.length() - 1));
+        if (allowed <= 0) {
+            return "";
+        }
+        return previous.length() <= allowed
+                ? previous.strip()
+                : previous.substring(previous.length() - allowed).strip();
+    }
+
+    private List<String> recursive(String text, int separatorIndex, int targetLength,
+                                   int maxLength, int overlapChars) {
+        if (text.length() <= maxLength) {
             return List.of(text);
         }
         if (separatorIndex >= SEPARATORS.size()) {
-            return hardSplit(text, params.maxLength());
+            return slidingWindowSplit(text, maxLength, overlapChars);
         }
         String separator = SEPARATORS.get(separatorIndex);
         List<String> parts = splitKeepingSeparator(text, separator);
         if (parts.size() <= 1) {
-            // 这一层分不开（整段没有该分隔符），降级到下一层
-            return recursive(text, separatorIndex + 1, params);
+            return recursive(text, separatorIndex + 1, targetLength, maxLength, overlapChars);
         }
         List<String> out = new ArrayList<>();
-        for (String merged : merge(parts, params)) {
-            if (merged.length() > params.maxLength()) {
-                // 单段本身就超长（没有更细的分隔符可用）→ 用下一层继续切
-                out.addAll(recursive(merged, separatorIndex + 1, params));
+        for (String merged : merge(parts, targetLength, maxLength)) {
+            if (merged.length() > maxLength) {
+                out.addAll(recursive(merged, separatorIndex + 1, targetLength, maxLength, overlapChars));
             } else {
                 out.add(merged);
             }
@@ -389,7 +636,6 @@ public class DocSplitter {
         return out;
     }
 
-    /** 用 lookbehind 切分，分隔符留在前一段尾部 */
     private List<String> splitKeepingSeparator(String text, String separator) {
         String[] parts = text.split("(?<=" + Pattern.quote(separator) + ")", -1);
         List<String> kept = new ArrayList<>(parts.length);
@@ -401,14 +647,13 @@ public class DocSplitter {
         return kept;
     }
 
-    /** 贪心合并：不超过 max，且尽量凑到 target 就断开 */
-    private List<String> merge(List<String> parts, SplitParams params) {
+    private List<String> merge(List<String> parts, int targetLength, int maxLength) {
         List<String> merged = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         for (String part : parts) {
             if (current.length() > 0
-                    && (current.length() >= params.targetLength()
-                        || current.length() + part.length() > params.maxLength())) {
+                    && (current.length() >= targetLength
+                        || current.length() + part.length() > maxLength)) {
                 merged.add(current.toString());
                 current.setLength(0);
             }
@@ -420,21 +665,24 @@ public class DocSplitter {
         return merged;
     }
 
-    /** 最后手段：没有任何分隔符可用时按 max 硬切（只在整段是无标点的长串时才会走到） */
-    private List<String> hardSplit(String text, int maxLength) {
+    /** 最后手段：没有任何分隔符可用时按滑窗切分（参考项目 {@code step = max(1, maxChars - overlapChars)}） */
+    private List<String> slidingWindowSplit(String text, int maxLength, int overlapChars) {
         List<String> pieces = new ArrayList<>();
-        for (int i = 0; i < text.length(); i += maxLength) {
-            pieces.add(text.substring(i, Math.min(text.length(), i + maxLength)));
+        int start = 0;
+        int step = Math.max(1, maxLength - Math.max(0, overlapChars));
+        while (start < text.length()) {
+            int end = Math.min(text.length(), start + maxLength);
+            pieces.add(text.substring(start, end));
+            if (end >= text.length()) {
+                break;
+            }
+            start += step;
         }
         return pieces;
     }
 
     // ---------- 收尾 ----------
 
-    /**
-     * title 回落：结构切给不出标题时用**文档标题**。它不是模型编的（是上传时管理员填的、
-     * 与原件同名），溯源指向仍然真实；留空则推荐卡的「判断依据」会是一条没有出处的引用。
-     */
     private String resolveTitle(String title, String docTitle) {
         String resolved = title != null && !title.isBlank() ? title.strip() : docTitle;
         if (resolved == null) {
@@ -448,7 +696,6 @@ public class DocSplitter {
                 type == null ? LayoutBlock.BlockType.UNKNOWN : type);
     }
 
-    /** seq 从 1 连续编号：它是切片在文档内的位置，回放与排查都按它排 */
     private List<ChunkInput> renumber(List<ChunkInput> chunks) {
         List<ChunkInput> out = new ArrayList<>(chunks.size());
         for (int i = 0; i < chunks.size(); i++) {
@@ -459,15 +706,12 @@ public class DocSplitter {
         return out;
     }
 
-    /** 结构切的产物：一段正文（或一张表）＋它继承的标题 */
     private record Piece(String title, String text, boolean table, LayoutBlock.BlockType type) {
     }
 
-    /** 父块草稿：等待落库分配 id */
     public record ParentDraft(int seq, String title, String content, int childCount) {
     }
 
-    /** 两层切分结果：父块列表、有序子块列表，以及与子块逐下标对齐的所属父块序号（无父块为 null） */
     public record SplitOutput(List<ParentDraft> parents, List<ChunkInput> chunks, List<Integer> chunkParentSeqs) {
     }
 }

@@ -80,14 +80,19 @@ class SysConfigAdminServiceTest {
     }
 
     @Test
-    @DisplayName("链路参数共 7 项，知识库分组包含 4 项切分与父块参数")
+    @DisplayName("链路参数共 7 项，知识库分组包含 15 项四策略切分与父块参数")
     void linkAndKbGroupSizesAndKeys() {
         List<SysConfigAdminDTO.ParamVO> link = service.listParams(SysConfigAdminService.ParamGroup.LINK);
         assertEquals(7, link.size());
 
         List<SysConfigAdminDTO.ParamVO> kb = service.listParams(SysConfigAdminService.ParamGroup.KB);
-        assertEquals(4, kb.size());
+        assertEquals(15, kb.size());
         assertTrue(kb.stream().anyMatch(p -> SysConfigService.KEY_CHUNK_TARGET_LENGTH.equals(p.getKey())));
+        assertTrue(kb.stream().anyMatch(p -> SysConfigService.KEY_CHUNK_STRUCTURE_ENABLED.equals(p.getKey())));
+        assertTrue(kb.stream().anyMatch(p -> SysConfigService.KEY_CHUNK_SEMANTIC_ENABLED.equals(p.getKey())));
+        assertTrue(kb.stream().anyMatch(p -> SysConfigService.KEY_CHUNK_LLM_ENABLED.equals(p.getKey())));
+        assertTrue(kb.stream().anyMatch(p -> SysConfigService.KEY_CHUNK_RECURSIVE_OVERLAP_CHARS.equals(p.getKey())));
+        assertTrue(kb.stream().anyMatch(p -> SysConfigService.KEY_CHUNK_LLM_MAX_CHARS.equals(p.getKey())));
     }
 
     @Test
@@ -287,7 +292,7 @@ class SysConfigAdminServiceTest {
     }
 
     @Test
-    @DisplayName("模型切触发长度不得低于单切片上限（否则会给本该机械切掉的文本花冤枉钱）")
+    @DisplayName("模型切触发长度不得低于递归子块最大长度（否则会给本该机械切掉的文本花冤枉钱）")
     void chunkModelMinMustNotBeBelowMax() {
         SysConfigAdminDTO.ParamUpdate dto = new SysConfigAdminDTO.ParamUpdate();
         dto.setItems(List.of(item(SysConfigService.KEY_CHUNK_MAX_LENGTH, "800"),
@@ -296,7 +301,27 @@ class SysConfigAdminServiceTest {
         BizException e = assertThrows(BizException.class, () -> service.updateParams(dto.getItems()));
 
         assertEquals(1001, e.getCode());
-        assertTrue(e.getMessage().contains("不能小于单切片上限"));
+        assertTrue(e.getMessage().contains("不能小于递归子块最大长度"));
+    }
+
+    @Test
+    @DisplayName("重叠与语义区间跨项校验：重叠须小于上限，语义最小须不大于最大")
+    void chunkOverlapAndSemanticCrossValidation() {
+        assertThrows(BizException.class, () -> service.updateParams(List.of(
+                item(SysConfigService.KEY_CHUNK_MAX_LENGTH, "600"),
+                item(SysConfigService.KEY_CHUNK_RECURSIVE_OVERLAP_CHARS, "600"))));
+
+        assertThrows(BizException.class, () -> service.updateParams(List.of(
+                item(SysConfigService.KEY_CHUNK_SEMANTIC_MIN_CHARS, "800"),
+                item(SysConfigService.KEY_CHUNK_SEMANTIC_MAX_CHARS, "700"))));
+
+        assertThrows(BizException.class, () -> service.updateParams(List.of(
+                item(SysConfigService.KEY_CHUNK_PARENT_SEMANTIC_MIN_CHARS, "1800"),
+                item(SysConfigService.KEY_CHUNK_PARENT_SEMANTIC_MAX_CHARS, "1600"))));
+
+        assertThrows(BizException.class, () -> service.updateParams(List.of(
+                item(SysConfigService.KEY_KB_PARENT_MAX_LENGTH, "1000"),
+                item(SysConfigService.KEY_CHUNK_PARENT_OVERLAP_CHARS, "1000"))));
     }
 
     @Test
@@ -319,13 +344,13 @@ class SysConfigAdminServiceTest {
                 .filter(p -> SysConfigService.KEY_KB_PARENT_MAX_LENGTH.equals(p.getKey())).findFirst().orElseThrow();
         assertEquals("int", maxLen.getType());
         assertEquals("1400", maxLen.getDefaultValue());
-        assertEquals("400–2000", maxLen.getRange());
+        assertEquals("400–20000", maxLen.getRange());
 
         BizException tooSmall = assertThrows(BizException.class,
                 () -> service.updateParams(update(SysConfigService.KEY_KB_PARENT_MAX_LENGTH, "399").getItems()));
         assertEquals(1001, tooSmall.getCode());
         BizException tooLarge = assertThrows(BizException.class,
-                () -> service.updateParams(update(SysConfigService.KEY_KB_PARENT_MAX_LENGTH, "2001").getItems()));
+                () -> service.updateParams(update(SysConfigService.KEY_KB_PARENT_MAX_LENGTH, "20001").getItems()));
         assertEquals(1001, tooLarge.getCode());
 
         when(configMapper.selectOne(any())).thenReturn(null);

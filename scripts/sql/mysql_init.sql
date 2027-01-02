@@ -444,5 +444,16 @@ INSERT INTO `sys_config` (`id`, `config_key`, `config_value`, `remark`) VALUES
 ('c26', 'memory.extract.session.max',        '3',    '长期记忆：单会话最多抽取次数'),
 ('c27', 'memory.candidate.expire.days',      '30',   '档案候选：未处理自动失效天数'),
 ('c28', 'memory.block.chars',                '500',  '长期记忆：注入块总字数上限'),
-('c30', 'kb.parent.max_length',              '1400', '父块聚合上下文字符上限（400–2000）')
+('c30', 'kb.parent.max_length',                  '1400', '聚合父块的最大字数（400–20000）'),
+('c31', 'chunk.structure.enabled',               'true', '切分：是否启用结构切块（按标题分节与父块聚合）'),
+('c32', 'chunk.semantic.enabled',                'true', '切分：是否启用语义切块（句间词汇重合度断点）'),
+('c33', 'chunk.llm.enabled',                     'true', '切分：是否启用大模型智能切块'),
+('c34', 'chunk.recursive.overlap_chars',         '120',  '切分：递归子块尾部重叠字数'),
+('c35', 'chunk.semantic.min_chars',              '240',  '切分：语义子块最小字数'),
+('c36', 'chunk.semantic.max_chars',              '700',  '切分：语义子块最大字数'),
+('c37', 'chunk.semantic.similarity_threshold',   '0.18', '切分：语义合并相似度阈值（0–1）'),
+('c38', 'chunk.parent.semantic_min_chars',       '480',  '切分：父块语义最小字数'),
+('c39', 'chunk.parent.semantic_max_chars',       '1600', '切分：父块语义最大字数'),
+('c40', 'chunk.parent.overlap_chars',            '180',  '切分：父块递归裁切重叠字数'),
+('c41', 'chunk.llm.max_chars',                   '3500', '切分：单次送给智能切块模型的最大字符数')
 ON DUPLICATE KEY UPDATE `updated_at` = `updated_at`;

@@ -16,6 +16,7 @@ import com.guide.kb.enums.DocFailType;
 import com.guide.kb.enums.DocStatus;
 import com.guide.kb.service.DeptService;
 import com.guide.kb.service.KbDocService;
+import com.guide.kb.support.ChunkMetadataHelper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -215,16 +216,91 @@ public class KbAdminService {
 
         List<KbAdminDTO.ParentBlockVO> records = new ArrayList<>(parents.size());
         for (KbParentBlock parent : parents) {
-            KbAdminDTO.ParentBlockVO vo = new KbAdminDTO.ParentBlockVO();
-            vo.setId(parent.getId());
-            vo.setSeq(parent.getSeq());
-            vo.setTitle(parent.getTitle());
-            vo.setContent(parent.getContent());
-            vo.setChildCount(parent.getChildCount());
-            vo.setChildren(childrenByParent.getOrDefault(parent.getId(), List.of()));
-            records.add(vo);
+            records.add(toParentVO(parent, childrenByParent.getOrDefault(parent.getId(), List.of())));
         }
         return pageVO(page.getTotal(), records);
+    }
+
+    /** 切块详情（三段式：当前子块 + 所属父块上下文 + 同父子块关系轨） */
+    public KbAdminDTO.ChunkDetailVO chunkDetail(String docId, String chunkId) {
+        kbDocService.require(docId);
+        KbChunk chunk = kbDocService.requireChunk(docId, chunkId);
+
+        Map<String, Integer> noInSection = new HashMap<>();
+        Map<String, Integer> sectionTotal = new HashMap<>();
+        numberWithinSections(kbDocService.listChunkSkeleton(docId), noInSection, sectionTotal);
+
+        String parentId = chunk.getParentId();
+        KbParentBlock parent = kbDocService.getParentBlock(docId, parentId);
+        Map<String, Integer> parentSeqs = parent == null ? Map.of() : Map.of(parent.getId(), parent.getSeq());
+
+        List<KbAdminDTO.ChunkVO> siblings = List.of();
+        KbAdminDTO.ParentBlockVO parentVO = null;
+        if (parent != null) {
+            siblings = kbDocService.listChunksByParentIds(docId, List.of(parent.getId())).stream()
+                    .map(c -> toChunkVO(c, noInSection, sectionTotal, parentSeqs))
+                    .toList();
+            parentVO = toParentVO(parent, siblings);
+        }
+
+        KbAdminDTO.ChunkDetailVO detail = new KbAdminDTO.ChunkDetailVO();
+        detail.setChunk(toChunkVO(chunk, noInSection, sectionTotal, parentSeqs));
+        detail.setParentBlock(parentVO);
+        detail.setSiblingChunks(siblings);
+        return detail;
+    }
+
+    /** 文档全篇切块统计（供切片抽屉顶部统计条展示） */
+    public KbAdminDTO.ChunkStatsVO chunkStats(String docId) {
+        kbDocService.require(docId);
+        List<KbChunk> all = kbDocService.listChunks(docId);
+        KbAdminDTO.ChunkStatsVO stats = new KbAdminDTO.ChunkStatsVO();
+        stats.setParentCount(kbDocService.countParentBlocks(docId));
+        stats.setChunkCount(all.size());
+        long titleCount = 0;
+        long tableCount = 0;
+        long mediaCount = 0;
+        long totalChars = 0;
+        long totalTokens = 0;
+        for (KbChunk c : all) {
+            LayoutBlock.BlockType t = c.getChunkType();
+            if (t == LayoutBlock.BlockType.TITLE) {
+                titleCount++;
+            } else if (t == LayoutBlock.BlockType.TABLE) {
+                tableCount++;
+            } else if (t == LayoutBlock.BlockType.FIGURE || t == LayoutBlock.BlockType.IMAGE) {
+                mediaCount++;
+            }
+            if (t != LayoutBlock.BlockType.TITLE) {
+                totalChars += ChunkMetadataHelper.charCount(c.getContent());
+                totalTokens += ChunkMetadataHelper.estimateTokens(c.getContent());
+            }
+        }
+        stats.setTitleCount(titleCount);
+        stats.setTableCount(tableCount);
+        stats.setMediaCount(mediaCount);
+        stats.setTotalChars(totalChars);
+        stats.setTotalTokens(totalTokens);
+        return stats;
+    }
+
+    private KbAdminDTO.ParentBlockVO toParentVO(KbParentBlock parent, List<KbAdminDTO.ChunkVO> children) {
+        KbAdminDTO.ParentBlockVO vo = new KbAdminDTO.ParentBlockVO();
+        vo.setId(parent.getId());
+        vo.setSeq(parent.getSeq());
+        vo.setTitle(parent.getTitle());
+        vo.setContent(parent.getContent());
+        vo.setChildCount(parent.getChildCount());
+        vo.setCharCount(ChunkMetadataHelper.charCount(parent.getContent()));
+        vo.setTokenCount(ChunkMetadataHelper.estimateTokens(parent.getContent()));
+        if (!children.isEmpty()) {
+            Integer first = children.get(0).getSeq();
+            Integer last = children.get(children.size() - 1).getSeq();
+            vo.setStartSeq(first);
+            vo.setEndSeq(last);
+        }
+        vo.setChildren(children);
+        return vo;
     }
 
     private KbAdminDTO.ChunkVO toChunkVO(KbChunk chunk,
@@ -241,6 +317,8 @@ public class KbAdminService {
         vo.setSectionTotal(sectionTotal.get(chunk.getId()));
         vo.setParentId(chunk.getParentId());
         vo.setParentSeq(chunk.getParentId() == null ? null : parentSeqs.get(chunk.getParentId()));
+        vo.setCharCount(ChunkMetadataHelper.charCount(chunk.getContent()));
+        vo.setTokenCount(ChunkMetadataHelper.estimateTokens(chunk.getContent()));
         return vo;
     }
 
