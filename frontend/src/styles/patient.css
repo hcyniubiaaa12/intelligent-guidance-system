@@ -105,13 +105,16 @@
 
   /* 三维院区和第一人称漫游。 */
   --building-sky: linear-gradient(145deg, #f3f9ff, #d3e7ff 50%, #edf6ff);
-  --route-start: #007363;
+  --building-active: var(--leaf-grad);
+  --building-active-hover: var(--leaf-grad-hover);
+  --route-start: var(--walk-route);
   --walk-panel: rgba(9, 28, 48, .85);
   --walk-control: rgba(17, 42, 65, .65);
   --walk-border: rgba(230, 249, 255, .34);
   --walk-wash: rgba(223, 248, 250, .14);
   --walk-accent: #7df0da;
-  --walk-route: #078678;
+  --walk-on-accent: var(--navy);
+  --walk-route: #007363;
   --walk-note: #dbeaf4;
   --walk-shadow: 0 6px 24px rgba(5, 20, 37, .21);
   --building-dusk: radial-gradient(ellipse at 41% 63%, #ecc4aa 0%, #818db9 46%, #1e365f 100%);
@@ -290,6 +293,11 @@
   --border-ready: rgba(242, 222, 197, .65);
   --leaf: #f2dec5;
   --on-leaf: var(--consult-bg);
+  --building-sky: linear-gradient(145deg, #102946, #1b385a 50%, #0c203a);
+  --building-selected: linear-gradient(125deg, #224c76, #193b60);
+  --building-active: var(--consult-gold);
+  --building-active-hover: var(--consult-gold-hover);
+  --route-start: var(--walk-accent);
   --leaf-deep: #fff0de;
   --leaf-grad: linear-gradient(130deg, #1d4473, #133158);
   --leaf-grad-hover: linear-gradient(130deg, #24538a, #193f6f);

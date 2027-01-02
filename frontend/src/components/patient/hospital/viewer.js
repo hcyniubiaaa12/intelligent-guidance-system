@@ -120,7 +120,14 @@ export function createHospital(host, rows, onSelect, onLost, onStatus) {
     if (preserve) {
       const target = (tween?.target || controls.target).clone()
       const offset = (tween?.position || camera.position).clone().sub(target)
-      return moveTo(offset.multiplyScalar(radius / previous).add(target), target, false, fov)
+      const position = offset.multiplyScalar(radius / previous).add(target)
+      // 切楼时路线栏可能换行。只修正终点，保留当前帧和剩余的过渡时间。
+      if (tween) {
+        tween.position = position
+        tween.fov = fov
+        return invalidate()
+      }
+      return moveTo(position, target, false, fov)
     }
     // 竖屏优先框住整段步行路线，避免电梯和目标科室挤成一个点。重置仍显示整层。
     if (inside && frameRoute && routeLine && camera.aspect < 1.15) {
@@ -284,7 +291,8 @@ export function createHospital(host, rows, onSelect, onLost, onStatus) {
       walk.dispose()
       walk = null
     }
-    const changed = next !== floor || wing !== building || leaving
+    // 两栋楼共用院区外景。切换楼栋时保留当前镜头，由 focusBuilding 从这里平移。
+    const sceneChanged = next !== floor || (next !== 0 && wing !== building) || leaving
     const switched = active?.id !== selected.id
     active = selected
     clearView()
@@ -323,9 +331,14 @@ export function createHospital(host, rows, onSelect, onLost, onStatus) {
     if (model) scene.add(model)
     setEvening(evening)
     if (leaving) resize()
-    if (changed) reset(false, false, true)
-    else if (focusNext || (switched && floor && camera.position.distanceTo(controls.target) < radius * .6 && hasRoom(active))) focusRoom(active)
-    else if (switched) reset(true, false, true)
+    if (sceneChanged) {
+      if (!floor && !leaving) campusView = true
+      reset(false, false, true)
+    } else if (floor && (switched || focusNext)) {
+      const closeUp = camera.position.distanceTo(controls.target) < radius * .6
+      if (focusNext || (closeUp && hasRoom(active))) focusRoom(active)
+      else reset(true, false, true)
+    }
     focusNext = false
   }
 

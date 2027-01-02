@@ -16,7 +16,7 @@
     <p v-else-if="!ready" class="p-scene__loading" role="status">正在加载医院模型…</p>
     <WalkControls v-else-if="walking" :state="status" :selected="selected" @exit="endWalk" @next-stop="endWalk(true)" @command="command" />
     <template v-else>
-      <div class="p-scene__wings" role="group" aria-label="选择楼栋">
+      <div class="p-scene__wings p-switch" :class="{ 'is-second': building === 'emergency' }" role="group" aria-label="选择楼栋">
         <button v-for="(entry, key) in BUILDINGS" :key="key" type="button" :aria-pressed="building === key"
           @click="emit('building', key)">{{ entry.name }}</button>
       </div>
@@ -173,7 +173,6 @@ onBeforeUnmount(() => viewer?.dispose())
   .p-scene__hint span:first-child { display: none; }
   .p-scene__hint span:last-child { display: inline; }
 }
-.p-scene.is-evening:not(.is-outside) .p-scene__hint { color: var(--surface); text-shadow: var(--login-shadow-text); }
 .p-scene:not(.is-walking) { margin: 0 12px; border-radius: var(--r-md); overflow: hidden; }
 .p-scene.is-walking { overflow: hidden; }
 .p-scene::before {
@@ -195,8 +194,8 @@ onBeforeUnmount(() => viewer?.dispose())
   line-height: 1.35; overflow-wrap: anywhere; box-shadow: var(--sh-control);
   background: var(--surface-glass-strong);
 }
-.p-scene__viewport :deep(.p-scene__pin.is-origin) { color: var(--surface); background: var(--route-start); }
-.p-scene__viewport :deep(.p-scene__pin.is-active) { color: var(--surface); background: var(--leaf-grad); font-size: 15px; }
+.p-scene__viewport :deep(.p-scene__pin.is-origin) { color: var(--on-leaf); background: var(--route-start); }
+.p-scene__viewport :deep(.p-scene__pin.is-active) { color: var(--on-leaf); background: var(--building-active); font-size: 15px; }
 .p-scene__viewport :deep(.p-scene__pin::after) {
   content: ''; position: absolute; height: var(--stem-length); width: 2px; top: 100%; left: calc(50% - 1px);
   pointer-events: none; transform-origin: 50% 0; transform: rotate(var(--stem-angle));
@@ -247,10 +246,10 @@ onBeforeUnmount(() => viewer?.dispose())
 .p-scene .p-scene__play {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: auto;
   min-width: 78px; height: 40px; padding: 0 17px; border-radius: var(--r-full);
-  position: absolute; left: 24px; bottom: 15px; background: var(--leaf-grad);
-  color: var(--surface); box-shadow: var(--sh-control);
+  position: absolute; left: 24px; bottom: 15px; background: var(--building-active);
+  color: var(--on-leaf); box-shadow: var(--sh-control);
 }
-.p-scene .p-scene__play:hover { background: var(--leaf-grad-hover); }
+.p-scene .p-scene__play:hover { background: var(--building-active-hover); }
 .p-scene__play svg { width: 20px; stroke: currentColor; fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.9; }
 .p-scene__views { position: absolute; top: 10px; right: 18px; display: flex; gap: 6px; }
 .p-scene__views button {
@@ -263,13 +262,17 @@ onBeforeUnmount(() => viewer?.dispose())
   border: 1px solid var(--surface); border-radius: var(--r-sm); box-shadow: var(--sh-control);
 }
 .p-scene button:hover { background: var(--leaf-soft); transform: var(--hover-lift); }
-.p-scene button[aria-pressed="true"] { background: var(--leaf-grad); color: var(--surface); }
+.p-scene button[aria-pressed="true"] { background: var(--building-active); color: var(--on-leaf); }
 .p-scene__wings {
-  position: absolute; top: 10px; left: 14px; display: flex; padding: 3px;
-  background: var(--surface-glass-strong); border-radius: var(--r-full); box-shadow: var(--sh-control);
+  position: absolute; top: 10px; left: 14px; padding: 3px;
+  background: var(--surface-glass-strong); box-shadow: var(--sh-control);
 }
-.p-scene__wings button { width: auto; min-height: 34px; height: 34px; padding: 0 15px; }
-.p-scene.is-outside .p-scene__hint { background: var(--surface-glass); padding: 5px 11px; bottom: 17px; border-radius: var(--r-full); }
+.p-scene__wings::before { background: var(--building-active); }
+.p-scene .p-scene__wings button {
+  width: auto; min-height: 34px; height: 34px; padding: 0 15px; white-space: nowrap;
+  background: none; transform: none; transition: color .18s;
+}
+.p-scene:is(.is-outside, .is-evening) .p-scene__hint { background: var(--surface-glass-strong); padding: 5px 11px; bottom: 17px; border-radius: var(--r-full); }
 @container (max-width: 800px) or (max-height: 746px) {
   .p-scene:not(.is-walking) { margin: 0; border-radius: 0; }
   .p-scene__fallback { inset: 8px 12px; font-size: 13px; gap: 8px; }
@@ -285,12 +288,14 @@ onBeforeUnmount(() => viewer?.dispose())
   .p-scene__controls button { height: 39px; }
   .p-scene__floors button { width: clamp(39px, 10vw, 47px); height: 33px; font-size: 13px; }
   .p-scene__wings { top: 49px; left: 8px; }
-  .p-scene__wings button { font-size: 12px; height: 30px; min-height: 30px; padding: 0 10px; }
+  .p-scene .p-scene__wings button { font-size: 12px; height: 30px; min-height: 30px; padding: 0 10px; }
   .p-scene__hint, .p-scene.is-outside .p-scene__hint { display: none; }
   .p-scene .p-scene__play { left: 10px; bottom: 54px; font-size: 13px; height: 34px; padding-inline: 11px; }
 }
 @container (max-height: 510px) and (min-width: 558px) {
-  .p-scene__wings { top: 45px; flex-direction: column; border-radius: var(--r-md); }
+  .p-scene__wings { top: 45px; grid-template-columns: 1fr; border-radius: var(--r-md); }
+  .p-scene__wings::before { width: calc(100% - 6px); height: calc(50% - 3px); border-radius: var(--r-full); }
+  .p-scene__wings.is-second::before { transform: translateY(100%); }
   .p-scene__controls button { width: 36px; }
   .p-scene__viewport :deep(.p-scene__pin) { padding: 4px 8px; font-size: 12px; }
   .p-scene__views { top: 46px; bottom: auto; flex-direction: column; right: 5px; }

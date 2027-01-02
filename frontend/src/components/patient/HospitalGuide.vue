@@ -317,11 +317,13 @@ onBeforeUnmount(() => {
 .p-hospital header span { margin-left: 6px; font-size: 13px; color: var(--ink-2); line-height: 1.4; }
 .p-hospital h2 { font-size: 21px; line-height: 1.3; white-space: nowrap; }
 .p-hospital svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-.p-hospital header > svg { color: var(--brand-emblem); }
+.p-hospital header > svg { color: var(--leaf); }
 .p-hospital button { cursor: pointer; }
 .p-hospital button:disabled { opacity: .6; cursor: default; }
 .p-hospital__close { flex: none; border: 0; background: none; color: var(--ink-2); margin-left: auto; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-full); }
 .p-hospital__close:hover { background: var(--leaf-soft); }
+.p-hospital .p-switch::before { background: var(--building-active); }
+.p-hospital .p-switch > button[aria-pressed="true"] { color: var(--on-leaf); }
 .p-hospital__close svg { width: 24px; }
 .p-hospital__empty { margin: auto; text-align: center; }
 .p-hospital__empty > div { margin: 14px 8px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -334,6 +336,7 @@ onBeforeUnmount(() => {
 .p-hospital aside h3 { font-size: 21px; }
 .p-hospital__search { position: relative; }
 .p-hospital__search svg { position: absolute; top: 13px; left: 12px; width: 18px; color: var(--ink-3); }
+.p-hospital__search input::placeholder { color: var(--ink-3); opacity: 1; }
 .p-hospital__search input {
   width: 100%; border: 1px solid var(--control-line); background: var(--surface-soft);
   height: 44px; padding: 0 10px 0 38px; border-radius: var(--r-sm); font-size: 15px; color: var(--ink);

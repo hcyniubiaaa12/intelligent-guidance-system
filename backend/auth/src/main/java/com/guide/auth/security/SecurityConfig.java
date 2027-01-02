@@ -72,6 +72,10 @@ public class SecurityConfig {
         config.setExposedHeaders(List.of("Content-Disposition"));
         config.setAllowCredentials(true);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        // Vite 转发时会改写 Host，浏览器的设置保存请求仍带页面 Origin。具体路径须先于 /** 匹配。
+        CorsConfiguration settings = new CorsConfiguration(config);
+        settings.setAllowedMethods(List.of("GET", "PUT", "PATCH", "OPTIONS"));
+        source.registerCorsConfiguration("/api/settings", settings);
         source.registerCorsConfiguration("/**", config);
         return source;
     }
