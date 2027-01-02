@@ -38,6 +38,15 @@ const { messages, dismiss, expire } = providePatientNotices(patientOwner, openNo
 async function openNotice(message) {
   const owner = patientOwner.value
   if (!owner || document.querySelector('dialog[open], .p-overlay, .p-tour')) return
+  if (message.kind === 'visit' && (message.target?.deptId || message.target?.recordId)) {
+    state.hospital = {
+      booked: true,
+      recordId: message.target.recordId || '',
+      candidates: message.target.deptId ? [{ deptId: message.target.deptId, name: message.target.deptName || '' }] : []
+    }
+    dismiss(message.id)
+    return
+  }
   if (route.name !== 'chat') await router.push('/chat')
   await nextTick()
   if (patientOwner.value !== owner || route.name !== 'chat') return
@@ -372,6 +381,7 @@ onBeforeUnmount(() => {
       @map="companionMap = $event" @panel-height="petPanelHeight = $event" />
     <div v-if="messages.length" class="patient-notices">
       <PatientNotice v-for="message in messages" :key="message.id" :kind="message.kind"
+        :has-target="Boolean(message.target?.deptId || message.target?.recordId)"
         @dismiss="dismiss(message.id)" @expire="expire(message.id)" @open="openNotice(message)" />
     </div>
   </div>

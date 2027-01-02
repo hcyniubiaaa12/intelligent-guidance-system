@@ -19,13 +19,21 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Icon } from './visit/Icon'
 
-const props = defineProps({ kind: { type: String, required: true } })
+const props = defineProps({
+  kind: { type: String, required: true },
+  hasTarget: { type: Boolean, default: false }
+})
 const emit = defineEmits(['dismiss', 'expire', 'open'])
 const root = ref(null)
 const copy = computed(() => ({
   test: ['Bell', '测试通知', '站内提醒正常，未创建对话。'],
   candidate: ['FileHeart', '健康档案有待确认项', '确认后才会更新您的档案。', '查看待确认项'],
-  visit: ['CalendarCheck', '挂号记录已更新', '出发前，请核对就诊科室和院区路线。', '查看我的挂号'],
+  visit: [
+    props.hasTarget ? 'MapPin' : 'CalendarCheck',
+    '挂号记录已更新',
+    '出发前，请核对就诊科室和院区路线。',
+    props.hasTarget ? '查看科室 3D 位置' : '查看我的挂号'
+  ],
   booking: ['CalendarCheck', '代挂已完成', '您可以查看挂号结果。', '查看对话'],
   followup: ['Bell', '有一条新追问', '请在对话里补充信息。', '查看对话'],
   card: ['Bell', '导诊建议已生成', '返回对话查看详情。', '查看对话'],

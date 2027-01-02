@@ -138,7 +138,8 @@ export async function checkNotificationDelivery(browser, url, { openPage, signIn
     await channels(count, tones, app, pet)
     if (count && app) {
       await clickPush()
-      await page.getByRole('dialog', { name: '我的挂号' }).waitFor()
+      await page.locator('dialog.p-hospital .p-hospital__title h3').filter({ hasText: '普通外科' }).waitFor()
+      await button('关闭医院导览').click()
       assert.equal(await notice.count(), 0)
     } else if (count && event === 'followup') {
       await button('新建对话').click()
@@ -167,8 +168,9 @@ export async function checkNotificationDelivery(browser, url, { openPage, signIn
       const push = care === 'push_and_app'
       await channels(+push, push ? ring : [], care === 'off' ? '' : '挂号记录已更新')
       if (care !== 'off') {
-        await notice.getByRole('button', { name: '查看我的挂号' }).click()
-        await page.getByRole('dialog', { name: '我的挂号' }).waitFor()
+        await notice.getByRole('button', { name: '查看科室 3D 位置' }).click()
+        await page.locator('dialog.p-hospital .p-hospital__title h3').filter({ hasText: '全科医学科' }).waitFor()
+        await button('关闭医院导览').click()
         assert.equal(await notice.count(), 0)
       }
       await endCase(state)
@@ -310,11 +312,44 @@ export async function checkNotificationDelivery(browser, url, { openPage, signIn
     await page.clock.fastForward(8100)
     assert.equal(await notice.count(), 0, '回到前台后自动收起')
     await send(state, button, 'booking')
-    await notice.getByRole('button', { name: '查看我的挂号' }).click()
-    await page.getByRole('dialog', { name: '我的挂号' }).waitFor()
+    await notice.getByRole('button', { name: '查看科室 3D 位置' }).click()
+    await page.locator('dialog.p-hospital .p-hospital__title h3').filter({ hasText: '普通外科' }).waitFor()
+    await button('关闭医院导览').click()
     assert.ok(await page.evaluate(() => window.pushes.at(-1).closed), '查看站内消息后应同步关闭桌面副本')
     await endCase(state)
   }
+  // 切回标签页（visibilitychange）应立刻复查待确认项；对话完成后短间隔补查并在命中新增后取消剩余重试。
+  {
+    const { state, page, button, notice, channels } = await start({ ...off, notifyProfileCandidate: 'in_app' }, 'hidden')
+    const reads = () => state.calls.filter(k => k.endsWith(pending)).length
+    await page.evaluate(() => { window.tabState = 'hidden'; document.dispatchEvent(new Event('visibilitychange')) })
+    assert.equal(reads(), 1)
+    state.candidates = [{ id: 'tab-back', field: 'allergy', op: 'add', value: '切回标签页新增项' }]
+    const onVisible = page.waitForResponse(r => r.url().endsWith(pending))
+    await page.evaluate(() => { window.tabState = 'focused'; document.dispatchEvent(new Event('visibilitychange')) })
+    await (await onVisible).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())))
+    await channels(0, [], candidateTitle)
+    await notice.getByRole('button', { name: '关闭提醒' }).click()
+    const beforeTurn = reads()
+    await send(state, button, 'reply')
+    const firstRetry = page.waitForResponse(r => r.url().endsWith(pending))
+    await page.clock.fastForward(3000)
+    await (await firstRetry).finished()
+    assert.equal(reads(), beforeTurn + 1)
+    await channels(0, [], '')
+    state.candidates.push({ id: 'after-turn', field: 'allergy', op: 'add', value: '龙虾' })
+    const secondRetry = page.waitForResponse(r => r.url().endsWith(pending))
+    await page.clock.fastForward(5000)
+    await (await secondRetry).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())))
+    assert.equal(reads(), beforeTurn + 2)
+    await channels(0, [], candidateTitle)
+    await page.clock.fastForward(7000)
+    assert.equal(reads(), beforeTurn + 2, '命中新增后应取消剩余补查计时器')
+    await endCase(state)
+  }
+  console.log('✓ 切回标签页立刻复查，对话结束后短间隔补查并在命中新增后取消剩余重试')
   console.log('✓ 避让已打开的弹层，鼠标、键盘、切后台暂停倒计时，查看后清除另一渠道的副本')
 }
 
