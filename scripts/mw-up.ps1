@@ -3,11 +3,11 @@
 .SYNOPSIS
     一键启动智能导诊系统：中间件虚拟机（无界面后台）→ 后端 Spring Boot → 前端 Vite。
 .EXAMPLE
-    mw-up.cmd                 启动中间件 + 后端 + 前端（已运行的部分自动跳过）
+    mw-up.cmd                 启动中间件、重启或启动本项目后端、复用已运行的前端
     mw-up.cmd mw              只启动中间件（虚拟机 + 四个中间件端口）
     mw-up.cmd status          查看全部状态
     mw-up.cmd stop            挂起虚拟机（后端与前端不受影响，要停请直接关它们的窗口）
-    mw-up.cmd up -Rebuild     8080 空闲时重新打包后端并启动
+    mw-up.cmd up -Rebuild     先关闭本项目旧后端，再重新打包并启动
 #>
 param(
     [ValidateSet('up', 'mw', 'status', 'stop')]
@@ -126,10 +126,13 @@ function Build-Backend {
     $oldJh = $env:JAVA_HOME
     try {
         if (Test-Path $JavaHome) { $env:JAVA_HOME = $JavaHome }
-        & $mvn -o -f backend/pom.xml -B -pl admin -am package -DskipTests "-Dstdout.encoding=UTF-8"
+        # admin 自身没变时也要生成新 JAR，让 Spring Boot 重新装入子模块。
+        $buildArgs = @('-f', 'backend/pom.xml', '-B', '-pl', 'admin', '-am', 'package',
+            '-DskipTests', '-Dmaven.jar.forceCreation=true', '-Dstdout.encoding=UTF-8')
+        & $mvn -o @buildArgs
         if ($LASTEXITCODE -ne 0) {
             Write-Host "离线打包失败，改为联网拉取依赖再试……" -ForegroundColor Yellow
-            & $mvn -f backend/pom.xml -B -pl admin -am package -DskipTests "-Dstdout.encoding=UTF-8"
+            & $mvn @buildArgs
             if ($LASTEXITCODE -ne 0) { throw "后端打包失败（mvn exit $LASTEXITCODE）" }
         }
     } finally {
@@ -138,29 +141,72 @@ function Build-Backend {
     }
 }
 
-function Start-Backend {
-    if (Test-Port 'localhost' $BackendPort) {
-        Write-Host "8080 已被占用，跳过后端打包和启动。" -ForegroundColor Yellow
+function Get-BackendListenerIds {
+    # 同一进程可能同时监听 IPv4、IPv6，只处理一次。
+    Get-NetTCPConnection -LocalPort $BackendPort -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique
+}
+
+function Test-ProjectBackend($Info) {
+    if ($Info.Name -notin @('java.exe', 'javaw.exe') -or -not $Info.CommandLine) { return $false }
+    $line = $Info.CommandLine.Replace('/', '\')
+    if ($line -match '(?:^|\s)-jar\s+(?:"([^"]+)"|(\S+))') {
+        return ($Matches[1] -eq $Jar -or $Matches[2] -eq $Jar)
+    }
+
+    # Maven 或 IDE 直接运行主类时，还需匹配本仓库的编译目录。
+    $classes = [regex]::Escape((Join-Path $RepoRoot 'backend\admin\target\classes'))
+    return ($line -match '(?:^|\s)com\.guide\.admin\.GuideApplication(?=\s|$)' -and
+            $line -match ('(?:^|[\s";])' + $classes + '\\?(?=[\s";]|$)'))
+}
+
+function Stop-PreviousBackend {
+    $owners = @(Get-BackendListenerIds)
+    if ($owners.Count -eq 0) {
+        if (Test-Port 'localhost' $BackendPort) { throw "端口 $BackendPort 已占用，无法读取监听进程。" }
         return
     }
-    if ($Rebuild -or -not (Test-Path $Jar)) { Build-Backend }
+    if ($owners.Count -gt 1) { throw "端口 $BackendPort 有多个监听进程（PID $($owners -join ', ')），未关闭任何进程。" }
+
+    $ownerId = $owners[0]
+    $info = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$ownerId"
+    if (-not (Test-ProjectBackend $info)) {
+        throw "端口 $BackendPort 已被 PID $ownerId 占用，无法确认属于当前项目，未关闭该进程。请检查端口占用。"
+    }
+    # 固定进程句柄并核对启动时间，避免原进程退出、PID 被复用时误停。
+    $running = Get-Process -Id $ownerId
+    $null = $running.Handle
+    if ([Math]::Abs(($running.StartTime - $info.CreationDate).TotalMilliseconds) -ge 1) {
+        throw "端口 $BackendPort 的进程已变化，请重新运行脚本。"
+    }
+    Write-Host "正在重启本项目后端（端口 $BackendPort，原 PID $ownerId）……"
+    Stop-Process -InputObject $running -Force
+    if (-not $running.WaitForExit(15000)) { throw "旧后端 PID $ownerId 未在 15 秒内退出。" }
+    if (@(Get-BackendListenerIds).Count) { throw "端口 $BackendPort 已被其他进程接管，已中止启动。" }
+}
+
+function Start-Backend {
     $java = Join-Path $JavaHome 'bin\java.exe'
     if (-not (Test-Path $java)) { $java = (Get-Command java -ErrorAction Stop).Source }
-    Write-Host "启动后端（新窗口）：java -jar $Jar"
-    # 必须从仓库根目录启动，日志相对路径才正确
-    Start-Process -FilePath $java -WorkingDirectory $RepoRoot -WindowStyle Normal `
+    # Windows 会锁住正在运行的 JAR，重新打包前必须等旧进程退出。
+    Stop-PreviousBackend
+    if ($Rebuild -or -not (Test-Path -LiteralPath $Jar -PathType Leaf)) { Build-Backend }
+    Write-Host "启动后端：java -jar $Jar"
+    # 双击入口时保留可手动关闭的控制台，重定向执行时在后台运行。
+    $style = if ([Console]::IsOutputRedirected) { 'Hidden' } else { 'Normal' }
+    $backend = Start-Process -FilePath $java -WorkingDirectory $RepoRoot -WindowStyle $style -PassThru `
         -ArgumentList '-jar', "`"$Jar`""
 
     $deadline = (Get-Date).AddSeconds(240)
     while ((Get-Date) -lt $deadline) {
-        if (Test-Port 'localhost' $BackendPort) {
-            Write-Host "后端已就绪：http://localhost:$BackendPort" -ForegroundColor Green
+        if ($backend.HasExited) { throw "后端已退出（退出码 $($backend.ExitCode)），请检查 temp\logs\guide.log。" }
+        if ((Test-Port 'localhost' $BackendPort) -and (@(Get-BackendListenerIds) -contains $backend.Id)) {
+            Write-Host "后端已就绪（PID $($backend.Id)）：http://localhost:$BackendPort" -ForegroundColor Green
             return
         }
         Start-Sleep -Seconds 3
     }
-    Write-Host "后端 240 秒内未在 8080 监听，请查看后端窗口的报错。" -ForegroundColor Red
-    exit 1
+    throw "后端 240 秒内未在 $BackendPort 监听，请检查 temp\logs\guide.log。"
 }
 
 function Start-Frontend {
@@ -197,6 +243,8 @@ function Show-Status {
     if ($state.Values -contains $false) { exit 1 }
     exit 0
 }
+
+if ($MyInvocation.InvocationName -eq '.') { return }
 
 if (-not (Test-Path $Vmrun)) {
     Write-Host "找不到 vmrun：$Vmrun" -ForegroundColor Red

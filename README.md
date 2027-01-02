@@ -288,7 +288,7 @@ cp backend/admin/src/main/resources/application-local.yml.example \
 .\scripts\mw-up.cmd
 ```
 
-脚本会跳过已监听的端口。更新后端代码或本地配置后，先关闭原后端，再运行 `.\scripts\mw-up.cmd up -Rebuild`。如需分别启动前后端，可使用以下命令。
+重复运行脚本会自动重启占用 8080 的本项目后端，保留已运行的 5173 前端。修改后端代码或本地配置后直接运行 `.\scripts\mw-up.cmd up -Rebuild`，脚本会先停旧后端再打包。若 8080 由其他程序占用，脚本会提示进程号并退出。如需分别启动前后端，可使用以下命令。
 
 ```bash
 # 首次或改完子模块后安装多模块 jar，再启动 admin 模块（默认端口 8080）
