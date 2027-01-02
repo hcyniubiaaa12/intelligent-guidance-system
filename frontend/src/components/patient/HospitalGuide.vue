@@ -285,6 +285,8 @@ function close() {
 }
 onMounted(() => {
   dialog.value.showModal()
+  // 与科室目录请求并行预加载 3D 查看器模块，减少弹层打开后的串行等待。
+  void import('./hospital/viewer')
   load()
 })
 onBeforeUnmount(() => {

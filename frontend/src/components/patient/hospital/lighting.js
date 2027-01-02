@@ -5,7 +5,7 @@ export function lightHospital(scene, renderer, invalidate) {
   let dusk = false
   let plan = false
   let reflectedSky
-  const reflections = new WebGLCubeRenderTarget(256)
+  const reflections = new WebGLCubeRenderTarget(128)
   const probe = new CubeCamera(.55, 530, reflections)
   probe.position.set(47, 10, 21)
   const sun = new DirectionalLight()
@@ -94,5 +94,5 @@ export function lightHospital(scene, renderer, invalidate) {
     surfaces.dispose()
     sun.shadow.dispose()
   }
-  return { set, reflect, fogDistance, dispose }
+  return { set, reflect, fogDistance, whenSky: surfaces.whenSky, dispose }
 }

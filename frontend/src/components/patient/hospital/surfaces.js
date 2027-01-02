@@ -34,21 +34,21 @@ function metricUV(shader) {
 // 固定的细拉丝和宽反光带，电梯门和轿厢壁板共用一张贴图。
 function brushedSteel() {
   const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 512
+  canvas.width = canvas.height = 256
   const ctx = canvas.getContext('2d')
   ctx.fillStyle = '#eeeae7'
-  ctx.fillRect(0, 0, 512, 512)
-  const gradient = ctx.createLinearGradient(0, 0, 512, 0)
+  ctx.fillRect(0, 0, 256, 256)
+  const gradient = ctx.createLinearGradient(0, 0, 256, 0)
   for (const [at, color] of [[0, '#a1adba'], [.16, '#f2f1e8'], [.28, '#b4bfc9'], [.67, '#eceeea'], [1, '#a1adba']]) {
     gradient.addColorStop(at, color)
   }
   ctx.globalAlpha = .58
   ctx.fillStyle = gradient
-  ctx.fillRect(0, 0, 512, 512)
+  ctx.fillRect(0, 0, 256, 256)
   ctx.globalAlpha = .048
-  for (let i = 0; i < 3800; i++) {
+  for (let i = 0; i < 950; i++) {
     ctx.fillStyle = i % 3 ? '#ffffff' : '#343c42'
-    ctx.fillRect((i * 137) % 512, i * 31 % 584 - 72, 1, 15 + (i * 89) % 86)
+    ctx.fillRect((i * 137) % 256, i * 31 % 292 - 36, 1, 8 + (i * 89) % 44)
   }
   const map = new CanvasTexture(canvas)
   map.colorSpace = SRGBColorSpace
@@ -60,13 +60,19 @@ function brushedSteel() {
 export function createSurfaces(invalidate) {
   const loader = new TextureLoader()
   const shared = new Map()
+  const waiters = new Map()
   let closed = false
   function load(key, sky = false) {
     if (shared.has(key)) return shared.get(key)
-    const map = loader.load(sources[key], () => {
-      if (closed) map.dispose()
-      else invalidate()
-    })
+    let settle
+    waiters.set(key, new Promise(resolve => { settle = resolve }))
+    const done = ok => {
+      settle()
+      if (closed) {
+        if (ok) map.dispose()
+      } else if (ok) invalidate()
+    }
+    const map = loader.load(sources[key], () => done(true), undefined, () => done(false))
     map.userData.shared = true
     if (!key.endsWith('-normal')) map.colorSpace = SRGBColorSpace
     if (sky) map.mapping = EquirectangularReflectionMapping
@@ -77,6 +83,17 @@ export function createSurfaces(invalidate) {
     }
     shared.set(key, map)
     return map
+  }
+  function whenSky(evening = false, timeoutMs = 250) {
+    const key = evening ? 'dusk' : 'day'
+    load(key, true)
+    const ready = waiters.get(key)
+    if (!ready) return Promise.resolve()
+    let timer
+    return Promise.race([
+      ready.then(() => clearTimeout(timer)),
+      new Promise(resolve => { timer = setTimeout(resolve, timeoutMs) })
+    ])
   }
   const loaded = new Map()
   const pending = new Map()
@@ -158,5 +175,5 @@ export function createSurfaces(invalidate) {
     for (const map of shared.values()) map.dispose()
     shared.clear()
   }
-  return { apply, sky: evening => load(evening ? 'dusk' : 'day', true), dispose }
+  return { apply, sky: evening => load(evening ? 'dusk' : 'day', true), whenSky, dispose }
 }

@@ -1,7 +1,9 @@
 import { CanvasTexture, SRGBColorSpace } from 'three'
 
 // 场景内的固定印刷品与屏幕。一种版面只生成一次，同楼层所有诊室共享。
+const cachedSignage = new Map()
 export function signage(type) {
+  if (cachedSignage.has(type)) return cachedSignage.get(type)
   const canvas = document.createElement('canvas')
   const screen = type === 'kiosk'
   const w = canvas.width = 512
@@ -56,5 +58,7 @@ export function signage(type) {
   const map = new CanvasTexture(canvas)
   map.colorSpace = SRGBColorSpace
   map.anisotropy = 4
+  map.userData.shared = true
+  cachedSignage.set(type, map)
   return map
 }
