@@ -151,7 +151,7 @@ onMounted(() => exit.value?.focus({ preventScroll: true }))
 .p-walk {
   --walk-gap: clamp(14px, 2.3vw, 32px);
   position: absolute; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  color: var(--surface); user-select: none; pointer-events: none;
+  color: var(--on-accent); user-select: none; pointer-events: none;
 }
 .p-walk__top, .p-walk__bottom {
   position: absolute; display: flex; gap: 12px; justify-content: space-between;
@@ -169,7 +169,7 @@ onMounted(() => exit.value?.focus({ preventScroll: true }))
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; color: inherit;
   padding: 0 17px; border-radius: var(--r-full); min-height: 46px; font-weight: 600; white-space: nowrap;
 }
-.p-walk button:hover { background: var(--ink); }
+.p-walk button:hover { background: var(--walk-on-accent); }
 .p-walk button svg:not(.p-walk__plan) { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .p-walk__guide { padding: 13px 20px 13px 13px; min-width: 0; max-width: min(65vw, 680px); }
 .p-walk__guide > div { min-width: 0; }
@@ -177,32 +177,33 @@ onMounted(() => exit.value?.focus({ preventScroll: true }))
 .p-walk__guide strong { font-size: clamp(16px, 1.5vw, 22px); }
 .p-walk__guide span, .p-walk__tips small { color: var(--walk-note); font-size: 13px; }
 .p-walk__guide em { font-style: normal; }
-.p-walk__guide .p-walk__compass { flex: none; width: 49px; padding: 0; min-height: 49px; background: var(--walk-accent); color: var(--ink); }
+.p-walk__guide .p-walk__compass { flex: none; width: 49px; padding: 0; min-height: 49px; background: var(--walk-accent); color: var(--walk-on-accent); }
 .p-walk__guide .p-walk__compass svg { width: 23px; height: 23px; stroke: none; }
-.p-walk__guide .p-walk__compass:hover { color: var(--ink); background: var(--surface); }
-.p-walk__guide .p-walk__compass:disabled { opacity: 1; color: var(--ink); background: var(--walk-accent); }
+.p-walk__guide .p-walk__compass:hover { color: var(--walk-on-accent); background: var(--on-accent); }
+.p-walk__guide .p-walk__compass:disabled { opacity: 1; color: var(--walk-on-accent); background: var(--walk-accent); }
 .p-walk .p-walk__map {
   position: absolute; top: calc(var(--walk-gap) + 60px); right: var(--walk-gap);
   display: grid; border-radius: 16px; padding: 10px 13px; font-size: 14px; min-height: 38px;
 }
 .p-walk__plan { width: 206px; fill: var(--walk-border); }
-.p-walk__plan text { font-size: 11px; fill: var(--surface); text-anchor: middle; }
+.p-walk__plan g rect:not(.is-target) { fill: var(--walk-wash); }
+.p-walk__plan text { font-size: 11px; fill: var(--on-accent); text-anchor: middle; }
 .p-walk__plan path, .p-walk__outline { stroke: var(--walk-border); fill: none; stroke-width: 1; }
 .p-walk__plan .is-target { fill: var(--walk-route); }
 .p-walk__plan .p-walk__direction { stroke: var(--walk-accent); stroke-dasharray: 5 3; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.p-walk__plan .p-walk__end { fill: var(--walk-accent); stroke: var(--surface); stroke-width: .6; }
-.p-walk__plan circle { fill: var(--surface); }
-.p-walk__plan g path { fill: var(--leaf); stroke: none; }
+.p-walk__plan .p-walk__end { fill: var(--walk-accent); stroke: var(--on-accent); stroke-width: .6; }
+.p-walk__plan circle { fill: var(--on-accent); }
+.p-walk__plan g path { fill: var(--walk-on-accent); stroke: none; }
 .p-walk__map span { justify-content: center; }
 .p-walk__map i { width: 8px; height: 8px; background: var(--walk-accent); border-radius: 50%; }
 .p-walk__tips { margin-right: auto; padding: 8px 17px; font-size: 14px; line-height: 1.6; }
 .p-walk__actions { margin-left: auto; }
-.p-walk .p-walk__primary { min-height: 49px; color: var(--ink); background: var(--walk-accent); border: 0; padding-inline: 21px; }
-.p-walk .p-walk__primary:hover { background: var(--surface); }
+.p-walk .p-walk__primary { min-height: 49px; color: var(--walk-on-accent); background: var(--walk-accent); border: 0; padding-inline: 21px; }
+.p-walk .p-walk__primary:hover { background: var(--on-accent); }
 .p-walk__call { position: absolute; left: 50%; bottom: 21%; transform: translateX(-50%); }
 .p-walk__stick { position: relative; display: grid; place-items: center; width: 122px; height: 122px; border-radius: 50%; background: var(--walk-control); cursor: grab; }
-.p-walk__stick svg { position: absolute; width: 100%; height: 100%; stroke: var(--surface); fill: none; stroke-width: 2; stroke-linecap: round; }
-.p-walk__stick div { border-radius: 50%; width: 40%; height: 40%; background: var(--surface-glass-strong); box-shadow: var(--walk-shadow); }
+.p-walk__stick svg { position: absolute; width: 100%; height: 100%; stroke: var(--on-accent); fill: none; stroke-width: 2; stroke-linecap: round; }
+.p-walk__stick div { border-radius: 50%; width: 40%; height: 40%; background: var(--on-accent); box-shadow: var(--walk-shadow); }
 .p-walk__stick:active { cursor: grabbing; }
 .p-walk__lift { position: absolute; top: 47%; right: var(--walk-gap); transform: translateY(-50%); padding: 16px; display: grid; gap: 12px; min-width: 206px; }
 .p-walk__lift > div { justify-content: space-between; }

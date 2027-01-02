@@ -2148,25 +2148,127 @@ async function consult(browser, url, width, height) {
   await endCase(state)
 }
 
-async function checkDarkRegistration(page, selectors) {
+async function checkTextContrast(page, selectors) {
   const ratios = await page.evaluate(selectors => {
-    function light(color) {
-      const [r, g, b] = color.match(/\d+/g).slice(0, 3).map(v => {
-        const c = Number(v) / 255
+    const channels = color => color.match(/[\d.]+/g).map(Number)
+    function light(rgb) {
+      const [r, g, b] = rgb.map(v => {
+        const c = v / 255
         return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
       })
       return 0.2126 * r + 0.7152 * g + 0.0722 * b
     }
+    function backgrounds(el) {
+      for (let node = el; node; node = node.parentElement) {
+        // 分段控件的选中底色由父元素的滑块绘制。
+        const slider = node === el.parentElement && el.matches('.p-switch > [aria-pressed=true]')
+        const s = getComputedStyle(node, slider ? '::before' : null)
+        // 导览底色和选中态用渐变。半透明控件按最亮及最暗的模型背景分别检查。
+        const stops = s.backgroundImage.match(/rgba?\([^)]+\)/g)
+        if (stops) return stops.map(channels)
+        const [r, g, b, alpha = 1] = channels(s.backgroundColor)
+        if (!alpha) continue
+        return [0, 255].map(base => [r, g, b].map(v => v * alpha + base * (1 - alpha)))
+      }
+      throw new Error('未找到背景色 ' + el.className)
+    }
     return selectors.map(selector => {
       const el = document.querySelector(selector)
-      let parent = el
-      while (getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') parent = parent.parentElement
-      const bg = light(getComputedStyle(parent).backgroundColor)
-      const fg = light(getComputedStyle(el).color)
-      return [selector, (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)]
+      if (!el) throw new Error('未找到对比度检查目标 ' + selector)
+      const fg = light(channels(getComputedStyle(el).color))
+      const values = backgrounds(el).map(light).map(bg =>
+        (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05))
+      return [selector, Math.min(...values)]
     })
   }, selectors)
   for (const [selector, ratio] of ratios) assert.ok(ratio >= 4.5, selector + ' 对比度 ' + ratio)
+}
+
+async function hospitalBuildingMotion(browser, url) {
+  const state = await openPage(browser, url, 1440, 900, false, 'chat')
+  const { page } = state
+  await signIn(page)
+  await openGuide(page)
+  const wings = page.getByRole('group', { name: '选择楼栋' })
+  const pin = page.locator('.p-scene__pin.is-active')
+  await pin.waitFor()
+  // 在相同的动画进度比较三维投影，避免低帧率设备跳过中间帧。
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 1000))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const sample = async ms => {
+    await page.clock.fastForward(ms)
+    return pin.evaluate(el => el.hidden ? null : el.getBoundingClientRect().left)
+  }
+  const choose = name => wings.getByRole('button', { name, exact: true }).click()
+  const checkSlider = async animated => {
+    const slider = await wings.evaluate(async el => {
+      await Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished))
+      const button = el.querySelector('[aria-pressed=true]')
+      const s = getComputedStyle(el, '::before')
+      const offset = new DOMMatrixReadOnly(s.transform === 'none' ? undefined : s.transform)
+      return {
+        moves: s.transitionProperty === 'transform' && parseFloat(s.transitionDuration) > 0,
+        dx: parseFloat(s.left) + offset.e - button.offsetLeft,
+        dy: parseFloat(s.top) + offset.f - button.offsetTop
+      }
+    })
+    assert.equal(slider.moves, animated)
+    assert.ok(Math.abs(slider.dx) < 1 && Math.abs(slider.dy) < 1, '滑块应停在选中楼栋')
+  }
+  const change = async name => {
+    await choose(name)
+    const midway = await sample(150)
+    const end = await sample(350)
+    assert.equal(await wings.locator('[aria-pressed=true]').innerText(), name)
+    assert.ok((await pin.innerText()).startsWith(name))
+    assert.ok(midway != null && end != null, name + ' 科室标记应可见')
+    return Math.abs(end - midway)
+  }
+  for (const name of ['急诊楼', '门诊楼', '急诊楼']) {
+    assert.ok(await change(name) > 2, '切换到' + name + '时镜头应平滑移动')
+    await checkSlider(true)
+  }
+  const emergency = await sample(16)
+  await choose('门诊楼')
+  await page.clock.fastForward(110)
+  assert.ok(await change('急诊楼') > 2, '切换中途可从当前画面平滑返回')
+  assert.ok(Math.abs(await sample(16) - emergency) < 1, '快速切换后应定位到最后选择的楼栋')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await change('门诊楼'), 0, '减少动态效果时直接定位')
+  await checkSlider(false)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await choose('急诊楼')
+  await checkSlider(false)
+  await endCase(state)
+}
+
+async function darkHospitalGuide(browser, url, noGPU) {
+  const state = await openPage(browser, url, noGPU ? 390 : 1440, noGPU ? 844 : 900, noGPU, 'chat')
+  state.settings = { colorMode: 'dark', fontFamily: 'serif', uiFontSize: 16, contentFontSize: 19 }
+  const { page } = state
+  await signIn(page)
+  await openGuide(page)
+  await page.locator('.p-hospital__list button').first().click()
+  await page.locator(noGPU ? '.p-scene__fallback' : '.p-scene__pin.is-active').waitFor()
+  await checkTextContrast(page, [
+    '.p-hospital__title h3', '.p-hospital__title p', '.p-hospital__list [aria-pressed=true] strong',
+    '.p-hospital__list [aria-pressed=true] small', '.p-hospital__list [aria-pressed=true] .p-hospital__number',
+    '.p-hospital__route b', '.p-hospital__route div > span', '.p-hospital__route strong', '.p-hospital__notice'
+  ])
+  if (noGPU) {
+    await checkTextContrast(page, ['.p-scene__fallback p', '.p-scene__index [aria-pressed=true]'])
+  } else {
+    await checkTextContrast(page, ['.p-scene__wings [aria-pressed=true]', '.p-scene__floors [aria-pressed=true]',
+      '.p-scene__pin.is-active', '.p-scene__play', '.p-hospital__transfer [aria-pressed=true]'])
+    await page.getByRole('button', { name: '傍晚光照' }).click()
+    await checkTextContrast(page, ['.p-scene__views [aria-pressed=true]', '.p-scene__hint'])
+    await page.locator('.p-scene__play').click()
+    await page.locator('.p-walk__primary').first().waitFor()
+    await checkTextContrast(page, ['.p-walk__guide strong', '.p-walk__guide span', '.p-walk__map span',
+      '.p-walk__exit', '.p-walk__primary'])
+  }
+  await endCase(state)
 }
 
 async function modifyAgentBooking(browser, url) {
@@ -2200,7 +2302,7 @@ async function modifyAgentBooking(browser, url) {
   const submit = page.locator('.p-reg__dockbtn')
   assert.equal(await selected.innerText(), '普通外科')
   assert.ok(await submit.isDisabled())
-  await checkDarkRegistration(page, ['.p-reg .display', '.p-dept--on .p-dept__name', '.p-dept__loc',
+  await checkTextContrast(page, ['.p-reg .display', '.p-dept--on .p-dept__name', '.p-dept__loc',
     '.p-steps__item--now .p-steps__no', '.p-reg__dockmain strong'])
   // 手动选中推荐列表外的急诊科室，地图内浏览其他目的地不应消耗一次改科机会。
   await page.locator('.p-dept').filter({ hasText: '急诊病房' }).click()
@@ -2216,7 +2318,7 @@ async function modifyAgentBooking(browser, url) {
   assert.deepEqual(state.writes, [])
   await submit.click()
   await page.locator('.p-reg__done').waitFor()
-  await checkDarkRegistration(page, ['.p-reg__passbadge', '.p-reg__receipt dd', '.p-reg__note'])
+  await checkTextContrast(page, ['.p-reg__passbadge', '.p-reg__receipt dd', '.p-reg__note'])
   await page.getByRole('button', { name: '查看我的挂号' }).waitFor()
   await page.getByRole('button', { name: '关闭提醒' }).click()
   assert.equal(await page.locator('dialog.p-hospital').count(), 0)
@@ -2234,6 +2336,11 @@ async function runPatientTests(browser, url, notificationsOnly) {
     await patientTypography(browser, url, false)
     await patientTypography(browser, url, true)
     console.log('✓ 九种字体、大字号菜单边界与切换系统主题')
+    await hospitalBuildingMotion(browser, url)
+    console.log('✓ 院区楼栋往返与快速切换、横竖滑块定位及减少动态效果')
+    await darkHospitalGuide(browser, url, false)
+    await darkHospitalGuide(browser, url, true)
+    console.log('✓ 深色 3D 医院导览、科室与楼层、路线、漫游及移动端楼层索引的文字对比度')
   }
   await patientNotifications(browser, url)
   console.log('✓ 通知显示与降级、待确认提醒、隐私和关闭偏好')
