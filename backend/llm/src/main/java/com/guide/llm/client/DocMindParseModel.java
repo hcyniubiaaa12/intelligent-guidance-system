@@ -56,7 +56,9 @@ public class DocMindParseModel implements DocParseModel {
                     .setFileName(fileName)
                     .setFileNameExtension(extension)
                     // 见类注释 ②：不设它，页眉会变成标题块，把文档切碎
-                    .setNeedHeaderFooter(false);
+                    .setNeedHeaderFooter(false)
+                    // 附带 visualLayoutInfo，服务端返回 block/table 坐标供跨页无表头续表校验
+                    .setOutputFormat(List.of("markdown", "visualLayoutInfo"));
             SubmitDocParserJobResponse response = client().submitDocParserJobAdvance(request, runtimeOptions());
             String jobId = response.getBody() == null || response.getBody().getData() == null
                     ? null : response.getBody().getData().getId();
@@ -177,8 +179,13 @@ public class DocMindParseModel implements DocParseModel {
         if (declaredTotal >= 0 && all.size() < declaredTotal) {
             log.warn("版面块可能没取全：jobId={} 取到 {} 块，服务端声明 {} 块", jobId, all.size(), declaredTotal);
         }
-        log.info("版面块拉取完成：jobId={} 共 {} 块", jobId, all.size());
-        return all;
+        List<LayoutBlock> merged = CrossPageTableMerger.merge(all);
+        if (merged.size() != all.size()) {
+            log.info("版面块拉取完成：jobId={} 原始 {} 块，跨页表合并后 {} 块", jobId, all.size(), merged.size());
+        } else {
+            log.info("版面块拉取完成：jobId={} 共 {} 块", jobId, all.size());
+        }
+        return merged;
     }
 
     private Page fetchPage(String jobId, int offset, int step) {

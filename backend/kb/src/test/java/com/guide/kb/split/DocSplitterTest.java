@@ -379,6 +379,36 @@ class DocSplitterTest {
         assertThat(out.chunkParentSeqs()).containsExactly(null, 1, 1, 2, 3);
     }
 
+    @Test
+    @DisplayName("超长表格按完整数据行拆分，每片自动重复首表表头与分隔行，不腰斩单行")
+    void oversizedTableSplitsByRowWithRepeatedHeader() {
+        String header = "| 症状 | 推荐科室 | 说明 |";
+        String sep = "| --- | --- | --- |";
+        StringBuilder md = new StringBuilder(header).append('\n').append(sep);
+        for (int i = 1; i <= 12; i++) {
+            md.append("\n| 症状编号").append(i).append(" | 科室").append(i).append(" | ").append("详".repeat(20)).append(" |");
+        }
+        SplitParams params = new SplitParams(100, 180, 300);
+
+        List<ChunkInput> chunks = splitter.split(List.of(
+                LayoutBlock.title("跨页大表", null),
+                LayoutBlock.table(md.toString(), 0)
+        ), params, "手册");
+
+        List<ChunkInput> tableChunks = chunks.stream()
+                .filter(c -> c.type() == LayoutBlock.BlockType.TABLE)
+                .toList();
+        assertThat(tableChunks).hasSizeGreaterThan(1);
+        assertThat(tableChunks).allSatisfy(c -> {
+            assertThat(c.content()).startsWith(header + "\n" + sep + "\n");
+            assertThat(c.content().length()).isLessThanOrEqualTo(params.maxLength());
+        });
+        String joined = tableChunks.stream().map(ChunkInput::content).reduce("", (a, b) -> a + "\n" + b);
+        for (int i = 1; i <= 12; i++) {
+            assertThat(joined).contains("症状编号" + i);
+        }
+    }
+
     /** 模型切桩：只记录调用次数并回放预设结果 */
     private static final class StubModelSplitter implements ModelSplitter {
 

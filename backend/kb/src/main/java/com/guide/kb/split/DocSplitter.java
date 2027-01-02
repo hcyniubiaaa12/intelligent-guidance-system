@@ -1,6 +1,7 @@
 package com.guide.kb.split;
 
 import com.guide.common.model.LayoutBlock;
+import com.guide.common.model.MarkdownTable;
 import com.guide.kb.dto.ChunkInput;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -102,15 +103,51 @@ public class DocSplitter {
     }
 
     private List<ChunkInput> pieceChunks(Piece piece, SplitParams params, String docTitle) {
-        // 表格与标题**整块入片、不再切**：两者都是一整个语义单元（一行症状→科室是一条知识；
-        // 一个标题就是一个小节名）。标题再被递归切会把"标题片 = 标题"这个不变量破坏掉，
-        // 超长标题（> 上限）本来就属异常数据，宁可它一片偏长，也不要变成两片都不是标题
-        if (piece.table() || piece.type() == LayoutBlock.BlockType.TITLE) {
+        // 标题整块入片、不再切：超长标题（> 上限）本来就属异常数据，宁可它一片偏长，也不要变成两片都不是标题
+        if (piece.type() == LayoutBlock.BlockType.TITLE) {
             return List.of(toChunk(piece.title(), piece.text(), docTitle, piece.type()));
+        }
+        if (piece.table()) {
+            return splitTablePiece(piece, params, docTitle);
         }
         List<ChunkInput> out = new ArrayList<>();
         for (String text : splitText(piece.title(), piece.text(), params)) {
             out.add(toChunk(piece.title(), text, docTitle, piece.type()));
+        }
+        return out;
+    }
+
+    /**
+     * 短表格保持整块 1 片不变；跨页合并后的超长表格（> {@code maxLength}）按「完整数据行 + 自动重复首表表头」
+     * 拆分，保证既不腰斩单行、也不撑爆 embedding 或链路 A 的 5k 证据桶。
+     */
+    private List<ChunkInput> splitTablePiece(Piece piece, SplitParams params, String docTitle) {
+        String text = piece.text();
+        if (text.length() <= params.maxLength()) {
+            return List.of(toChunk(piece.title(), text, docTitle, piece.type()));
+        }
+        MarkdownTable table = MarkdownTable.parse(text);
+        if (!table.hasHeader() || table.rawDataLines().isEmpty()) {
+            return List.of(toChunk(piece.title(), text, docTitle, piece.type()));
+        }
+        String prefix = table.headerLine() + "\n" + table.separatorLine();
+        List<ChunkInput> out = new ArrayList<>();
+        List<String> window = new ArrayList<>();
+        int windowLen = prefix.length();
+        for (String rowLine : table.rawDataLines()) {
+            int addLen = 1 + rowLine.length();
+            if (!window.isEmpty() && windowLen + addLen > params.maxLength()) {
+                out.add(toChunk(piece.title(), MarkdownTable.render(table.headerLine(), table.separatorLine(), window),
+                        docTitle, piece.type()));
+                window.clear();
+                windowLen = prefix.length();
+            }
+            window.add(rowLine);
+            windowLen += addLen;
+        }
+        if (!window.isEmpty()) {
+            out.add(toChunk(piece.title(), MarkdownTable.render(table.headerLine(), table.separatorLine(), window),
+                    docTitle, piece.type()));
         }
         return out;
     }

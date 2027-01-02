@@ -222,6 +222,33 @@ class DocMindLayoutReaderTest {
     }
 
     @Test
+    @DisplayName("表格解析同时提取四点 pos 外接矩形、numCol 与数组形态 pageNum")
+    void extractsPolygonPosNumColAndArrayPageNum() {
+        Map<String, Object> table = new LinkedHashMap<>();
+        table.put("type", "table");
+        table.put("numCol", 3);
+        table.put("pageNum", List.of(1, 2));
+        table.put("pos", List.of(
+                Map.of("x", 100, "y", 300),
+                Map.of("x", 500, "y", 300),
+                Map.of("x", 500, "y", 450),
+                Map.of("x", 100, "y", 450)
+        ));
+        table.put("markdownContent", "| 症状 | 科室 | 备注 |\n| --- | --- | --- |\n| 胸闷 | 心血管内科 | 急诊 |");
+        Map<String, Object> data = Map.of("layouts", List.of(block(table)));
+
+        List<LayoutBlock> blocks = DocMindLayoutReader.readBlocks(data);
+
+        assertThat(blocks).hasSize(1);
+        LayoutBlock b = blocks.get(0);
+        assertThat(b.type()).isEqualTo(LayoutBlock.BlockType.TABLE);
+        assertThat(b.numCol()).isEqualTo(3);
+        assertThat(b.pageNum()).isEqualTo(1);
+        assertThat(b.effectiveEndPage()).isEqualTo(2);
+        assertThat(b.bbox()).isEqualTo(new LayoutBlock.BBox(100, 300, 500, 450));
+    }
+
+    @Test
     @DisplayName("声明总块数：有就取，没有给 -1")
     void readsDeclaredTotal() {
         assertThat(DocMindLayoutReader.totalBlocks(Map.of("total", 42))).isEqualTo(42);
