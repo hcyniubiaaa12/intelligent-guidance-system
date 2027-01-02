@@ -52,6 +52,7 @@ export function createHospital(host, rows, onSelect, onLost, onStatus) {
   let street = false
   let building = 'outpatient'
   let campusView = true
+  let skyReady = false
   const axis = new Vector3(0, 1, 0)
 
   function resize() {
@@ -285,6 +286,14 @@ export function createHospital(host, rows, onSelect, onLost, onStatus) {
     overlays = null
   }
 
+  function ensureExterior() {
+    if (exterior) return exterior
+    exterior = buildExterior()
+    scene.add(exterior.campus)
+    skyline = exterior.campus.getObjectByName('district').children.filter(o => o.userData.direction != null)
+    return exterior
+  }
+
   function update({ selected, floor: next, building: wing, route, origin }, walking = false) {
     const leaving = !!walk
     if (walk) {
@@ -299,7 +308,8 @@ export function createHospital(host, rows, onSelect, onLost, onStatus) {
     floor = next
     building = wing
     controls.enabled = !walking
-    exterior.campus.visible = walking || !floor
+    if (walking || !floor) ensureExterior()
+    if (exterior) exterior.campus.visible = walking || !floor
     if (walking) {
       tween = null
       street = false
@@ -352,7 +362,7 @@ export function createHospital(host, rows, onSelect, onLost, onStatus) {
   }
   function render(time) {
     frame = 0
-    if (disposed || !width || !height) return
+    if (disposed || !width || !height || !skyReady) return
     // 修改画布尺寸会清空 WebGL 缓冲。和绘制放在同一帧，换楼或改变路线栏高度时不闪白。
     if (canvas.width !== Math.floor(width * ratio) || canvas.height !== Math.floor(height * ratio) ||
         renderer.getPixelRatio() !== ratio) renderer.setDrawingBufferSize(width, height, ratio)
@@ -414,17 +424,21 @@ export function createHospital(host, rows, onSelect, onLost, onStatus) {
     controls.maxTargetRadius = 53
     controls.addEventListener('start', start)
     controls.addEventListener('change', invalidate)
+    renderer.debug.checkShaderErrors = false
     renderer.shadowMap.enabled = true
     renderer.shadowMap.autoUpdate = false
     renderer.shadowMap.type = PCFShadowMap
-    exterior = buildExterior()
-    scene.add(exterior.campus)
-    skyline = exterior.campus.getObjectByName('district').children.filter(o => o.userData.direction != null)
     canvas.setAttribute('role', 'img')
     canvas.addEventListener('webglcontextlost', lost)
     host.appendChild(canvas)
     observer.observe(host)
     resize()
+    lighting.whenSky(false, 250).then(() => {
+      if (disposed) return
+      skyReady = true
+      lighting.set(evening, !!floor, !!walk)
+      invalidate()
+    })
     return { control, update, dispose, setEvening, walkCommand: (action, value) => walk?.command(action, value) }
   } catch (err) {
     dispose()

@@ -6,7 +6,9 @@ import {
 import { signage } from './signage'
 
 // 以米为单位。墙、梁、窗框、座椅、植被等按几何和表面分批实例化。
+let cachedSpot = null
 function softSpot() {
+  if (cachedSpot) return cachedSpot
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 64
   const ctx = canvas.getContext('2d')
@@ -16,7 +18,9 @@ function softSpot() {
   glow.addColorStop(1, '#ffffff00')
   ctx.fillStyle = glow
   ctx.fillRect(0, 0, 64, 64)
-  return new CanvasTexture(canvas)
+  cachedSpot = new CanvasTexture(canvas)
+  cachedSpot.userData.shared = true
+  return cachedSpot
 }
 
 export function builder() {

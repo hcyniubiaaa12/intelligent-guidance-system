@@ -290,12 +290,34 @@ export function createWalk(scene, canvas, invalidate, options) {
     const action = liftAction(event)
     if (action) command(...action)
   }
+  let bgTimer = 0
+  let bgPrevious = 0
+  function stopBackground() {
+    if (bgTimer) {
+      window.clearInterval(bgTimer)
+      bgTimer = 0
+    }
+    bgPrevious = 0
+  }
+  function stepBackground() {
+    if (!document.hidden) return stopBackground()
+    const now = performance.now()
+    const dt = bgPrevious ? Math.min(.3, (now - bgPrevious) / 1000) : 1 / 60
+    bgPrevious = now
+    active = journey.advance(dt, {})
+    syncScene()
+    if (!active) stopBackground()
+  }
+  function startBackground() {
+    if (bgTimer || !document.hidden) return
+    bgPrevious = performance.now()
+    bgTimer = window.setInterval(stepBackground, 50)
+  }
+  // 失焦或切后台只清理手动按键与拖拽，不打断已开启的自动带路。
   function clearInput() {
     drag = null
     keys.clear()
     stick.forward = stick.side = 0
-    previous = 0
-    journey.stop()
   }
   function listen(target, type, fn) {
     target.addEventListener(type, fn, { signal: abort.signal })
@@ -305,8 +327,14 @@ export function createWalk(scene, canvas, invalidate, options) {
   listen(window, 'blur', clearInput)
   listen(document, 'visibilitychange', () => {
     paused = document.hidden
-    if (paused) clearInput()
-    else invalidate()
+    if (paused) {
+      clearInput()
+      if (state.auto || active) startBackground()
+    } else {
+      stopBackground()
+      previous = 0
+      invalidate()
+    }
   })
   listen(canvas, 'pointerdown', pointerDown)
   listen(canvas, 'pointermove', pointerMove)
@@ -314,6 +342,7 @@ export function createWalk(scene, canvas, invalidate, options) {
   listen(canvas, 'lostpointercapture', () => { drag = null })
 
   function dispose() {
+    stopBackground()
     abort.abort()
     canvas.style.cursor = ''
     clearFloor()
