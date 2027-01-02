@@ -1,6 +1,6 @@
 -- ============================================================
 -- 智能导诊系统 MySQL 初始化脚本（管理事实数据）
--- 对应《数据库设计.md》v1.11；库字符集 utf8mb4
+-- 对应《数据库设计.md》v1.12，库字符集 utf8mb4
 -- 公共字段：id varchar(32) 雪花主键 / deleted 逻辑删除 / created_at / updated_at
 -- 枚举字段：一律存英文小写编码值，列宽统一 varchar(32)（见数据库设计 §0）
 -- ============================================================
@@ -112,6 +112,33 @@ CREATE TABLE IF NOT EXISTS `health_tag` (
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_ht_term_type` (`term`, `type`)
 ) ENGINE=InnoDB COMMENT='健康档案标签词表（受控词汇）：患者端多选选项的唯一来源；管理端可启停';
+
+CREATE TABLE IF NOT EXISTS `user_settings` (
+    `id`                       VARCHAR(32) NOT NULL COMMENT '雪花主键',
+    `user_id`                  VARCHAR(32) NOT NULL COMMENT '用户 id（一人一份）',
+    `color_mode`               VARCHAR(32) NOT NULL DEFAULT 'light' COMMENT '枚举：system/light/dark',
+    `font_family`              VARCHAR(32) NOT NULL DEFAULT 'system' COMMENT '界面与对话字体，见 UiFontFamily',
+    `ui_font_size`             INT         NOT NULL DEFAULT 14 COMMENT '界面字号（12–18 px）',
+    `content_font_size`        INT         NOT NULL DEFAULT 15 COMMENT '内容字体大小（13–22 px）',
+    `turn_done_notify`         VARCHAR(32) NOT NULL DEFAULT 'unfocused' COMMENT '枚举：unfocused/always/off',
+    `notify_booking_confirm`   TINYINT     NOT NULL DEFAULT 1 COMMENT '启用代挂确认通知 1/0',
+    `notify_followup`          TINYINT     NOT NULL DEFAULT 1 COMMENT '启用追问提醒通知 1/0',
+    `notify_companion`         TINYINT     NOT NULL DEFAULT 1 COMMENT '启用智能伙伴通知 1/0',
+    `notify_sound`             VARCHAR(32) NOT NULL DEFAULT 'default' COMMENT '枚举：default/chime/drop/mute',
+    `notify_profile_candidate` VARCHAR(32) NOT NULL DEFAULT 'push' COMMENT '枚举：push/in_app/off',
+    `notify_visit_care`        VARCHAR(32) NOT NULL DEFAULT 'push_and_app' COMMENT '枚举：push_and_app/in_app/off',
+    `companion_id`             VARCHAR(32) NOT NULL DEFAULT 'xiaoxing' COMMENT '枚举：xiaoxing/qingnang/nuandeng/custom',
+    `companion_visible`        TINYINT     NOT NULL DEFAULT 0 COMMENT '是否显示悬浮智能伙伴 1/0',
+    `companion_size`             INT         NOT NULL DEFAULT 72 COMMENT '悬浮伙伴边长（48–120 px）',
+    `custom_companion_base`      VARCHAR(32) NOT NULL DEFAULT 'xiaoxing' COMMENT '自定义形象：xiaoxing/qingnang/nuandeng',
+    `custom_companion_name`      VARCHAR(12) NOT NULL DEFAULT '' COMMENT '自定义伙伴名称（空表示未创建）',
+    `custom_companion_greeting`  VARCHAR(60) NOT NULL DEFAULT '' COMMENT '自定义问候语，仅用于界面展示',
+    `deleted`                  TINYINT     NOT NULL DEFAULT 0 COMMENT '逻辑删除 0/1',
+    `created_at`               DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at`               DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_us_user` (`user_id`)
+) ENGINE=InnoDB COMMENT='患者个性化设置（外观、通知与智能伙伴，一人一份）';
 
 -- ------------------------------------------------------------
 -- 2. 会话与导诊（chat，链路 A）

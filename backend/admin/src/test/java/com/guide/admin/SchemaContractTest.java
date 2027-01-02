@@ -6,7 +6,15 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.guide.async.enums.IngestStage;
 import com.guide.async.enums.IngestStatus;
 import com.guide.auth.dto.SysConfigAdminDTO;
+import com.guide.auth.entity.UserSettings;
+import com.guide.auth.enums.ColorMode;
+import com.guide.auth.enums.CompanionId;
+import com.guide.auth.enums.NotifySound;
+import com.guide.auth.enums.ProfileCandidateNotify;
+import com.guide.auth.enums.TurnDoneNotify;
+import com.guide.auth.enums.UiFontFamily;
 import com.guide.auth.enums.UserStatus;
+import com.guide.auth.enums.VisitCareNotify;
 import com.guide.auth.service.SysConfigAdminService;
 import com.guide.auth.service.SysConfigService;
 import com.guide.chat.enums.CheckpointStatus;
@@ -127,7 +135,7 @@ class SchemaContractTest {
         // 新增表若同时带 deleted 与不含 deleted 的唯一键，必须补物理查重防线并同步登记到此处
         Set<String> expectedRisky = Set.of(
                 "user", "sensitive_word", "sys_config",
-                "user_health_profile", "health_tag"
+                "user_health_profile", "health_tag", "user_settings"
         );
         assertEquals(expectedRisky, riskyTables,
                 "含 deleted + 物理唯一键的表集合发生变化，请核对物理查重防线（countIncludingDeleted）");
@@ -136,7 +144,8 @@ class SchemaContractTest {
         List<Path> guardedMappers = List.of(
                 root.resolve("backend/auth/src/main/java/com/guide/auth/mapper/SensitiveWordMapper.java"),
                 root.resolve("backend/auth/src/main/java/com/guide/auth/mapper/UserHealthProfileMapper.java"),
-                root.resolve("backend/auth/src/main/java/com/guide/auth/mapper/HealthTagMapper.java")
+                root.resolve("backend/auth/src/main/java/com/guide/auth/mapper/HealthTagMapper.java"),
+                root.resolve("backend/auth/src/main/java/com/guide/auth/mapper/UserSettingsMapper.java")
         );
         for (Path mapper : guardedMappers) {
             String src = Files.readString(mapper, StandardCharsets.UTF_8);
@@ -195,6 +204,14 @@ class SchemaContractTest {
         checkDefault(tables, "profile_candidate", "op", CandidateOp.class);
         checkDefault(tables, "profile_candidate", "status", CandidateStatus.class);
         checkDefault(tables, "profile_candidate", "relation", CandidateRelation.class);
+        checkDefault(tables, "user_settings", "color_mode", ColorMode.class);
+        checkDefault(tables, "user_settings", "font_family", UiFontFamily.class);
+        checkDefault(tables, "user_settings", "turn_done_notify", TurnDoneNotify.class);
+        checkDefault(tables, "user_settings", "notify_sound", NotifySound.class);
+        checkDefault(tables, "user_settings", "notify_profile_candidate", ProfileCandidateNotify.class);
+        checkDefault(tables, "user_settings", "notify_visit_care", VisitCareNotify.class);
+        checkDefault(tables, "user_settings", "companion_id", CompanionId.class);
+        checkDefault(tables, "user_settings", "custom_companion_base", CompanionId.class);
     }
 
     private static void checkDefault(Map<String, TableDef> tables, String tableName, String colName,
@@ -241,7 +258,30 @@ class SchemaContractTest {
         assertTrue(tables.get("guide_record").columns().containsKey("registered_at"));
         assertTrue(migration.contains("information_schema.COLUMNS"));
         assertTrue(migration.contains("ADD COLUMN registered_at DATETIME NULL"));
-        assertFalse(Pattern.compile("(?i)\\b(?:UPDATE|DELETE|INSERT)\\s+").matcher(migration).find());
+        String sqlNoComments = migration.replaceAll("(?m)^\\s*--.*$", "");
+        assertFalse(Pattern.compile("(?i)(?<!ON\\s)\\bUPDATE\\s+|\\b(?:DELETE|INSERT)\\s+").matcher(sqlNoComments).find(),
+                "迁移脚本不应包含 INSERT/UPDATE/DELETE DML 语句");
+    }
+
+    @Test
+    void userSettingsMappingAndMigrationMatchInitializedTable() throws IOException {
+        var assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        var mapping = TableInfoHelper.initTableInfo(assistant, UserSettings.class);
+        Set<String> mapped = new HashSet<>();
+        mapped.add(mapping.getKeyColumn());
+        mapping.getFieldList().forEach(field -> mapped.add(field.getColumn()));
+
+        var tables = parseTables();
+        var initialized = tables.get("user_settings");
+        assertNotNull(initialized, "mysql_init.sql 缺少 user_settings");
+        assertEquals(initialized.columns().keySet(), mapped, "MyBatis 默认映射列必须与 user_settings 一致");
+
+        String migration = Files.readString(repoRoot().resolve("scripts/sql/mysql_user_settings.sql"), StandardCharsets.UTF_8);
+        assertEquals(initialized, parseTables(migration).get("user_settings"),
+                "mysql_user_settings.sql 须与 mysql_init.sql 中的 user_settings 完全一致");
+        String sqlNoComments = migration.replaceAll("(?m)^\\s*--.*$", "");
+        assertFalse(Pattern.compile("(?i)(?<!ON\\s)\\bUPDATE\\s+|\\b(?:DELETE|INSERT)\\s+").matcher(sqlNoComments).find(),
+                "迁移脚本不应包含 INSERT/UPDATE/DELETE DML 语句");
     }
 
     private static Map<String, TableDef> parseTables() throws IOException {
