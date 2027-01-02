@@ -41,7 +41,9 @@
 |------|----------|
 | **品牌与统一体验** | 全站统一「医向导」品牌名与四瓣花标识（`BrandMark.vue` + `favicon.svg`），覆盖导航页、登录/注册弹窗、患者端侧栏及管理端控制台 |
 | **患者端体验** | 选科室后展示相关症状，明确症状自动带入部位，支持快捷部位、3D/静态人体图与零请求新手引导；首轮发送后锁定部位，支持多轮问诊、健康提醒、推荐依据、挂号与单次改科、断连对账及历史回放 |
-| **个人资料与 Token 活动** | 按自然年查看累计用量、峰值、最长对话用时、最长连续天数与已完成挂号次数，热力图支持按日、按周与累计视图 |
+| **个人资料与 Token 活动** | 按自然年查看累计用量、峰值、最长对话用时、最长连续天数与已完成挂号次数。支持每天、每周、累计总量三种视图，可悬停、点按或用键盘查看数值 |
+| **患者设置** | 浅色、深色或跟随系统，侧栏随主题切换。提供九种字体，界面和正文可分别调节字号。按账号保存外观、通知和智能伙伴偏好 |
+| **通知与智能伙伴** | 支持回复、追问、代挂、档案候选及挂号提醒。桌面通知隐藏问诊内容。悬浮伙伴可拖动、缩放、自定义，支持发起新对话和返回已有会话。详见[患者端设置与验收](docs/患者端设置与验收.md) |
 | **管理端控制台** | 桌面端采用侧栏、面包屑与多页签布局，侧栏菜单接入 `@animate-ui/vue` 点击波纹与回弹动效；支持菜单搜索、数据看板（骨架屏、单峰值趋势图、无跳动记录筛选与 Excel 导出）、启用科室与知识库管理（切片类型色标与字数直显、解析流动进度条）、用户管理、敏感词库与系统配置 |
 | **工程与可靠性** | Maven 11 模块严格单向依赖、写工具五层安全防线、全量后端单测 + 前端纯规则与 UI 静态守卫 + 双端 Playwright 浏览器回归 + Git pre-commit/pre-merge 硬闸 + 金标评测集（`eval/`） |
 
@@ -215,7 +217,7 @@ flowchart LR
 .
 ├── backend/                     # Spring Boot 3 + Maven 11 模块后端
 │   ├── common/                  # 公共返回体、错误码、枚举/工具、端口接口、提示词属性校验
-│   ├── auth/                    # 链路 D：Security + JWT(Redis)、登录注册、用户封禁、健康档案、sys_config
+│   ├── auth/                    # 链路 D：Security + JWT(Redis)、登录注册、用户封禁、健康档案、患者设置、sys_config
 │   ├── chat/                    # 链路 A：问诊对话、Agent 循环、SSE、挂号与单次改科、模型用量记录和年度统计
 │   ├── rag/                     # RAG 检索层：改写 → 双路召回 → RRF → 重排 → Prompt → 解析与归一化
 │   ├── llm/                     # LLM 适配层（唯一外部模型出口）：DeepSeek / DashScope / DocumentMind
@@ -230,9 +232,10 @@ flowchart LR
 │   ├── src/views/patient/       # 患者端页面（与管理端物理隔离）
 │   ├── src/views/admin/         # 桌面管理端（Element Plus + Animate UI Vue）
 │   ├── src/views/common/        # 共用登录/注册弹窗与四瓣花品牌标识（BrandMark）
-│   ├── src/components/patient/  # 人体图覆盖层、新手引导、结论卡、代挂成功卡、速览卡、健康档案、个人资料
+│   ├── src/components/patient/  # 人体图、新手引导、导诊卡、健康档案、个人资料、设置、通知和智能伙伴
 │   ├── src/utils/               # SSE 客户端、纯规则模块（人体图/请求体/代挂对账/挂号三态/活动日历等）
 │   └── scripts/                 # 前端自动化检查与浏览器测试
+├── scripts/mw-up.cmd            # Windows 本地启动入口，同目录 mw-up.ps1 负责检查和启动
 ├── scripts/sql/                 # MySQL / pgvector 全量初始化脚本与升级说明
 ├── docs/测试语料/                # 按 pdf / docx / png / html / md / txt 六种格式分类的真实医疗导诊测试语料
 ├── eval/                        # 脱敏金标评测集、HTTP+SSE runner 与基线对比报告生成器
@@ -278,6 +281,15 @@ cp backend/admin/src/main/resources/application-local.yml.example \
 
 ### 4. 启动后端与前端
 
+**Windows + VMware Workstation** 可使用[一键启动脚本](scripts/README.md)。先完成数据库和本地配置，启动 MySQL，首次在仓库根目录执行 `npm --prefix frontend ci`。核对虚拟机路径和地址后，在 PowerShell 中执行以下命令。
+
+```powershell
+.\scripts\mw-up.cmd status
+.\scripts\mw-up.cmd
+```
+
+脚本会跳过已监听的端口。更新后端代码或本地配置后，先关闭原后端，再运行 `.\scripts\mw-up.cmd up -Rebuild`。如需分别启动前后端，可使用以下命令。
+
 ```bash
 # 首次或改完子模块后安装多模块 jar，再启动 admin 模块（默认端口 8080）
 mvn -f backend/pom.xml install -DskipTests
@@ -295,14 +307,15 @@ npm run dev
 
 ### 5. 前端校验
 
-在 `frontend/` 目录执行以下命令。浏览器回归脚本会先构建前端，再启动临时预览服务，使用模拟接口和本机 Chrome。需要指定浏览器时设置环境变量 `CHROME_BIN`。
+在 `frontend/` 目录执行以下命令。浏览器回归会先构建前端，再启动临时预览服务，业务数据由模拟接口提供。通知专项默认使用本机 Edge，其他浏览器回归默认使用 Chrome。可通过 `CHROME_BIN` 指定浏览器可执行文件。
 
 | 命令 | 检查内容 |
 |---|---|
 | `npm run check` | 前端纯规则、样式令牌、双端物理隔离和活动日历计算 |
 | `npm run build` | 生成生产构建，输出到 `frontend/dist/` |
 | `npm run test:admin` | 桌面布局、侧栏点击波纹、看板骨架屏与峰值图、知识库启用科室与切片展示、导入备份及导出限制 |
-| `npm run test:patient` | 快捷症状与首轮部位确认、新手引导、登录注册校验与角色分流、个人资料与热力图及 3D 导览 |
+| `npm run test:patient` | 首轮部位、新手引导、角色分流、活动图、主题与字号、偏好保存、提醒与伙伴、挂号和 3D 导览 |
+| `npm run test:patient:notifications` | 通知规则组合、权限与降级、跨标签页撤销、声音和伙伴联动、档案候选、挂号与改科、浏览器原生回执 |
 
 ---
 
@@ -311,6 +324,8 @@ npm run dev
 - [总体架构与链路设计.md](总体架构与链路设计.md) — 全局分层视图、四条核心链路机制、模块依赖边界与配置分层
 - [AGENTS.md](AGENTS.md) — 项目全局协作与工程规范
 - [患者端开发规范](.claude/rules/前端设计方案-患者端.md) — 患者端与共用登录入口约束
+- [患者端设置与验收](docs/患者端设置与验收.md) — 活动图、外观、伙伴、通知触发条件和复测步骤
+- [Windows 本地启动脚本](scripts/README.md) — 虚拟机与服务启动、状态检查和常见问题
 - [管理端开发规范](.claude/rules/前端设计方案-管理端.md) — 桌面管理端布局、组件库与回归约束
 - [数据库设计](.claude/rules/数据库设计.md) — 枚举编码、逻辑删除与唯一键防线、表结构说明
 - [SQL 脚本说明](scripts/sql/README.md) — 初始化与存量 MySQL 升级步骤

@@ -266,7 +266,7 @@ async function reject(item) {
   margin-bottom: 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-lg);
-  background: var(--white);
+  background: var(--surface);
   box-shadow: var(--sh-rest);
   transition: border-color .18s ease, box-shadow .18s ease;
 }

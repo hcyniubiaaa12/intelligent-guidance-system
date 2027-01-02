@@ -332,7 +332,8 @@
       </div>
       <p class="desk-foot">导诊建议仅供参考，不能替代医生诊断</p>
     </div>
-    <HealthProfileOverlay :open="profileOpen" @update:open="closeProfile" />
+    <HealthProfileOverlay :open="profileOpen" :initial-tab="profileTab" @update:open="closeProfile"
+      @candidates-seen="candidatesSeen" />
     <BodyMapOverlay v-if="isEmpty" v-model:open="mapOpen" :initial="parts"
       :describe="describeChoice" @submit="onInlinePartsChange" />
     <PatientOnboardingTour
@@ -356,6 +357,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useUserStore } from '../../stores/user'
 import { useChatStore } from '../../stores/chat'
+import { usePatientNotices } from '../../components/patient/usePatientNotices'
 import { useVisit } from '../../components/patient/visit/portal'
 import { Icon } from '../../components/patient/visit/Icon'
 import { pauseTurn, getRestriction, listDepts } from '../../api/chat'
@@ -427,6 +429,8 @@ function tour() {
   visit.openTour()
 }
 const profileOpen = ref(false)
+const profileTab = ref('profile')
+const { notify, candidatesSeen } = usePatientNotices()
 const onboardingOpen = ref(false)
 const onboardingStep = ref(0)
 let preOnboardingSnapshot = null
@@ -902,13 +906,42 @@ function startNew() {
   })
 }
 
+async function fromCompanion({ sessionId, choice }) {
+  if (user.isGuest || onboardingOpen.value || mapOpen.value || profileOpen.value) return '请先完成当前操作'
+  if (chat.streaming) return '请等本次回复结束'
+  if (sessionId && sessionId === activeSessionId.value && !opening.value) {
+    scrollToBottom(true)
+    return ''
+  }
+  if (!isEmpty.value && draft.value.trim()) return '当前对话还有未发送的内容，请先处理'
+  if (sessionId) {
+    await openSession(sessionId)
+    return openFailure.value?.message || ''
+  }
+  if (mute.value) return '当前暂时无法发送消息'
+  if (!choice?.parts.locations.length || !choice.text.trim()) return '请选择不适部位并描述症状'
+  startNew()
+  putChoice(choice)
+  send()
+  return ''
+}
+async function openNotice({ kind, sessionId }) {
+  if (user.isGuest || onboardingOpen.value || profileOpen.value || mapOpen.value) return false
+  if (kind === 'candidate') openProfile('candidates')
+  else if (kind === 'visit') await rail.value?.showHistory('booked')
+  else if (sessionId) return !(await fromCompanion({ sessionId }))
+  return true
+}
+defineExpose({ fromCompanion, openNotice })
+
 function onArchiveChange({ session, archived }) {
   if (!archived) return
   if (activeSessionId.value === session.id) startNew()
 }
 
 let profileOpener = null
-function openProfile() {
+function openProfile(initialTab = 'profile') {
+  profileTab.value = initialTab === 'candidates' ? 'candidates' : 'profile'
   profileOpener = sideOpen.value ? menuEl.value : document.activeElement
   profileOpen.value = true
   sideOpen.value = false
@@ -1242,6 +1275,13 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
   if (reuseBubble && reuseBubble.pendingVisits) delete reuseBubble.pendingVisits
   let pendingBooking = null
   let turnBooking = null
+  let completion = null
+  // 正文帧先更新对话，仍等终态再解除发送锁和播报。正文之后仍可能收到 error。
+  const pendingReply = (kind, summary, announcement) => {
+    completion = { kind, summary, announcement }
+    canPauseTurn.value = false
+    scrollToBottom()
+  }
   let errorMessage = ''
   const flushPendingTools = () => {
     if (turnErrored || turnPaused) return
@@ -1336,7 +1376,8 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
           bubble.type = 'question'
           bubble.content = full
           flushPendingTools()
-          endTurn(`助手在追问：${String(full || '').slice(0, 40)}`)
+          const summary = String(full || '').slice(0, 40)
+          pendingReply('followup', summary, '助手在追问：' + summary)
         },
 
         onInfo: ({ content: full }) => {
@@ -1346,7 +1387,8 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
           bubble.type = 'info'
           bubble.content = full
           flushPendingTools()
-          endTurn(`助手已回复：${String(full || '').slice(0, 40)}`)
+          const summary = String(full || '').slice(0, 40)
+          pendingReply('reply', summary, '助手已回复：' + summary)
         },
 
         onResult: (data) => {
@@ -1370,7 +1412,8 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
               alerts: data.alerts || []
             }
           })
-          endTurn(`已给出导诊结论：建议就诊 ${data.dept || '所推荐科室'}`)
+          const summary = '建议就诊 ' + (data.dept || '所推荐科室')
+          pendingReply('card', summary, '已给出导诊结论：' + summary)
         },
 
         onDone: () => {
@@ -1380,7 +1423,19 @@ async function runTurn(content, { resumeCheckpointId = null, reuseBubble = null 
           bubble.paused = false
           if (!turnMuted) markPartsDelivered()
           flushPendingTools()
-          if (!announced) endTurn(bubble.content ? `助手已回复：${bubble.content.slice(0, 40)}` : '')
+          // 仅收到 done 才发布成功摘要，断流、暂停和禁言均不得误报。
+          if (seq === turnSeq && !turnMuted && !abortController.signal.aborted && !user.isGuest) {
+            if (turnBooking) {
+              completion = {
+                kind: 'booking', summary: turnBooking.deptName || '可在「我的挂号」查看详情',
+                announcement: '已完成挂号' + (turnBooking.deptName ? ' · ' + turnBooking.deptName : '')
+              }
+            } else if (!completion && bubble.content) {
+              completion = { kind: 'reply', summary: bubble.content.slice(0, 40) }
+            }
+            if (completion) notify(completion.kind, completion.summary, chat.sessionId)
+          }
+          endTurn(completion?.announcement || (bubble.content ? `助手已回复：${bubble.content.slice(0, 40)}` : ''))
         },
 
         onError: ({ message }) => {
@@ -1584,8 +1639,12 @@ function hhmm(at) {
 onBeforeRouteLeave(to => {
   if (user.isGuest || !to.meta.workspace) return
   if (chat.streaming && !window.confirm('助手还在回复，离开将停止接收本次回复。确定离开吗？')) return false
-  visit.state.draft = !isReplay.value && chat.sessionId && draft.value
-    ? { sessionId: chat.sessionId, text: draft.value } : null
+  if (isEmpty.value && !onboardingOpen.value && (draft.value || preferred.value || parts.value.locations.length)) {
+    visit.state.draft = { initial: { text: draft.value, sample: sample.value, parts: { ...parts.value } }, preferred: preferred.value }
+  } else {
+    visit.state.draft = !isReplay.value && chat.sessionId && draft.value
+      ? { sessionId: chat.sessionId, text: draft.value } : null
+  }
 })
 
 function restoreEntry() {
@@ -1600,6 +1659,11 @@ function restoreEntry() {
     if (preferred.value) visit.load()
     putChoice({ sample: incoming.sample, text: incoming.sentence,
       parts: { ...emptyParts(), locations: incoming.locations, specific: incoming.specific, sentence: incoming.sentence } })
+    return
+  }
+  if (edit?.initial) {
+    preferred.value = edit.preferred
+    putChoice(edit.initial)
     return
   }
   const active = chat.rememberedSession()
@@ -1709,9 +1773,9 @@ onBeforeUnmount(() => {
   grid-template-columns: clamp(252px, 20.1vw, 300px) minmax(0, 1fr);
   height: var(--vv-height);
   grid-template-rows: minmax(0, 1fr);
-  color: var(--consult-navy);
+  color: var(--ink);
   background: var(--consult-bg);
-  font-size: 15px;
+  font-size: var(--patient-ui-size);
   line-height: 1.55;
   transition: grid-template-columns 0.34s var(--ease);
 }
@@ -1726,6 +1790,20 @@ onBeforeUnmount(() => {
   position: relative;
   isolation: isolate;
   background: var(--consult-bg);
+}
+/* 仅默认停靠时预留位置。桌面优先复用对话两侧的留白，避免挡住输入栏和结论。 */
+@media (min-width: 1081px) {
+  .page-chat:has(.pet-float.is-docked) .desk-work {
+    --right-space: calc(var(--patient-pet-size) + 20px);
+    padding-right: clamp(0px, 748px + 2 * var(--right-space) - 100%, var(--right-space));
+  }
+  .page-chat:has(.pet-float.is-docked.has-panel) .desk-work { --right-space: 332px; }
+}
+@media (min-width: 801px) and (max-width: 1080px) {
+  .page-chat:has(.pet-float.is-docked) .desk-work { padding-top: calc(var(--patient-pet-size) + 12px); }
+  .page-chat:has(.pet-float.is-docked.has-panel) .desk-work {
+    padding-top: calc(max(var(--patient-pet-size), var(--patient-pet-panel)) + 18px);
+  }
 }
 .desk-foot {
   position: relative;
@@ -1807,7 +1885,7 @@ onBeforeUnmount(() => {
   line-height: 1.4;
   font-weight: 300;
   letter-spacing: 0.035em;
-  color: var(--navy);
+  color: var(--ink);
   text-wrap: balance;
 }
 .first-act h1 strong {
@@ -1830,11 +1908,11 @@ onBeforeUnmount(() => {
   padding: 5px 14px 5px 7px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-full);
-  background: var(--white);
+  background: var(--surface);
   box-shadow: var(--sh-pill);
   color: var(--ink-2);
   font-family: var(--sans);
-  font-size: 13px;
+  font-size: calc(var(--patient-ui-size) - 1px);
   cursor: pointer;
   transition: border-color .2s ease, transform .2s var(--ease), box-shadow .2s ease;
 }
@@ -1863,7 +1941,7 @@ onBeforeUnmount(() => {
 .p-composer .write {
   display: block;
   border: 1px solid var(--line-2);
-  background: white;
+  background: var(--surface);
   text-align: left;
   box-shadow:
     0 15px 40px color-mix(in srgb, var(--navy) 4%, transparent),
@@ -1881,8 +1959,8 @@ onBeforeUnmount(() => {
   display: block;
   padding: 0 6px;
   line-height: 1.62;
-  font-size: 17px;
-  color: var(--navy);
+  font-size: calc(var(--patient-content-size) + 1px);
+  color: var(--ink);
   min-height: 46px;
   outline: none !important;
 }
@@ -1946,9 +2024,9 @@ onBeforeUnmount(() => {
 .write-preferred .choice-map { flex-shrink: 1; }
 .write .p-composer__ctx { padding-inline: 4px; padding-top: 0; margin-bottom: 8px; }
 .write:focus-within { border-color: var(--muted); box-shadow: var(--sh-raised); }
-.write .send { margin-left: auto; width: 43px; height: 43px; background: var(--icon-accent); }
-.write .send:not(:disabled):hover { background: var(--leaf-deep); }
-.write .send:disabled { background: var(--send-muted); box-shadow: none; }
+.write .send { margin-left: auto; width: 43px; height: 43px; }
+.write .send:not(.is-pause, :disabled) { background: var(--rail-action); color: var(--rail-action-text); }
+.write .send:not(.is-pause, :disabled):hover { background: var(--rail-action-hover); }
 .write .send svg { width: 23px; height: 23px; }
 .char-count { color: var(--muted); font-size: 12px; margin-left: auto; }
 .char-count + .send { margin-left: 0; }
@@ -1962,7 +2040,7 @@ onBeforeUnmount(() => {
   animation: act-in 0.45s var(--ease);
 }
 .quick-list button {
-  font-size: 14px;
+  font-size: var(--patient-ui-size);
   font-weight: 400;
   color: var(--ink-2);
   background: transparent;
@@ -1979,12 +2057,12 @@ onBeforeUnmount(() => {
   padding: 0 8px;
 }
 .quick-list .other-location {
-  color: var(--navy);
+  color: var(--ink);
   padding: 0 15px;
   border: 1px dashed var(--control-line);
 }
 .quick-list button:hover {
-  background: var(--paper);
+  background: var(--surface-soft);
 }
 .desk .quick-list [aria-pressed='true'] {
   color: var(--icon-accent);
@@ -2002,7 +2080,7 @@ onBeforeUnmount(() => {
 }
 .write.compact textarea {
   min-height: 31px;
-  font-size: 16px;
+  font-size: var(--patient-content-size);
 }
 .write.compact .write-bottom {
   margin-top: 0;
@@ -2039,6 +2117,17 @@ onBeforeUnmount(() => {
     position: relative;
     padding: 13px 20px 0 13px;
   }
+  .page-chat:has(.pet-float.is-docked) .desk-corners {
+    min-height: calc(var(--patient-pet-size) + 15px);
+    padding-top: 5px;
+  }
+  .page-chat:has(.pet-float.is-docked) .corner-identity { visibility: hidden; }
+  .page-chat:has(.pet-float.is-docked.has-panel:not(.is-beside)) .desk-corners {
+    margin-bottom: calc(var(--patient-pet-panel) + 6px);
+  }
+  .page-chat:has(.pet-float.is-docked.has-panel.is-beside) .desk-corners {
+    min-height: calc(max(var(--patient-pet-size), var(--patient-pet-panel)) + 14px);
+  }
   .corner-identity {
     position: absolute;
     left: 50%;
@@ -2049,7 +2138,7 @@ onBeforeUnmount(() => {
     font-size: 17px;
     letter-spacing: 0.12em;
     font-weight: 320;
-    color: var(--navy);
+    color: var(--ink);
   }
   .corner-identity__mark {
     width: 21px;
@@ -2186,7 +2275,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   min-height: 28px;
-  font-size: 14px;
+  font-size: var(--patient-ui-size);
   color: var(--ink-3);
 }
 .p-ai__dot {

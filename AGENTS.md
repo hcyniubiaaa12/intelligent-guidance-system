@@ -15,7 +15,7 @@ frontend/
 │   ├── views/admin/     # 桌面管理端（Element Plus + Animate UI Vue）
 │   ├── views/common/    # 双端共用：登录/注册弹窗、四瓣花品牌标识（BrandMark）
 │   ├── api/             # HTTP 统一封装
-│   ├── stores/          # Pinia：登录态、会话状态
+│   ├── stores/          # Pinia：登录态、会话状态、患者外观与通知等偏好
 │   ├── utils/           # SSE 客户端、纯规则模块（人体图/请求体/代挂对账等）
 │   └── router/          # 路由守卫：admin 路由校验 ROLE_ADMIN
 └── vite.config.js       # /api 代理到后端
@@ -29,7 +29,7 @@ frontend/
 ```
 backend/
 ├── common/     # 公共件：统一返回体、异常、工具类、常量；被所有模块依赖，不依赖任何业务模块
-├── auth/       # 链路 D：Security + JWT 签发/校验、登录注册、角色权限、用户封禁校验；sys_config 运行时参数
+├── auth/       # 链路 D：Security + JWT 签发/校验、登录注册、角色权限、用户封禁校验、健康档案、患者设置、sys_config 运行时参数
 ├── chat/       # 链路 A：问诊对话编排、agent 工具循环（rag_search/recent_visits/register_dept、工具轨迹、五层写防线与降级）、SSE 事件流、挂号/单次改科落库、规则门槛与敏感词入口校验
 ├── rag/        # RAG 检索层：查询改写→召回→重排→Prompt→解析
 ├── llm/        # LLM 适配层：DeepSeek 对话 / 阿里 embedding / 阿里 rerank / 阿里 DocumentMind；唯一外部模型出口
@@ -74,6 +74,7 @@ MySQL（事实）、PostgreSQL + pgvector（语义）、Elasticsearch（全文�
 
 - **自动化硬闸与回归**：
   - 前端变更执行[工程脚本](frontend/package.json)中的 `check` 和 `build`。提交钩子的启用方式见 [Git hooks](.githooks/README.md)。
+  - 患者端浏览器回归使用 `npm run test:patient`，通知专项使用 `npm run test:patient:notifications`。覆盖范围与人工复测说明见[患者端设置与验收](docs/患者端设置与验收.md)。
   - 后端：运行全量单测 `mvn -o -f backend/pom.xml -B test "-Dstdout.encoding=UTF-8"`（含 `EnumConventionTest`、`SchemaContractTest`、`AgentPromptLayoutTest` 等离线契约测试），并实测链路真实接口。
 - **手检与同步**：chunk 改动须同步 MySQL / pgvector / ES 三处与写时/删除补偿；涉及链路对齐点、边界时同步更新《总体架构与链路设计.md》，并复核 `.claude/rules/` 与本文件是否过时。
 - **链路 A（agent 循环与代挂写工具）**：

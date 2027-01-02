@@ -193,7 +193,9 @@ function scheduleMeasure(scroll = false) {
 }
 
 function scheduleDelayedMeasures() {
-  scheduleMeasure(true)
+  // 首次渲染前先开出聚光灯，避免画出一帧全屏遮罩和居中的引导卡。
+  cancelAnimationFrame(rafId)
+  measure(true)
   clearTimeout(measureTimerA)
   clearTimeout(measureTimerB)
   measureTimerA = setTimeout(() => scheduleMeasure(false), 140)
@@ -273,15 +275,14 @@ function onViewportChange() {
 
 watch(
   () => [props.open, props.suspended, nativeDialogOpen.value, props.step, props.hasLocation, props.phone],
-  async ([isOpen, isSuspended, isNativeOpen], prev) => {
+  ([isOpen, isSuspended, isNativeOpen], prev) => {
     if (!isOpen || isSuspended || isNativeOpen) return
-    await nextTick()
     scheduleDelayedMeasures()
     if (!prev || !prev[0] || prev[1] || prev[2]) {
       nextTick(() => nextBtn.value?.focus({ preventScroll: true }))
     }
   },
-  { immediate: true }
+  { immediate: true, flush: 'post' }
 )
 
 watch(
@@ -363,7 +364,7 @@ onBeforeUnmount(() => {
   padding: 18px 20px 16px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-xl);
-  background: var(--white);
+  background: var(--surface);
   box-shadow: var(--sh-overlay);
   font-family: var(--sans);
   color: var(--ink);
@@ -409,7 +410,7 @@ onBeforeUnmount(() => {
   font-size: 16px;
   font-weight: 700;
   line-height: 1.4;
-  color: var(--navy);
+  color: var(--ink);
 }
 .p-tour__desc {
   margin: 8px 0 0;
@@ -487,7 +488,7 @@ onBeforeUnmount(() => {
   padding: 0 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-full);
-  background: var(--white);
+  background: var(--surface);
   font-family: var(--sans);
   font-size: 12.5px;
   font-weight: 500;

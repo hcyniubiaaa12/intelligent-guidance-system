@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
+import { checkNativeNotifications, checkNotificationDelivery } from './patient-notifications.mjs'
 
 const directory = [
   { id: 'a', name: '消化内科', location: '门诊楼 3 层 A 区' },
@@ -35,7 +36,7 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
       return type === 'webgl2' ? null : native.call(this, type, ...rest)
     }
   })
-  await page.context().route(url + 'api/**', route => {
+  await page.context().route(url + 'api/**', async route => {
     const req = route.request()
     const key = req.method() + ' ' + new URL(req.url()).pathname
     state.calls.push(key)
@@ -66,6 +67,8 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
         state.profile = { ...data, revision: data.revision + 1 }
         return reply({ revision: state.profile.revision })
       }
+      case 'GET /api/memory/candidates/pending-ids':
+        return reply(state.candidates.map(item => item.id))
       case 'GET /api/memory':
         return reply({
           memoryEnabled: false, preferences: [], backgrounds: [], candidates: state.candidates, limits: {},
@@ -87,6 +90,7 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
           return route.fulfill({ json: { code: 1000, message: '模拟加载失败' } })
         }
         const year = Number(new URL(req.url()).searchParams.get('year') || 2026)
+        if (state.activity) return reply(state.activity)
         return reply({
           username: 'test_user', nickname: '测试', firstYear: 2024, year, today: '2026-12-31',
           longestConversationSeconds: 1658, completedBookings: year === 2026 ? 3 : 1,
@@ -109,6 +113,16 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
         return reply({ days: [], archivedDays: [], totalSessions: 0, totalBooked: 0 })
       case 'GET /api/chat/restriction':
         return reply({ muted: false })
+      case 'GET /api/settings':
+        return reply(state.settings || {
+          colorMode: 'light', fontFamily: 'system', uiFontSize: 14, contentFontSize: 15,
+          turnDoneNotify: 'unfocused', notifyBookingConfirm: true, notifyFollowup: true,
+          notifyCompanion: true, notifySound: 'default', notifyProfileCandidate: 'push',
+          notifyVisitCare: 'push_and_app', companionId: 'xiaoxing', companionVisible: false
+        })
+      case 'PATCH /api/settings':
+        state.settings = { ...state.settings, ...req.postDataJSON() }
+        return reply(state.settings)
       case 'POST /api/auth/logout':
         state.revoked = req.headers().authorization
         return reply(null)
@@ -123,13 +137,14 @@ async function openPage(browser, url, width, height, noGPU = false, entry = '') 
         }
         return reply(directory)
       case 'POST /api/chat/message': {
-        const events = state.agent ? [
+        if (state.holdMessage) await state.holdMessage
+        const events = state.events || (state.agent ? [
           ['session', { sessionId: 'test-session', firstTurn: false }],
           ['tool_result', { tool: 'register_dept', ok: true, payload: state.agent }],
           ['info', { content: '测试代挂成功' }], ['done', {}]
         ] : [
           ['session', { sessionId: 'test-session', firstTurn: true }], ['result', card], ['done', {}]
-        ]
+        ])
         const body = events.map(([type, data]) => 'event: ' + type + '\ndata: ' + JSON.stringify(data) + '\n\n').join('')
         return route.fulfill({ contentType: 'text/event-stream', body })
       }
@@ -220,6 +235,215 @@ async function endCase({ page, unexpected, errors }) {
   await page.context().close()
 }
 
+async function patientTypography(browser, url, mobile) {
+  const state = await openPage(browser, url, mobile ? 320 : 1360, mobile ? 568 : 860, false, 'chat')
+  const { page } = state
+  state.settings = { uiFontSize: 18, contentFontSize: 22, notifySound: 'mute' }
+  const b = name => page.getByRole('button', { name, exact: true })
+  const menu = page.getByRole('listbox')
+  const withinPane = async () => {
+    const fits = await menu.evaluate(el => {
+      const pane = el.closest('.settings-body').getBoundingClientRect()
+      const box = el.getBoundingClientRect()
+      return box.left >= pane.left && box.right <= pane.right + 1 &&
+        box.top >= pane.top && box.bottom <= pane.bottom + 1 && box.height > 40 &&
+        el.scrollWidth <= el.clientWidth + 1
+    })
+    assert.ok(fits, '下拉菜单必须完全位于可见设置区内')
+  }
+  await signIn(page)
+  await openRail(page)
+  await b('账户菜单').click()
+  await b('设置').click()
+  await page.getByRole('radio', { name: '浅色' }).press('ArrowLeft')
+  await page.getByRole('radio', { name: '跟随系统', checked: true }).waitFor()
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme })
+    await page.locator('.patient-root[data-theme=' + colorScheme + ']').waitFor()
+  }
+  const font = b('界面字体')
+  await font.click()
+  await withinPane()
+  const items = menu.getByRole('option')
+  assert.equal(await items.count(), 9)
+  const families = await items.evaluateAll(els => els.map(el => getComputedStyle(el).fontFamily))
+  assert.equal(new Set(families).size, 9)
+  await font.press('End')
+  await page.keyboard.press('Enter')
+  await font.getByText('清晰等宽').waitFor()
+  await font.click()
+  const saving = page.waitForResponse(r => r.url().endsWith('/api/settings') &&
+    r.request().method() === 'PATCH' && r.request().postDataJSON().fontFamily === 'kaiti')
+  await menu.getByRole('option', { name: '楷体' }).click()
+  await saving
+  const preview = page.locator('.typo-preview__body')
+  assert.deepEqual(await preview.evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontFamily]),
+    ['22px', families[6]])
+  await page.reload()
+  await font.getByText('楷体').waitFor()
+  await b('通知').click()
+  await b('挂号与诊前关怀通知方式').click()
+  await withinPane()
+  await page.keyboard.press('Escape')
+  assert.equal(await menu.count(), 0)
+  await b('返回应用').click()
+  const input = page.getByRole('textbox', { name: '导诊内容' })
+  assert.equal(await input.evaluate(el => getComputedStyle(el).fontFamily), families[6])
+  await openRail(page)
+  assert.deepEqual(await page.locator('.rail').evaluate(el => [getComputedStyle(el).fontFamily, getComputedStyle(el).fontSize]),
+    [families[6], '18px'])
+  await endCase(state)
+}
+
+async function patientNotifications(browser, url) {
+  const state = await openPage(browser, url, 1240, 820, false, 'chat')
+  const { page } = state
+  state.settings = { notifySound: 'mute', notifyProfileCandidate: 'in_app' }
+  state.candidates = [{ id: 'earlier', field: 'allergy', op: 'add', value: '初始待确认项' }]
+  const b = name => page.getByRole('button', { name, exact: true })
+  const choose = async (name, value) => {
+    await b(name).click()
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  const notice = page.locator('.patient-notices')
+  const close = () => b('关闭提醒').click()
+  const enter = async () => {
+    await b('账户菜单').click()
+    await b('设置').click()
+    await b('通知').click()
+  }
+  // 在独立浏览器上下文模拟权限、回执、异步拒绝，不要求 CI 为网站授予真实系统通知权限。
+  await page.addInitScript(() => {
+    window.noticeCalls = []
+    window.permissionCalls = 0
+    window.Notification = class {
+      static permission = 'default'
+      static async requestPermission() {
+        window.permissionCalls++
+        if (window.decision === 'error') throw new Error('permission dialog unavailable')
+        return this.permission = window.decision
+      }
+      constructor(title, options) {
+        if (window.failNotice === 'throw') throw new Error('unavailable')
+        window.noticeCalls.push({ title, ...options })
+        window.currentNotice = this
+        if (window.failNotice === 'delayed') return
+        queueMicrotask(() => {
+          if (window.failNotice === 'early-close') this.onclose?.()
+          else if (window.failNotice) this.onerror?.()
+          else this.onshow?.()
+        })
+      }
+      close() { this.closed = true; this.onclose?.() }
+    }
+  })
+  await page.reload()
+  const pendingPath = '/api/memory/candidates/pending-ids'
+  const check = () => page.waitForResponse(r => r.url().endsWith(pendingPath))
+  const baseline = check()
+  await signIn(page)
+  await baseline
+  assert.equal(await notice.count(), 0)
+  assert.ok(!state.calls.includes('GET /api/memory'), '后台检查不得读取完整记忆和档案')
+  await enter()
+  await page.getByText(/桌面通知尚未授权/).waitFor()
+  await b('测试通知').click()
+  await notice.getByText('测试通知').waitFor()
+  await close()
+  await choose('轮次完成通知', '始终提醒')
+  assert.equal(await page.evaluate(() => window.permissionCalls), 0, '切换偏好不得自动申请站点权限')
+  for (const decision of ['default', 'error']) {
+    await page.evaluate(v => { window.decision = v }, decision)
+    await b('开启桌面通知').click()
+    await page.getByText(/桌面通知尚未授权/).waitFor()
+    await b('测试通知').click()
+    await notice.getByText('测试通知').waitFor()
+    await close()
+  }
+  await page.evaluate(() => { window.decision = 'granted' })
+  await b('开启桌面通知').click()
+  await page.getByText(/已允许桌面通知/).waitFor()
+  assert.equal(await page.evaluate(() => window.permissionCalls), 3)
+  await b('测试通知').click()
+  await page.getByText(/浏览器已确认显示测试通知/).waitFor()
+  for (const failure of ['throw', 'async', 'early-close']) {
+    await page.evaluate(value => { window.failNotice = value }, failure)
+    await b('测试通知').click()
+    await notice.getByText('测试通知').waitFor()
+    await close()
+  }
+  await page.evaluate(() => { window.failNotice = false; window.Notification.permission = 'denied' })
+  await b('测试通知').click()
+  await page.getByText(/浏览器已阻止桌面通知/).waitFor()
+  await close()
+  // 构造成功、异步拒绝和未展示即关闭各一次。
+  assert.equal(await page.evaluate(() => window.noticeCalls.length), 3)
+  await page.evaluate(() => { window.Notification.permission = 'granted'; window.noticeCalls.length = 0 })
+  await b('返回应用').click()
+  const appFocus = async () => {
+    const refreshed = check()
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await refreshed
+  }
+  state.candidates.push({ id: 'new', value: '保密内容', op: 'add', field: 'allergy' })
+  await appFocus()
+  await b('查看待确认项').waitFor()
+  assert.doesNotMatch(await notice.innerText(), /保密内容|初始待确认项/)
+  await b('查看待确认项').click()
+  await page.getByRole('tab', { name: /待确认/, selected: true }).waitFor()
+  await b('关闭健康档案').click()
+  state.candidates.reverse()
+  await appFocus()
+  assert.equal(await notice.count(), 0)
+  state.events = [['session', { sessionId: 'test-session', firstTurn: true }],
+    ['info', { content: '保密内容' }], ['done', {}]]
+  await b('饭后胃胀').click()
+  await b('发送').click()
+  await page.waitForFunction(() => window.noticeCalls.length > 0)
+  const calls = await page.evaluate(() => window.noticeCalls)
+  assert.deepEqual(calls, [{ title: '医向导', body: '您有一条新提醒，打开医向导查看。', silent: true }])
+  assert.equal(await notice.count(), 0)
+  await enter()
+  await page.getByText(/浏览器已确认显示桌面通知/).waitFor()
+  await page.evaluate(() => { window.failNotice = 'delayed' })
+  await b('测试通知').click()
+  await page.getByText(/未收到桌面通知回执/).waitFor()
+  await notice.getByText('测试通知').waitFor()
+  assert.equal(await page.evaluate(() => window.currentNotice.closed), true)
+  await close()
+  // 保留一条没有回执的普通桌面消息，关闭轮次开关必须取消其站内补发。
+  const sendAgain = async () => {
+    await b('返回应用').click()
+    await b('新建对话').click()
+    await b('饭后胃胀').click()
+    await b('发送').click()
+    await page.locator('.p-ai__text').filter({ hasText: '保密内容' }).waitFor()
+  }
+  await sendAgain()
+  await enter()
+  await page.getByText(/正在等待浏览器确认/).waitFor()
+  await choose('健康档案候选更新通知方式', '关闭')
+  await choose('轮次完成通知', '关闭')
+  assert.ok(await page.evaluate(() => window.currentNotice.closed && !window.currentNotice.onshow))
+  assert.equal(await notice.count(), 0)
+  const reads = () => state.calls.filter(s => s.endsWith(pendingPath)).length
+  const count = reads()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await sendAgain()
+  assert.equal(reads(), count)
+  assert.equal(await page.evaluate(() => window.noticeCalls.length), 3)
+  assert.equal(await notice.count(), 0)
+  await enter()
+  await page.evaluate(() => { window.Notification = undefined })
+  await b('测试通知').click()
+  await page.getByText(/当前环境不支持桌面通知/).waitFor()
+  await notice.getByText('测试通知').waitFor()
+  await b('返回应用').click()
+  await signOut(page)
+  assert.equal(await notice.count(), 0, '退出登录必须销毁当前会话的通知')
+  await endCase(state)
+}
+
 async function patientActivity(browser, url, mobile) {
   const state = await openPage(browser, url, mobile ? 390 : 1440, mobile ? 844 : 900, false, 'chat')
   state.hasRecord = true
@@ -248,16 +472,16 @@ async function patientActivity(browser, url, mobile) {
   if (mobile) await last.tap()
   else await last.focus()
   await tip.waitFor()
-  assert.match(await tip.innerText(), /1,400 Token/)
+  assert.match(await tip.innerText(), /1,400 个 Token/)
   if (!mobile) {
     await page.keyboard.press('ArrowUp')
-    assert.match(await tip.innerText(), /278 Token/)
+    assert.match(await tip.innerText(), /278 个 Token/)
   }
   for (const label of ['每周', '累计总量']) {
     await button(label).click()
     assert.equal(await dialog.locator('.bar').count(), 53)
     await dialog.locator('.bar').last().focus()
-    assert.match(await tip.innerText(), /1,678 Token/)
+    assert.match(await tip.innerText(), /起的一周[\s\S]*1,678 个 Token/)
   }
   await button('选择统计年份').click()
   await button('2024 年').click()
@@ -273,6 +497,410 @@ async function patientActivity(browser, url, mobile) {
   await button('退出登录').click()
   await page.locator('.landing').waitFor()
   assert.equal(await page.evaluate(() => localStorage.getItem('username')), null)
+  await endCase(state)
+}
+
+// 正常动效与零用量的回归，按 DOM 过渡阶段检查，不依赖机器能否在固定毫秒内完成绘制。
+async function patientActivityMotion(browser, url) {
+  const state = await openPage(browser, url, 1360, 860, false, 'chat')
+  const { page } = state
+  state.hasRecord = state.testActivity = true
+  state.activity = {
+    year: 2026, today: '2026-12-31', firstYear: 2026, username: 'test_user', nickname: '测试',
+    longestConversationSeconds: 78, completedBookings: 0, longestStreak: 2,
+    peakTokens: 840_000_000, totalTokens: 1_500_000_000,
+    days: [
+      { date: '2026-07-12', tokens: 840_000_000 },
+      { date: '2026-08-24', tokens: 500_000_000 },
+      { date: '2026-08-25', tokens: 160_000_000 }
+    ]
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await signIn(page)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('账户菜单').click()
+  await button('个人资料').click()
+  const dialog = page.locator('dialog.activity')
+  const tooltip = dialog.getByRole('tooltip')
+  const point = name => dialog.getByRole('button', { name, exact: true })
+  const hover = async (date, value) => {
+    await point(date + '，' + value).hover()
+    await tooltip.waitFor()
+    assert.deepEqual(await tooltip.locator('span, strong').allTextContents(), [date, value])
+    assert.ok(await dialog.evaluate(el => {
+      const d = el.getBoundingClientRect()
+      const t = el.querySelector('.tooltip').getBoundingClientRect()
+      return t.left >= d.left && t.top >= d.top && t.right <= d.right && t.bottom <= d.bottom
+    }))
+  }
+  await hover('2026年3月9日', '0 个 Token')
+  await hover('2026年7月12日', '8.4亿个 Token')
+  assert.equal(await dialog.locator('.months span').count(), 12)
+  assert.equal(await dialog.locator('.week').nth(2).locator('.cell').count(), 7)
+  const fading = await dialog.evaluate(async el => {
+    const old = el.querySelector('.matrix')
+    el.querySelectorAll('.periods button')[1].click()
+    await Promise.resolve()
+    return [old.inert, old.classList.contains('plot-leave-active'), el.querySelectorAll('.bar, .tooltip').length]
+  })
+  assert.deepEqual(fading, [true, true, 0])
+  const bars = dialog.locator('.bar')
+  await bars.last().waitFor()
+  const details = await bars.evaluateAll(items => {
+    const delay = dot => parseFloat(getComputedStyle(dot, '::before').animationDelay)
+    return {
+      left: delay(items[0].lastElementChild),
+      right: delay(items.at(-1).lastElementChild),
+      top: delay(items.at(-1).firstElementChild),
+      columns: items.map(el => [...el.children].map(c => +c.classList.contains('lit')).join(''))
+    }
+  })
+  assert.ok(details.left < details.right && details.right < details.top)
+  assert.equal(details.columns.length, 53)
+  assert.ok(details.columns.every(column => /^0*1*$/.test(column) && column.length === 7))
+  assert.deepEqual(details.columns.filter(s => s.includes('1')), ['1111111', '0111111'])
+  await hover('2026年8月24日起的一周', '6.6亿个 Token')
+  await button('累计总量').click()
+  await hover('累计至2026年12月28日起的一周', '15亿个 Token')
+  const heights = await bars.evaluateAll(items => items.map(el => el.querySelectorAll('.lit').length))
+  assert.ok(heights.every((n, i) => !i || n >= heights[i - 1]))
+  assert.equal(heights.at(-1), 7)
+  await dialog.evaluate(async el => {
+    const options = el.querySelectorAll('.periods button')
+    for (const i of [0, 1, 0, 2, 1, 0]) {
+      options[i].click()
+      await Promise.resolve()
+    }
+  })
+  await dialog.locator('.matrix:not([inert]) .cell').last().waitFor()
+  assert.equal(await dialog.locator('.cell').count(), 365)
+  assert.equal(await dialog.locator('.tooltip, .bar').count(), 0)
+  await endCase(state)
+}
+
+async function checkPauseContrast(page) {
+  const contrast = await page.getByRole('button', { name: '暂停回答' }).evaluate(el => {
+    function luminance(rgb) {
+      const [r, g, b] = rgb.match(/\d+/g).slice(0, 3).map(channel => {
+        const c = Number(channel) / 255
+        return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4
+      })
+      return .2126 * r + .7152 * g + .0722 * b
+    }
+    const style = getComputedStyle(el)
+    const fg = luminance(style.color)
+    const bg = luminance(style.backgroundColor)
+    return (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05)
+  })
+  assert.ok(contrast >= 3, '暂停图标与底色对比度不足 ' + contrast.toFixed(2))
+}
+
+async function patientCompanion(browser, url, mobile) {
+  const state = await openPage(browser, url, mobile ? 390 : 1360, mobile ? 844 : 860, false, 'chat')
+  const { page } = state
+  state.hasRecord = true
+  state.settings = { colorMode: 'light', notifySound: 'mute' }
+  const b = name => page.getByRole('button', { name, exact: true })
+  const radio = name => page.getByRole('radio', { name, exact: true })
+  const pet = page.locator('.pet-float__sprite')
+  const panel = page.locator('.pet-float__panel')
+  const composer = page.locator('.mini-consult')
+  const field = composer.locator('textarea')
+  const summary = page.locator('.pet-summary')
+  await signIn(page)
+  await openRail(page)
+  const rail = page.locator('.rail')
+  const brightness = () => rail.evaluate(el => {
+    const rgb = getComputedStyle(el).backgroundColor.match(/\d+/g).slice(0, 3).map(Number)
+    return rgb.reduce((n, c) => n + c, 0) / 3
+  })
+  assert.ok(await brightness() > 210, '浅色模式下侧栏整体使用浅色底')
+  await b('账户菜单').click()
+  await b('设置').click()
+  await radio('深色').click()
+  await b('智能伙伴').click()
+  assert.equal(await radio('无').getAttribute('aria-checked'), 'true')
+  await radio('小杏').click()
+  await pet.waitFor()
+  await radio('小杏').press('ArrowRight')
+  assert.equal(await radio('青囊').getAttribute('aria-checked'), 'true')
+  assert.deepEqual(await page.locator('.companion-sprite').evaluateAll(els => els.map(el => el.dataset.base)), ['qingnang', 'qingnang'])
+  const slider = page.getByRole('slider', { name: '伙伴大小' })
+  const preview = page.locator('.c-preview .companion-sprite')
+  const before = (await preview.boundingBox()).width
+  await slider.press('End')
+  assert.equal((await pet.boundingBox()).width, 120)
+  assert.ok((await preview.boundingBox()).width > before)
+  await b('重置').click()
+  assert.equal((await pet.boundingBox()).width, 72)
+  await b('创建智能伙伴').click()
+  await b('使用暖灯形象').click()
+  await page.getByLabel('名称', { exact: true }).fill('小夜灯')
+  await page.getByLabel('问候语', { exact: true }).fill('今天想聊些什么？')
+  const saved = page.waitForResponse(r => r.url().endsWith('/api/settings') &&
+    r.request().method() === 'PATCH' && r.request().postDataJSON().companionId === 'custom')
+  await b('保存并使用').click()
+  await saved
+  assert.equal(state.settings.customCompanionBase, 'nuandeng')
+  assert.equal(await radio('小夜灯').getAttribute('aria-checked'), 'true')
+  await radio('无').click()
+  await pet.waitFor({ state: 'detached' })
+  await page.keyboard.press('Alt+Shift+KeyP')
+  await pet.waitFor()
+  assert.equal(await pet.locator('img').getAttribute('alt'), '小夜灯')
+  if (!mobile) {
+    await page.keyboard.press('Alt+Meta+KeyP')
+    await pet.waitFor({ state: 'detached' })
+    await page.keyboard.press('Alt+Meta+KeyP')
+    await pet.waitFor()
+  }
+  await pet.click()
+  assert.equal(await page.locator('.pet-float__bubble').innerText(), '今天想聊些什么？')
+  await b('新对话').click()
+  await field.fill('自己输入')
+  assert.ok(await b('发送新对话').isDisabled())
+  await b('选部位').click()
+  await page.locator('.p-map__box').waitFor()
+  assert.ok(await page.locator('#visit-main').evaluate(el => el.inert))
+  assert.ok(await pet.isHidden())
+  await b('关闭人体图').click()
+  await field.waitFor()
+  assert.equal(await field.inputValue(), '自己输入')
+  await field.fill('')
+  await b('添加问诊信息').click()
+  await composer.getByText('咳嗽', { exact: true }).click()
+  assert.ok(await b('发送新对话').isDisabled())
+  await composer.getByText('胸口', { exact: true }).click()
+  assert.ok(await b('发送新对话').isEnabled())
+  await page.keyboard.press('Escape')
+  await panel.waitFor({ state: 'hidden' })
+  await pet.click()
+  await b('继续编辑').click()
+  await b('收起输入栏').click()
+  await b('继续编辑').click()
+  assert.equal(await field.inputValue(), '咳嗽')
+  await b('添加问诊信息').click()
+  await composer.getByText('饭后胃胀', { exact: true }).click()
+  await b('添加问诊信息').click()
+  await composer.getByText('今天开始', { exact: true }).click()
+  await page.keyboard.press('Alt+Shift+KeyP')
+  await pet.waitFor({ state: 'detached' })
+  await page.keyboard.press('Alt+Shift+KeyP')
+  await pet.click()
+  await b('继续编辑').click()
+  assert.equal(await field.inputValue(), '饭后胃胀')
+  assert.match(await b('清除持续时间').innerText(), /今天开始/)
+
+  let release
+  state.holdMessage = new Promise(resolve => { release = resolve })
+  await b('发送新对话').click()
+  try {
+    await page.locator('.pet-progress').waitFor()
+    assert.ok(await pet.locator('.is-working').count())
+    await checkPauseContrast(page)
+    assert.equal(await summary.count(), 0)
+  } finally {
+    release()
+    state.holdMessage = null
+  }
+  await summary.waitFor()
+  assert.deepEqual(state.message, { content: '饭后胃胀，今天开始。', parts: ['胃'] })
+  assert.equal(state.calls.filter(c => c === 'POST /api/chat/message').length, 1)
+  assert.match(await summary.innerText(), /消化内科/)
+  assert.equal(await pet.locator('.is-working').count(), 0)
+  assert.ok(await brightness() < 90, '深色模式同步对话侧栏')
+  await page.waitForFunction(() => {
+    const notice = document.querySelector('.pet-float__panel').getBoundingClientRect()
+    const thread = document.querySelector('.p-chat__thread').getBoundingClientRect()
+    const send = document.querySelector('.p-composer__send').getBoundingClientRect()
+    return (notice.bottom <= thread.top || notice.left >= send.right) && notice.bottom <= innerHeight
+  })
+  if (!mobile) {
+    state.events = [
+      ['session', { sessionId: 'second', firstTurn: true }],
+      ['info', { content: '仅测试摘要，不写入偏好' }], ['done', {}]
+    ]
+    await b('新对话').click()
+    await b('添加问诊信息').click()
+    await composer.getByText('头痛', { exact: true }).click()
+    await b('发送新对话').click()
+    await b('展开 2 条回复').click()
+    assert.equal(await summary.count(), 2)
+    assert.ok(await page.evaluate(() => !JSON.stringify(localStorage).includes('仅测试摘要')))
+    await summary.last().click()
+    await panel.waitFor({ state: 'hidden' })
+    assert.ok(state.calls.includes('GET /api/records/sessions/test-session'))
+    await pet.click()
+    await page.locator('.pet-dismiss').first().click()
+    assert.equal(await summary.count(), 1)
+    assert.match(await summary.innerText(), /消化内科/)
+    await page.locator('.pet-dismiss').click()
+    assert.equal(await summary.count(), 0)
+    const origin = await pet.boundingBox()
+    await page.mouse.move(origin.x + 30, origin.y + 30)
+    await page.mouse.down()
+    await page.mouse.move(5, 5, { steps: 8 })
+    await page.mouse.up()
+    const moved = await pet.boundingBox()
+    assert.ok(moved.x >= 0 && moved.y >= 0 && moved.x < 50 && moved.y < 50)
+    assert.ok(await panel.isVisible(), '拖动不能触发点击')
+    const above = await panel.boundingBox()
+    assert.ok(above.x >= 0 && above.y > moved.y && above.y + above.height <= 860)
+    await pet.click({ button: 'right' })
+    await panel.getByText('设置', { exact: true }).click()
+    await radio('小夜灯').waitFor()
+    await pet.click({ button: 'right' })
+    await panel.getByText('隐藏智能伙伴').click()
+    await pet.waitFor({ state: 'detached' })
+    assert.equal(await radio('无').getAttribute('aria-checked'), 'true')
+  } else {
+    await b('收起伙伴面板').tap()
+    await panel.waitFor({ state: 'hidden' })
+    await openRail(page)
+    assert.ok(await pet.isHidden())
+    await b('账户菜单').click()
+    await b('隐藏智能伙伴').click()
+    await pet.waitFor({ state: 'detached' })
+  }
+  await endCase(state)
+}
+
+// 分段投递合成流，核实终帧之前不会提前宣布成功。语音测试使用替身，不申请真实麦克风。
+async function companionStream(browser, url) {
+  const state = await openPage(browser, url, 1280, 820, false, 'chat')
+  const { page } = state
+  state.hasRecord = true
+  state.settings = { companionVisible: true, notifySound: 'mute' }
+  const b = name => page.getByRole('button', { name, exact: true })
+  const mini = page.locator('.mini-consult')
+  const pet = page.locator('.pet-float__sprite')
+  const working = pet.locator('.is-working')
+  const status = page.locator('.pet-progress')
+  const reply = page.locator('.pet-reply')
+  await signIn(page)
+  await page.evaluate(() => {
+    window.SpeechRecognition = window.webkitSpeechRecognition = undefined
+    const fetch = window.fetch.bind(window)
+    window.fetch = (url, options) => {
+      if (url !== '/api/chat/message') return fetch(url, options)
+      const body = new ReadableStream({
+        start(controller) {
+          window.writeEvent = (name, data) => {
+            if (!name) return controller.close()
+            controller.enqueue(new TextEncoder().encode('event: ' + name + '\ndata: ' + JSON.stringify(data) + '\n\n'))
+          }
+        }
+      })
+      return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }))
+    }
+  })
+  const inject = (...events) => page.evaluate(list => {
+    for (const [name, data] of list) window.writeEvent(name, data)
+  }, events)
+  await pet.click()
+  await b('新对话').click()
+  await b('本地语音输入').click()
+  assert.match(await mini.innerText(), /不支持本地语音/)
+  await page.evaluate(() => {
+    window.SpeechRecognition = class {
+      set processLocally(value) { this.local = value }
+      get processLocally() { return this.local }
+      start() {
+        if (!this.local || this.lang !== 'zh-CN') throw new Error('要求本机中文识别')
+        this.onresult({ results: [[{ transcript: '输入测试' }]] })
+        this.onend()
+      }
+    }
+  })
+  await b('本地语音输入').click()
+  assert.equal(await mini.locator('textarea').inputValue(), '输入测试')
+  assert.equal(await page.evaluate(() => !!window.writeEvent), false)
+  await mini.locator('textarea').fill('')
+  async function start() {
+    await b('添加问诊信息').click()
+    await mini.getByText('头痛', { exact: true }).click()
+    await b('发送新对话').click()
+    await status.filter({ hasText: '正在创建对话' }).waitFor()
+    await inject(['session', { sessionId: 'test-session', firstTurn: true }], ['delta', { text: '测试片段' }])
+    await status.filter({ hasText: '正在思考' }).waitFor()
+  }
+  await start()
+  await checkPauseContrast(page)
+  await inject(['info', { content: '测试答复' }])
+  await page.locator('.p-chat__thread').getByText('测试答复', { exact: true }).first().waitFor()
+  assert.ok(await working.isVisible(), '仅收到 info 时仍在等完成帧')
+  assert.equal(await reply.count(), 0)
+  await inject(['done', {}], [])
+  await reply.waitFor()
+  assert.match(await reply.innerText(), /测试答复/)
+  await b('关闭回复卡片').click()
+  for (const terminal of [
+    [['info', { content: '未完成的答复' }], ['error', { message: '测试中断' }], ['done', {}]],
+    [['paused', { checkpointId: 'test-cp', stage: 'thinking', partialReply: '暂存' }]],
+    [['muted', { muted: true, remainingSeconds: 30 }], ['done', {}]]
+  ]) {
+    await b('新对话').click()
+    await start()
+    await inject(...terminal, [])
+    await working.waitFor({ state: 'detached' })
+    assert.equal(await reply.count(), 0, '中断、暂停和禁言不触发成功回复卡片')
+  }
+  await endCase(state)
+}
+
+async function patientSettingsSync(browser, url) {
+  const state = await openPage(browser, url, 1150, 820, false, 'chat')
+  const { page } = state
+  state.hasRecord = true
+  const writes = []
+  let releaseRead, releaseWrite
+  const read = new Promise(resolve => { releaseRead = resolve })
+  const firstWrite = new Promise(resolve => { releaseWrite = resolve })
+  const stored = { colorMode: 'dark', contentFontSize: 19, notifySound: 'mute' }
+  await page.route('**/api/settings', async route => {
+    const req = route.request()
+    if (req.method() === 'GET') {
+      await read
+      return route.fulfill({ json: { code: 200, data: stored } })
+    }
+    writes.push(req.postDataJSON())
+    const n = writes.length
+    if (n === 1) await firstWrite
+    if (n === 2) return route.fulfill({ json: { code: 1000, message: '测试保存失败' } })
+    Object.assign(stored, writes[n - 1])
+    return route.fulfill({ json: { code: 200, data: stored } })
+  })
+  const b = name => page.getByRole('button', { name, exact: true })
+  await signIn(page)
+  await b('账户菜单').click()
+  await b('设置').click()
+  await b('智能伙伴').click()
+  await page.getByRole('radio', { name: '青囊' }).click()
+  const slider = page.locator('#companion-size')
+  await slider.press('Home')
+  const initial = page.waitForRequest(req => req.method() === 'PATCH' && req.url().endsWith('/api/settings'))
+  releaseRead()
+  const payload = (await initial).postDataJSON()
+  assert.deepEqual(payload, { companionId: 'qingnang', companionVisible: true, companionSize: 48 })
+  assert.equal(await page.locator('.patient-root').getAttribute('data-theme'), 'dark')
+  stored.turnDoneNotify = 'off' // 在另一个设备上关闭提醒
+  await slider.press('End')
+  await b('重置').click()
+  await slider.press('ArrowRight')
+  assert.equal((await page.locator('.pet-float__sprite').boundingBox()).width, 73)
+  assert.equal(writes.length, 1)
+  releaseWrite()
+  const alert = page.getByRole('alert').filter({ hasText: '保存失败' })
+  await alert.waitFor()
+  assert.equal(writes.length, 2)
+  assert.deepEqual(writes[1], { companionSize: 73 })
+  await b('重试').click()
+  await alert.waitFor({ state: 'hidden' })
+  assert.equal(writes.length, 3)
+  assert.deepEqual(writes[2], writes[1])
+  await b('通知').click()
+  await b('轮次完成通知').getByText('关闭').waitFor()
+  assert.equal(stored.turnDoneNotify, 'off')
   await endCase(state)
 }
 
@@ -970,6 +1598,7 @@ async function adminEntry(browser, url) {
   await page.waitForURL(url + 'admin/depts')
   await page.locator('.dm-toolbar').waitFor()
   assert.equal(await page.title(), '科室管理 · 医向导')
+  assert.ok(!state.calls.some(key => key.startsWith('GET /api/memory')))
   assert.ok(!state.calls.includes('GET /api/records/sessions'))
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
     .some(entry => /\/(Chat|HospitalGuide)-/.test(entry.name))), false)
@@ -1368,8 +1997,9 @@ async function explore(browser, url, noGPU) {
   await endCase(state)
 }
 
-async function consultationWithCard(browser, url, width, height) {
+async function consultationWithCard(browser, url, width, height, colorMode = 'light') {
   const state = await openPage(browser, url, width, height, false, 'chat')
+  state.settings = { colorMode }
   const { page } = state
   await page.waitForURL(u => u.pathname === '/login' && u.searchParams.get('redirect') === '/chat')
   assert.deepEqual(state.calls, [])
@@ -1384,9 +2014,16 @@ async function consultationWithCard(browser, url, width, height) {
   const guideBox = await guideBtn.boundingBox()
   const openingBox = await page.locator('.opening').boundingBox()
   assert.ok(guideBox.y + guideBox.height <= openingBox.y + 1, '新手引导按钮应位于欢迎区上方')
+  await guideBtn.evaluate(button => {
+    button.addEventListener('click', () => requestAnimationFrame(() => {
+      window.firstTourFrame = !!document.querySelector('.p-tour__ring')
+    }), { capture: true, once: true })
+  })
   await guideBtn.click()
   const tourDialog = page.locator('.p-tour__card')
   await tourDialog.getByText('步骤 1 / 5').waitFor()
+  await page.waitForFunction(() => window.firstTourFrame !== undefined)
+  assert.ok(await page.evaluate(() => window.firstTourFrame), '新手引导首帧就应定位聚光灯')
   // 验证聚光灯镂空窗口真正透出底层快捷症状，未被不透明容器盖住
   const hitInSpot = await page.evaluate(() => {
     const el = document.querySelector('.quick-list button')
@@ -1488,6 +2125,9 @@ async function consult(browser, url, width, height) {
   assert.equal(await page.locator('.p-dept--on .p-dept__name').innerText(), '全科医学科')
   assert.deepEqual(state.writes, [])
   await page.locator('.p-reg__dockbtn').click()
+  await page.getByRole('button', { name: '查看我的挂号' }).waitFor()
+  assert.equal(await page.locator('.patient-notices .notice').count(), 1)
+  await page.getByRole('button', { name: '关闭提醒' }).click()
   await page.locator('.p-conc__visit .p-map-link').click()
   assert.equal(await title.innerText(), '全科医学科')
   await closeGuide(page)
@@ -1508,8 +2148,29 @@ async function consult(browser, url, width, height) {
   await endCase(state)
 }
 
+async function checkDarkRegistration(page, selectors) {
+  const ratios = await page.evaluate(selectors => {
+    function light(color) {
+      const [r, g, b] = color.match(/\d+/g).slice(0, 3).map(v => {
+        const c = Number(v) / 255
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    return selectors.map(selector => {
+      const el = document.querySelector(selector)
+      let parent = el
+      while (getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') parent = parent.parentElement
+      const bg = light(getComputedStyle(parent).backgroundColor)
+      const fg = light(getComputedStyle(el).color)
+      return [selector, (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)]
+    })
+  }, selectors)
+  for (const [selector, ratio] of ratios) assert.ok(ratio >= 4.5, selector + ' 对比度 ' + ratio)
+}
+
 async function modifyAgentBooking(browser, url) {
-  const state = await consultationWithCard(browser, url, 1024, 768)
+  const state = await consultationWithCard(browser, url, 1024, 768, 'dark')
   const { page } = state
   // 助手代挂第二推荐科室。两个入口均应定位实际科室，不用第一推荐科室或重复查询。
   state.agent = {
@@ -1519,6 +2180,11 @@ async function modifyAgentBooking(browser, url) {
   await page.locator('.p-composer__input').fill('请帮我挂普通外科')
   await page.locator('.p-composer__send').click()
   await page.locator('.p-booking__modify').waitFor()
+  await page.getByRole('button', { name: '查看我的挂号' }).click()
+  const bookings = page.getByRole('dialog', { name: '我的挂号' })
+  await bookings.waitFor()
+  await page.keyboard.press('Escape')
+  await bookings.waitFor({ state: 'hidden' })
   assert.deepEqual(state.message, { sessionId: 'test-session', content: '请帮我挂普通外科' }, '后续轮次不重复提交部位')
   assert.equal(await page.locator('dialog.p-hospital').count(), 0)
   const title = page.locator('.p-hospital__title h3')
@@ -1534,6 +2200,8 @@ async function modifyAgentBooking(browser, url) {
   const submit = page.locator('.p-reg__dockbtn')
   assert.equal(await selected.innerText(), '普通外科')
   assert.ok(await submit.isDisabled())
+  await checkDarkRegistration(page, ['.p-reg .display', '.p-dept--on .p-dept__name', '.p-dept__loc',
+    '.p-steps__item--now .p-steps__no', '.p-reg__dockmain strong'])
   // 手动选中推荐列表外的急诊科室，地图内浏览其他目的地不应消耗一次改科机会。
   await page.locator('.p-dept').filter({ hasText: '急诊病房' }).click()
   assert.equal(await page.locator('dialog.p-hospital').count(), 0)
@@ -1548,6 +2216,9 @@ async function modifyAgentBooking(browser, url) {
   assert.deepEqual(state.writes, [])
   await submit.click()
   await page.locator('.p-reg__done').waitFor()
+  await checkDarkRegistration(page, ['.p-reg__passbadge', '.p-reg__receipt dd', '.p-reg__note'])
+  await page.getByRole('button', { name: '查看我的挂号' }).waitFor()
+  await page.getByRole('button', { name: '关闭提醒' }).click()
   assert.equal(await page.locator('dialog.p-hospital').count(), 0)
   await page.locator('.p-reg__map').click()
   assert.equal(await title.innerText(), '急诊病房')
@@ -1558,17 +2229,32 @@ async function modifyAgentBooking(browser, url) {
   await endCase(state)
 }
 
-const server = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0 } })
-let browser
-try {
-  const url = server.resolvedUrls.local[0]
-  browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' })
+async function runPatientTests(browser, url, notificationsOnly) {
+  if (!notificationsOnly) {
+    await patientTypography(browser, url, false)
+    await patientTypography(browser, url, true)
+    console.log('✓ 九种字体、大字号菜单边界与切换系统主题')
+  }
+  await patientNotifications(browser, url)
+  console.log('✓ 通知显示与降级、待确认提醒、隐私和关闭偏好')
+  const fixtures = { openPage, signIn, signOut, endCase, card }
+  await checkNotificationDelivery(browser, url, fixtures)
+  if (notificationsOnly) return checkNativeNotifications(browser, url, fixtures)
   await symptomEntry(browser, url, false)
   await symptomEntry(browser, url, true)
   console.log('✓ 科室快捷症状、部位确认、修改与锁定、咳嗽就地选部位、首页两处入口及首轮请求')
   await patientActivity(browser, url, false)
   await patientActivity(browser, url, true)
   console.log('✓ 个人资料菜单、按需读取、重试、日周累计、键盘与触屏、跨年挂号统计和退出清理')
+  await patientActivityMotion(browser, url)
+  console.log('✓ Token 活动正常动效、逐列填充、周累计、悬停浮层与快速切换')
+  await patientCompanion(browser, url, false)
+  await patientCompanion(browser, url, true)
+  console.log('✓ 深浅侧栏、伙伴选择与自定义、缩放、快捷键、拖动、部位门槛、迷你问诊、卡片与回放')
+  await companionStream(browser, url)
+  console.log('✓ 语音降级与本机识别替身、流式进度、完成帧、错误、暂停和禁言')
+  await patientSettingsSync(browser, url)
+  console.log('✓ 慢加载时合并偏好、连续缩放串行保存及失败重试')
   await profileHistory(browser, url)
   console.log('✓ 同名不同月份的用药与手术、跨页确认、重读保存与旧记忆响应')
   await adminEntry(browser, url)
@@ -1592,6 +2278,16 @@ try {
   console.log('✓ 桌面和手机：草稿、导诊、告警、定位重试、跨层路线、手动开启、挂号隔离、回放和凭条定位')
   await modifyAgentBooking(browser, url)
   console.log('✓ 代挂备选科室、结论卡实际科室、跨楼改科与修改后凭条定位')
+}
+
+const notificationsOnly = process.argv.includes('--notifications')
+const server = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0 } })
+let browser
+try {
+  browser = await chromium.launch(process.env.CHROME_BIN
+    ? { executablePath: process.env.CHROME_BIN }
+    : { channel: notificationsOnly ? 'msedge' : 'chrome' })
+  await runPatientTests(browser, server.resolvedUrls.local[0], notificationsOnly)
 } finally {
   await browser?.close()
   server.httpServer.close()

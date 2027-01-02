@@ -35,9 +35,10 @@ for (const birthParts of [{ month: 1 }, { year: 1990, day: 1 }, { year: 2001, mo
 const booking = '/register?recordId=123#detail'
 const dashboard = '/admin/dashboard'
 assert.equal(loginDestination('patient', booking), booking)
-for (const path of ['/chat', '/chat#hospital', '/records', '/register?recordId=5']) {
+for (const path of ['/chat', '/chat#hospital', '/records', '/register?recordId=5', '/settings', '/settings/appearance', '/settings/notifications', '/settings/companion']) {
   assert.equal(loginDestination('patient', path), path)
 }
+assert.equal(loginDestination('patient', '/settings/unknown'), '/chat')
 for (const path of ['/', '/?from=chat', '/#symptoms', '/clinic#spaces', '/departments?building=emergency', '/preview', dashboard]) {
   assert.equal(loginDestination('patient', path), '/chat')
 }

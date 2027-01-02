@@ -90,8 +90,15 @@
           <span>{{ name }}<small>{{ username ? '@' + username : '患者账号' }}</small></span>
         </button>
         <hr />
+        <button class="account-item" @click="toggleCompanion">
+          <Icon name="Sparkles" :size="17" />{{ settings.state.companionVisible ? '隐藏智能伙伴' : '显示智能伙伴' }}
+          <span class="account-shortcut" aria-hidden="true">Alt+Shift+P</span>
+        </button>
         <button class="account-item" aria-haspopup="dialog" @click="showActivity">
           <Icon name="CircleUserRound" :size="18" />个人资料<Icon name="ChevronRight" :size="15" />
+        </button>
+        <button class="account-item" @click="openSettings">
+          <Icon name="Settings" :size="17" />设置
         </button>
         <hr />
         <button class="account-item" @click="emit('logout')"><Icon name="LogOut" :size="17" />退出登录</button>
@@ -177,6 +184,8 @@ import { Icon } from './visit/Icon'
 import BrandMark from '../../views/common/BrandMark.vue'
 import SessionRow from './SessionRow.vue'
 import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, onUpdated, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { useSettingsStore } from '../../stores/settings'
 import { trapDialogTab } from '../../utils/dialogFocus'
 import { countSessions, filterSessionDays, formatSessionDate } from '../../utils/sessionHistory'
 import { listSessions, archiveSession } from '../../api/records'
@@ -201,6 +210,8 @@ const emit = defineEmits([
 
 const FOLD_OVER = 10
 const FOLD_SHOW = 2
+const router = useRouter()
+const settings = useSettingsStore()
 const closeButton = ref(null)
 const loading = ref(false)
 const loadError = ref(false)
@@ -351,7 +362,7 @@ function positionAccount() {
   const menu = accountMenu.value
   if (!menu) return
   const rect = who.value.getBoundingClientRect()
-  menu.style.width = Math.max(228, rect.width) + 'px'
+  menu.style.width = Math.max(252, rect.width, 158 + 6.5 * settings.state.uiFontSize) + 'px'
   menu.style.left = Math.max(10, Math.min(rect.left, innerWidth - menu.offsetWidth - 10)) + 'px'
   menu.style.top = Math.max(10, rect.top - menu.offsetHeight - 9) + 'px'
 }
@@ -376,6 +387,16 @@ function showActivity() {
   account.value = false
   who.value.focus({ preventScroll: true })
   activityOpen.value = true
+}
+function toggleCompanion() {
+  account.value = false
+  if (props.mobileOpen) emit('close-mobile')
+  settings.toggleCompanion()
+}
+function openSettings() {
+  account.value = false
+  if (props.mobileOpen) emit('close-mobile')
+  router.push('/settings/appearance')
 }
 function clickAway(e) {
   if (!profile.value?.contains(e.target)) account.value = false
@@ -415,8 +436,9 @@ defineExpose({ reload, showHistory })
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--consult-navy);
-  color: var(--ivory);
+  background: var(--settings-rail);
+  color: var(--ink);
+  border-right: 1px solid var(--settings-border);
   position: relative;
   padding: 0 17px;
   z-index: 4;
@@ -439,6 +461,8 @@ defineExpose({ reload, showHistory })
   width: 34px;
   height: 34px;
   border-radius: 9px;
+  background: var(--white);
+  box-shadow: var(--settings-shadow);
 }
 .rail .rail-title .identity-word {
   gap: 5px;
@@ -453,28 +477,28 @@ defineExpose({ reload, showHistory })
   letter-spacing: 0.28em;
 }
 .rail .square {
-  color: var(--moon);
+  color: var(--ink-2);
 }
 .rail .square:hover,
 .rail-actions button:hover,
 .recent-items button:hover,
 .rail-who:hover {
-  background: color-mix(in srgb, var(--white) 7%, transparent);
-  color: white;
+  background: var(--settings-rail-hover);
+  color: var(--ink);
 }
 .rail-new {
   flex: none;
-  background: var(--consult-gold);
-  color: var(--navy);
+  background: var(--rail-action);
+  color: var(--rail-action-text);
   border-radius: 14px;
   min-height: 47px;
-  font-size: 15px;
+  font-size: calc(var(--patient-ui-size) + 1px);
   letter-spacing: 0.03em;
   gap: 8px;
   font-weight: 530;
 }
 .rail-new:hover {
-  background: var(--consult-gold-hover);
+  background: var(--rail-action-hover);
 }
 .rail-actions {
   margin: 19px 0 0;
@@ -494,7 +518,7 @@ defineExpose({ reload, showHistory })
   white-space: nowrap;
 }
 .rail-actions svg {
-  color: var(--cloud);
+  color: var(--ink-2);
 }
 .recent {
   display: flex;
@@ -504,7 +528,7 @@ defineExpose({ reload, showHistory })
   margin-top: 19px;
 }
 .recent-heading {
-  border-top: 1px solid color-mix(in srgb, var(--white) 11%, transparent);
+  border-top: 1px solid var(--settings-border);
   margin: 0 5px;
   padding: 16px 0 7px 10px;
   display: flex;
@@ -516,7 +540,7 @@ defineExpose({ reload, showHistory })
   font-size: 12px;
   letter-spacing: 0.1em;
   font-weight: 410;
-  color: var(--moon);
+  color: var(--ink-3);
 }
 .recent-items {
   overflow: auto;
@@ -526,19 +550,20 @@ defineExpose({ reload, showHistory })
   min-height: 0;
 }
 .recent-items button {
-  color: var(--mist);
+  color: var(--ink-2);
   width: 100%;
   flex: none;
   justify-content: space-between;
-  font-size: 14px;
+  font-size: var(--patient-ui-size);
   gap: 8px;
   min-height: 39px;
   height: auto;
   padding-block: 6px;
 }
 .recent-items button[aria-current] {
-  background: color-mix(in srgb, var(--white) 10%, transparent);
-  color: white;
+  background: var(--settings-rail-active);
+  color: var(--ink);
+  box-shadow: var(--settings-shadow);
 }
 .recent-items span,
 .rail-who span {
@@ -548,25 +573,25 @@ defineExpose({ reload, showHistory })
 }
 .recent-items time {
   font-size: 11.5px;
-  color: var(--moon);
+  color: var(--ink-3);
 }
 .recent-items p {
   font-size: 13px;
-  color: var(--moon);
+  color: var(--ink-3);
   padding: 12px 14px;
 }
 .rail-map {
   position: relative;
   z-index: 0;
   display: block;
-  color: white;
+  color: var(--white);
   margin-top: auto;
   min-height: 108px;
   height: clamp(108px, 17svh, 168px);
   flex: none;
   border-radius: 15px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--white) 13%, transparent);
+  border: 1px solid var(--settings-border);
   isolation: isolate;
   text-align: left;
 }
@@ -603,7 +628,7 @@ defineExpose({ reload, showHistory })
   position: relative;
   margin: 19px 0 0;
   padding: 12px 0 max(14px, env(safe-area-inset-bottom));
-  border-top: 1px solid color-mix(in srgb, var(--white) 13%, transparent);
+  border-top: 1px solid var(--settings-border);
 }
 .rail-who {
   width: 100%;
@@ -622,6 +647,7 @@ defineExpose({ reload, showHistory })
   height: 38px;
   background: var(--paper);
   color: var(--copper);
+  box-shadow: 0 0 0 1px var(--settings-border);
   font-size: 16px;
   font-weight: 520;
   flex: none;
@@ -633,22 +659,22 @@ defineExpose({ reload, showHistory })
   text-overflow: ellipsis;
 }
 .rail-who span {
-  font-size: 14px;
+  font-size: var(--patient-ui-size);
   letter-spacing: 0.03em;
-  color: white;
+  color: var(--ink);
 }
 .rail-who small {
   display: block;
   font-size: 11.5px;
   letter-spacing: 0.02em;
-  color: var(--moon);
+  color: var(--ink-3);
 }
 .rail-who svg {
   margin-left: auto;
-  color: var(--mist);
+  color: var(--ink-2);
 }
 .rail-who[aria-expanded=true] {
-  background: color-mix(in srgb, var(--white) 7%, transparent);
+  background: var(--settings-rail-hover);
 }
 .user-menu {
   position: fixed;
@@ -658,10 +684,10 @@ defineExpose({ reload, showHistory })
   max-width: calc(100vw - 20px);
   max-height: calc(100dvh - 20px);
   overflow: auto;
-  background: var(--account-menu);
-  color: var(--activity-text);
-  box-shadow: 0 10px 32px color-mix(in srgb, var(--night) 25%, transparent);
-  border: 1px solid color-mix(in srgb, var(--white) 14%, transparent);
+  background: var(--settings-dropdown);
+  color: var(--ink);
+  box-shadow: var(--settings-pop-shadow);
+  border: 1px solid var(--settings-border);
   border-radius: 17px;
   padding: 7px;
   transform-origin: bottom left;
@@ -671,7 +697,7 @@ defineExpose({ reload, showHistory })
   from { opacity: 0; transform: translateY(6px) scale(.975); }
 }
 .user-menu button {
-  font-size: 14.5px;
+  font-size: var(--patient-ui-size);
   border-radius: 10px;
   text-align: left;
   justify-content: flex-start;
@@ -679,12 +705,12 @@ defineExpose({ reload, showHistory })
   letter-spacing: .015em;
 }
 .user-menu button:is(:hover,:focus-visible) {
-  background: color-mix(in srgb, var(--white) 7%, transparent);
+  background: var(--settings-rail-hover);
 }
 .user-menu hr {
   height: 1px;
   border: none;
-  background: color-mix(in srgb, var(--white) 11%, transparent);
+  background: var(--settings-border);
   margin: 5px 8px;
 }
 .account-name { padding: 9px 10px; line-height: 1.45; font-weight: 510; }
@@ -694,15 +720,22 @@ defineExpose({ reload, showHistory })
   margin-top: 1px;
   font-size: 12px;
   font-weight: 410;
-  color: var(--activity-muted);
+  color: var(--ink-3);
 }
-.account-item { height: 42px; padding: 0 12px; color: var(--cloud); }
+.account-item { min-height: 42px; padding: 6px 12px; color: var(--ink); }
 .account-item svg + svg {
   margin-left: auto;
-  color: var(--activity-muted);
+  color: var(--ink-3);
   transition: transform .24s var(--ease);
 }
 .account-item:hover svg + svg { transform: translateX(2px); }
+.account-shortcut {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
 .rail.is-small {
   padding-inline: 15px;
 }
@@ -728,7 +761,8 @@ defineExpose({ reload, showHistory })
 .rail.is-small .rail-map {
   height: 44px;
   min-height: 44px;
-  background: color-mix(in srgb, var(--white) 5%, transparent);
+  color: var(--ink);
+  background: var(--settings-rail-hover);
   border: 0;
 }
 .rail.is-small .rail-map-link {
@@ -736,7 +770,7 @@ defineExpose({ reload, showHistory })
   justify-content: center;
 }
 .rail.is-small .rail-map:hover {
-  background: color-mix(in srgb, var(--white) 11%, transparent);
+  background: var(--settings-rail-active);
 }
 @media (max-height: 745px) {
   .rail-head {
@@ -802,14 +836,14 @@ defineExpose({ reload, showHistory })
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.draft-row:hover { background: var(--paper); }
+.draft-row:hover { background: var(--surface-soft); }
 .consult-history {
   margin: auto;
   width: min(535px, 92vw);
   max-height: none;
   border: none;
   background: var(--surface);
-  color: var(--navy);
+  color: var(--ink);
   border-radius: 24px;
   box-shadow: var(--login-shadow);
 }

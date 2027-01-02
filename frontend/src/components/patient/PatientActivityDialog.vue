@@ -159,7 +159,9 @@ defineExpose({ refresh })
 
 <style scoped>
 .activity {
-  --divider: color-mix(in srgb, var(--white) 13%, transparent);
+  --divider: color-mix(in srgb, var(--white) 11%, transparent);
+  --leaf: var(--activity-peak);
+  color-scheme: dark;
   margin: auto;
   width: min(824px, 100vw - 36px);
   max-width: none;
@@ -191,7 +193,7 @@ header {
   right: 19px;
   top: 17px;
 }
-h2 { font-size: 15px; font-weight: 480; color: var(--mist); letter-spacing: .03em; }
+h2 { font-size: 15px; font-weight: 480; color: var(--activity-muted); letter-spacing: .03em; }
 button {
   display: inline-flex;
   align-items: center;
@@ -203,7 +205,7 @@ button {
   font: inherit;
   transition: color .17s, background-color .17s, transform .22s;
 }
-.close { width: 34px; height: 34px; border-radius: 10px; color: var(--moon); }
+.close { width: 34px; height: 34px; border-radius: 10px; color: var(--activity-muted); }
 .close:hover, .year:hover, .years button:is(:hover,:focus-visible) {
   background: color-mix(in srgb, var(--white) 7%, transparent);
   color: var(--white);
@@ -257,7 +259,7 @@ dd {
 dd small { font-size: 13px; font-weight: 460; margin-left: 3px; }
 dd small:not(:last-child) { margin-right: 3px; }
 .plot-tools { display: flex; align-items: center; gap: 11px; margin-bottom: 13px; }
-.plot-tools h3 { font-size: 15.5px; font-weight: 540; letter-spacing: .01em; white-space: nowrap; }
+.plot-tools h3 { font-size: 16px; font-weight: 570; letter-spacing: .01em; white-space: nowrap; }
 .year-picker { position: relative; font-size: 13px; color: var(--activity-muted); }
 .year { min-height: 32px; padding: 0 6px; border-radius: 7px; gap: 5px; white-space: nowrap; }
 .year svg { transition: transform .2s var(--ease); }
@@ -273,37 +275,23 @@ dd small:not(:last-child) { margin-right: 3px; }
   overflow: auto;
   border: 1px solid var(--divider);
   border-radius: 12px;
-  background: var(--account-menu);
+  background: var(--activity-popup);
   box-shadow: var(--activity-shadow);
   animation: fade .17s;
 }
 .years button { justify-content: space-between; width: 100%; padding: 8px; border-radius: 8px; }
 .years button[aria-pressed=true] { color: var(--activity-peak); }
 .periods {
-  --gap: 14px;
+  --gap: 18px;
   position: relative;
   display: flex;
   gap: var(--gap);
   margin-left: auto;
   font-size: 13.5px;
 }
-.periods button { min-height: 32px; color: var(--activity-muted); font-weight: 430; white-space: nowrap; }
+.periods button { min-height: 32px; color: var(--activity-muted); font-weight: 430; white-space: nowrap; border-radius: 4px; }
 .periods button[aria-pressed=true], .periods button:hover { color: var(--white); }
-.periods button[aria-pressed=true] { font-weight: 570; }
-.periods::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: 2em;
-  height: 2px;
-  background: var(--activity-peak);
-  border-radius: 3px;
-  transition: transform .34s var(--ease), width .34s var(--ease);
-  pointer-events: none;
-}
-.periods[data-mode=week]::after { transform: translateX(calc(2em + var(--gap))); }
-.periods[data-mode=sum]::after { width: 4em; transform: translateX(calc(4em + 2 * var(--gap))); }
+.periods button[aria-pressed=true] { font-weight: 600; }
 .state, .note { margin-top: 14px; text-align: center; font-size: 13px; color: var(--activity-muted); }
 .state.empty { min-height: min(472px, 60dvh); display: flex; align-items: center; justify-content: center; }
 .state:not(.empty):has([role=status]) { position: absolute; bottom: 4px; left: 0; right: 0; font-size: 12px; }

@@ -20,6 +20,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 /**
  * 患者端「长期记忆」控制面（{@code /api/memory}）。
  *
@@ -44,6 +46,13 @@ public class MemoryController {
     @GetMapping
     public Result<MemoryDTO.MemoryVO> get() {
         return Result.ok(memoryQueryService.getMemory(currentUserId()));
+    }
+
+    /** 提醒只比对本人待确认项的标识。复用列表的可见性判断，不向后台页面下发档案或对话原文。 */
+    @GetMapping("/candidates/pending-ids")
+    public Result<List<String>> pendingCandidateIds() {
+        return Result.ok(profileCandidateService.list(currentUserId()).stream()
+                .map(MemoryDTO.CandidateItemVO::getId).toList());
     }
 
     /**

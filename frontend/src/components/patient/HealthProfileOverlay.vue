@@ -451,9 +451,10 @@ import { ageFromBirthParts, parseBirthParts, todayMonth } from '../../utils/date
  * 本文件只写外壳布局与第一页表单。
  */
 const props = defineProps({
-  open: { type: Boolean, default: false }
+  open: { type: Boolean, default: false },
+  initialTab: { type: String, default: 'profile' }
 })
-const emit = defineEmits(['update:open'])
+const emit = defineEmits(['update:open', 'candidates-seen'])
 const closeButton = ref(null)
 let openId = 0
 
@@ -521,6 +522,11 @@ const memoryData = ref(null)
 const preferences = computed(() => memoryData.value?.preferences || [])
 const backgrounds = computed(() => memoryData.value?.backgrounds || [])
 const candidates = computed(() => memoryData.value?.candidates || [])
+watch([active, memoryState, candidates], ([tab, state, items]) => {
+  if (props.open && state === 'ready' && (tab === 'candidates' || !items.length)) {
+    emit('candidates-seen', items.map(item => item.id))
+  }
+})
 const memoryTotal = computed(() => preferences.value.length + backgrounds.value.length)
 
 const tags = ref([])
@@ -612,7 +618,7 @@ watch(
 )
 
 async function openLoad() {
-  active.value = 'profile'
+  active.value = props.initialTab
   dirty.value = false
   closing.value = false
   formError.value = ''
@@ -1086,7 +1092,7 @@ async function saveThenClose() {
   padding: 0 6px;
   border-radius: var(--r-full);
   background: var(--leaf);
-  color: var(--on-accent);
+  color: var(--on-leaf);
   font-family: var(--sans);
   font-size: 10.5px;
   font-weight: 600;
@@ -1149,7 +1155,7 @@ async function saveThenClose() {
   height: 22px;
   border-radius: var(--r-full);
   background: var(--leaf);
-  color: var(--on-accent);
+  color: var(--on-leaf);
   font-family: var(--sans);
   font-size: 11px;
   font-weight: 600;

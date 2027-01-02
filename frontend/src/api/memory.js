@@ -22,6 +22,11 @@ export function getMemory() {
   return http.get('/memory')
 }
 
+// 仅在个人工作区检测新候选，避免后台读取整份档案与记忆。
+export function getPendingCandidateIds(signal) {
+  return http.get('/memory/candidates/pending-ids', { signal })
+}
+
 /**
  * 自动记忆开关。关闭只停抽取与注入，旧记忆仍在列表里可见（页面标「已暂停」）。
  * resolve = undefined（Result.ok()）

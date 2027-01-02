@@ -2,9 +2,12 @@
 import { computed, defineAsyncComponent, ref, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../../stores/user'
+import { useSettingsStore } from '../../stores/settings'
 import { loginDestination } from '../../utils/loginForm'
 import { provideVisit } from '../../components/patient/visit/portal'
 import { Icon } from '../../components/patient/visit/Icon'
+import PatientNotice from '../../components/patient/PatientNotice.vue'
+import { providePatientNotices } from '../../components/patient/usePatientNotices'
 import { vReveal } from '../../components/patient/visit/scrollMotion'
 import { pages } from '../../components/patient/visit/content'
 import BrandMark from '../common/BrandMark.vue'
@@ -13,14 +16,52 @@ import '../../styles/visit.css'
 
 const HospitalGuide = defineAsyncComponent(() => import('../../components/patient/HospitalGuide.vue'))
 const LoginDialog = defineAsyncComponent(() => import('../common/Login.vue'))
+const FloatingCompanion = defineAsyncComponent(() => import('../../components/patient/FloatingCompanion.vue'))
 const user = useUserStore()
+const settings = useSettingsStore()
 const route = useRoute()
 const router = useRouter()
 const { state, openTour, book } = provideVisit(go)
+const pageView = ref(null)
+const pet = ref(null)
+const companionMap = ref(false)
+const petPanelHeight = ref(0)
+const miniDraft = ref(null)
+let focusPet = false
 const menu = ref(null)
 const loginOpen = computed(() => route.name === 'login' || state.loginOpen)
 const page = computed(() => (route.name === 'login' ? 'home' : route.name))
 const publicPage = computed(() => !route.meta.workspace)
+const patientOwner = computed(() => publicPage.value || user.isGuest || user.isAdmin ? '' : user.username)
+const { messages, dismiss, expire } = providePatientNotices(patientOwner, openNotice)
+
+async function openNotice(message) {
+  const owner = patientOwner.value
+  if (!owner || document.querySelector('dialog[open], .p-overlay, .p-tour')) return
+  if (route.name !== 'chat') await router.push('/chat')
+  await nextTick()
+  if (patientOwner.value !== owner || route.name !== 'chat') return
+  if (await pageView.value?.openNotice(message)) dismiss(message.id)
+}
+// 快捷键隐藏后可以继续编辑。离开工作区或切换账号时销毁，不进设置缓存。
+watch([() => user.username, () => user.isGuest, publicPage], () => { miniDraft.value = null })
+const workspaceStyle = computed(() => {
+  if (publicPage.value) return undefined
+  return {
+    '--patient-ui-size': settings.state.uiFontSize + 'px',
+    '--patient-content-size': settings.state.contentFontSize + 'px',
+    '--patient-pet-size': settings.state.companionSize + 'px',
+    '--patient-pet-panel': petPanelHeight.value + 'px',
+    '--patient-font-family': settings.fontStack
+  }
+})
+watch(
+  () => [user.username, user.isGuest, user.isAdmin, publicPage.value],
+  ([username, isGuest, isAdmin, isPublic]) => {
+    settings.syncSession({ username, isGuest, isAdmin, workspace: !isPublic })
+  },
+  { immediate: true }
+)
 const header = ref(null),
   main = ref(null)
 const homeSections = ['symptoms', 'guide', 'clinic']
@@ -89,7 +130,35 @@ async function enter(hash, instant = false) {
   scrollTo({ top, behavior: instant ? 'instant' : smooth() })
   section()
 }
+// 从其他工作区打开迷你问诊时，只把草稿交给对话页，沿用同一套首轮校验和 SSE。
+async function enterChat(action) {
+  const owner = user.username
+  if (route.name !== 'chat') await router.push('/chat')
+  await nextTick()
+  if (!owner || user.username !== owner || user.isGuest || user.isAdmin || !pageView.value?.fromCompanion) {
+    return '暂时无法打开对话，请重试'
+  }
+  return pageView.value.fromCompanion(action)
+}
+watch(pet, value => {
+  if (focusPet && value) value.focus()
+  focusPet = false
+})
 function keydown(e) {
+  if (!publicPage.value && !user.isGuest && !user.isAdmin && !e.isComposing && !e.repeat &&
+    !document.querySelector('dialog[open], .p-overlay, .p-tour, .rail.is-open')) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ',') {
+      e.preventDefault()
+      if (route.name !== 'settings') router.push('/settings/appearance')
+      return
+    }
+    if (e.altKey && (e.shiftKey !== e.metaKey) && !e.ctrlKey && e.code === 'KeyP') {
+      e.preventDefault()
+      focusPet = !settings.state.companionVisible
+      settings.toggleCompanion()
+      return
+    }
+  }
   if (
     e.key === 'Escape' &&
     !state.hospital &&
@@ -139,7 +208,11 @@ watch(
     state.loginOpen = false
     if (!route.matched.some((record) => record.name === 'patient')) return
     const label =
-      page.value === 'chat' ? '导诊对话' : pages.find((p) => p[0] === page.value)?.[1] || '确认挂号'
+      page.value === 'chat'
+        ? '导诊对话'
+        : page.value === 'settings'
+          ? '设置'
+          : pages.find((p) => p[0] === page.value)?.[1] || '确认挂号'
     document.title = (route.name === 'login' ? '登录' : label) + ' · 医向导'
     if (isTour(hash) && route.name !== 'login') {
       state.hospital = { demo: user.isGuest || hash === '#hospital-demo' }
@@ -173,7 +246,13 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <div class="patient-root patient-visit" :class="'page-' + page">
+  <div
+    class="patient-root patient-visit"
+    :class="'page-' + page"
+    :data-workspace="!publicPage || undefined"
+    :data-theme="!publicPage ? settings.effectiveTheme : undefined"
+    :style="workspaceStyle"
+  >
     <a v-if="publicPage" class="skip" href="#visit-main" @click.prevent="main.focus()">跳到主要内容</a>
     <header v-if="publicPage" class="mast site-ui" ref="header" :class="{ reading: reading }" @focusin="reading = false">
       <div class="wide mast-inner">
@@ -238,8 +317,10 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </dialog>
-    <main id="visit-main" tabindex="-1" ref="main" :class="{ 'site-ui': publicPage }">
-      <RouterView />
+    <main id="visit-main" tabindex="-1" ref="main" :class="{ 'site-ui': publicPage }" :inert="companionMap">
+      <RouterView v-slot="{ Component }">
+        <component :is="Component" ref="pageView" />
+      </RouterView>
     </main>
     <footer v-if="publicPage" class="foot site-ui">
       <div class="wrap">
@@ -286,5 +367,32 @@ onBeforeUnmount(() => {
       @close="dismissLogin"
       @authenticated="authenticated"
     />
+    <FloatingCompanion v-if="!publicPage && !user.isGuest && !user.isAdmin && settings.state.companionVisible"
+      ref="pet" :key="user.username" v-model:draft="miniDraft" :enter-chat="enterChat"
+      @map="companionMap = $event" @panel-height="petPanelHeight = $event" />
+    <div v-if="messages.length" class="patient-notices">
+      <PatientNotice v-for="message in messages" :key="message.id" :kind="message.kind"
+        @dismiss="dismiss(message.id)" @expire="expire(message.id)" @open="openNotice(message)" />
+    </div>
   </div>
 </template>
+
+<style scoped>
+.patient-notices {
+  position: fixed;
+  z-index: 35;
+  top: env(safe-area-inset-top, 0);
+  right: 0;
+  width: min(380px, 100vw);
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+  pointer-events: none;
+}
+@media (max-height: 440px) {
+  .patient-notices {
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px));
+    overflow-y: auto;
+  }
+}
+</style>

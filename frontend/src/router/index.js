@@ -16,7 +16,14 @@ const routes = [
       { path: 'login', name: 'login', component: () => import('../views/patient/Home.vue'), meta: { public: true } },
       { path: 'chat', name: 'chat', component: () => import('../views/patient/Chat.vue'), meta: { workspace: true } },
       { path: 'records', name: 'records', redirect: { name: 'chat', hash: '#history' } },
-      { path: 'register', name: 'sim-register', component: () => import('../views/patient/SimRegister.vue'), meta: { workspace: true } }
+      { path: 'register', name: 'sim-register', component: () => import('../views/patient/SimRegister.vue'), meta: { workspace: true } },
+      { path: 'settings', redirect: '/settings/appearance' },
+      {
+        path: 'settings/:section(appearance|notifications|companion)',
+        name: 'settings',
+        component: () => import('../views/patient/Settings.vue'),
+        meta: { workspace: true }
+      }
     ]
   },
   // 兼容旧收藏链接。redirect 由公共登录页按服务端返回的角色校验。
