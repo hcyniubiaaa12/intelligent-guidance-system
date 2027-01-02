@@ -116,13 +116,20 @@ final class DocMindLayoutReader {
         boolean table = block.containsKey("numCol") || block.containsKey("cells");
         String text = firstNonBlank(str(block.get("text")), str(block.get("content")));
         String markdown = firstNonBlank(str(block.get("markdownContent")), str(block.get("markdown")));
-        Integer pageNum = intOrNull(block.get("pageNum"));
+        int[] pageRange = readPageRange(block.get("pageNum"));
+        Integer pageNum = pageRange == null ? null : pageRange[0];
+        Integer endPage = pageRange == null ? null : pageRange[1];
+        LayoutBlock.BBox bbox = readBBox(block.get("pos"));
+        if (bbox == null) {
+            bbox = readBBox(block.get("bbox"));
+        }
 
         if (table) {
             // 表格取 markdown 形态整块入 chunk（一行「症状｜科室｜鉴别方向」本身就是完整语义单元）；
             // 没有 markdown 形态时退回纯文本，不丢内容
             String content = firstNonBlank(markdown, text);
-            return isEmptyText(content) ? null : LayoutBlock.table(content, pageNum);
+            Integer numCol = intOrNull(block.get("numCol"));
+            return isEmptyText(content) ? null : LayoutBlock.table(content, pageNum, bbox, numCol, endPage, bbox);
         }
         LayoutBlock.BlockType blockType = LayoutBlock.BlockType.fromExternalType(type);
         // 只有"外部类型没给出结论"时才回到文字上判编号——与参考实现的 _docmind_block_type 同口径
@@ -141,7 +148,7 @@ final class DocMindLayoutReader {
         if (blockType == LayoutBlock.BlockType.UNKNOWN) {
             log.warn("DocumentMind 返回未映射的 layout.type：{}，按 unknown 入库", type);
         }
-        return LayoutBlock.of(blockType, text, pageNum);
+        return LayoutBlock.of(blockType, text, pageNum, bbox, endPage);
     }
 
     /** 空块判定：真空白，或 DocumentMind 的"这块没文本"哨兵值 {@code [empty]} */
@@ -225,10 +232,126 @@ final class DocMindLayoutReader {
         return value == null ? "" : String.valueOf(value);
     }
 
-    /** 页码（缺省 0：docx 恒为 0，PDF 从 0 起） */
+    /** 页码（缺省 0：docx 恒为 0，PDF 从 0 起；兼容整数与 [0] / [0, 1] 数组） */
     private static int pageOf(Map<String, ?> block) {
-        Integer page = intOrNull(block.get("pageNum"));
-        return page == null ? 0 : page;
+        int[] range = readPageRange(block.get("pageNum"));
+        return range == null ? 0 : range[0];
+    }
+
+    /** 读取页码范围 [startPage, endPage]；兼容单整数与 DocumentMind 官方数组形态 */
+    private static int[] readPageRange(Object value) {
+        if (value instanceof List<?> list && !list.isEmpty()) {
+            Integer first = null;
+            Integer last = null;
+            for (Object item : list) {
+                Integer p = intOrNull(item);
+                if (p != null) {
+                    if (first == null) {
+                        first = p;
+                    }
+                    last = p;
+                }
+            }
+            return first == null ? null : new int[]{first, last};
+        }
+        Integer single = intOrNull(value);
+        return single == null ? null : new int[]{single, single};
+    }
+
+    /**
+     * 读取 DocumentMind 的包围盒坐标：优先按四点多边形 {@code [{x,y}, ...]} 提取外接矩形，
+     * 同时兼容扁平数组 {@code [x0,y0,x1,y1,...]} 与对象 {@code {x0,y0,x1,y1}}。
+     */
+    private static LayoutBlock.BBox readBBox(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof List<?> list && !list.isEmpty()) {
+            if (list.get(0) instanceof Map<?, ?>) {
+                double minX = Double.POSITIVE_INFINITY;
+                double minY = Double.POSITIVE_INFINITY;
+                double maxX = Double.NEGATIVE_INFINITY;
+                double maxY = Double.NEGATIVE_INFINITY;
+                for (Object item : list) {
+                    if (item instanceof Map<?, ?> pt) {
+                        Double x = doubleOrNull(pt.get("x"));
+                        Double y = doubleOrNull(pt.get("y"));
+                        if (x == null || y == null) {
+                            continue;
+                        }
+                        minX = Math.min(minX, x);
+                        minY = Math.min(minY, y);
+                        maxX = Math.max(maxX, x);
+                        maxY = Math.max(maxY, y);
+                    }
+                }
+                LayoutBlock.BBox box = new LayoutBlock.BBox(minX, minY, maxX, maxY);
+                return box.isValid() ? box : null;
+            }
+            if (list.size() >= 4) {
+                Double a = doubleOrNull(list.get(0));
+                Double b = doubleOrNull(list.get(1));
+                Double c = doubleOrNull(list.get(2));
+                Double d = doubleOrNull(list.get(3));
+                if (a != null && b != null && c != null && d != null) {
+                    if (list.size() == 4) {
+                        LayoutBlock.BBox box = new LayoutBlock.BBox(
+                                Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d));
+                        return box.isValid() ? box : null;
+                    }
+                    double minX = Double.POSITIVE_INFINITY;
+                    double minY = Double.POSITIVE_INFINITY;
+                    double maxX = Double.NEGATIVE_INFINITY;
+                    double maxY = Double.NEGATIVE_INFINITY;
+                    for (int i = 0; i + 1 < list.size(); i += 2) {
+                        Double x = doubleOrNull(list.get(i));
+                        Double y = doubleOrNull(list.get(i + 1));
+                        if (x == null || y == null) {
+                            continue;
+                        }
+                        minX = Math.min(minX, x);
+                        minY = Math.min(minY, y);
+                        maxX = Math.max(maxX, x);
+                        maxY = Math.max(maxY, y);
+                    }
+                    LayoutBlock.BBox box = new LayoutBlock.BBox(minX, minY, maxX, maxY);
+                    return box.isValid() ? box : null;
+                }
+            }
+            return null;
+        }
+        if (value instanceof Map<?, ?> map) {
+            Double x0 = firstDouble(map, "x0", "left");
+            Double y0 = firstDouble(map, "y0", "top");
+            Double x1 = firstDouble(map, "x1", "right");
+            Double y1 = firstDouble(map, "y1", "bottom");
+            if (x0 != null && y0 != null && x1 != null && y1 != null) {
+                LayoutBlock.BBox box = new LayoutBlock.BBox(x0, y0, x1, y1);
+                return box.isValid() ? box : null;
+            }
+        }
+        return null;
+    }
+
+    private static Double firstDouble(Map<?, ?> map, String k1, String k2) {
+        Double v = doubleOrNull(map.get(k1));
+        return v != null ? v : doubleOrNull(map.get(k2));
+    }
+
+    private static Double doubleOrNull(Object value) {
+        if (value instanceof Number number) {
+            double d = number.doubleValue();
+            return Double.isFinite(d) ? d : null;
+        }
+        try {
+            if (value == null) {
+                return null;
+            }
+            double d = Double.parseDouble(String.valueOf(value).trim());
+            return Double.isFinite(d) ? d : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /** 页内序号（缺省排到最后，不抢已有顺序的位置） */

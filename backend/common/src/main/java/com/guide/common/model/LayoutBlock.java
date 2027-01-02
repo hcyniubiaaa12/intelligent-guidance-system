@@ -23,12 +23,34 @@ import com.baomidou.mybatisplus.annotation.EnumValue;
  * <p>注意：**文本块没有层级**。DocumentMind 确实给得出字号（实测 H1=15/H2=14/正文=12），
  * 但切分只需要边界、不需要层级树，故不携带该信息——猜层级猜错只会把内容切得更碎。
  *
- * @param type    块类型
- * @param text    纯文本形态
+ * @param type     块类型
+ * @param text     纯文本形态
  * @param markdown markdown 形态；**表格块必填**（表格整块入 chunk 靠它），其余块可不填
- * @param pageNum  页码（仅 pdf 有意义；docx 恒为 0），用于产出异常时的人话描述
+ * @param pageNum  页码（仅 pdf 有意义；docx 恒为 0），用于产出异常时的人话描述与跨页合并
+ * @param bbox     版面坐标（仅内存，不落库；本地解析器或缺失时为 null）
+ * @param numCol   DocumentMind 声明的表格列数（仅表格块，仅内存，不落库）
+ * @param endPage  跨页合并或跨页块对应的末页码（仅内存，缺省等于 pageNum）
+ * @param endBbox  跨页合并后对应的末页块坐标（仅内存，缺省等于 bbox）
  */
-public record LayoutBlock(BlockType type, String text, String markdown, Integer pageNum) {
+public record LayoutBlock(BlockType type, String text, String markdown, Integer pageNum,
+                          BBox bbox, Integer numCol, Integer endPage, BBox endBbox) {
+
+    /** 矩形包围盒（与解析器原始坐标单位一致；y 向下递增） */
+    public record BBox(double x0, double y0, double x1, double y1) {
+        public double width() {
+            return x1 - x0;
+        }
+
+        public double height() {
+            return y1 - y0;
+        }
+
+        public boolean isValid() {
+            return Double.isFinite(x0) && Double.isFinite(y0)
+                    && Double.isFinite(x1) && Double.isFinite(y1)
+                    && x1 > x0 && y1 > y0;
+        }
+    }
 
     /**
      * 块类型。前三项**改变切分行为**，后六项**不改变**（切分里按正文处理）——判据是
@@ -128,6 +150,19 @@ public record LayoutBlock(BlockType type, String text, String markdown, Integer 
         text = text == null ? "" : text;
     }
 
+    /** 兼容四参构造：未携带坐标、列数与末页信息 */
+    public LayoutBlock(BlockType type, String text, String markdown, Integer pageNum) {
+        this(type, text, markdown, pageNum, null, null, pageNum, null);
+    }
+
+    public Integer effectiveEndPage() {
+        return endPage != null ? endPage : pageNum;
+    }
+
+    public BBox effectiveEndBbox() {
+        return endBbox != null ? endBbox : bbox;
+    }
+
     public static LayoutBlock title(String text, Integer pageNum) {
         return new LayoutBlock(BlockType.TITLE, text, null, pageNum);
     }
@@ -144,11 +179,31 @@ public record LayoutBlock(BlockType type, String text, String markdown, Integer 
         return new LayoutBlock(BlockType.TABLE, markdown, markdown, pageNum);
     }
 
+    public static LayoutBlock table(String markdown, Integer pageNum, BBox bbox, Integer numCol) {
+        return new LayoutBlock(BlockType.TABLE, markdown, markdown, pageNum, bbox, numCol, pageNum, bbox);
+    }
+
+    public static LayoutBlock table(String markdown, Integer pageNum, BBox bbox, Integer numCol,
+                                    Integer endPage, BBox endBbox) {
+        return new LayoutBlock(BlockType.TABLE, markdown, markdown, pageNum, bbox, numCol,
+                endPage != null ? endPage : pageNum, endBbox != null ? endBbox : bbox);
+    }
+
     /**
      * 按判定出的类型构造（figure/image/formula/code/header/footer）——标题与表格各有自己的
      * 工厂（表格要把正文也放进 markdown 字段）。
      */
     public static LayoutBlock of(BlockType type, String text, Integer pageNum) {
         return new LayoutBlock(type == null ? BlockType.UNKNOWN : type, text, null, pageNum);
+    }
+
+    public static LayoutBlock of(BlockType type, String text, Integer pageNum, BBox bbox) {
+        return new LayoutBlock(type == null ? BlockType.UNKNOWN : type, text, null, pageNum,
+                bbox, null, pageNum, bbox);
+    }
+
+    public static LayoutBlock of(BlockType type, String text, Integer pageNum, BBox bbox, Integer endPage) {
+        return new LayoutBlock(type == null ? BlockType.UNKNOWN : type, text, null, pageNum,
+                bbox, null, endPage != null ? endPage : pageNum, bbox);
     }
 }
