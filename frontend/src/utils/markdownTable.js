@@ -36,8 +36,11 @@ function padRow(cells, colCount) {
   return out
 }
 
+const MD_IMAGE_LINE = /^!\[([^\]]*)\]\(([^)\s]+)\)$/
+
 /**
- * 将单个切片正文拆分为按原文顺序排列的 `{ type: 'text', text }` 与 `{ type: 'table', headers, rows }` 块。
+ * 将单个切片正文拆分为按原文顺序排列的 `{ type: 'text', text }`、
+ * `{ type: 'table', headers, rows }` 与 `{ type: 'image', alt, src }` 块。
  */
 export function parseChunkBlocks(content) {
   if (typeof content !== 'string' || !content) return []
@@ -54,6 +57,14 @@ export function parseChunkBlocks(content) {
 
   let i = 0
   while (i < lines.length) {
+    const imgMatch = lines[i].trim().match(MD_IMAGE_LINE)
+    if (imgMatch) {
+      flushText()
+      blocks.push({ type: 'image', alt: imgMatch[1].trim(), src: imgMatch[2].trim() })
+      i++
+      continue
+    }
+
     const firstCells = splitCells(lines[i])
     if (firstCells && i + 1 < lines.length && isSeparatorRow(lines[i + 1], firstCells.length)) {
       flushText()

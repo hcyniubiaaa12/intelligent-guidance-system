@@ -24,13 +24,18 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.IntConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 解析与切分的编排（链路 B 的领域逻辑，回流合成 chunk 复用同一套切分）。
@@ -52,6 +57,12 @@ public class DocIngestService {
 
     /** 产出异常的判据：全文抽出不足这么多字，基本可以断定是解析没干活（扫描件/加密件） */
     private static final int MIN_USABLE_CHARS = 20;
+
+    /** 单张内嵌 Base64 图片上传上限（防止异常大 HTML 撑爆内存） */
+    private static final int MAX_INLINE_IMAGE_BYTES = 5 * 1024 * 1024;
+
+    private static final Pattern MD_DATA_IMAGE = Pattern.compile(
+            "!\\[([^\\]]*)\\]\\(data:(image/(png|jpeg|jpg|gif|webp));base64,([A-Za-z0-9+/=\\s]+)\\)");
 
     private final KbDocService kbDocService;
     private final DocSplitter docSplitter;
@@ -130,8 +141,9 @@ public class DocIngestService {
     public int splitAndIndex(String docId, List<LayoutBlock> blocks, IntConsumer onTotal,
                              IntConsumer onProgress, Runnable lockForWrite) {
         KbDoc doc = kbDocService.require(docId);
+        List<LayoutBlock> preparedBlocks = externalizeInlineImages(docId, blocks);
         SplitParams params = SplitParams.from(sysConfigService);
-        DocSplitter.SplitOutput splitOutput = docSplitter.splitWithParents(blocks, params, doc.getTitle());
+        DocSplitter.SplitOutput splitOutput = docSplitter.splitWithParents(preparedBlocks, params, doc.getTitle());
         List<ChunkInput> rawChunks = splitOutput.chunks();
         if (rawChunks.isEmpty()) {
             throw new SplitValidationException("切分结果为空：这份文档没有可用的文字内容，请检查原件");
@@ -235,6 +247,78 @@ public class DocIngestService {
         String reason = "解析产出异常：" + scope + "仅抽出 " + chars + " 字，请检查原件";
         log.warn("解析产出异常：docId={} 格式={} 块数={} 字数={}", doc.getId(), format.getExtension(), blocks.size(), chars);
         throw new DocParseException(DocParseException.Kind.DEPENDENCY, reason, null);
+    }
+
+    /**
+     * 把 HTML 中抽出的 {@code data:image/...;base64,...} 图片转存 MinIO，
+     * 切片正文里只留短路径 {@code ![图注](/api/admin/kb/docs/{docId}/images/{idx}.{ext})}——
+     * 避免动辄数百 KB 的 Base64 撑爆 MySQL、ES、pgvector 与 LLM 证据桶。
+     */
+    private List<LayoutBlock> externalizeInlineImages(String docId, List<LayoutBlock> blocks) {
+        if (blocks == null || blocks.isEmpty()) {
+            return blocks;
+        }
+        int seq = 0;
+        List<LayoutBlock> out = null;
+        for (int i = 0; i < blocks.size(); i++) {
+            LayoutBlock block = blocks.get(i);
+            if (block == null || (block.type() != LayoutBlock.BlockType.IMAGE
+                    && block.type() != LayoutBlock.BlockType.FIGURE)) {
+                if (out != null) {
+                    out.add(block);
+                }
+                continue;
+            }
+            String md = block.markdown();
+            if (!StringUtils.hasText(md)) {
+                if (out != null) {
+                    out.add(block);
+                }
+                continue;
+            }
+            Matcher matcher = MD_DATA_IMAGE.matcher(md);
+            if (!matcher.find()) {
+                if (out != null) {
+                    out.add(block);
+                }
+                continue;
+            }
+            if (out == null) {
+                out = new ArrayList<>(blocks.size());
+                out.addAll(blocks.subList(0, i));
+            }
+            String alt = matcher.group(1).strip();
+            String mime = matcher.group(2).toLowerCase(Locale.ROOT);
+            String ext = "jpeg".equals(matcher.group(3).toLowerCase(Locale.ROOT)) ? "jpg"
+                    : matcher.group(3).toLowerCase(Locale.ROOT);
+            String base64 = matcher.group(4).replaceAll("\\s+", "");
+            try {
+                byte[] bytes = Base64.getDecoder().decode(base64);
+                if (bytes.length == 0 || bytes.length > MAX_INLINE_IMAGE_BYTES) {
+                    log.warn("内嵌图片体积异常已跳过上传：docId={} size={}", docId, bytes.length);
+                    out.add(new LayoutBlock(block.type(), block.text(), null, block.pageNum(),
+                            block.bbox(), block.numCol(), block.endPage(), block.endBbox()));
+                    continue;
+                }
+                seq++;
+                String fileName = seq + "." + ext;
+                String objectKey = "kb/" + docId + "/images/" + fileName;
+                requireDocAlive(docId);
+                minioUtil.upload(objectKey, new ByteArrayInputStream(bytes), bytes.length, mime);
+                String safeAlt = alt.isEmpty() ? "图片" : alt;
+                String rewritten = "![" + safeAlt + "](/api/admin/kb/docs/" + docId + "/images/" + fileName + ")";
+                out.add(new LayoutBlock(block.type(), block.text(), rewritten, block.pageNum(),
+                        block.bbox(), block.numCol(), block.endPage(), block.endBbox()));
+            } catch (IllegalArgumentException e) {
+                log.warn("内嵌图片 Base64 解码失败已退回纯图注：docId={} {}", docId, e.getMessage());
+                out.add(new LayoutBlock(block.type(), block.text(), null, block.pageNum(),
+                        block.bbox(), block.numCol(), block.endPage(), block.endBbox()));
+            }
+        }
+        if (out != null && seq > 0) {
+            log.info("HTML 内嵌图片已转存 MinIO：docId={} 共 {} 张", docId, seq);
+        }
+        return out == null ? blocks : out;
     }
 
     /** 防线①：处理中被删的文档不再写向量与 ES（写入分批进行，所以每批都要问一次） */

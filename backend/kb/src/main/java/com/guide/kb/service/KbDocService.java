@@ -285,6 +285,7 @@ public class KbDocService {
         if (isMinioObject(doc.getFileUrl())) {
             minioUtil.remove(doc.getFileUrl());
         }
+        minioUtil.removePrefix(imagePrefix(docId));
         kbDocMapper.deleteById(docId);
         log.info("文档已删除：docId={} title={}", docId, doc.getTitle());
     }
@@ -311,6 +312,23 @@ public class KbDocService {
         if (!chunkIds.isEmpty() || removedParents > 0) {
             log.info("旧切片已清理：docId={} 切片 {} 条 父块 {} 条", docId, chunkIds.size(), removedParents);
         }
+        int removedImages = minioUtil.removePrefix(imagePrefix(docId));
+        if (removedImages > 0) {
+            log.info("旧派生图片已清理：docId={} {} 张", docId, removedImages);
+        }
+    }
+
+    private String imagePrefix(String docId) {
+        return "kb/" + docId + "/images/";
+    }
+
+    /** 读取文档派生的图片流（调用方负责关闭）；仅允许安全文件名，防路径穿越 */
+    public InputStream openImage(String docId, String fileName) {
+        require(docId);
+        if (fileName == null || !fileName.matches("^[a-zA-Z0-9._-]+\\.(png|jpg|jpeg|gif|webp)$")) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "非法图片文件名");
+        }
+        return minioUtil.download(imagePrefix(docId) + fileName);
     }
 
     /** 该文档有没有原文件可重跑（回流容器与种子语料没有） */

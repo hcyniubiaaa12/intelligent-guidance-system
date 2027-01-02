@@ -8,6 +8,10 @@ import com.guide.common.api.Result;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,7 +23,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.InputStream;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 管理端知识库接口（链路 B 上传流水线，仅 ROLE_ADMIN）。
@@ -71,6 +78,22 @@ public class KbAdminController {
                                                                @RequestParam(defaultValue = "1") long page,
                                                                @RequestParam(defaultValue = "10") long size) {
         return Result.ok(kbAdminService.chunks(docId, page, size));
+    }
+
+    /** 读取文档派生的内嵌图片（受 ROLE_ADMIN 鉴权保护，前端经 blob 请求展示） */
+    @GetMapping("/docs/{docId}/images/{name}")
+    public ResponseEntity<InputStreamResource> docImage(@PathVariable String docId,
+                                                        @PathVariable String name) {
+        InputStream stream = kbAdminService.openImage(docId, name);
+        String lower = name.toLowerCase(Locale.ROOT);
+        MediaType mediaType = lower.endsWith(".png") ? MediaType.IMAGE_PNG
+                : lower.endsWith(".gif") ? MediaType.IMAGE_GIF
+                : lower.endsWith(".webp") ? MediaType.parseMediaType("image/webp")
+                : MediaType.IMAGE_JPEG;
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePrivate())
+                .body(new InputStreamResource(stream));
     }
 
     /** 按父块分页查看切片分组（含父块正文与下属完整有序子块） */

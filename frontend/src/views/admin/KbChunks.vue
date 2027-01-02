@@ -75,6 +75,7 @@ function renderEntry(chunk, parent = false) {
     key: (parent ? 'parent:' : 'chunk:') + chunk.id,
     parent, chunk, blocks,
     hasTable: blocks.some(b => b.type === 'table'),
+    hasImage: blocks.some(b => b.type === 'image'),
     children: parent ? (chunk.children || []).map(sub => renderEntry(sub)) : []
   }
 }

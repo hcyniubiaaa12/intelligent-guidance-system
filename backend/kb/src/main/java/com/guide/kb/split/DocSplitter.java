@@ -110,6 +110,10 @@ public class DocSplitter {
         if (piece.table()) {
             return splitTablePiece(piece, params, docTitle);
         }
+        if ((piece.type() == LayoutBlock.BlockType.FIGURE || piece.type() == LayoutBlock.BlockType.IMAGE)
+                && piece.text().contains("![")) {
+            return List.of(toChunk(piece.title(), piece.text(), docTitle, piece.type()));
+        }
         List<ChunkInput> out = new ArrayList<>();
         for (String text : splitText(piece.title(), piece.text(), params)) {
             out.add(toChunk(piece.title(), text, docTitle, piece.type()));
@@ -238,12 +242,23 @@ public class DocSplitter {
                     if (!markdown.isEmpty()) {
                         pieces.add(new Piece(currentTitle, markdown, true, LayoutBlock.BlockType.TABLE));
                     }
+                    bufferType = LayoutBlock.BlockType.UNKNOWN;
                 }
-                // 除标题与表格外**一律进正文**：TEXT / UNKNOWN，以及 figure / image / formula /
-                // code / header / footer 这六类"有专门识别、但不改变切分行为"的类型。
+                // 图片 / 图表独立成片：保留各自 chunk_type（不与前后正文合并、不被后续正文覆盖类型），
+                // 携带 markdown（如 HTML 抽出的 `![图注](地址)`）时优先存 markdown，否则存 OCR 文本。
+                case FIGURE, IMAGE -> {
+                    flush(pieces, currentTitle, buffer, bufferType);
+                    String content = block.markdown() == null || block.markdown().isBlank()
+                            ? block.text().strip() : block.markdown().strip();
+                    if (!content.isEmpty()) {
+                        pieces.add(new Piece(currentTitle, content, false, block.type()));
+                    }
+                    bufferType = LayoutBlock.BlockType.UNKNOWN;
+                }
+                // 除标题、表格、图片/图表外**一律进正文**：TEXT / UNKNOWN / FORMULA / CODE / HEADER / FOOTER。
                 // 它们**必须逐一点名**而不是写 default——枚举加了新值而这里没跟上时，
                 // switch 语句不会报错，那块内容会被静默丢掉
-                case TEXT, UNKNOWN, FIGURE, IMAGE, FORMULA, CODE, HEADER, FOOTER -> {
+                case TEXT, UNKNOWN, FORMULA, CODE, HEADER, FOOTER -> {
                     if (!block.text().isBlank()) {
                         if (bufferType != block.type()) {
                             bufferType = block.type();

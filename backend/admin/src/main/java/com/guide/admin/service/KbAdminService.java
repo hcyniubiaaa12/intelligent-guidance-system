@@ -120,6 +120,11 @@ public class KbAdminService {
         }
     }
 
+    /** 读取文档派生图片流（调用方负责关闭） */
+    public java.io.InputStream openImage(String docId, String fileName) {
+        return kbDocService.openImage(docId, fileName);
+    }
+
     /** 文档分页（含最近一次运行的阶段与真实进度量） */
     public KbAdminDTO.PageVO<KbAdminDTO.DocVO> page(String deptId, String status, String keyword,
                                                     long pageNum, long pageSize) {

@@ -113,6 +113,12 @@ export function getKbParentBlocks(docId, page, size) {
   return http.get(`/admin/kb/docs/${docId}/parent-blocks`, { params: { page, size } })
 }
 
+// 读取文档派生的内嵌图片（带 JWT 取 Blob 供切片抽屉安全渲染）
+export function getKbDocImage(url) {
+  const path = String(url || '').replace(/^\/api/, '')
+  return http.get(path, { responseType: 'blob' })
+}
+
 // 重新处理：先删旧切片再重建，用 MinIO 里的原文件（没有"替换文件"这个操作）
 export function reprocessKbDoc(docId) {
   return http.post(`/admin/kb/docs/${docId}/reprocess`)

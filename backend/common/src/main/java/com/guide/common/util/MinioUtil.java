@@ -4,17 +4,22 @@ import com.guide.common.config.MinioProperties;
 import io.minio.BucketExistsArgs;
 import io.minio.GetObjectArgs;
 import io.minio.GetPresignedObjectUrlArgs;
+import io.minio.ListObjectsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
+import io.minio.Result;
 import io.minio.http.Method;
+import io.minio.messages.Item;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -122,6 +127,39 @@ public class MinioUtil {
     /** 从默认桶删除文件 */
     public void remove(String objectKey) {
         remove(defaultBucket, objectKey);
+    }
+
+    /** 列出默认桶指定前缀下的全部对象键（用于清理文档派生的图片资源） */
+    public List<String> listKeys(String prefix) {
+        if (!StringUtils.hasText(prefix)) {
+            return List.of();
+        }
+        try {
+            List<String> keys = new ArrayList<>();
+            Iterable<Result<Item>> results = client.listObjects(ListObjectsArgs.builder()
+                    .bucket(defaultBucket)
+                    .prefix(prefix)
+                    .recursive(true)
+                    .build());
+            for (Result<Item> result : results) {
+                Item item = result.get();
+                if (item != null && StringUtils.hasText(item.objectName())) {
+                    keys.add(item.objectName());
+                }
+            }
+            return keys;
+        } catch (Exception e) {
+            throw new RuntimeException("列出文件失败: " + defaultBucket + "/" + prefix, e);
+        }
+    }
+
+    /** 删除默认桶指定前缀下的全部对象（返回删除数） */
+    public int removePrefix(String prefix) {
+        List<String> keys = listKeys(prefix);
+        for (String key : keys) {
+            remove(defaultBucket, key);
+        }
+        return keys.size();
     }
 
     /** 获取预签名访问 URL（默认 1 小时有效） */

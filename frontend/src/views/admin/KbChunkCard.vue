@@ -10,6 +10,7 @@
       :content="chunk.content || ''"
       :blocks="entry.blocks"
       :has-table="entry.hasTable"
+      :has-image="entry.hasImage"
     />
     <slot />
   </article>

@@ -59,6 +59,40 @@ class HtmlLayoutParserTest {
     }
 
     @Test
+    @DisplayName("figure 与 img 保留为独立图片块（含 data URI 与 figcaption），li 内嵌结构化标签不重复拍平")
+    void extractsFiguresAndImagesWithoutFlatteningNestedLi() {
+        String tinyPng = "data:image/png;base64,iVBORw0KGgo=";
+        List<LayoutBlock> blocks = parser.parse(html("""
+                <html><body>
+                  <h2>牙菌膜积聚</h2>
+                  <ul>
+                    <li>
+                      <figure>
+                        <img src="%s" alt="假牙污垢示意图" />
+                        <figcaption>图中所见是留有秽物的假牙。</figcaption>
+                      </figure>
+                      <h3>配戴未经彻底清洁的假牙</h3>
+                      <p>牙菌膜和食物渣滓容易积藏在缝隙。</p>
+                    </li>
+                  </ul>
+                  <img src="%s" alt="独立示意图" />
+                </body></html>
+                """.formatted(tinyPng, tinyPng)), "dental.html");
+
+        assertThat(blocks).extracting(LayoutBlock::type).containsExactly(
+                LayoutBlock.BlockType.TITLE,
+                LayoutBlock.BlockType.FIGURE,
+                LayoutBlock.BlockType.TITLE,
+                LayoutBlock.BlockType.TEXT,
+                LayoutBlock.BlockType.IMAGE);
+        assertThat(blocks.get(1).text()).isEqualTo("图中所见是留有秽物的假牙。");
+        assertThat(blocks.get(1).markdown()).isEqualTo("![图中所见是留有秽物的假牙。](" + tinyPng + ")");
+        assertThat(blocks.get(2).text()).isEqualTo("配戴未经彻底清洁的假牙");
+        assertThat(blocks.get(3).text()).isEqualTo("牙菌膜和食物渣滓容易积藏在缝隙。");
+        assertThat(blocks.get(4).text()).isEqualTo("独立示意图");
+    }
+
+    @Test
     @DisplayName("空 html → 空列表（调用方按产出异常处理）")
     void emptyHtmlYieldsNothing() {
         assertThat(parser.parse(html("<html><body></body></html>"), "empty.html")).isEmpty();

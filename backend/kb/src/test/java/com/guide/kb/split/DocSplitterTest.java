@@ -289,8 +289,8 @@ class DocSplitterTest {
     }
 
     @Test
-    @DisplayName("图/公式/代码/页眉页脚按正文处理：内容进正文，chunk_type 保留各自类型")
-    void nonBoundaryTypesGoToBody() {
+    @DisplayName("公式/代码/页眉页脚按正文处理；图表与图片独立成片且不被后续正文覆盖类型")
+    void nonBoundaryTypesAndStandaloneMedia() {
         List<ChunkInput> chunks = splitter.split(List.of(
                 LayoutBlock.title("产品简介", null),
                 LayoutBlock.of(LayoutBlock.BlockType.FIGURE, "图 1 发布流程示意", null),
@@ -298,11 +298,33 @@ class DocSplitterTest {
                 LayoutBlock.of(LayoutBlock.BlockType.FOOTER, "第 1 页", null)
         ), PARAMS, "文档");
 
-        assertThat(chunks).hasSize(2);
+        assertThat(chunks).hasSize(3);
+        assertThat(chunks.get(1).type()).isEqualTo(LayoutBlock.BlockType.FIGURE);
         assertThat(chunks.get(1).title()).isEqualTo("产品简介");
-        assertThat(chunks.get(1).content()).contains("图 1 发布流程示意", "print(1)", "第 1 页");
-        // 混合正文取**最后一块**的类型：行为与本轮改动前一致（那时它们都是 UNKNOWN）
-        assertThat(chunks.get(1).type()).isEqualTo(LayoutBlock.BlockType.FOOTER);
+        assertThat(chunks.get(1).content()).isEqualTo("图 1 发布流程示意");
+        assertThat(chunks.get(2).title()).isEqualTo("产品简介");
+        assertThat(chunks.get(2).content()).contains("print(1)", "第 1 页");
+        assertThat(chunks.get(2).type()).isEqualTo(LayoutBlock.BlockType.FOOTER);
+    }
+
+    @Test
+    @DisplayName("图片块夹在两段正文中间时独立成片，保留 IMAGE 类型及 markdown 图片链接")
+    void imageBlockBetweenTextChunksStaysStandalone() {
+        String imgMd = "![季节性流感分层示意图](/api/admin/kb/docs/d1/images/1.png)";
+        List<ChunkInput> chunks = splitter.split(List.of(
+                LayoutBlock.title("五、科学治疗", null),
+                LayoutBlock.text("感染流感后，轻症以对症支持为主。", null),
+                new LayoutBlock(LayoutBlock.BlockType.IMAGE, "季节性流感分层示意图", imgMd, null),
+                LayoutBlock.text("高危人群应及时就医。", null)
+        ), PARAMS, "文档");
+
+        assertThat(chunks).extracting(ChunkInput::type).containsExactly(
+                LayoutBlock.BlockType.TITLE,
+                LayoutBlock.BlockType.TEXT,
+                LayoutBlock.BlockType.IMAGE,
+                LayoutBlock.BlockType.TEXT);
+        assertThat(chunks.get(2).title()).isEqualTo("五、科学治疗");
+        assertThat(chunks.get(2).content()).isEqualTo(imgMd);
     }
 
     @Test
