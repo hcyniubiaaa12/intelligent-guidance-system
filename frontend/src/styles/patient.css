@@ -11,18 +11,20 @@
   --consult-gold: #f2dec5;
   --consult-gold-hover: #fff0de;
   /* 个人资料与 Token 活动，热力由浅活动到高活动共四级。 */
-  --account-menu: #1a385b;
-  --activity-panel: #102b49;
-  --activity-text: #f7f9fd;
-  --activity-muted: #b7c9dd;
-  --activity-empty: #29455f;
-  --activity-low: #146359;
-  --activity-mid: #0d9462;
-  --activity-high: #18c77b;
-  --activity-peak: #77e5a2;
-  --activity-hover: #486785;
-  --activity-mask: #04112461;
-  --activity-shadow: 0 28px 88px -16px #081a3761, 0 4px 24px #06183226;
+  --activity-panel: #1c1d20;
+  --activity-popup: #353639;
+  --activity-text: #f5f6f8;
+  --activity-muted: #b7bac1;
+  --activity-empty: #36373b;
+  --activity-bar-empty: #2e3034;
+  --activity-low: #174983;
+  --activity-mid: #226fc4;
+  --activity-high: #4299ff;
+  --activity-peak: #85c2ff;
+  --activity-hover-lit: #b7ddff;
+  --activity-hover: #52555b;
+  --activity-mask: #0b101962;
+  --activity-shadow: 0 26px 84px -12px #05081457, 0 4px 20px #05081429;
   --ivory: #faf4f1;
   --paper: #f0e8e2;
   --gold: #e2bf96;
@@ -150,6 +152,7 @@
   --glass-pill-bg: rgba(24, 32, 38, .055);
   --mask: #05142e93;
   --on-accent: #FCFEFF;
+  --on-leaf: var(--on-accent);
   --accent-wash: rgba(252, 254, 255, .20);
   --on-accent-muted: rgba(252, 254, 255, .86);
   --hover-rail: rgba(252, 254, 255, .78);
@@ -197,6 +200,45 @@
   --sh-chip-on: 0 4px 14px -2px #102d5936;
   --sh-stage: 0 0 0 1px rgba(91, 116, 130, .11), 0 14px 40px -12px rgba(24, 32, 38, .075);
 
+  /* ---------- 8. 设置中心与深浅色语义令牌 ---------- */
+  --patient-ui-size: 14px;
+  --patient-content-size: 15px;
+  --patient-pet-size: 72px;
+  --patient-pet-panel: 0px;
+  --patient-font-family: var(--sans);
+  --settings-bg: #fcfaf7;
+  --settings-rail: #f4ece6;
+  --settings-card: #fffcf9;
+  --settings-card-hover: #f7f0eb;
+  --settings-input: #fffcf9;
+  --settings-dropdown: #fffcf9;
+  --settings-stage: radial-gradient(ellipse at 50% 42%, rgba(242, 222, 197, .42), rgba(16, 45, 84, .04) 64%, transparent 80%), #f7f0eb;
+  --settings-fg: #102d59;
+  --settings-fg-2: #405676;
+  --settings-muted: #5b6d85;
+  --settings-border: rgba(17, 45, 85, .13);
+  --settings-border-strong: rgba(17, 45, 85, .24);
+  --settings-rail-hover: rgba(16, 45, 89, .06);
+  --settings-rail-active: #ffffff;
+  --rail-action: var(--navy);
+  --rail-action-hover: var(--ink-2);
+  --rail-action-text: var(--white);
+  --companion-ok: #0b966e;
+  --settings-accent: #0e2955;
+  --settings-accent-soft: rgba(14, 41, 85, .09);
+  --settings-toggle-on: #0e2955;
+  --settings-toggle-off: #cfd7e3;
+  --settings-kbd-bg: #efe6df;
+  --settings-kbd-border: rgba(17, 45, 85, .18);
+  --settings-shadow: 0 2px 10px -2px rgba(16, 45, 89, .06), 0 1px 2px rgba(16, 45, 89, .04);
+  --settings-pop-shadow: 0 14px 36px -8px rgba(5, 20, 46, .22), 0 2px 8px rgba(5, 20, 46, .08);
+  --settings-preview-light-bg: #fcfaf7;
+  --settings-preview-light-rail: #f4ece6;
+  --settings-preview-light-line: #d8cfc8;
+  --settings-preview-dark-bg: #0b1d35;
+  --settings-preview-dark-rail: #0d223f;
+  --settings-preview-dark-line: #29455f;
+
   min-height: 100vh;
   min-height: 100dvh;
   background: var(--bg);
@@ -205,6 +247,115 @@
   font-size: 15px;
   line-height: 1.7;
   -webkit-font-smoothing: antialiased;
+}
+
+/* 工作区字体与字号联动：仅作用于登录后工作区页面，不影响首页与院区介绍排版。 */
+.patient-root[data-workspace="true"] {
+  --sans: var(--patient-font-family);
+  font-family: var(--patient-font-family);
+  font-size: var(--patient-ui-size);
+}
+.patient-root[data-workspace="true"] :is(.p-ai__text, .p-user, .p-card__note) {
+  font-size: var(--patient-content-size);
+}
+.patient-root[data-workspace="true"] .p-cite {
+  font-size: calc(var(--patient-content-size) - 2px);
+}
+.patient-root[data-workspace="true"] .p-notice__body {
+  font-size: calc(var(--patient-content-size) - 1px);
+}
+
+/* 工作区深海夜蓝模式，个人资料与活动图使用独立的深灰底色。 */
+.patient-root[data-theme="dark"] {
+  --consult-navy: #0d223f;
+  --consult-bg: #0b1d35;
+  --bg: #091a32;
+  --bg-subtle: #102846;
+  --stage: #0b1d35;
+  --rail: #0d223f;
+  --surface: #102b49;
+  --surface-soft: #143254;
+  --surface-hover: #1a3b61;
+  --surface-glass: #102b49dd;
+  --surface-glass-strong: #102b49f2;
+  --ink: #f7f9fd;
+  --ink-2: #c1cee1;
+  --ink-3: #9eb5cf;
+  --ink-muted: #7f9bb8;
+  --muted: #9eb5cf;
+  --line: rgba(255, 255, 255, .13);
+  --line-2: rgba(255, 255, 255, .24);
+  --border-subtle: rgba(255, 255, 255, .12);
+  --border-glass: rgba(255, 255, 255, .16);
+  --border-ready: rgba(242, 222, 197, .65);
+  --leaf: #f2dec5;
+  --on-leaf: var(--consult-bg);
+  --leaf-deep: #fff0de;
+  --leaf-grad: linear-gradient(130deg, #1d4473, #133158);
+  --leaf-grad-hover: linear-gradient(130deg, #24538a, #193f6f);
+  --leaf-soft: #16365b;
+  --leaf-wash: rgba(242, 222, 197, .12);
+  --leaf-line: rgba(242, 222, 197, .35);
+  --leaf-glow: rgba(242, 222, 197, .22);
+  --icon-accent: #18c77b;
+  --composer-line: rgba(255, 255, 255, .26);
+  --control-line: rgba(255, 255, 255, .22);
+  --send-muted: #7f9bb8;
+  --glass-chip: rgba(16, 43, 73, .92);
+  --glass-pill-bg: rgba(255, 255, 255, .08);
+  --hover-rail: rgba(26, 56, 91, .78);
+  --hover-soft: rgba(242, 222, 197, .1);
+  --scroll-thumb: rgba(183, 201, 221, .28);
+  --scroll-thumb-hover: rgba(183, 201, 221, .48);
+  --apricot: #f2bf80;
+  --apricot-deep: #f8d8ad;
+  --apricot-soft: rgba(184, 115, 36, .18);
+  --apricot-line: rgba(238, 212, 176, .35);
+  --alert: #f28b8b;
+  --alert-soft: rgba(158, 59, 59, .22);
+  --alert-line: rgba(236, 198, 194, .36);
+  --sh-rest: 0 2px 10px rgba(4, 14, 30, .32);
+  --sh-card: 0 10px 28px -8px rgba(4, 14, 30, .5), inset 0 1px 0 rgba(255, 255, 255, .07);
+  --sh-raised: 0 8px 24px -6px rgba(4, 14, 30, .48);
+  --sh-omnibox: 0 14px 36px -12px rgba(4, 14, 30, .58);
+  --sh-pill: 0 2px 10px rgba(4, 14, 30, .35), inset 0 1px 0 rgba(255, 255, 255, .08);
+  --sh-stage: 0 0 0 1px rgba(255, 255, 255, .1), 0 14px 40px -12px rgba(4, 14, 30, .45);
+
+  --settings-bg: #0b1d35;
+  --settings-rail: #0e2542;
+  --settings-card: #102b49;
+  --settings-card-hover: #153457;
+  --settings-input: #143152;
+  --settings-dropdown: #173456;
+  --settings-stage: radial-gradient(ellipse at 50% 42%, rgba(24, 199, 123, .14), rgba(115, 181, 233, .08) 46%, transparent 76%), #0e2440;
+  --settings-fg: #f7f9fd;
+  --settings-fg-2: #c1cee1;
+  --settings-muted: #8ea6c2;
+  --settings-border: rgba(255, 255, 255, .11);
+  --settings-border-strong: rgba(255, 255, 255, .22);
+  --settings-rail-hover: rgba(255, 255, 255, .07);
+  --settings-rail-active: #1a385b;
+  --rail-action: var(--consult-gold);
+  --rail-action-hover: var(--consult-gold-hover);
+  --rail-action-text: var(--navy);
+  --companion-ok: #38d79c;
+  --settings-accent: #f2dec5;
+  --settings-accent-soft: rgba(242, 222, 197, .14);
+  --settings-toggle-on: #18c77b;
+  --settings-toggle-off: #2b4764;
+  --settings-kbd-bg: #173456;
+  --settings-kbd-border: rgba(255, 255, 255, .18);
+  --settings-shadow: 0 4px 18px -4px rgba(4, 14, 30, .42);
+  --settings-pop-shadow: 0 18px 48px -8px rgba(3, 12, 26, .62), 0 0 0 1px rgba(255, 255, 255, .1);
+}
+
+/* 挂号页沿用院区版式，只在此页将纸张和卡片色映射到工作区主题。 */
+.patient-root[data-theme="dark"] .p-reg {
+  --paper: var(--consult-bg);
+  --ivory: var(--surface);
+  --navy: var(--ink);
+  --copper: var(--leaf);
+  --bronze: var(--leaf);
 }
 
 .patient-root button, .patient-root input, .patient-root textarea { font-family: inherit; }
@@ -397,7 +548,7 @@
   font-weight: 600;
 }
 .p-topbar__logout--guest:hover {
-  color: var(--on-accent);
+  color: var(--on-leaf);
   border-color: var(--leaf);
   background: var(--leaf);
 }
@@ -510,7 +661,7 @@
 .p-ai__resume-btn:hover {
   background: var(--leaf);
   border-color: var(--leaf);
-  color: var(--on-accent);
+  color: var(--on-leaf);
   transform: var(--hover-lift);
 }
 .p-ai__resume-hint {
@@ -1052,7 +1203,7 @@
 .p-steps__item--done .p-steps__no {
   border-color: var(--leaf);
   background: var(--leaf);
-  color: var(--on-accent);
+  color: var(--on-leaf);
 }
 .p-steps__item--done { color: var(--leaf-deep); }
 @media (min-width: 1280px) and (min-height: 800px) {
@@ -1435,8 +1586,8 @@
   content: "";
   width: 9px;
   height: 4.5px;
-  border-left: 2px solid var(--on-accent);
-  border-bottom: 2px solid var(--on-accent);
+  border-left: 2px solid var(--on-leaf);
+  border-bottom: 2px solid var(--on-leaf);
   transform: rotate(-45deg) translate(1px, -1px);
   animation: p-check .23s var(--spring);
 }
@@ -1812,7 +1963,7 @@
   transition: background .15s ease, color .15s ease;
 }
 .p-dp__cell:hover:not(:disabled) { background: var(--hover-soft); }
-.p-dp__cell.is-on { background: var(--leaf); color: var(--on-accent); font-weight: 600; }
+.p-dp__cell.is-on { background: var(--leaf); color: var(--on-leaf); font-weight: 600; }
 .p-dp__cell.is-today:not(.is-on) { box-shadow: inset 0 0 0 1px var(--leaf-line); }
 .p-dp__cell:disabled { color: var(--ink-3); cursor: default; opacity: .45; }
 .p-dp__foot {
@@ -1887,7 +2038,7 @@
 }
 .p-hp__block {
   padding: 18px 20px;
-  background: var(--white);
+  background: var(--surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-lg);
   box-shadow: var(--sh-rest);
@@ -1910,7 +2061,7 @@
 }
 .p-hp__emptybox {
   padding: 36px 24px;
-  background: var(--white);
+  background: var(--surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-lg);
   text-align: center;
@@ -2152,7 +2303,7 @@ html:has(.patient-visit .desk) { overflow: hidden; }
 .desk .writer-tool:hover,
 .desk .writer-tool.highlighted {
   background: var(--leaf-soft);
-  color: var(--navy);
+  color: var(--ink);
   border-color: var(--send-muted);
 }
 .desk .sym-quick svg {

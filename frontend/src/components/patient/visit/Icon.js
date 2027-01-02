@@ -36,6 +36,17 @@ import {
   Activity,
   MoreHorizontal,
   FileHeart,
+  Settings,
+  Sun,
+  Moon,
+  Monitor,
+  Bell,
+  Volume2,
+  VolumeX,
+  Sparkles,
+  AudioLines,
+  Minus,
+  Bot,
   X
 } from 'lucide'
 
@@ -76,6 +87,17 @@ const icons = {
   Activity,
   MoreHorizontal,
   FileHeart,
+  Settings,
+  Sun,
+  Moon,
+  Monitor,
+  Bell,
+  Volume2,
+  VolumeX,
+  Sparkles,
+  AudioLines,
+  Minus,
+  Bot,
   X
 }
 export const Icon = {

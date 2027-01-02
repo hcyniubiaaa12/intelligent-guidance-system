@@ -152,6 +152,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { listDepts, confirmRegister, modifyRegister, getRegisterStatus } from '../../api/chat'
 import { useChatStore } from '../../stores/chat'
+import { usePatientNotices } from '../../components/patient/usePatientNotices'
 import { copyToClipboard } from '../../utils/clipboard'
 import {
   resolveRegisterMode,
@@ -170,6 +171,7 @@ const guide = ref(null)
 const route = useRoute()
 const router = useRouter()
 const chat = useChatStore()
+const { notify } = usePatientNotices()
 const bodyEl = ref(null)
 const recordId = computed(() => typeof route.query.recordId === 'string' ? route.query.recordId.trim() : '')
 const statusData = ref(null)
@@ -327,6 +329,7 @@ async function submit() {
     }
     justModified.value = modify
     booked.value = result
+    notify('visit')
     if (!modify) openSessionReplay()
   } catch (e) {
     if (current === requestId) {

@@ -31,7 +31,8 @@ export function loginDestination(role, redirect) {
     const adminPage = /^\/admin\/(dashboard|depts|kb|users|sensitive-words|config(?:\/(model|kb|sensitive))?|llm)\/?$/
     return adminPage.test(path) ? target : '/admin/dashboard'
   }
-  return ['/chat', '/records', '/register'].includes(path) ? target : '/chat'
+  const patientPage = /^\/(chat|records|register|settings(?:\/(appearance|notifications|companion))?)$/
+  return patientPage.test(path) ? target : '/chat'
 }
 
 export function accessRedirect(to, user) {

@@ -44,8 +44,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
   max-height: min(240px, 39dvh);
   overflow-y: auto;
   padding: 7px;
-  background: var(--white);
-  color: var(--navy);
+  background: var(--surface);
+  color: var(--ink);
   box-shadow: var(--sh-raised);
   border: 1px solid var(--line);
   border-radius: 16px;

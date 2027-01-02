@@ -1,11 +1,11 @@
 import { daysInMonth, formatDate } from './datePicker.js'
 
 const formatNumber = new Intl.NumberFormat('zh-CN').format
-const weekdays = '一二三四五六日'
 
 // 界面只接收自然日，不把服务端的日期字符串转成本地时区的时间戳。
-export function activityCalendar({ year, today, days, peakTokens }) {
+export function activityCalendar({ year, today, days, peakTokens, totalTokens }) {
   const records = new Map(days.map(d => [d.date, d]))
+  const hasTelemetry = totalTokens !== null
   const columns = []
   let row = (new Date(Date.UTC(year, 0, 1)).getUTCDay() + 6) % 7
   let total = null
@@ -13,19 +13,24 @@ export function activityCalendar({ year, today, days, peakTokens }) {
   for (let m = 1; m <= 12; m++) {
     for (let d = 1; d <= daysInMonth(year, m); d++) {
       if (!row || !columns.length) {
-        columns.push({ year, cells: Array(7).fill(null), tokens: null, missing: 0 })
+        // 元旦不一定是周一。周标签使用实际周一，统计仍只遍历所选自然年。
+        const monday = new Date(Date.UTC(year, m - 1, d - row))
+        columns.push({
+          start: monday.getUTCFullYear() + '年' + (monday.getUTCMonth() + 1) + '月' + monday.getUTCDate() + '日',
+          cells: Array(7).fill(null), tokens: null, missing: 0
+        })
       }
       const week = columns.at(-1)
       if (d === 1) week.month = m
       const date = formatDate(year, m, d)
       const label = m + '月' + d + '日'
       const record = records.get(date)
-      const tokens = record?.tokens ?? null
+      const tokens = record ? (record.tokens ?? null) : (hasTelemetry ? 0 : null)
       const absent = record?.missingCalls || 0
       if (date <= today) {
-        week.first ??= label
-        week.last = label
-        if (tokens != null) {
+        week.started = true
+        // 无活动日的展示用零值不能作为周、累计已有真实计量的证据。
+        if (record?.tokens != null) {
           week.tokens = (week.tokens ?? 0) + tokens
           total = (total ?? 0) + tokens
         }
@@ -34,7 +39,7 @@ export function activityCalendar({ year, today, days, peakTokens }) {
         week.total = total
         week.totalMissing = missing
         week.cells[row] = {
-          label: year + '年' + label + ' · 周' + weekdays[row],
+          label: year + '年' + label,
           tokens, missing: absent, level: tokens && peakTokens ? Math.ceil(tokens * 4 / peakTokens) : 0
         }
       } else {
@@ -43,7 +48,20 @@ export function activityCalendar({ year, today, days, peakTokens }) {
       row = (row + 1) % 7
     }
   }
+  if (hasTelemetry) {
+    for (const week of columns) {
+      if (!week.started) continue
+      if (!week.missing) week.tokens ??= 0
+      if (!week.totalMissing) week.total ??= 0
+    }
+  }
   return columns
+}
+
+function formatTokenValue(tokens) {
+  if (tokens >= 100000000) return Number((tokens / 100000000).toFixed(1)) + '亿个 Token'
+  if (tokens >= 10000000) return Number((tokens / 10000).toFixed(1)) + '万个 Token'
+  return formatNumber(tokens) + ' 个 Token'
 }
 
 // 以周一为首行。跨年只含所选年的天，跨上下半年的一周只画一次。
@@ -52,23 +70,22 @@ export function activityChart(columns, mode, compact) {
   function point(label, tokens, missing) {
     const value = tokens == null
       ? (missing ? '用量未返回' : '无用量记录')
-      : formatNumber(tokens) + ' Token' + (missing ? '（部分）' : '')
+      : formatTokenValue(tokens) + (missing ? '（部分）' : '')
     return points.push({ label, value }) - 1
   }
   const sum = mode === 'sum'
   const max = Math.max(...columns.map(c => (sum ? c.total : c.tokens) ?? 0))
   const weeks = columns.map(week => {
-    const { month, cells, first, last, tokens, missing, total, totalMissing } = week
+    const { month, cells, tokens, missing, total, totalMissing } = week
     if (mode === 'day') {
       return { month, cells: cells.map(cell => !cell || cell.future ? cell : {
         level: cell.level,
         index: point(cell.label, cell.tokens, cell.missing)
       }) }
     }
-    if (!first) return { month, height: 0 }
+    if (!week.started) return { month, height: 0 }
     const value = sum ? total : tokens
-    const year = week.year + '年'
-    const label = sum ? '累计至 ' + year + last : year + first + (first === last ? '' : '至' + last)
+    const label = (sum ? '累计至' : '') + week.start + '起的一周'
     return {
       month, height: value ? Math.max(1, Math.round(value * 7 / max)) : 0,
       index: point(label, value, sum ? totalMissing : missing)
